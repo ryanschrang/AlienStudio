@@ -1,43 +1,310 @@
 #pragma once
-// DJ-01: the window behind Tools > DJ module...: says whether the optional DJ module is running and, when it
-// is not, why and what to do. The decks and mixer arrive in DJ-02; this is the home they grow into.
+// The window behind Tools > DJ module...: the two decks, the crossfader and the master and headphone levels
+// (DJ-02), or, when the module is not running, why and what to do (DJ-01). The window only sends commands and
+// reads the module's state; the audio runs in the module through DjHostAudio.
+#include "AudioImportFormats.h"
+#include "DjHostAudio.h"
 #include "DjModuleLoader.h"
+#include "DjTrackDecoder.h"
 #include "StudioTheme.h"
+#include <cmath>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace alien::dj {
 
-class DjModulePanel final : public juce::Component {
+// What the window needs from the app.
+struct DjPanelServices {
+    ModuleLoader* module{};
+    DjHostAudio* audio{};
+    DjTrackDecoder* decoder{};
+};
+
+class DjModulePanel final : public juce::Component, private juce::Timer {
 public:
-    DjModulePanel(const LoadResult& result, const std::optional<AlienDjInfo>& info) {
+    DjModulePanel(const LoadResult& result, const DjPanelServices& services) : svc(services) {
+        const bool running = svc.module && svc.module->loaded() && svc.audio && svc.decoder;
         juce::String heading, detail;
-        if (result.status == LoadStatus::loaded && info) {
-            heading = juce::String::fromUTF8(info->name) + " " + juce::String::fromUTF8(info->version);
-            detail = "The DJ module is installed and running.\n\nDecks, the mixer and DJ effects arrive in a later update.";
+        if (running) {
+            const auto& info = svc.module->info();
+            heading = info ? juce::String::fromUTF8(info->name) + " " + juce::String::fromUTF8(info->version) : juce::String("DJ module");
         } else {
             heading = "DJ module not available";
-            detail = juce::String::fromUTF8(result.message.c_str());
+            detail = juce::String::fromUTF8(result.message.c_str()) + "\n\nFile: " + juce::String(result.file.u8string().c_str());
         }
         title.setText(heading, juce::dontSendNotification);
         title.setFont(juce::FontOptions(18.0f, juce::Font::bold));
         title.setColour(juce::Label::textColourId, ui::colours::text);
-        body.setText(detail + "\n\nFile: " + juce::String(result.file.u8string().c_str()), juce::dontSendNotification);
-        body.setJustificationType(juce::Justification::topLeft);
-        body.setMinimumHorizontalScale(1.0f);
-        body.setColour(juce::Label::textColourId, ui::colours::text);
         addAndMakeVisible(title);
-        addAndMakeVisible(body);
-        setSize(520, 220);
+        if (!running) {
+            body.setText(detail, juce::dontSendNotification);
+            body.setJustificationType(juce::Justification::topLeft);
+            body.setColour(juce::Label::textColourId, ui::colours::text);
+            addAndMakeVisible(body);
+            setSize(520, 220);
+            return;
+        }
+        for (int d = 0; d < ALIEN_DJ_DECKS; ++d) {
+            decks[static_cast<std::size_t>(d)] = std::make_unique<DeckView>(*this, d);
+            addAndMakeVisible(*decks[static_cast<std::size_t>(d)]);
+        }
+        setupSlider(crossfader, juce::Slider::LinearHorizontal, 0.0, 1.0, 0.5);
+        crossfader.onValueChange = [this] { send(ALIEN_DJ_CMD_CROSSFADER, 0, crossfader.getValue()); };
+        setupSlider(master, juce::Slider::LinearHorizontal, 0.0, 1.5, 1.0);
+        master.onValueChange = [this] { send(ALIEN_DJ_CMD_MASTER, 0, master.getValue()); };
+        setupSlider(headphones, juce::Slider::LinearHorizontal, 0.0, 1.5, 1.0);
+        headphones.onValueChange = [this] { send(ALIEN_DJ_CMD_CUE_LEVEL, 0, headphones.getValue()); };
+        curveButton.setClickingTogglesState(true);
+        curveButton.setToggleState(true, juce::dontSendNotification);
+        curveButton.onClick = [this] {
+            const bool sharp = curveButton.getToggleState();
+            curveButton.setButtonText(sharp ? "Sharp" : "Smooth");
+            send(ALIEN_DJ_CMD_CROSSFADER_CURVE, 0, sharp ? 1.0 : 0.0);
+        };
+        for (auto* label : {&crossfaderLabel, &masterLabel, &headphonesLabel, &status}) {
+            label->setColour(juce::Label::textColourId, ui::colours::textDim);
+            addAndMakeVisible(*label);
+        }
+        status.setColour(juce::Label::textColourId, ui::colours::warning);
+        addAndMakeVisible(curveButton);
+        setSize(980, 500);
+        startTimerHz(30);
     }
-    void resized() override {
-        auto area = getLocalBounds().reduced(18);
-        title.setBounds(area.removeFromTop(30));
-        area.removeFromTop(8);
-        body.setBounds(area);
+    ~DjModulePanel() override { stopTimer(); }
+
+    void paint(juce::Graphics& g) override {
+        if (!decks[0]) return;
+        auto meters = meterArea;
+        g.setColour(ui::colours::inset);
+        g.fillRect(meters);
+        const auto bar = [&](juce::Rectangle<int> r, float v) {
+            g.setColour(ui::colours::line);
+            g.drawRect(r);
+            g.setColour(v >= 0.98f ? ui::colours::danger : ui::colours::accent);
+            g.fillRect(r.reduced(1).withWidth(static_cast<int>(static_cast<float>(r.getWidth() - 2) * std::min(1.0f, v))));
+        };
+        auto row = meters.reduced(6, 4);
+        const int h = row.getHeight() / 3 - 2;
+        bar(row.removeFromTop(h), last.mainPeakL); row.removeFromTop(3);
+        bar(row.removeFromTop(h), last.mainPeakR); row.removeFromTop(3);
+        bar(row.removeFromTop(h), last.cuePeak);
     }
 
+    void resized() override {
+        auto area = getLocalBounds().reduced(14);
+        title.setBounds(area.removeFromTop(28));
+        if (!decks[0]) { area.removeFromTop(8); body.setBounds(area); return; }
+        area.removeFromTop(6);
+        auto mixer = area.removeFromBottom(110);
+        area.removeFromBottom(8);
+        const int half = (area.getWidth() - 12) / 2;
+        decks[0]->setBounds(area.removeFromLeft(half));
+        area.removeFromLeft(12);
+        decks[1]->setBounds(area);
+        auto left = mixer.removeFromLeft(mixer.getWidth() * 2 / 3);
+        meterArea = mixer.reduced(8, 6);
+        status.setBounds(left.removeFromBottom(22));
+        auto row = [&](juce::Label& label, juce::Component& control, int reserveRight = 0) {
+            auto r = left.removeFromTop(26);
+            label.setBounds(r.removeFromLeft(120));
+            if (reserveRight > 0) curveButton.setBounds(r.removeFromRight(reserveRight).reduced(2, 1));
+            control.setBounds(r.reduced(0, 2));
+        };
+        row(crossfaderLabel, crossfader, 80);
+        row(masterLabel, master);
+        row(headphonesLabel, headphones);
+    }
+
+    void send(int type, int deck, double value) {
+        const AlienDjCommand command{type, deck, value};
+        svc.module->api().command(svc.module->instance(), &command);
+    }
+    const AlienDjState& state() const noexcept { return last; }
+    const DjPanelServices& services() const noexcept { return svc; }
+    void setStatus(const juce::String& text) { transientStatus = text; transientUntil = juce::Time::getMillisecondCounter() + 6000; }
+
 private:
-    juce::Label title, body;
+    class Overview final : public juce::Component {
+    public:
+        std::function<void(double)> onSeek;
+        void setPeaks(std::vector<float> p) { peaks = std::move(p); repaint(); }
+        void setPlayhead(double playFraction, double cueFraction) {
+            if (playFraction != play || cueFraction != cue) { play = playFraction; cue = cueFraction; repaint(); }
+        }
+        void paint(juce::Graphics& g) override {
+            g.fillAll(ui::colours::inset);
+            const int w = getWidth(), h = getHeight();
+            g.setColour(ui::colours::accent.withAlpha(0.55f));
+            for (int x = 0; x < w && !peaks.empty(); ++x) {
+                const float p = peaks[std::min(peaks.size() - 1, static_cast<std::size_t>(x) * peaks.size() / static_cast<std::size_t>(w))];
+                const float half = p * static_cast<float>(h) * 0.5f;
+                g.drawVerticalLine(x, static_cast<float>(h) * 0.5f - half, static_cast<float>(h) * 0.5f + half);
+            }
+            if (cue >= 0.0) { g.setColour(ui::colours::warning); g.drawVerticalLine(static_cast<int>(cue * w), 0.0f, static_cast<float>(h)); }
+            g.setColour(ui::colours::text);
+            g.drawVerticalLine(static_cast<int>(play * w), 0.0f, static_cast<float>(h));
+            g.setColour(ui::colours::line);
+            g.drawRect(getLocalBounds());
+        }
+        void mouseDown(const juce::MouseEvent& e) override { seekTo(e); }
+        void mouseDrag(const juce::MouseEvent& e) override { seekTo(e); }
+    private:
+        void seekTo(const juce::MouseEvent& e) { if (onSeek && getWidth() > 0) onSeek(std::clamp(static_cast<double>(e.x) / getWidth(), 0.0, 1.0)); }
+        std::vector<float> peaks;
+        double play{}, cue{-1.0};
+    };
+
+    class DeckView final : public juce::Component, public juce::FileDragAndDropTarget {
+    public:
+        DeckView(DjModulePanel& owner, int index) : panel(owner), deck(index) {
+            name.setText(juce::String(index == 0 ? "Deck A" : "Deck B"), juce::dontSendNotification);
+            name.setFont(juce::FontOptions(15.0f, juce::Font::bold));
+            trackTitle.setText("No track loaded", juce::dontSendNotification);
+            for (auto* label : {&name, &trackTitle, &time, &tempoText}) { label->setColour(juce::Label::textColourId, ui::colours::text); addAndMakeVisible(*label); }
+            trackTitle.setColour(juce::Label::textColourId, ui::colours::textDim);
+            time.setJustificationType(juce::Justification::centredRight);
+            tempoText.setJustificationType(juce::Justification::centred);
+            tempoText.setText("+0.0%", juce::dontSendNotification);
+            overview.onSeek = [this](double f) { panel.send(ALIEN_DJ_CMD_SEEK, deck, f); };
+            addAndMakeVisible(overview);
+            load.onClick = [this] { chooseFile(); };
+            play.onClick = [this] { panel.send(ALIEN_DJ_CMD_PLAY, deck, panel.state().deck[deck].playing ? 0.0 : 1.0); };
+            cue.onClick = [this] { panel.send(ALIEN_DJ_CMD_CUE, deck, 0.0); };
+            keylock.setClickingTogglesState(true);
+            keylock.setToggleState(true, juce::dontSendNotification);
+            keylock.onClick = [this] { panel.send(ALIEN_DJ_CMD_KEYLOCK, deck, keylock.getToggleState() ? 1.0 : 0.0); };
+            headphone.setClickingTogglesState(true);
+            headphone.onClick = [this] { panel.send(ALIEN_DJ_CMD_CUE_SEND, deck, headphone.getToggleState() ? 1.0 : 0.0); };
+            for (auto* b : {&load, &play, &cue, &keylock, &headphone}) addAndMakeVisible(*b);
+            panel.setupSlider(tempo, juce::Slider::LinearVertical, -16.0, 16.0, 0.0);
+            tempo.setNumDecimalPlacesToDisplay(1);
+            tempo.setInterceptsMouseClicks(true, false);
+            tempo.onValueChange = [this] {
+                panel.send(ALIEN_DJ_CMD_TEMPO, deck, tempo.getValue() / 100.0);
+                tempoText.setText(juce::String(tempo.getValue() >= 0 ? "+" : "") + juce::String(tempo.getValue(), 1) + "%", juce::dontSendNotification);
+            };
+            panel.setupSlider(fader, juce::Slider::LinearVertical, 0.0, 1.0, 1.0);
+            fader.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FADER, deck, fader.getValue()); };
+            addAndMakeVisible(tempo);
+            addAndMakeVisible(fader);
+        }
+        void resized() override {
+            auto area = getLocalBounds().reduced(8);
+            auto head = area.removeFromTop(24);
+            name.setBounds(head.removeFromLeft(70));
+            time.setBounds(head.removeFromRight(130));
+            trackTitle.setBounds(head);
+            area.removeFromTop(4);
+            overview.setBounds(area.removeFromTop(86));
+            area.removeFromTop(8);
+            auto faders = area.removeFromRight(120);
+            auto tempoColumn = faders.removeFromLeft(60);
+            tempoText.setBounds(tempoColumn.removeFromBottom(20));
+            tempo.setBounds(tempoColumn);
+            fader.setBounds(faders.reduced(14, 0));
+            area.removeFromRight(8);
+            auto row1 = area.removeFromTop(34);
+            const int w = row1.getWidth() / 3;
+            load.setBounds(row1.removeFromLeft(w).reduced(2));
+            play.setBounds(row1.removeFromLeft(w).reduced(2));
+            cue.setBounds(row1.reduced(2));
+            area.removeFromTop(6);
+            auto row2 = area.removeFromTop(34);
+            keylock.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(2));
+            headphone.setBounds(row2.reduced(2));
+        }
+        void paint(juce::Graphics& g) override {
+            g.setColour(ui::colours::raised);
+            g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+            g.setColour(ui::colours::line);
+            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 6.0f, 1.0f);
+        }
+        void refresh(const AlienDjState& s) {
+            const auto& d = s.deck[deck];
+            const bool loaded = d.loaded != 0;
+            trackTitle.setText(loaded ? juce::String::fromUTF8(d.title) : juce::String("No track loaded"), juce::dontSendNotification);
+            play.setButtonText(d.playing ? "Pause" : "Play");
+            const double rate = d.sampleRate > 0.0 ? d.sampleRate : 1.0;
+            time.setText(loaded ? formatTime(d.positionFrames / rate) + " / " + formatTime(d.lengthFrames / rate) : juce::String(), juce::dontSendNotification);
+            overview.setPlayhead(d.lengthFrames > 0.0 ? d.positionFrames / d.lengthFrames : 0.0,
+                                 loaded && d.lengthFrames > 0.0 && d.cuePointFrames > 0.0 ? d.cuePointFrames / d.lengthFrames : -1.0);
+            play.setEnabled(loaded); cue.setEnabled(loaded);
+        }
+        void showOverview() {
+            std::vector<float> peaks(ALIEN_DJ_OVERVIEW_BINS);
+            const int n = panel.svc.module->api().overview(panel.svc.module->instance(), deck, peaks.data(), ALIEN_DJ_OVERVIEW_BINS);
+            peaks.resize(static_cast<std::size_t>(std::max(0, n)));
+            overview.setPeaks(std::move(peaks));
+        }
+        void loadFile(const juce::File& file) {
+            panel.setStatus("Loading " + file.getFileName() + "...");
+            juce::Component::SafePointer<DeckView> safe(this);
+            const double rate = panel.svc.audio->sampleRate();
+            panel.svc.decoder->load(*panel.svc.module, deck, file, rate, [safe](bool ok, juce::String message) {
+                if (!safe) return;
+                if (ok) { safe->showOverview(); safe->panel.setStatus({}); }
+                else safe->panel.setStatus(message);
+            });
+        }
+        bool isInterestedInFileDrag(const juce::StringArray& files) override {
+            for (const auto& f : files) if (audio_import::isSupportedFile(juce::File(f))) return true;
+            return false;
+        }
+        void filesDropped(const juce::StringArray& files, int, int) override {
+            for (const auto& f : files) if (audio_import::isSupportedFile(juce::File(f))) { loadFile(juce::File(f)); return; }
+        }
+
+    private:
+        static juce::String formatTime(double seconds) {
+            const int total = static_cast<int>(std::max(0.0, seconds));
+            return juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2);
+        }
+        void chooseFile() {
+            chooser = std::make_unique<juce::FileChooser>("Load a track on " + name.getText(), juce::File{}, audio_import::wildcard);
+            juce::Component::SafePointer<DeckView> safe(this);
+            chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe](const juce::FileChooser& c) {
+                if (safe && c.getResult().existsAsFile()) safe->loadFile(c.getResult());
+            });
+        }
+        DjModulePanel& panel;
+        int deck;
+        juce::Label name, trackTitle, time, tempoText;
+        Overview overview;
+        juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
+        juce::TextButton keylock{"Keylock"}, headphone{"Headphones"};
+        juce::Slider tempo, fader;
+        std::unique_ptr<juce::FileChooser> chooser;
+    };
+
+    void setupSlider(juce::Slider& slider, juce::Slider::SliderStyle style, double lo, double hi, double initial) {
+        slider.setSliderStyle(style);
+        slider.setRange(lo, hi, 0.0);
+        slider.setValue(initial, juce::dontSendNotification);
+        slider.setDoubleClickReturnValue(true, initial);
+        slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        slider.setColour(juce::Slider::thumbColourId, ui::colours::accent);
+        slider.setColour(juce::Slider::trackColourId, ui::colours::control);
+        slider.setColour(juce::Slider::backgroundColourId, ui::colours::inset);
+        addAndMakeVisible(slider);
+    }
+    void timerCallback() override {
+        svc.module->api().state(svc.module->instance(), &last);
+        for (auto& d : decks) d->refresh(last);
+        juce::String text;
+        if (juce::Time::getMillisecondCounter() < transientUntil && transientStatus.isNotEmpty()) text = transientStatus;
+        else if (!svc.audio->cueAvailable()) text = "Headphone cue needs a cue output pair (not the main outputs) on the audio device.";
+        status.setText(text, juce::dontSendNotification);
+        repaint(meterArea);
+    }
+
+    DjPanelServices svc;
+    std::array<std::unique_ptr<DeckView>, ALIEN_DJ_DECKS> decks;
+    juce::Label title, body, crossfaderLabel{{}, "Crossfader"}, masterLabel{{}, "Master"}, headphonesLabel{{}, "Headphone level"}, status;
+    juce::Slider crossfader, master, headphones;
+    juce::TextButton curveButton{"Sharp"};
+    juce::Rectangle<int> meterArea;
+    AlienDjState last{};
+    juce::String transientStatus;
+    std::uint32_t transientUntil{};
 };
 
 }  // namespace alien::dj

@@ -25,6 +25,8 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "DjModuleLoader.h"
+#include "DjHostAudio.h"
+#include "DjTrackDecoder.h"
 #include "DjModulePanel.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
@@ -479,6 +481,10 @@ public:
         if (scanCancel) scanCancel->store(true);
         scanPool.removeAllJobs(true, 20000);
         audioWorkPool.removeAllJobs(true, -1);
+        // The DJ window and audio use the module; they go before it does.
+        if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
+        if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
+        djModule.unload();
         audio.removeAudioCallback(&engine);
         engine.capture.store(nullptr);
         padBankWindow.reset();
@@ -2825,11 +2831,16 @@ private:
         djLoad = djModule.loadFirst(paths, host);
         djModuleFound = djLoad.status != alien::dj::LoadStatus::notFound;
         if (djModuleFound && djLoad.status != alien::dj::LoadStatus::loaded) djModuleLog(1, djLoad.message.c_str());
+        if (djModule.loaded()) {
+            // DJ-02: the module's audio joins the device next to the engine; JUCE sums every registered callback.
+            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput);
+            audio.addAudioCallback(djAudio.get());
+        }
     }
     void openDjModule() {
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, djModule.info()));
+        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, alien::dj::DjPanelServices{&djModule, djAudio.get(), &djDecoder}));
         options.dialogTitle = "DJ module";
         options.dialogBackgroundColour = alien::ui::colours::surface;
         options.componentToCentreAround = this;
@@ -5498,6 +5509,8 @@ private:
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
+    std::unique_ptr<alien::dj::DjHostAudio> djAudio;
+    alien::dj::DjTrackDecoder djDecoder;
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();

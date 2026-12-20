@@ -12,3 +12,8 @@ blocked-by: none
 next: ABI v2 (render + command queue + state snapshot), then deck engine with tests
 updated: 2026-12-20T15:00:00-05:00
 notes: Audio callback stays in the app and calls into the module; module is JUCE-free.
+
+## Update
+- Engine, ABI v2, host audio, decoder and deck window written; DjEngineTests and DjModuleLoaderTests pass (Debug). Release app builds and starts with the module loaded.
+- Not verified: listening, headphone cue on hardware, window look, dropouts at 64/128/256.
+- Next: DJ-03 analysis and sync.
