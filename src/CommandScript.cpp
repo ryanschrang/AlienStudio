@@ -376,6 +376,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
+    if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         object->setProperty("track", c->track);
@@ -714,7 +715,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         allowed[231] = trackPatchArgs;
     }
     allowed[232] = juce::StringArray{"track", "groove"};
-    allowed[233] = juce::StringArray{"track", "action", "playlist", "name"};
+    allowed[233] = juce::StringArray{"source"};
+    allowed[234] = juce::StringArray{"track", "action", "playlist", "name"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1067,7 +1069,14 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
             break;
         }
-        case 233: {   // EditSessionPlaylist: "playlist" for all but "add", "name" for "add" and "rename"
+        case 233: {   // SetSyncSource: "internal", "midiClock", "link", "mtc" or "osc"
+            const auto source = SyncSettings::sourceFromId(text("source"));
+            if (ok && !source) { error = commandName + " takes a source of \"internal\", \"midiClock\", \"link\", \"mtc\" or \"osc\"."; ok = false; }
+            SyncSettings settings;
+            if (source) settings.source = *source;
+            command = SetSyncSource{settings}; break;
+        }
+        case 234: {   // EditSessionPlaylist: "playlist" for all but "add", "name" for "add" and "rename"
             EditSessionPlaylist edit;
             edit.track = integer("track");
             static const juce::StringArray actions{"add", "play", "rename", "remove"};

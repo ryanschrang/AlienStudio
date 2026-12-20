@@ -948,6 +948,36 @@ static void clipEnvelopeCommandChecks() {
     }
 }
 
+// P0 WS-2: SetSyncSource is one Undo step, is refused out of range and has a script form.
+static void syncSourceCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    require(d.sync.isDefault(), "a new project follows the internal clock");
+    cmd::SetSyncSource set; set.settings.source = alien::SyncSource::abletonLink;
+    {
+        const auto predicted = commands.preview(cmd::Command{set});
+        require(predicted.ok && predicted.after.sync == set.settings, "preview predicts the source");
+    }
+    require(d.sync.isDefault(), "preview changes nothing");
+    require(commands.execute(set).changed && d.sync == set.settings && c.undoLabel() == "Set sync source", "SetSyncSource sets the project's sync source");
+    require(!commands.execute(set).changed, "the same source again changes nothing");
+    require(c.undo() && d.sync.isDefault() && c.redo() && d.sync == set.settings, "one Undo step");
+    cmd::SetSyncSource wild; wild.settings.source = static_cast<alien::SyncSource>(9);
+    require(!commands.execute(wild).ok && d.sync == set.settings, "an unknown source is refused");
+    require(alien::toProjectData(d).sync == set.settings, "the source goes into the saved project");
+    require(cmd::describe(d, cmd::Command{set}).contains("Ableton Link"), "it describes itself");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetSyncSource>(&*parsed) : nullptr;
+    require(back && back->settings == set.settings, "SetSyncSource round-trips through its script form");
+    require(!cmd::parse("SetSyncSource", juce::JSON::parse("{\"source\": \"wordclock\"}"), error) && error.contains("midiClock"), "an unknown source name is refused");
+    std::cout << "PASS: sync source command" << std::endl;
+}
+
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
 static void exportSettingsCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -1458,6 +1488,7 @@ int main() {
     advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
+    syncSourceCommandChecks();
     trackFolderCommandChecks();
     trackVersionCommandChecks();
     clipEnvelopeCommandChecks();

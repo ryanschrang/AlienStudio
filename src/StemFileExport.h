@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <filesystem>
 #include <memory>
+#include <optional>
 
 namespace alien::stem_separation {
 
@@ -13,7 +14,8 @@ struct FileResult {
 };
 
 inline FileResult exportFiles(const juce::File& source, const juce::File& parent, int rate,
-                              std::size_t window, std::size_t overlap, const Infer& infer, const Cancel& cancel) {
+                              std::size_t window, std::size_t overlap, const Infer& infer, const Cancel& cancel,
+                              std::optional<FrameRange> range = {}) {
     const auto failure = [](const juce::String& message) { return FileResult{{}, message}; };
     juce::AudioFormatManager formats;
     audio_import::registerFormats(formats);
@@ -24,7 +26,15 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
         return failure("The audio file must be at the model's sample rate (" + juce::String(rate) + " Hz).");
     // Four-byte float samples, two channels, and room for the RIFF header.
     constexpr juce::int64 maxWavFrames = (0xffffffffLL - 4096) / 8;
-    if (reader->lengthInSamples > maxWavFrames) return failure("The audio exceeds the stereo WAV size limit.");
+    // PARITY-35: only a selected part of the file is separated; the stems are that long and start at its first frame.
+    juce::int64 first = 0, length = reader->lengthInSamples;
+    if (range) {
+        if (range->start < 0 || range->frames <= 0 || range->start + range->frames > reader->lengthInSamples)
+            return failure("The selected range is outside the audio file.");
+        first = range->start;
+        length = range->frames;
+    }
+    if (length > maxWavFrames) return failure("The audio exceeds the stereo WAV size limit.");
     if (!parent.isDirectory()) return failure("Choose an existing output folder.");
 
     constexpr std::array<const char*, stemCount> filenames{"Drums.wav", "Bass.wav", "Other.wav", "Vocals.wav"};
@@ -54,7 +64,7 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
     const auto read = [&](std::size_t start, std::size_t count, StereoBuffer& audio) {
         float* channels[]{audio[0].data(), audio[1].data()};
         const auto length = static_cast<int>(count);
-        if (!reader->read(channels, static_cast<int>(reader->numChannels), static_cast<juce::int64>(start), length)) return false;
+        if (!reader->read(channels, static_cast<int>(reader->numChannels), first + static_cast<juce::int64>(start), length)) return false;
         if (reader->numChannels == 1) std::copy_n(channels[0], length, channels[1]);
         return true;
     };
@@ -62,7 +72,7 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
         const float* channels[]{audio.left, audio.right};
         return writers[static_cast<std::size_t>(stem)]->writeFromFloatArrays(channels, 2, static_cast<int>(audio.frames));
     };
-    const auto result = process(static_cast<std::size_t>(reader->lengthInSamples), window, overlap, read, infer, write, cancel);
+    const auto result = process(static_cast<std::size_t>(length), window, overlap, read, infer, write, cancel);
     switch (result.status) {
         case Status::complete: break;
         case Status::cancelled: return failure("Stem separation cancelled.");

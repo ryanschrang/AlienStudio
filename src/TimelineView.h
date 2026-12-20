@@ -122,6 +122,8 @@ public:
     std::function<void(std::int64_t)> onSeek;                  // the play position was set (a click on the ruler, a marker...)
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onConsolidate;
+    // PARITY-35: separate the selected time range of a Song audio clip into stems (set only when stem separation is built in).
+    std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onSeparateRange;
     std::function<bool(std::uint32_t)> canSplitStereo;
     std::function<void(std::uint32_t)> onSplitStereo;
     std::function<void()> onPlayToggle;                        // Space
@@ -1425,7 +1427,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
@@ -2964,6 +2966,7 @@ private:
             addNotesSubmenu(menu);
             if (hit.zone == Zone::ruler) {
                 menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
+                if (onSeparateRange) menu.addItem(cmdSeparateRange, "Separate time selection into stems...", timeSelection.has_value());
                 menu.addSeparator();
                 menu.addItem(cmdTempo, "Add tempo change here...", tick > 0);
                 {   // PARITY-24 part 3: the ramp's shape is chosen first, then its end tempo is asked for.
@@ -2982,6 +2985,7 @@ private:
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
                 else if (handleNoteListChoice(id)) {}
                 else if (id == cmdConsolidate && timeSelection) consolidateSelection();
+                else if (id == cmdSeparateRange && timeSelection && onSeparateRange) onSeparateRange(selected, timeSelection->first, timeSelection->second);
                 else if (id == cmdTempo) askTempo(tick);
                 else if (id >= cmdRampShapeBase && id < cmdRampShapeBase + tempo_ramp::shapeCount)
                     askTempoRamp(cursor, tick, static_cast<tempo_ramp::Shape>(id - cmdRampShapeBase));

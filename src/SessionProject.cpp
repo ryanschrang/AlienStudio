@@ -87,7 +87,7 @@ bool SessionProjectData::validTrackRegistry() const {
 bool SessionProjectData::valid() const noexcept {
     if (!trackRegistry.entries().empty() && !validTrackRegistry()) return false;
     if (!trackFolders.valid()) return false;
-    {   // PARITY-32 (format 132): at least two playlists per track, exactly one active, parked columns one clip per scene and MIDI only
+    {   // PARITY-32 (format 134): at least two playlists per track, exactly one active, parked columns one clip per scene and MIDI only
         std::map<int, std::pair<int, int>> perTrack;   // total, active
         for (const auto& playlist : sessionPlaylists) {
             if (playlist.track < 0 || playlist.track >= trackCount() || playlist.name.isEmpty() || playlist.name.length() > static_cast<int>(maxSessionPlaylistNameChars)) return false;
@@ -124,7 +124,7 @@ bool SessionProjectData::valid() const noexcept {
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid()
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !sync.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
         || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
@@ -578,7 +578,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     rootObject->setProperty("trackRegistry", trackRegistryToVar(project.trackRegistry));
     rootObject->setProperty("trackReferences", trackReferencesToVar(project));
     if (!project.trackFolders.empty()) rootObject->setProperty("trackFolders", trackFoldersToVar(project.trackFolders));   // format 108
-    if (!project.sessionPlaylists.empty()) {   // format 132: Session playlists
+    if (!project.sessionPlaylists.empty()) {   // format 134: Session playlists
         juce::Array<juce::var> playlists;
         for (const auto& playlist : project.sessionPlaylists) {
             auto value = juce::var(new juce::DynamicObject());
@@ -631,6 +631,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
+    if (!project.sync.isDefault()) rootObject->setProperty("sync", juce::String(project.sync.sourceId()));   // P0 WS-2 (format 134)
     if (!project.controllerMappings.empty()) {   // P0-03 (format 67)
         juce::Array<juce::var> mappings;
         for (const auto& m : project.controllerMappings) {
@@ -1678,6 +1679,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
     }
+    if (rootObject->hasProperty("sync")) {   // P0 WS-2
+        if (static_cast<int>(version) < 132) { error = "The project sync source requires format 132."; return false; }
+        const auto value = rootObject->getProperty("sync");
+        const auto source = value.isString() ? SyncSettings::sourceFromId(value.toString()) : std::nullopt;
+        if (!source) { error = "Invalid project sync source."; return false; }
+        parsed.sync.source = *source;
+    }
     if (rootObject->hasProperty("controllerMappings")) {   // P0-03
         if (static_cast<int>(version) < 67) { error = "MIDI controller mappings require format 67."; return false; }
         const auto* list = rootObject->getProperty("controllerMappings").getArray();
@@ -2507,9 +2515,9 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "Invalid track folders."; return false;
         }
     }
-    if (rootObject->hasProperty("sessionPlaylists")) {   // format 132: Session playlists
+    if (rootObject->hasProperty("sessionPlaylists")) {   // format 134: Session playlists
         const auto* playlists = rootObject->getProperty("sessionPlaylists").getArray();
-        if (formatVersion < 132) { error = "Session playlists require format 132."; return false; }
+        if (formatVersion < 134) { error = "Session playlists require format 134."; return false; }
         if (playlists == nullptr || playlists->size() > static_cast<int>(maxSessionTracks * maxSessionPlaylistsPerTrack)) { error = "Invalid Session playlists."; return false; }
         for (const auto& item : *playlists) {
             const auto* object = item.getDynamicObject();

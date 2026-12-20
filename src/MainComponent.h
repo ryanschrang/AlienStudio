@@ -25,6 +25,8 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "DjModuleLoader.h"
+#include "DjHostAudio.h"
+#include "DjTrackDecoder.h"
 #include "DjModulePanel.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
@@ -479,6 +481,10 @@ public:
         if (scanCancel) scanCancel->store(true);
         scanPool.removeAllJobs(true, 20000);
         audioWorkPool.removeAllJobs(true, -1);
+        // The DJ window and audio use the module; they go before it does.
+        if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
+        if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
+        djModule.unload();
         audio.removeAudioCallback(&engine);
         engine.capture.store(nullptr);
         padBankWindow.reset();
@@ -992,34 +998,14 @@ private:
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
             const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
-            const auto previous = engine.syncSource.load();
-            engine.externalSync.advanceGeneration();
-            engine.syncSource.store(selected, std::memory_order_release);
-            midiClockSync.reset();
-            mtcSync.reset();
-            engine.timecodePosition.store(-1);
-            mtcSelectedAt = juce::Time::getMillisecondCounterHiRes();
-            engine.linkSession->enable(selected == SyncSource::abletonLink);
-            engine.linkSession->enableStartStopSync(selected == SyncSource::abletonLink);
-            if (previous == SyncSource::mtc || selected == SyncSource::mtc)
-                engine.playing.store(false);
-            if (selected == SyncSource::mtc) {
-                engine.bpm.store(controller.document().bpm);
-                setSongMode(true);
-                statusBar.setProjectStatus("MTC / SMPTE sync enabled. Waiting for MIDI Time Code.", {});
-            } else if (selected == SyncSource::abletonLink)
-                statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
-            else if (selected == SyncSource::midiClock)
-                statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
-            else if (selected == SyncSource::osc) {
-                refreshOscSettingsPanelStatus();
-                if (!oscSettings.clockFollowEnabled)
-                    statusBar.setProjectStatus("OSC sync selected, but clock follow is off in OSC settings.", {});
-                else if (!oscRemote.isListening())
-                    statusBar.setProjectStatus("OSC sync enabled. Turn on listen in OSC settings; waiting for clock messages.", {});
-                else
-                    statusBar.setProjectStatus("OSC sync enabled. Waiting for /tempo, /beat, or /transport play|stop.", {});
-            } else statusBar.setProjectStatus("External sync is off.", {});
+            alien::SyncSettings settings;
+            settings.source = selected;
+            // P0 WS-2: the choice is a project setting (one Undo step, saved with the project); the live clock follows it.
+            if (!alien::command::CommandEngine(controller).execute(alien::command::SetSyncSource{settings}, "syncSource").ok) {
+                topBar.setSyncSource(static_cast<int>(engine.syncSource.load()));
+                return;
+            }
+            if (engine.syncSource.load() != selected) applySyncSource(selected);
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
@@ -1191,6 +1177,9 @@ private:
                 timelineView.setStatus(error.isNotEmpty() ? error : juce::String("Split into two mono tracks. The original clip is muted."));
             });
         };
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+        canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
+#endif
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;
             if (!controller.canEditMidiClips()) {
@@ -1662,11 +1651,46 @@ private:
         keyboardDock.onOctaveShift = [this](int delta) { typingInput.typing.shift(delta); updateOctave(); };
     }
 
+    // P0 WS-2: switch the live transport to a sync source (a click on the dropdown, an opened project, an undo).
+    void applySyncSource(alien::SyncSource selected) {
+        using alien::SyncSource;
+        const auto previous = engine.syncSource.load();
+        topBar.setSyncSource(static_cast<int>(selected));
+        engine.externalSync.advanceGeneration();
+        engine.syncSource.store(selected, std::memory_order_release);
+        midiClockSync.reset();
+        mtcSync.reset();
+        engine.timecodePosition.store(-1);
+        mtcSelectedAt = juce::Time::getMillisecondCounterHiRes();
+        engine.linkSession->enable(selected == SyncSource::abletonLink);
+        engine.linkSession->enableStartStopSync(selected == SyncSource::abletonLink);
+        if (previous == SyncSource::mtc || selected == SyncSource::mtc)
+            engine.playing.store(false);
+        if (selected == SyncSource::mtc) {
+            engine.bpm.store(controller.document().bpm);
+            setSongMode(true);
+            statusBar.setProjectStatus("MTC / SMPTE sync enabled. Waiting for MIDI Time Code.", {});
+        } else if (selected == SyncSource::abletonLink)
+            statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
+        else if (selected == SyncSource::midiClock)
+            statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
+        else if (selected == SyncSource::osc) {
+            refreshOscSettingsPanelStatus();
+            if (!oscSettings.clockFollowEnabled)
+                statusBar.setProjectStatus("OSC sync selected, but clock follow is off in OSC settings.", {});
+            else if (!oscRemote.isListening())
+                statusBar.setProjectStatus("OSC sync enabled. Turn on listen in OSC settings; waiting for clock messages.", {});
+            else
+                statusBar.setProjectStatus("OSC sync enabled. Waiting for /tempo, /beat, or /transport play|stop.", {});
+        } else statusBar.setProjectStatus("External sync is off.", {});
+    }
+
     // Views -----------------------------------------------------------------
     void refreshAll() {
         const auto& d = controller.document();
         topBar.setTempo(d.bpm);
         topBar.setRecordSettings(d.recording);
+        if (engine.syncSource.load() != d.sync.source) applySyncSource(d.sync.source);   // P0 WS-2: a project reopens on its sync source
         if (d.liveUsesCustom)
             devicesView.setUserPatch(alien::user_synth::Preset{"Custom", d.livePreset, d.liveCustomPatch});
         else
@@ -2825,11 +2849,16 @@ private:
         djLoad = djModule.loadFirst(paths, host);
         djModuleFound = djLoad.status != alien::dj::LoadStatus::notFound;
         if (djModuleFound && djLoad.status != alien::dj::LoadStatus::loaded) djModuleLog(1, djLoad.message.c_str());
+        if (djModule.loaded()) {
+            // DJ-02: the module's audio joins the device next to the engine; JUCE sums every registered callback.
+            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput);
+            audio.addAudioCallback(djAudio.get());
+        }
     }
     void openDjModule() {
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, djModule.info()));
+        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, alien::dj::DjPanelServices{&djModule, djAudio.get(), &djDecoder}));
         options.dialogTitle = "DJ module";
         options.dialogBackgroundColour = alien::ui::colours::surface;
         options.componentToCentreAround = this;
@@ -3424,6 +3453,7 @@ private:
     void chooseAudioForSeparation(const juce::File& source = {}, const juce::File& manifest = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
         const bool chooseSource = source == juce::File{};
+        if (chooseSource) stemRange.reset();   // a whole-file separation, not a selected range
         const bool chooseManifest = !chooseSource && manifest == juce::File{};
         const bool chooseFolder = !chooseSource && !chooseManifest;
         const auto* title = chooseSource ? "Choose audio to separate"
@@ -3438,15 +3468,16 @@ private:
                 juce::MessageManager::callAsync([safe, source, manifest, selected, chooseSource, chooseManifest] {
                     if (!safe) return;
                     safe->stemFileChooser.reset();
-                    if (selected == juce::File{}) return;
+                    if (selected == juce::File{}) { safe->stemRange.reset(); return; }
                     if (chooseSource) safe->chooseAudioForSeparation(selected);
                     else if (chooseManifest) safe->chooseAudioForSeparation(source, selected);
-                    else safe->separateAudioFile(source, manifest, selected);
+                    else safe->separateAudioFile(source, manifest, selected, std::exchange(safe->stemRange, std::nullopt));
                 });
             });
     }
 
-    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output) {
+    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output,
+                           std::optional<alien::stem_import::RangePlan> range = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation) return;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         exportCancellation = cancel;
@@ -3455,21 +3486,56 @@ private:
         timelineView.setExporting(true);
         timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel] {
-            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel);
-            juce::MessageManager::callAsync([safe, source, status = done.status, directory = done.directory] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel, range] {
+            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel,
+                                                                           range ? std::optional(range->frames) : std::nullopt);
+            juce::MessageManager::callAsync([safe, source, range, status = done.status, directory = done.directory] {
                 if (!safe) return;
                 safe->exportCancellation.reset();
                 safe->setProjectBusy(false);
                 safe->timelineView.setExporting(false);
                 safe->timelineView.setStatus(status);
-                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source);   // PARITY-35
+                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source, range);   // PARITY-35
             });
             return juce::ThreadPoolJob::jobHasFinished;
         };
         audioWorkPool.addJob(std::move(job));
     }
     std::unique_ptr<juce::FileChooser> stemFileChooser;
+    std::optional<alien::stem_import::RangePlan> stemRange;   // the part of the file a pending separation covers
+
+    // PARITY-35 part 4: the ruler's "Separate time selection into stems...". The clip is the selected Song audio clip
+    // (or the one under the range) that plays its whole file unstretched; only the selected part is separated, and the
+    // four stems are offered at the range's start, which is where that part sits on the Song.
+    void separateTimeRange(const alien::timeline::Ids& selection, std::int64_t from, std::int64_t to) {
+        if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
+        const auto& d = controller.document();
+        const auto ids = selection.empty() ? timelineView.timelineCanvas().clipsOverlapping(from, to) : selection;
+        std::vector<std::pair<alien::stem_import::SourceClip, juce::File>> candidates;
+        for (const auto& r : d.timeline.regions) {
+            if (!alien::timeline::contains(ids, r.id) || r.row < 0 || r.row >= d.trackCount() || r.start >= to || r.end() <= from) continue;
+            const auto content = d.placementContent(r);
+            if (!content.hasAudio() || content.audioFilePath.isEmpty()) continue;
+            const bool aligned = r.offset == 0 && r.audioOffset == 0.0 && r.warp.empty() && !r.pitchShifted() && !content.audioPitch.active();
+            if (aligned) candidates.push_back({{r.id, r.start, r.muted, true}, juce::File(content.audioFilePath)});
+        }
+        if (candidates.empty()) { timelineView.setStatus("Select a Song audio clip that plays its whole file unstretched, then choose the time range."); return; }
+        for (const auto& candidate : candidates)
+            if (candidate.second != candidates.front().second) { timelineView.setStatus("Select one audio clip: the time range covers clips of different files."); return; }
+        const auto& source = candidates.front().second;
+        juce::AudioFormatManager formats;
+        alien::audio_import::registerFormats(formats);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
+        if (!reader) { timelineView.setStatus("The clip's audio file could not be read."); return; }
+        const auto map = d.timeline.tempoMap();
+        std::optional<alien::stem_import::RangePlan> plan;
+        for (const auto& candidate : candidates)
+            if (const auto found = alien::stem_import::rangeOf(candidate.first, from, to, map, reader->sampleRate, reader->lengthInSamples);
+                found && (!plan || found->tick < plan->tick)) plan = found;
+        if (!plan) { timelineView.setStatus("The time range is under half a second of the clip, or outside it."); return; }
+        stemRange = plan;
+        chooseAudioForSeparation(source);
+    }
 #endif
 
     // PARITY-35: after a separation (or a stem folder is chosen), offers to put the four stems on four new Song tracks,
@@ -3490,9 +3556,20 @@ private:
         }
         return clips;
     }
-    void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}) {
+    void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}, std::optional<alien::stem_import::RangePlan> range = {}) {
         const auto stems = alien::stem_import::plan(directory);
         if (stems.empty()) return;
+        if (range) {   // the stems cover only the selected range, so they go where that range starts
+            auto ask = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
+                .withTitle("Add the stems to the Song?")
+                .withMessage("Create four tracks (Drums, Bass, Other, Vocals) with the stems of the selected range, starting where the range does?")
+                .withAssociatedComponent(this).withButton("At the selected range").withButton("Not now");
+            juce::Component::SafePointer<MainComponent> safeRange(this);
+            juce::AlertWindow::showAsync(ask, [safeRange, stems, tick = range->tick](int result) {
+                if (safeRange && result == 1) safeRange->addStemsToSong(stems, alien::stem_import::atTick(tick));
+            });
+            return;
+        }
         const auto playing = songClipsPlaying(source);
         const auto original = alien::stem_import::underOriginal(playing);
         const auto replacing = alien::stem_import::replaceOriginal(playing);
@@ -5518,6 +5595,8 @@ private:
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
+    std::unique_ptr<alien::dj::DjHostAudio> djAudio;
+    alien::dj::DjTrackDecoder djDecoder;
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();

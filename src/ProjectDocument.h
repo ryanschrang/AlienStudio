@@ -167,8 +167,9 @@ struct ProjectDocument {
     ProjectMusicalScale musicalScale;
     ProjectTuning tuning;   // MIDI-09
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
+    SyncSettings sync;                   // P0 WS-2: the external clock the project follows
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
-    std::vector<SessionPlaylist> sessionPlaylists;   // PARITY-32 (format 132): alternative Session columns, see SessionPlaylists.h
+    std::vector<SessionPlaylist> sessionPlaylists;   // PARITY-32 (format 134): alternative Session columns, see SessionPlaylists.h
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
     double bpm{120.0};
     bool legacyRackSceneLaunch{};
@@ -669,7 +670,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.sync == b.sync) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
         || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
         || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
@@ -750,6 +751,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
     data.exportSettings = doc.exportSettings;
+    data.sync = doc.sync;
     data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
     data.synthPreset = doc.livePreset;
@@ -795,7 +797,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
                 && (uses[link] > 1 || (doc.cellClip(t,s) && !doc.clip(t,s).isAudioClip() && destination.pattern->notes.size()==0
                     && destination.pattern->loopSteps==emptyPattern()->loopSteps))) destination.link = link;
         }
-    for (const auto& playlist : doc.sessionPlaylists) {   // PARITY-32 (format 132)
+    for (const auto& playlist : doc.sessionPlaylists) {   // PARITY-32 (format 134)
         int slot = -1;
         for (int t = 0; t < doc.trackCount(); ++t) if (doc.tracks[static_cast<std::size_t>(t)].id == playlist.track) slot = t;
         if (slot < 0) continue;
@@ -854,6 +856,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
     doc.exportSettings = data.exportSettings;
+    doc.sync = data.sync;
     doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
     doc.livePreset = data.synthPreset;
@@ -909,7 +912,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
             if (!source.launch.isDefault()) doc.setClipLaunch(t, s, source.launch);
             if (source.link != 0 && doc.cellClip(t, s)) links[source.link] = doc.cellClip(t, s);
         }
-    // PARITY-32 (format 132): playlists. A parked column is built in the track's grid column, so it goes through the
+    // PARITY-32 (format 134): playlists. A parked column is built in the track's grid column, so it goes through the
     // same setClip path as every cell. The grid's own column waits in a placeholder entry (so prune() keeps it) and the
     // column being built is kept in the entry that will hold it; both are in sessionPlaylists while building.
     for (const auto& saved : data.sessionPlaylists) {

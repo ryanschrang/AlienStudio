@@ -1,5 +1,5 @@
 #pragma once
-// PARITY-32 Session playlists (format 132): a track's alternative clip columns. Create, switch, rename and delete are
+// PARITY-32 Session playlists (format 134): a track's alternative clip columns. Create, switch, rename and delete are
 // one Undo step each, parked clips survive prune and save/load, scene and track edits keep parked columns in step.
 static void sessionPlaylistChecks() {
     namespace pl = alien::session_playlist;
@@ -74,7 +74,7 @@ static void sessionPlaylistChecks() {
     // Save and load.
     {
         const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
-        require(saved.contains("sessionPlaylists") && saved.contains("\"version\": 132"), "the file writes playlists as format 132");
+        require(saved.contains("sessionPlaylists") && saved.contains("\"version\": 134"), "the file writes playlists as format 134");
         alien::SessionProjectData loaded; juce::String error;
         require(alien::parseSessionProject(saved, loaded, error), "the project loads");
         const auto reopened = alien::fromProjectData(loaded);
@@ -100,7 +100,7 @@ static void sessionPlaylistChecks() {
         auto older = juce::JSON::parse(saved);
         older.getDynamicObject()->setProperty("version", 131);
         alien::SessionProjectData refused; error.clear();
-        require(!alien::parseSessionProject(juce::JSON::toString(older), refused, error) && error.contains("132"), "an older format refuses playlists");
+        require(!alien::parseSessionProject(juce::JSON::toString(older), refused, error) && error.contains("134"), "an older format refuses playlists");
         auto broken = juce::JSON::parse(saved);
         auto* lists = broken.getDynamicObject()->getProperty("sessionPlaylists").getArray();
         for (auto& item : *lists)

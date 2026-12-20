@@ -53,6 +53,16 @@ inline std::vector<std::filesystem::path> candidatePaths(const std::filesystem::
     return out;
 }
 
+// The module's functions, resolved. All set when a module is loaded.
+struct Api {
+    AlienDjPrepareFn prepare{};
+    AlienDjLoadTrackFn loadTrack{};
+    AlienDjCommandFn command{};
+    AlienDjStateFn state{};
+    AlienDjOverviewFn overview{};
+    AlienDjRenderFn render{};
+};
+
 class ModuleLoader {
 public:
     ModuleLoader() = default;
@@ -84,6 +94,15 @@ public:
         const auto createFn = reinterpret_cast<AlienDjCreateFn>(symbol(library, ALIEN_DJ_FN_CREATE));
         const auto destroyFn = reinterpret_cast<AlienDjDestroyFn>(symbol(library, ALIEN_DJ_FN_DESTROY));
         const auto infoFn = reinterpret_cast<AlienDjInfoFn>(symbol(library, ALIEN_DJ_FN_INFO));
+        Api functions;
+        functions.prepare = reinterpret_cast<AlienDjPrepareFn>(symbol(library, ALIEN_DJ_FN_PREPARE));
+        functions.loadTrack = reinterpret_cast<AlienDjLoadTrackFn>(symbol(library, ALIEN_DJ_FN_LOAD_TRACK));
+        functions.command = reinterpret_cast<AlienDjCommandFn>(symbol(library, ALIEN_DJ_FN_COMMAND));
+        functions.state = reinterpret_cast<AlienDjStateFn>(symbol(library, ALIEN_DJ_FN_STATE));
+        functions.overview = reinterpret_cast<AlienDjOverviewFn>(symbol(library, ALIEN_DJ_FN_OVERVIEW));
+        functions.render = reinterpret_cast<AlienDjRenderFn>(symbol(library, ALIEN_DJ_FN_RENDER));
+        const bool haveAll = functions.prepare && functions.loadTrack && functions.command && functions.state
+                          && functions.overview && functions.render;
         if (!versionFn || !createFn || !destroyFn || !infoFn) {
             close(library);
             result.status = LoadStatus::missingFunctions;
@@ -96,6 +115,12 @@ public:
             result.status = LoadStatus::versionMismatch;
             result.message = "The DJ module is version " + std::to_string(result.moduleAbi) + " but this Alien Studio needs version "
                 + std::to_string(ALIEN_DJ_ABI_VERSION) + ". Install the DJ module that matches this Alien Studio.";
+            return result;
+        }
+        if (!haveAll) {
+            close(library);
+            result.status = LoadStatus::missingFunctions;
+            result.message = "The DJ module file is not a DJ module for Alien Studio. Reinstall the DJ module.";
             return result;
         }
         void* instance = nullptr;
@@ -115,6 +140,7 @@ public:
         library_ = library;
         instance_ = instance;
         destroy_ = destroyFn;
+        api_ = functions;
         info_ = module;
         file_ = file;
         result.status = LoadStatus::loaded;
@@ -140,6 +166,7 @@ public:
         }
         instance_ = nullptr;
         destroy_ = nullptr;
+        api_ = Api{};
         info_.reset();
         file_.clear();
         if (library_) close(library_);
@@ -149,6 +176,9 @@ public:
     bool loaded() const noexcept { return instance_ != nullptr; }
     const std::optional<AlienDjInfo>& info() const noexcept { return info_; }
     const std::filesystem::path& file() const noexcept { return file_; }
+    // Valid while loaded(). The app uses these from the threads named in DjModuleAbi.h.
+    const Api& api() const noexcept { return api_; }
+    void* instance() const noexcept { return instance_; }
 
 private:
 #if defined(_WIN32)
@@ -174,6 +204,7 @@ private:
     Handle library_{};
     void* instance_{};
     AlienDjDestroyFn destroy_{};
+    Api api_{};
     std::optional<AlienDjInfo> info_;
     std::filesystem::path file_;
 };
