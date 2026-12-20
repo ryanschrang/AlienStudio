@@ -10,6 +10,11 @@
 namespace alien {
 // The most followers that run at once, across every rack; the audio thread keeps one smoothed level for each.
 inline constexpr int maxMacroFollowers = 64;
+// PARITY-34 part 5: besides a Session track (0 and up), a follower can listen to a return track or the master. The
+// command names them by number: returnFollowBase + the return's slot (0 to maxReturns - 1), or masterFollow. The
+// document stores the source as the track's universal identity, so no file format changes; a build from before this
+// part reads such a follower as having lost its track (silent), the way a deleted track already behaves.
+inline constexpr int returnFollowBase = 1000, masterFollow = 2000;
 struct MacroFollower {
     bool on{};
     std::uint64_t source{};      // the Session track listened to, by its universal track identity (0: none)

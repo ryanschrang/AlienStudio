@@ -37,6 +37,7 @@ struct SourceClip {
 struct Placement {
     std::int64_t tick{};
     std::vector<std::uint32_t> mute;   // the original clip the stems replace, or nothing
+    bool remove{};                     // PARITY-35 part 3: `mute` names clips to delete instead of mute
 };
 // The earliest aligned clip that is still heard: the stems go under it and it is muted. None when no clip qualifies.
 inline std::optional<Placement> underOriginal(const std::vector<SourceClip>& clips) {
@@ -46,6 +47,13 @@ inline std::optional<Placement> underOriginal(const std::vector<SourceClip>& cli
             best = &clip;
     if (best == nullptr) return std::nullopt;
     return Placement{best->start, {best->id}};
+}
+// PARITY-35 part 3: the same line-up, but the original clip is taken off the Song (one Undo step puts it back) instead
+// of left muted.
+inline std::optional<Placement> replaceOriginal(const std::vector<SourceClip>& clips) {
+    auto placement = underOriginal(clips);
+    if (placement) placement->remove = true;
+    return placement;
 }
 // The stems at the Song cursor (clamped to the Song's start), with nothing muted.
 inline Placement atTick(std::int64_t cursor) { return Placement{std::max<std::int64_t>(0, cursor), {}}; }

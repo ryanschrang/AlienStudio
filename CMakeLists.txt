@@ -10,6 +10,9 @@ add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_M
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+# CLAP (MIT, header-only): the C headers the CLAP host and the test CLAP plugin are written against (PARITY-38).
+FetchContent_Declare(Clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.7 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(Clap)
 # Ableton Link is header-only. Populate the pinned source without enabling its
 # example targets (which can download the Steinberg ASIO SDK on Windows).
 FetchContent_Declare(AbletonLink GIT_REPOSITORY https://github.com/Ableton/link.git
@@ -59,8 +62,8 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
-# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple. CLAP/ARA remain deferred.
-set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1)
+# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA remains deferred.
+set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
 if(APPLE)
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
 endif()
@@ -74,7 +77,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
+target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -131,6 +134,17 @@ target_include_directories(AlienDeviceTiming PRIVATE src)
 target_compile_definitions(AlienDeviceTiming PRIVATE JUCE_APPLICATION_NAME_STRING="AlienDeviceTiming" JUCE_APPLICATION_VERSION_STRING="0.1")
 target_link_libraries(AlienDeviceTiming PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+# AlienDJ: the optional DJ module (DJ-01), shipped by its own Setup beside the app. No JUCE: the app loads it
+# through the plain C interface in src/DjModuleAbi.h (src/DjModuleLoader.h). Its output goes to
+# <build>/dj/<config> so the main installer, which packages *.exe from the app folder, never picks it up.
+add_library(AlienDJ SHARED src/dj/DjModule.cpp)
+target_compile_features(AlienDJ PRIVATE cxx_std_20)
+target_compile_definitions(AlienDJ PRIVATE ALIEN_DJ_VERSION="${PROJECT_VERSION}")
+set_target_properties(AlienDJ PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dj"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/dj/Debug"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/dj/Release")
+
 # The Release app-check group builds both command-line tools. They use the same JUCE
 # modules and plugin-host settings, so compile those modules once and share them.
 add_library(AlienHostToolsJuceShared STATIC)
@@ -142,6 +156,7 @@ target_compile_definitions(AlienHostToolsJuceShared
     INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_DEFINITIONS>)
 target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,INCLUDE_DIRECTORIES>)
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
+target_link_libraries(AlienHostToolsJuceShared PUBLIC clap)
 target_link_libraries(AlienHostToolsJuceShared INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared)
 target_link_libraries(AlienPluginWorker PRIVATE AlienHostToolsJuceShared)
@@ -645,6 +660,22 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
 
+    # DJ-01: the optional DJ module loader against real libraries (good, wrong version, cannot start, wrong exports).
+    # Plain C++ (no JUCE). The module itself is the AlienDJ target below; the test libraries are the same
+    # source compiled to report another version or to fail to start.
+    add_library(AlienDJTestBadAbi SHARED src/dj/DjModule.cpp)
+    target_compile_definitions(AlienDJTestBadAbi PRIVATE ALIEN_DJ_TEST_ABI_OFFSET=1)
+    add_library(AlienDJTestCreateFails SHARED src/dj/DjModule.cpp)
+    target_compile_definitions(AlienDJTestCreateFails PRIVATE ALIEN_DJ_TEST_CREATE_FAILS=1)
+    add_library(AlienDJTestNoFunctions SHARED tests/dj/DjTestNoFunctions.cpp)
+    add_executable(DjModuleLoaderTests tests/DjModuleLoaderTests.cpp)
+    target_include_directories(DjModuleLoaderTests PRIVATE src)
+    target_compile_features(DjModuleLoaderTests PRIVATE cxx_std_20)
+    target_link_libraries(DjModuleLoaderTests PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(DjModuleLoaderTests AlienDJ AlienDJTestBadAbi AlienDJTestCreateFails AlienDJTestNoFunctions)
+    add_test(NAME DjModuleLoaderTests COMMAND DjModuleLoaderTests
+        $<TARGET_FILE:AlienDJ> $<TARGET_FILE:AlienDJTestBadAbi> $<TARGET_FILE:AlienDJTestCreateFails> $<TARGET_FILE:AlienDJTestNoFunctions>)
+
     # Part 2 / B7: host client + AlienPluginWorker load a real VST3 over the transport (when the test plugin builds).
 
     # Discrete channel layouts and surround monitor prefs (C3 slice 1; Atmos deferred).
@@ -700,6 +731,19 @@ if(BUILD_TESTING)
     add_test(NAME PluginCheckTests COMMAND PluginCheckTests)
     set_tests_properties(PluginCheckTests PROPERTIES TIMEOUT 300)
 
+    # CLAP host (PARITY-38): a plain-C++ CLAP gain effect (and a CLAP instrument, which is listed by neither scan nor host
+    # yet) loaded through ClapPluginFormat: scan, create, process, parameters, state, latency, refusals.
+    add_library(AlienClapTestPlugin MODULE tests/TestPlugin/ClapGainPlugin.cpp)
+    target_link_libraries(AlienClapTestPlugin PRIVATE clap)
+    set_target_properties(AlienClapTestPlugin PROPERTIES PREFIX "" SUFFIX ".clap" OUTPUT_NAME "AlienClapTestPlugin")
+    add_executable(ClapHostTests tests/ClapHostTests.cpp)
+    add_dependencies(ClapHostTests AlienClapTestPlugin)
+    target_include_directories(ClapHostTests PRIVATE src)
+    target_compile_definitions(ClapHostTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ALIEN_PLUGINHOST_CLAP=1)
+    target_link_libraries(ClapHostTests PRIVATE clap juce::juce_audio_processors juce::juce_gui_basics Threads::Threads ${CMAKE_DL_LIBS})
+    add_test(NAME ClapHostTests COMMAND ClapHostTests "$<TARGET_FILE:AlienClapTestPlugin>")
+    set_tests_properties(ClapHostTests PROPERTIES TIMEOUT 120)
+
     # A real VST3 that misbehaves on request (behaviour comes from the ALIEN_TEST_PLUGIN environment variable).
     # It is only ever built next to the tests: not installed, not copied into any plugin folder.
     option(ALIEN_BUILD_TEST_PLUGIN "Build the misbehaving test VST3 and the end-to-end plugin tests" ON)
@@ -719,7 +763,7 @@ if(BUILD_TESTING)
         add_dependencies(PluginEndToEndTests AlienTestPlugin_VST3 AlienPluginCheck)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
         target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
-        target_link_libraries(PluginEndToEndTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        target_link_libraries(PluginEndToEndTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
 

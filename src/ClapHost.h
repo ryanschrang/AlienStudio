@@ -1,0 +1,493 @@
+// CLAP plugin hosting (PARITY-38 / T1-09, first slice: audio effects).
+//
+// ClapPluginFormat is a juce::AudioPluginFormat, so a CLAP effect goes through the same scanner, plugin list, rack,
+// sandbox worker and fault guards as a VST3. Compiled only with ALIEN_PLUGINHOST_CLAP (the CLAP C headers are MIT and
+// header-only; CMake fetches them).
+//
+// What this slice does: lists a .clap file's audio effects, loads one, runs it (in place of a VST3's processBlock),
+// exposes its non-hidden parameters, and saves/restores its state. What it does not do yet: instruments and note
+// events, a plugin editor (the host shows no CLAP GUI), host extensions (the host offers none, which the CLAP
+// specification allows), parameter output events and sample-accurate parameter timing, 64-bit audio.
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <clap/clap.h>
+
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace alien::clap {
+
+inline constexpr const char* formatName = "CLAP";
+
+// One loaded .clap library. Opened once per path and shared by every plugin created from it; the entry point is
+// initialised on first open and deinitialised when the last user lets go.
+struct Library {
+    juce::DynamicLibrary dll;
+    const clap_plugin_entry_t* entry{};
+    juce::String path;
+
+    ~Library() {
+        if (entry != nullptr) entry->deinit();
+    }
+
+    static juce::File binaryOf(const juce::File& file) {
+        if (!file.isDirectory()) return file;   // Windows and Linux: the .clap file is the library
+        return file.getChildFile("Contents").getChildFile("MacOS").getChildFile(file.getFileNameWithoutExtension());
+    }
+
+    static std::shared_ptr<Library> open(const juce::File& file, juce::String& error) {
+        static std::mutex lock;
+        static std::vector<std::weak_ptr<Library>> cache;
+        const std::lock_guard<std::mutex> guard(lock);
+        for (auto it = cache.begin(); it != cache.end();) {
+            if (auto existing = it->lock()) {
+                if (existing->path == file.getFullPathName()) return existing;
+                ++it;
+            } else it = cache.erase(it);
+        }
+        if (!file.exists()) { error = "The file no longer exists."; return {}; }
+        auto library = std::make_shared<Library>();
+        library->path = file.getFullPathName();
+        // Dependencies next to the plugin resolve if its folder is current while it loads (as JUCE does for VST3).
+        const auto previous = juce::File::getCurrentWorkingDirectory();
+        file.getParentDirectory().setAsCurrentWorkingDirectory();
+        const bool loaded = library->dll.open(binaryOf(file).getFullPathName());
+        previous.setAsCurrentWorkingDirectory();
+        if (!loaded) { error = "The library could not be loaded."; return {}; }
+        const auto* entry = static_cast<const clap_plugin_entry_t*>(library->dll.getFunction("clap_entry"));
+        if (entry == nullptr || entry->init == nullptr || entry->get_factory == nullptr) {
+            error = "The library does not export a CLAP entry point.";
+            return {};
+        }
+        if (!clap_version_is_compatible(entry->clap_version)) { error = "The plugin was built for an older CLAP version."; return {}; }
+        if (!entry->init(library->path.toRawUTF8())) { error = "The plugin refused to start."; return {}; }
+        library->entry = entry;
+        cache.push_back(library);
+        return library;
+    }
+
+    const clap_plugin_factory_t* factory() const {
+        return entry == nullptr ? nullptr : static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+    }
+};
+
+inline bool hasFeature(const clap_plugin_descriptor_t* d, const char* feature) {
+    if (d == nullptr || d->features == nullptr) return false;
+    for (const char* const* f = d->features; *f != nullptr; ++f)
+        if (std::strcmp(*f, feature) == 0) return true;
+    return false;
+}
+
+inline int idHash(const char* id) { return juce::String(id).hashCode(); }
+
+// A plugin made from a library, with the host structure it was made with. Destroying it destroys the plugin first.
+struct Core {
+    std::shared_ptr<Library> library;
+    clap_host_t host{};
+    const clap_plugin_t* plugin{};
+    bool active{};
+    bool processing{};
+    std::atomic<bool> restartRequested{false};
+    std::atomic<bool> callbackRequested{false};
+
+    Core() {
+        host.clap_version = CLAP_VERSION;
+        host.host_data = this;
+        host.name = "Alien Studio";
+        host.vendor = "Alien Studio";
+        host.url = "";
+        host.version = "1";
+        host.get_extension = [](const clap_host_t*, const char*) -> const void* { return nullptr; };
+        host.request_restart = [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->restartRequested = true; };
+        host.request_process = [](const clap_host_t*) {};
+        host.request_callback = [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->callbackRequested = true; };
+    }
+    Core(const Core&) = delete;
+    Core& operator=(const Core&) = delete;
+
+    ~Core() {
+        if (plugin == nullptr) return;
+        if (processing && plugin->stop_processing != nullptr) plugin->stop_processing(plugin);
+        if (active && plugin->deactivate != nullptr) plugin->deactivate(plugin);
+        if (plugin->destroy != nullptr) plugin->destroy(plugin);
+    }
+
+    template <class Ext>
+    const Ext* extension(const char* id) const {
+        return plugin != nullptr && plugin->get_extension != nullptr ? static_cast<const Ext*>(plugin->get_extension(plugin, id)) : nullptr;
+    }
+};
+
+// A CLAP parameter as a JUCE parameter. The value is normalised 0..1 over the plugin's own range.
+class Param final : public juce::AudioProcessorParameter {
+public:
+    Param(std::shared_ptr<Core> c, const clap_param_info_t& info)
+        : core(std::move(c)), id(info.id), minimum(info.min_value), maximum(info.max_value), defaultValue(info.default_value),
+          stepped((info.flags & CLAP_PARAM_IS_STEPPED) != 0), name(juce::String::fromUTF8(info.name)) {
+        double current = defaultValue;
+        if (const auto* params = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS))
+            if (params->get_value != nullptr) params->get_value(core->plugin, id, &current);
+        norm.store(toNorm(current));
+    }
+
+    clap_id clapId() const noexcept { return id; }
+    double plainValue() const noexcept { return minimum + norm.load() * (maximum - minimum); }
+    bool takeDirty() noexcept { return dirty.exchange(false); }
+    // The plugin changed this value itself (a state load): follow it without queueing a change back to the plugin.
+    void followPlugin(double plain) noexcept { norm.store(toNorm(plain)); }
+
+    float getValue() const override { return norm.load(); }
+    void setValue(float newValue) override {
+        norm.store(juce::jlimit(0.0f, 1.0f, newValue));
+        dirty.store(true);
+    }
+    float getDefaultValue() const override { return toNorm(defaultValue); }
+    juce::String getName(int maxLength) const override { return name.substring(0, maxLength); }
+    juce::String getLabel() const override { return {}; }
+    bool isDiscrete() const override { return stepped; }
+    int getNumSteps() const override {
+        return stepped && maximum > minimum ? static_cast<int>(maximum - minimum) + 1 : juce::AudioProcessorParameter::getNumSteps();
+    }
+    juce::String getText(float normalised, int maxLength) const override {
+        const double plain = minimum + juce::jlimit(0.0f, 1.0f, normalised) * (maximum - minimum);
+        char text[256]{};
+        if (const auto* params = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS))
+            if (params->value_to_text != nullptr && params->value_to_text(core->plugin, id, plain, text, sizeof text))
+                return juce::String::fromUTF8(text).substring(0, maxLength);
+        return juce::String(plain, 3).substring(0, maxLength);
+    }
+    float getValueForText(const juce::String& text) const override {
+        double plain = text.getDoubleValue();
+        if (const auto* params = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS))
+            if (params->text_to_value != nullptr) params->text_to_value(core->plugin, id, text.toRawUTF8(), &plain);
+        return toNorm(plain);
+    }
+
+private:
+    float toNorm(double plain) const noexcept {
+        return maximum > minimum ? static_cast<float>(juce::jlimit(0.0, 1.0, (plain - minimum) / (maximum - minimum))) : 0.0f;
+    }
+
+    std::shared_ptr<Core> core;
+    clap_id id;
+    double minimum, maximum, defaultValue;
+    bool stepped;
+    juce::String name;
+    std::atomic<float> norm{0.0f};
+    std::atomic<bool> dirty{false};
+};
+
+inline juce::PluginDescription describe(const clap_plugin_descriptor_t* d, const juce::File& file) {
+    juce::PluginDescription description;
+    description.name = juce::String::fromUTF8(d->name != nullptr ? d->name : d->id);
+    description.descriptiveName = juce::String::fromUTF8(d->description != nullptr && *d->description != 0 ? d->description : d->name);
+    description.pluginFormatName = formatName;
+    description.category = "Fx";
+    description.manufacturerName = d->vendor != nullptr ? juce::String::fromUTF8(d->vendor) : juce::String();
+    description.version = d->version != nullptr ? juce::String::fromUTF8(d->version) : juce::String();
+    description.fileOrIdentifier = file.getFullPathName();
+    description.lastFileModTime = file.getLastModificationTime();
+    description.lastInfoUpdateTime = juce::Time::getCurrentTime();
+    description.uniqueId = description.deprecatedUid = idHash(d->id);
+    description.isInstrument = false;
+    description.numInputChannels = 2;
+    description.numOutputChannels = 2;
+    return description;
+}
+
+class Instance final : public juce::AudioPluginInstance {
+public:
+    // Builds the plugin, or returns null with the reason in `error`.
+    static std::unique_ptr<Instance> create(const juce::PluginDescription& description, juce::String& error) {
+        const juce::File file(description.fileOrIdentifier);
+        auto library = Library::open(file, error);
+        if (library == nullptr) return {};
+        const auto* factory = library->factory();
+        if (factory == nullptr || factory->get_plugin_count == nullptr || factory->create_plugin == nullptr) {
+            error = "The library offers no plugin factory.";
+            return {};
+        }
+        const clap_plugin_descriptor_t* chosen = nullptr;
+        for (uint32_t i = 0; i < factory->get_plugin_count(factory); ++i) {
+            const auto* d = factory->get_plugin_descriptor(factory, i);
+            if (d != nullptr && d->id != nullptr && idHash(d->id) == description.uniqueId) { chosen = d; break; }
+        }
+        if (chosen == nullptr) { error = "The plugin is no longer in this file."; return {}; }
+        if (hasFeature(chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT) || !hasFeature(chosen, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) {
+            error = "Alien Studio hosts CLAP audio effects; this is not one.";
+            return {};
+        }
+        auto core = std::make_shared<Core>();
+        core->library = library;
+        core->plugin = factory->create_plugin(factory, &core->host, chosen->id);
+        if (core->plugin == nullptr) { error = "The plugin could not be created."; return {}; }
+        if (core->plugin->init == nullptr || !core->plugin->init(core->plugin)) {
+            // init failed: the plugin is destroyed without deactivate or stop; Core's destructor does exactly that.
+            error = "The plugin failed to initialise.";
+            return {};
+        }
+        int inputs = 2, outputs = 2;
+        if (const auto* ports = core->extension<clap_plugin_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)) {
+            clap_audio_port_info_t info{};
+            const bool hasIn = ports->count(core->plugin, true) > 0 && ports->get(core->plugin, 0, true, &info);
+            if (hasIn) inputs = static_cast<int>(info.channel_count);
+            else { error = "The plugin has no audio input."; return {}; }
+            info = {};
+            if (ports->count(core->plugin, false) > 0 && ports->get(core->plugin, 0, false, &info)) outputs = static_cast<int>(info.channel_count);
+            else { error = "The plugin has no audio output."; return {}; }
+        }
+        if (inputs < 1 || inputs > 2 || outputs < 1 || outputs > 2) {
+            error = "Alien Studio hosts CLAP effects with a mono or stereo input and output.";
+            return {};
+        }
+        return std::unique_ptr<Instance>(new Instance(std::move(core), description, inputs, outputs));
+    }
+
+    const juce::String getName() const override { return description.name; }
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d = description; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override {
+        if (const auto* tail = core->extension<clap_plugin_tail_t>(CLAP_EXT_TAIL))
+            if (tail->get != nullptr && currentRate > 0.0) {
+                const auto samples = tail->get(core->plugin);
+                return samples == UINT32_MAX ? 1.0e9 : samples / currentRate;
+            }
+        return 0.0;
+    }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+        return layout.getMainInputChannels() == inputChannels && layout.getMainOutputChannels() == outputChannels;
+    }
+
+    void prepareToPlay(double sampleRate, int maximumBlockSize) override {
+        releaseResources();
+        currentRate = sampleRate;
+        const auto* plugin = core->plugin;
+        const auto frames = static_cast<uint32_t>(juce::jmax(1, maximumBlockSize));
+        if (plugin->activate == nullptr || !plugin->activate(plugin, sampleRate, 1, frames)) {
+            DBG("CLAP: activate failed");
+            return;
+        }
+        core->active = true;
+        if (plugin->start_processing != nullptr && plugin->start_processing(plugin)) core->processing = true;
+        if (const auto* latency = core->extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY))
+            if (latency->get != nullptr) setLatencySamples(static_cast<int>(latency->get(plugin)));
+        scratch.setSize(inputChannels, static_cast<int>(frames), false, false, true);
+        events.reserve(params.size());
+    }
+
+    void releaseResources() override {
+        const auto* plugin = core->plugin;
+        if (core->processing && plugin->stop_processing != nullptr) plugin->stop_processing(plugin);
+        core->processing = false;
+        if (core->active && plugin->deactivate != nullptr) plugin->deactivate(plugin);
+        core->active = false;
+    }
+
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        const int frames = buffer.getNumSamples();
+        if (!core->active || !core->processing || frames > scratch.getNumSamples() || buffer.getNumChannels() < juce::jmax(inputChannels, outputChannels)) {
+            return;   // not prepared: pass the audio through untouched
+        }
+        // The plugin reads a copy of the input and writes the host buffer: no in-place assumption.
+        for (int c = 0; c < inputChannels; ++c) scratch.copyFrom(c, 0, buffer, juce::jmin(c, buffer.getNumChannels() - 1), 0, frames);
+        float* inPointers[2] = {scratch.getWritePointer(0), inputChannels > 1 ? scratch.getWritePointer(1) : nullptr};
+        float* outPointers[2] = {buffer.getWritePointer(0), outputChannels > 1 ? buffer.getWritePointer(1) : nullptr};
+        for (int c = outputChannels; c < buffer.getNumChannels(); ++c) buffer.clear(c, 0, frames);
+
+        events.clear();
+        for (auto* p : params) {
+            if (!p->takeDirty()) continue;
+            clap_event_param_value_t e{};
+            e.header.size = sizeof e;
+            e.header.time = 0;
+            e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            e.header.type = CLAP_EVENT_PARAM_VALUE;
+            e.header.flags = 0;
+            e.param_id = p->clapId();
+            e.note_id = -1; e.port_index = -1; e.channel = -1; e.key = -1;
+            e.value = p->plainValue();
+            events.push_back(e);
+        }
+        clap_input_events_t in{};
+        in.ctx = &events;
+        in.size = [](const clap_input_events_t* l) { return static_cast<uint32_t>(static_cast<std::vector<clap_event_param_value_t>*>(l->ctx)->size()); };
+        in.get = [](const clap_input_events_t* l, uint32_t i) -> const clap_event_header_t* {
+            auto& v = *static_cast<std::vector<clap_event_param_value_t>*>(l->ctx);
+            return i < v.size() ? &v[i].header : nullptr;
+        };
+        clap_output_events_t out{};
+        out.ctx = nullptr;
+        out.try_push = [](const clap_output_events_t*, const clap_event_header_t*) { return true; };   // parameter output is ignored in this slice
+
+        clap_audio_buffer_t inBuffer{};
+        inBuffer.data32 = inPointers;
+        inBuffer.channel_count = static_cast<uint32_t>(inputChannels);
+        clap_audio_buffer_t outBuffer{};
+        outBuffer.data32 = outPointers;
+        outBuffer.channel_count = static_cast<uint32_t>(outputChannels);
+
+        clap_process_t process{};
+        process.steady_time = steadyTime;
+        process.frames_count = static_cast<uint32_t>(frames);
+        process.audio_inputs = &inBuffer;
+        process.audio_outputs = &outBuffer;
+        process.audio_inputs_count = 1;
+        process.audio_outputs_count = 1;
+        process.in_events = &in;
+        process.out_events = &out;
+        const auto status = core->plugin->process(core->plugin, &process);
+        steadyTime += frames;
+        if (status == CLAP_PROCESS_ERROR) buffer.clear();
+    }
+
+    void getStateInformation(juce::MemoryBlock& destination) override {
+        destination.reset();
+        const auto* state = core->extension<clap_plugin_state_t>(CLAP_EXT_STATE);
+        if (state == nullptr || state->save == nullptr) return;
+        clap_ostream_t stream{};
+        stream.ctx = &destination;
+        stream.write = [](const clap_ostream_t* s, const void* data, uint64_t size) -> int64_t {
+            static_cast<juce::MemoryBlock*>(s->ctx)->append(data, static_cast<size_t>(size));
+            return static_cast<int64_t>(size);
+        };
+        if (!state->save(core->plugin, &stream)) destination.reset();
+    }
+
+    void setStateInformation(const void* data, int sizeInBytes) override {
+        const auto* state = core->extension<clap_plugin_state_t>(CLAP_EXT_STATE);
+        if (state == nullptr || state->load == nullptr || sizeInBytes <= 0) return;
+        struct Source { const char* data; size_t size; size_t position; } source{static_cast<const char*>(data), static_cast<size_t>(sizeInBytes), 0};
+        clap_istream_t stream{};
+        stream.ctx = &source;
+        stream.read = [](const clap_istream_t* s, void* out, uint64_t size) -> int64_t {
+            auto& src = *static_cast<Source*>(s->ctx);
+            const auto n = juce::jmin(static_cast<size_t>(size), src.size - src.position);
+            if (n > 0) std::memcpy(out, src.data + src.position, n);
+            src.position += n;
+            return static_cast<int64_t>(n);
+        };
+        if (!state->load(core->plugin, &stream)) return;
+        // The plugin now holds new values: read them back so the JUCE parameters agree (without queueing them as changes).
+        const auto* ext = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS);
+        if (ext == nullptr || ext->get_value == nullptr) return;
+        for (auto* p : params) {
+            double plain = 0.0;
+            if (ext->get_value(core->plugin, p->clapId(), &plain)) p->followPlugin(plain);
+        }
+    }
+
+private:
+    Instance(std::shared_ptr<Core> c, juce::PluginDescription d, int inputs, int outputs)
+        : juce::AudioPluginInstance(BusesProperties()
+                                        .withInput("Input", inputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true)
+                                        .withOutput("Output", outputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true)),
+          core(std::move(c)), description(std::move(d)), inputChannels(inputs), outputChannels(outputs) {
+        description.numInputChannels = inputs;
+        description.numOutputChannels = outputs;
+        if (const auto* ext = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS)) {
+            if (ext->count != nullptr && ext->get_info != nullptr) {
+                for (uint32_t i = 0, n = ext->count(core->plugin); i < n; ++i) {
+                    clap_param_info_t info{};
+                    if (!ext->get_info(core->plugin, i, &info)) continue;
+                    if ((info.flags & (CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_READONLY)) != 0) continue;
+                    auto* param = new Param(core, info);
+                    params.push_back(param);
+                    juce::AudioProcessor::addParameter(param);   // the processor owns it (AudioPluginInstance hides its own overload)
+                }
+            }
+        }
+    }
+
+    std::shared_ptr<Core> core;
+    juce::PluginDescription description;
+    int inputChannels, outputChannels;
+    double currentRate{0.0};
+    int64_t steadyTime{0};
+    juce::AudioBuffer<float> scratch;
+    std::vector<Param*> params;
+    std::vector<clap_event_param_value_t> events;
+};
+
+class PluginFormat final : public juce::AudioPluginFormat {
+public:
+    juce::String getName() const override { return formatName; }
+
+    void findAllTypesForFile(juce::OwnedArray<juce::PluginDescription>& results, const juce::String& fileOrIdentifier) override {
+        if (!fileMightContainThisPluginType(fileOrIdentifier)) return;
+        const juce::File file(fileOrIdentifier);
+        juce::String error;
+        auto library = Library::open(file, error);
+        if (library == nullptr) return;
+        const auto* factory = library->factory();
+        if (factory == nullptr || factory->get_plugin_count == nullptr || factory->get_plugin_descriptor == nullptr) return;
+        for (uint32_t i = 0, n = factory->get_plugin_count(factory); i < n; ++i) {
+            const auto* d = factory->get_plugin_descriptor(factory, i);
+            // Effects only in this slice; an instrument would be listed and then refuse to load.
+            if (d == nullptr || d->id == nullptr || !hasFeature(d, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) || hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT)) continue;
+            results.add(new juce::PluginDescription(describe(d, file)));
+        }
+    }
+
+    bool fileMightContainThisPluginType(const juce::String& fileOrIdentifier) override {
+        const juce::File file(fileOrIdentifier);
+        return file.hasFileExtension("clap") && file.exists();
+    }
+    juce::String getNameOfPluginFromIdentifier(const juce::String& fileOrIdentifier) override {
+        return juce::File(fileOrIdentifier).getFileNameWithoutExtension();
+    }
+    bool pluginNeedsRescanning(const juce::PluginDescription& d) override {
+        return juce::File(d.fileOrIdentifier).getLastModificationTime() != d.lastFileModTime;
+    }
+    bool doesPluginStillExist(const juce::PluginDescription& d) override { return juce::File(d.fileOrIdentifier).exists(); }
+    bool canScanForPlugins() const override { return true; }
+    bool isTrivialToScan() const override { return false; }
+
+    juce::StringArray searchPathsForPlugins(const juce::FileSearchPath& directories, bool recursive, bool) override {
+        juce::StringArray found;
+        for (int i = 0; i < directories.getNumPaths(); ++i) {
+            const auto root = directories[i];
+            // A Mac bundle is a folder named *.clap; elsewhere a .clap is a file.
+            for (const auto& f : root.findChildFiles(juce::File::findFilesAndDirectories, recursive, "*.clap")) found.add(f.getFullPathName());
+        }
+        return found;
+    }
+    juce::FileSearchPath getDefaultLocationsToSearch() override {
+        juce::FileSearchPath paths;
+       #if JUCE_WINDOWS
+        paths.add(juce::File(juce::SystemStats::getEnvironmentVariable("CommonProgramFiles", "C:\\Program Files\\Common Files")).getChildFile("CLAP"));
+        const auto local = juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA", {});
+        if (local.isNotEmpty()) paths.add(juce::File(local).getChildFile("Programs").getChildFile("Common").getChildFile("CLAP"));
+       #elif JUCE_MAC
+        paths.add(juce::File("/Library/Audio/Plug-Ins/CLAP"));
+        paths.add(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Audio/Plug-Ins/CLAP"));
+       #else
+        paths.add(juce::File("/usr/lib/clap"));
+        paths.add(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".clap"));
+       #endif
+        return paths;
+    }
+    bool requiresUnblockedMessageThreadDuringCreation(const juce::PluginDescription&) const override { return false; }
+
+protected:
+    void createPluginInstance(const juce::PluginDescription& description, double, int, PluginCreationCallback callback) override {
+        juce::String error;
+        auto instance = Instance::create(description, error);
+        if (instance == nullptr) { callback(nullptr, error.isNotEmpty() ? error : juce::String("Could not load the CLAP plugin")); return; }
+        callback(std::move(instance), {});
+    }
+};
+
+} // namespace alien::clap

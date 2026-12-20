@@ -77,8 +77,9 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         break;
     case Kind::follower: {
         auto f = e.follower;
-        const bool hasTrack = e.followerTrack >= 0 && e.followerTrack < d.trackCount();
-        if (e.followerTrack >= d.trackCount() || e.followerTrack < -1) return "There is no track " + juce::String(e.followerTrack) + " to follow.";
+        const bool followsReturn = e.followerTrack >= returnFollowBase && e.followerTrack < returnFollowBase + maxReturns;
+        const bool hasTrack = (e.followerTrack >= 0 && e.followerTrack < d.trackCount()) || followsReturn || e.followerTrack == masterFollow;
+        if (!hasTrack && e.followerTrack != -1) return "There is no track " + juce::String(e.followerTrack) + " to follow.";
         f.source = hasTrack || macro.follower.source != 0 ? 1 : 0;
         if (!f.valid())
             return f.on && f.source == 0 ? juce::String("An envelope follower needs a track to follow.")
@@ -124,7 +125,10 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::lfo: macro.lfo = e.lfo; break;
     case Kind::follower: {
         auto f = e.follower;
-        f.source = e.followerTrack >= 0 && e.followerTrack < d.trackCount() ? d.trackId(TrackRole::session, e.followerTrack).value : macro.follower.source;
+        if (e.followerTrack >= 0 && e.followerTrack < d.trackCount()) f.source = d.trackId(TrackRole::session, e.followerTrack).value;
+        else if (e.followerTrack >= returnFollowBase && e.followerTrack < returnFollowBase + maxReturns) f.source = d.trackId(TrackRole::returnTrack, e.followerTrack - returnFollowBase).value;
+        else if (e.followerTrack == masterFollow) f.source = d.trackId(TrackRole::master, 0).value;
+        else f.source = macro.follower.source;
         macro.follower = f;
         break;
     }

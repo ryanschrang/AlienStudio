@@ -1042,7 +1042,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             returnPeaks[k] = std::max(returnPeaks[k], std::max(std::abs(l), std::abs(r)));
             plugins->master.addSample(0, i, l); plugins->master.addSample(1, i, r);
         }
-    for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) returns[k].peak.store(returnPeaks[k], std::memory_order_relaxed);
+    for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) {
+        returns[k].peak.store(returnPeaks[k], std::memory_order_relaxed);
+        lastTrackPeaks[static_cast<std::size_t>(alien::maxSessionTracks) + k] = returnPeaks[k];   // PARITY-34 part 5
+    }
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
@@ -1166,6 +1169,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             output[i] = std::isfinite(output[i]) ? alien::softLimit(output[i]) : 0.0f;
     }
     masterControls.peak.store(masterPeak, std::memory_order_relaxed);
+    lastTrackPeaks[static_cast<std::size_t>(alien::maxSessionTracks + alien::maxReturns)] = masterPeak;
     if (playNow) transportBeat += samples * bpm.load() / (sampleRate * 60.0);
     sessionBeat.store(playNow && modeNow == 1 ? transportBeat : -1.0, std::memory_order_relaxed);
     if (countingIn) countInBeats += samples * beatsPerSample;

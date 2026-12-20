@@ -24,6 +24,8 @@
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
+#include "DjModuleLoader.h"
+#include "DjModulePanel.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
 #include "CommandPalette.h"
@@ -289,7 +291,7 @@ public:
         };
         pluginPanel.onAllowBlocked = [this](int index) { allowBlockedPlugin(index); };
         pluginPanel.isBlocked = [this](const juce::PluginDescription& d) {
-            return d.pluginFormatName == alien::vst3FormatName && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
+            return alien::isHostedPluginFormat(d.pluginFormatName) && d.pluginFormatName != "AudioUnit" && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
         };
         scanDatabase.load(alien::scan::ScanDatabase::defaultFile());
         pluginPanel.onLiveInput = [this](int track) {
@@ -448,6 +450,7 @@ public:
         oscRemote.onClock = [this](const alien::osc_control::ClockAction& clock) { applyOscClock(clock); };
         oscRemote.onAction = [this](const alien::osc_control::Action& action) { applyOscAction(action); };
         applyOscRuntime(alien::loadOscSettings(alien::oscSettingsFile()), false);
+        loadDjModule();
         const auto oscStatus = oscRuntimeStatusText();
         syncViewButtons();
         startTimerHz(20);
@@ -806,6 +809,7 @@ private:
             Menu::State s;
             s.busy=projectBusy||controller.isBusy();
             s.pluginsOff=pluginHost.externalPluginsOff;
+            s.djModuleFound=djModuleFound;
             s.recording=controller.isRecording()||activeCapture!=nullptr;
             s.playing=engine.playing.load();s.view=tabs.getCurrentTabIndex();
             s.deviceView=workspace.isDeviceView();s.keyboardVisible=keyboardVisible;
@@ -908,6 +912,7 @@ private:
                 case Menu::userManual:openHelpDocument(alien::help::Document::userManual);break;
                 case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
+                case Menu::djModule:openDjModule();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
                         "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
@@ -2800,6 +2805,39 @@ private:
                           && !controller.isTrackFrozen(track), hits);
     }
 
+    // DJ-01: the optional DJ module. Absent is normal (the menu entry stays hidden); a file that is there but
+    // will not load keeps the entry so the user can read why and what to do.
+    static void djModuleLog(int level, const char* message) {
+        alien::DiagnosticLog(alien::DiagnosticLog::defaultFile("dj-module.log")).write(level == 2 ? "error" : level == 1 ? "warn" : "info", message);
+    }
+    void loadDjModule() {
+        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        const auto dataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+        const auto override = juce::SystemStats::getEnvironmentVariable("ALIEN_DJ_MODULE_DIR", {});
+        const auto settingsDir = dataDir.getChildFile("Alien Studio").getChildFile("DJ").getFullPathName().toStdString();
+        AlienDjHost host{};
+        host.structSize = sizeof(AlienDjHost);
+        host.abiVersion = ALIEN_DJ_ABI_VERSION;
+        host.settingsDirUtf8 = settingsDir.c_str();
+        host.log = &MainComponent::djModuleLog;
+        const auto paths = alien::dj::candidatePaths(exeDir.getFullPathName().toStdString(),
+                                                     dataDir.getFullPathName().toStdString(), override.toStdString());
+        djLoad = djModule.loadFirst(paths, host);
+        djModuleFound = djLoad.status != alien::dj::LoadStatus::notFound;
+        if (djModuleFound && djLoad.status != alien::dj::LoadStatus::loaded) djModuleLog(1, djLoad.message.c_str());
+    }
+    void openDjModule() {
+        if (djModuleWindow) { djModuleWindow->toFront(true); return; }
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, djModule.info()));
+        options.dialogTitle = "DJ module";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        djModuleWindow = options.launchAsync();
+    }
+
     void openScriptConsole() {
         if (scriptConsoleWindow) { scriptConsoleWindow->toFront(true); return; }
         auto* panel = new alien::ScriptConsole([safe = juce::Component::SafePointer<MainComponent>(this)] {
@@ -3455,16 +3493,19 @@ private:
     void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}) {
         const auto stems = alien::stem_import::plan(directory);
         if (stems.empty()) return;
-        const auto original = alien::stem_import::underOriginal(songClipsPlaying(source));
+        const auto playing = songClipsPlaying(source);
+        const auto original = alien::stem_import::underOriginal(playing);
+        const auto replacing = alien::stem_import::replaceOriginal(playing);
         const auto cursor = timelineView.timelineCanvas().cursorTick();
         std::vector<std::pair<juce::String, alien::stem_import::Placement>> choices;
         if (original) choices.push_back({"Under the original clip", *original});
+        if (replacing) choices.push_back({"Replace the original clip", *replacing});
         if (cursor > 0) choices.push_back({"At the cursor", alien::stem_import::atTick(cursor)});
         choices.push_back({"At the start", alien::stem_import::atTick(0)});
         auto options = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
             .withTitle("Add the stems to the Song?")
             .withMessage(juce::String("Create four tracks (Drums, Bass, Other, Vocals) with every stem starting at the same place?")
-                + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip." : ""))
+                + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip; \"Replace the original clip\" does the same but takes that clip off the Song (Undo puts it back)." : ""))
             .withAssociatedComponent(this);
         for (const auto& choice : choices) options = options.withButton(choice.first);
         options = options.withButton("Not now");
@@ -3502,12 +3543,16 @@ private:
             commands.push_back(CreateTrack{});
             commands.push_back(RenameTrack{first + static_cast<int>(i), stems[i].trackName});
         }
-        if (!placement.mute.empty()) commands.push_back(SetSongClipsMuted{placement.mute, true});
+        if (!placement.mute.empty()) {
+            if (placement.remove) commands.push_back(DeleteSongClips{placement.mute, false});
+            else commands.push_back(SetSongClipsMuted{placement.mute, true});
+        }
         const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
         if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
         refreshExtraViews();
         for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), placement.tick, true);
         timelineView.setStatus(placement.mute.empty() ? "Added four stem tracks; the audio loads onto them now."
+                               : placement.remove ? "Added four stem tracks in place of the original clip; the audio loads onto them now."
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
     }
 
@@ -4462,6 +4507,13 @@ private:
             follow.addItem(100, "On", f.source != 0 || document.trackCount() > 0, f.on);
             for (int t = 0; t < document.trackCount(); ++t) source.addItem(110 + t, document.tracks[static_cast<std::size_t>(t)].name, true, t == sourceSlot);
             follow.addSubMenu("Follow track", source);
+            {   // PARITY-34 part 5: a return track or the master can be followed too.
+                juce::PopupMenu busSource;
+                for (int r = 0; r < alien::maxReturns; ++r)
+                    busSource.addItem(5000 + r, "Return " + juce::String(r + 1), true, document.trackSlot(alien::TrackId{f.source}, alien::TrackRole::returnTrack) == r);
+                busSource.addItem(5100, "Master", true, document.trackSlot(alien::TrackId{f.source}, alien::TrackRole::master) == 0);
+                follow.addSubMenu("Follow return or master", busSource);
+            }
             for (int i = 0; i < 4; ++i) attack.addItem(150 + i, juce::String(attacks[i]) + " ms", true, std::abs(f.attackMs - attacks[i]) < 0.01f);
             follow.addSubMenu("Attack", attack);
             for (int i = 0; i < 4; ++i) release.addItem(160 + i, juce::String(releases[i]) + " ms", true, std::abs(f.releaseMs - releases[i]) < 0.01f);
@@ -4483,6 +4535,12 @@ private:
             [safe, macro, stage, rack, where, choices, current](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= 5000 && id <= 5100) {
+                auto f = current.follower;
+                const int track = id == 5100 ? alien::masterFollow : alien::returnFollowBase + (id - 5000);
+                safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, true, track, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold}}, "Change macro follower");
+                return;
+            }
             if (id >= 100 && id < 200) {
                 static constexpr float attacks[] = {1.0f, 5.0f, 20.0f, 100.0f}, releases[] = {50.0f, 150.0f, 500.0f, 2000.0f};
                 static constexpr float depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f}, gains[] = {0.5f, 1.0f, 2.0f, 4.0f};
@@ -5456,7 +5514,10 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, djModuleWindow;
+    alien::dj::ModuleLoader djModule;
+    alien::dj::LoadResult djLoad;
+    bool djModuleFound{};
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();

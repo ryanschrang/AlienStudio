@@ -173,6 +173,24 @@ inline std::vector<Point> tilt(const std::vector<Point>& points, std::int64_t fr
     return held;
 }
 
+// PARITY-33 part 4: time skew bends WHEN things happen inside the range without moving its ends. A point at a share
+// `along` of the way from `from` to `to` moves to the share along^power: a power above 1 pulls the points toward the
+// start (they happen earlier, the range then lingers near its end), below 1 pushes them toward the end. Values, curves
+// and handles stay as they are, so a segment keeps its shape and just takes more or less time. Two points that land on
+// one tick keep the first. An empty range, a non-positive or non-finite power or a range with no length changes nothing.
+inline std::vector<Point> skew(const std::vector<Point>& points, std::int64_t from, std::int64_t to, double power) {
+    auto held = within(points, from, to);
+    if (held.empty() || to <= from || !(power > 0.0) || !std::isfinite(power)) return held;
+    std::vector<Point> bent;
+    for (auto p : held) {
+        const double along = static_cast<double>(p.tick - from) / static_cast<double>(to - from);
+        p.tick = std::clamp(from + static_cast<std::int64_t>(std::llround(std::pow(along, power) * static_cast<double>(to - from))), from, to);
+        if (!bent.empty() && bent.back().tick >= p.tick) continue;
+        bent.push_back(p);
+    }
+    return bent;
+}
+
 // PARITY-33 part 2: the pencil. A hand-drawn stroke (the samples of a mouse drag, in the order they were made, each
 // a tick and a value) becomes points on a grid of `step` ticks: the stroke is read as a line through its samples
 // (a sample drawn later at the same tick wins; ticks before the first and after the last hold their end value), then
