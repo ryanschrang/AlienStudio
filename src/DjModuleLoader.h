@@ -61,6 +61,7 @@ struct Api {
     AlienDjStateFn state{};
     AlienDjOverviewFn overview{};
     AlienDjRenderFn render{};
+    AlienDjSetInsertFn setInsert{};
 };
 
 class ModuleLoader {
@@ -101,8 +102,9 @@ public:
         functions.state = reinterpret_cast<AlienDjStateFn>(symbol(library, ALIEN_DJ_FN_STATE));
         functions.overview = reinterpret_cast<AlienDjOverviewFn>(symbol(library, ALIEN_DJ_FN_OVERVIEW));
         functions.render = reinterpret_cast<AlienDjRenderFn>(symbol(library, ALIEN_DJ_FN_RENDER));
+        functions.setInsert = reinterpret_cast<AlienDjSetInsertFn>(symbol(library, ALIEN_DJ_FN_SET_INSERT));
         const bool haveAll = functions.prepare && functions.loadTrack && functions.command && functions.state
-                          && functions.overview && functions.render;
+                          && functions.overview && functions.render && functions.setInsert;
         if (!versionFn || !createFn || !destroyFn || !infoFn) {
             close(library);
             result.status = LoadStatus::missingFunctions;

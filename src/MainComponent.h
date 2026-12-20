@@ -25,6 +25,7 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "DjModuleLoader.h"
+#include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjTrackDecoder.h"
 #include "DjModulePanel.h"
@@ -2848,14 +2849,30 @@ private:
         if (djModuleFound && djLoad.status != alien::dj::LoadStatus::loaded) djModuleLog(1, djLoad.message.c_str());
         if (djModule.loaded()) {
             // DJ-02: the module's audio joins the device next to the engine; JUCE sums every registered callback.
-            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput);
+            // DJ-05: the deck effects run inside the module's render through this hook, set before audio starts.
+            if (djModule.api().setInsert) djModule.api().setInsert(djModule.instance(), &alien::dj::DjFxChain::insert, &djFx);
+            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput, &djFx);
             audio.addAudioCallback(djAudio.get());
         }
     }
     void openDjModule() {
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, alien::dj::DjPanelServices{&djModule, djAudio.get(), &djDecoder}));
+        alien::dj::DjPanelServices services{&djModule, djAudio.get(), &djDecoder};
+        services.fx = &djFx;
+        services.hostedEffects = [this] {
+            std::vector<juce::PluginDescription> found;
+            for (const auto& d : knownPlugins.getTypes())
+                if (!d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName) && !(pluginPanel.isBlocked && pluginPanel.isBlocked(d))) found.push_back(d);
+            return found;
+        };
+        services.loadHosted = [this](const juce::PluginDescription& description, juce::String& error) {
+            const auto xml = description.createXml();
+            alien::PluginState state(xml ? xml->toString() : juce::String(), {});
+            const double rate = djAudio ? djAudio->sampleRate() : 48000.0;
+            return alien::instantiatePlugin(state, false, rate, error);   // in this process, behind the fault guard
+        };
+        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, services));
         options.dialogTitle = "DJ module";
         options.dialogBackgroundColour = alien::ui::colours::surface;
         options.componentToCentreAround = this;
@@ -5544,6 +5561,7 @@ private:
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
+    alien::dj::DjFxChain djFx;   // declared before djAudio: it is destroyed after the audio callback is gone
     std::unique_ptr<alien::dj::DjHostAudio> djAudio;
     alien::dj::DjTrackDecoder djDecoder;
     alien::prefs::Appearance appearance;

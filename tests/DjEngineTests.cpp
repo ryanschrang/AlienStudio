@@ -428,6 +428,28 @@ int main() {
         load(e, 0, sine(100.0, 1.0)); pump(e, 1);
         check(e.state().deck[0].filter == 0.5f, "tone settings stay with the channel when a track is replaced");
     }
+    {   // The insert hook: called per deck after the strip and before the fader, can change the audio, and cue hears it.
+        struct Seen { int calls[2]{}; int lastFrames{}; } seen;
+        const auto halve = [](void* user, int deck, float* l, float* r, int n) {
+            auto* s = static_cast<Seen*>(user);
+            ++s->calls[deck]; s->lastFrames = n;
+            if (deck == 1) for (int i = 0; i < n; ++i) { l[i] *= 0.5f; r[i] *= 0.5f; }
+        };
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.4f, 1.0)); load(e, 1, dc(0.4f, 1.0));
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); cmd(e, ALIEN_DJ_CMD_CUE_SEND, 1, 1); cmd(e, ALIEN_DJ_CMD_CROSSFADER_CURVE, 0, 1);
+        pump(e, 256);
+        auto o = pump(e, 256);
+        check(near(o.mL[255], 0.8, 1e-6), "without a hook both decks play as they are");
+        e.setInsert(halve, &seen);
+        pump(e, 256); o = pump(e, 256);
+        check(seen.calls[0] >= 2 && seen.calls[1] >= 2 && seen.lastFrames == 256, "the hook is called for each deck every chunk");
+        check(near(o.mL[255], 0.4 + 0.2, 1e-6), "the hook's change reaches the main mix (0.4 + 0.2)");
+        check(near(o.cL[255], 0.2, 1e-6), "the headphone send hears the effect too");
+        e.setInsert(nullptr, nullptr);
+        pump(e, 256); o = pump(e, 256);
+        check(near(o.mL[255], 0.8, 1e-6), "clearing the hook restores the sound");
+    }
     {   // A reader on another thread never sees a torn state while the audio thread renders.
         Engine e; e.prepare(rate, 64);
         load(e, 0, dc(0.1f, 20.0));

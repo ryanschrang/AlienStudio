@@ -81,6 +81,12 @@ ALIEN_DJ_EXPORT int alien_dj_overview(void* instance, int deck, float* peaks, in
     return instance ? self(instance)->engine.overview(deck, peaks, bins) : 0;
 }
 
+ALIEN_DJ_EXPORT int alien_dj_set_insert(void* instance, AlienDjInsertFn fn, void* user) {
+    if (!instance) return 0;
+    self(instance)->engine.setInsert(fn, user);
+    return 1;
+}
+
 ALIEN_DJ_EXPORT void alien_dj_render(void* instance, int frames, float* mainL, float* mainR, float* cueL, float* cueR) {
     if (!instance || frames <= 0 || !mainL || !mainR) return;
     self(instance)->engine.render(frames, mainL, mainR, cueL, cueR);
