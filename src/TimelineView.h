@@ -4071,6 +4071,7 @@ public:
     static constexpr int noParameter = 999;   // the greyed-out item shown where a target has no plugin parameters
     static constexpr int macroBase = 900;     // parameter chooser ids of the rack's macros
     static constexpr int fxBase = 5000;       // parameter chooser ids of the track's MIDI effect numbers (PARITY-09)
+    static constexpr int mixBase = 800;       // parameter chooser ids of a master, return or bus strip's Volume (800) and Pan (801) (PARITY-33)
     // One MIDI effect number of the chosen track: its effect's id in the chain, and which of the effect's numbers.
     struct FxChoice { int device{}, param{}; juce::String label; };
 
@@ -4355,7 +4356,7 @@ private:
         const auto& d = controller.document();
         const auto* held = automation_edit::pointsOf(d, lane);
         const bool limited = !normalized();
-        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        const float low = limited ? parameterMinimum() : 0.0f, high = limited ? parameterMaximum() : 1.0f;
         if (id == 400) {
             std::int64_t from = 0, to = 0;
             if (held == nullptr || !toolRange(held, from, to)) { tell("This lane has no shape to save yet: draw some points, or set a loop range."); return; }
@@ -4416,7 +4417,7 @@ private:
         const auto& d = controller.document();
         const auto* held = automation_edit::pointsOf(d, lane);
         const bool limited = !normalized();
-        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        const float low = limited ? parameterMinimum() : 0.0f, high = limited ? parameterMaximum() : 1.0f;
         std::int64_t from = 0, to = 0;
         if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; }
         else if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; }
@@ -4453,6 +4454,7 @@ private:
     // The chosen lane, as the automation commands name it, or none where there is no plugin parameter to choose.
     std::optional<automation_edit::LaneRef> laneRef() const {
         automation_edit::LaneRef lane;
+        if (mixSelected()) { lane.mixStage = static_cast<int>(mixStrip()->first); lane.mixIndex = mixStrip()->second; lane.parameter = selectedParameter(); return lane; }
         if (const int macro = selectedMacro(); macro >= 0) {
             if (const auto rack = macroRack()) return automation_edit::macroLaneRef(rack->first, rack->second, macro);
             return std::nullopt;
@@ -4506,6 +4508,10 @@ private:
         juce::StringArray items;
         juce::Array<int> ids;
         if (trackChosen()) { items.add("Volume"); items.add("Pan"); ids.add(1); ids.add(2); }
+        else if (const auto strip = mixStrip()) {   // PARITY-33: a master, return or bus has a Volume lane (and a Pan lane, but the master)
+            items.add("Volume"); ids.add(mixBase);
+            if (strip->first != automation::MixStage::master) { items.add("Pan"); ids.add(mixBase + 1); }
+        }
         const auto& returns = controller.document().returns;
         for (int r = 0; r < maxReturns && trackChosen(); ++r) {
             const auto& ret = returns[static_cast<std::size_t>(r)];
@@ -4545,6 +4551,7 @@ private:
         parameterBox.clear(juce::dontSendNotification);
         for (int i = 0; i < items.size(); ++i) parameterBox.addItem(items[i], ids[i]);
         int restored = 0;
+        if (mixStrip() && ids.contains(selected) && (selected == mixBase || selected == mixBase + 1)) restored = selected;   // Volume or Pan stays chosen
         if (!macros.isEmpty()) {
             juce::PopupMenu macroMenu;
             for (int m = 0; m < macros.size(); ++m) macroMenu.addItem(macroBase + m, macros[m]);
@@ -4571,8 +4578,8 @@ private:
         // otherwise back to Volume, or (where there is no Volume) to the first plugin parameter, then the first macro.
         if (restored != 0) { parameterBox.setSelectedId(restored, juce::dontSendNotification); if (restored < pluginBase) chosenPlugin.reset(); }
         else if (!trackChosen()) {
-            if (pluginChoices.empty() && macros.isEmpty()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
-            parameterBox.setSelectedId(!pluginChoices.empty() ? pluginBase : !macros.isEmpty() ? macroBase : noParameter, juce::dontSendNotification);
+            if (pluginChoices.empty() && macros.isEmpty() && !mixStrip()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
+            parameterBox.setSelectedId(mixStrip() ? mixBase : !pluginChoices.empty() ? pluginBase : !macros.isEmpty() ? macroBase : noParameter, juce::dontSendNotification);
             const auto* first = selectedPlugin();
             chosenPlugin = first != nullptr ? std::optional<automation::ParameterTarget>(first->target) : std::nullopt;
         }
@@ -4583,9 +4590,24 @@ private:
         const int index = parameterBox.getSelectedId() - pluginBase;
         return index >= 0 && index < static_cast<int>(pluginChoices.size()) ? &pluginChoices[static_cast<std::size_t>(index)] : nullptr;
     }
-    automation::Parameter selectedParameter() const { return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1)); }
-    float low() const { return normalized() ? 0.0f : automation::minimum(selectedParameter()); }
-    float high() const { return normalized() ? 1.0f : automation::maximum(selectedParameter()); }
+    automation::Parameter selectedParameter() const {
+        if (mixSelected()) return parameterBox.getSelectedId() == mixBase + 1 ? automation::Parameter::pan : automation::Parameter::volume;
+        return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1));
+    }
+    // PARITY-33: the chosen master, return or bus (its strip), and whether its Volume or Pan is what the parameter box shows.
+    std::optional<std::pair<automation::MixStage, int>> mixStrip() const {
+        if (trackChosen()) return std::nullopt;
+        const int rack = selectedRack();
+        if (rack == PluginRuntime::masterIndex) return std::pair{automation::MixStage::master, 0};
+        if (PluginRuntime::isReturn(rack)) return std::pair{automation::MixStage::returnTrack, rack - PluginRuntime::returnBase};
+        if (PluginRuntime::isBus(rack)) return std::pair{automation::MixStage::bus, rack - PluginRuntime::busBase};
+        return std::nullopt;
+    }
+    bool mixSelected() const { const int id = parameterBox.getSelectedId(); return (id == mixBase || id == mixBase + 1) && mixStrip().has_value(); }
+    float parameterMinimum() const { return mixSelected() ? automation::mixMinimum(selectedParameter()) : automation::minimum(selectedParameter()); }
+    float parameterMaximum() const { return mixSelected() ? automation::mixMaximum(mixStrip()->first, selectedParameter()) : automation::maximum(selectedParameter()); }
+    float low() const { return normalized() ? 0.0f : parameterMinimum(); }
+    float high() const { return normalized() ? 1.0f : parameterMaximum(); }
     // The chosen macro lane's rack, by track identity (0 when it cannot be resolved).
     std::uint64_t macroTrack() const {
         const auto lane = laneRef();
@@ -4593,6 +4615,11 @@ private:
     }
     // Calls f with the chosen lane (a track lane, a plugin parameter lane or a macro lane) if it exists.
     template <class F> void withLane(const timeline::Timeline& t, F&& f) const {
+        if (mixSelected()) {
+            const auto strip = *mixStrip();
+            for (const auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
+            return;
+        }
         if (const int macro = selectedMacro(); macro >= 0) {
             const auto track = macroTrack();
             for (const auto& lane : t.macroLanes) if (track != 0 && lane.track == track && lane.macro == macro) { f(lane); return; }
@@ -4612,6 +4639,12 @@ private:
     }
     // Calls f with the chosen lane, adding it first if it does not exist yet.
     template <class F> void withEditable(timeline::Timeline& t, F&& f) {
+        if (mixSelected()) {
+            const auto strip = *mixStrip();
+            for (auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
+            t.mixLanes.push_back({strip.first, strip.second, selectedParameter(), true, {}});
+            f(t.mixLanes.back()); return;
+        }
         if (const int macro = selectedMacro(); macro >= 0) {
             const auto track = macroTrack();
             if (track == 0) return;

@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: part 5 adds Master volume and return and bus volume and pan lanes (MixLane, format 133): commands, script, save and load, per-block playback and editor items. Debug CommandEngineTests, SessionProjectTests, ToneEngineTests (a master lane at 0 silences the Song, at 0.5 turns it down) and TimelineViewTests pass. Not verified: the editor in the running app (the AlienStudio target cannot build offline here), listening. Still open: recording the faders into these lanes, and the bypass, tempo and channel-rack targets, so PARITY-33 stays part.

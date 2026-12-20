@@ -994,6 +994,26 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             }
             timelineObject->setProperty("midiFxAutomation", juce::var(fxLanes));
         }
+        // Format 133: written only when the Song has a mixer lane. `stage` is 0 master, 1 return, 2 bus; `index` the slot;
+        // `parameter` the automation::Parameter number (0 volume, 1 pan).
+        if (!project.timeline.mixLanes.empty()) {
+            juce::Array<juce::var> mixLanes;
+            for (const auto& lane : project.timeline.mixLanes) {
+                auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
+                o->setProperty("stage", static_cast<int>(lane.stage));
+                o->setProperty("index", lane.index);
+                o->setProperty("parameter", static_cast<int>(lane.parameter));
+                o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
+                juce::Array<juce::var> points;
+                for (const auto& point : lane.points) {
+                    auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
+                    object->setProperty("tick", static_cast<int>(point.tick)); object->setProperty("value", point.value);
+                    object->setProperty("curve", static_cast<int>(point.curve)); writeHandles(*object, point); points.add(p);
+                }
+                o->setProperty("points", juce::var(points)); mixLanes.add(value);
+            }
+            timelineObject->setProperty("mixAutomation", juce::var(mixLanes));
+        }
 
         juce::Array<juce::var> markers;
         for (const auto& m : project.timeline.markers) {
@@ -1563,6 +1583,38 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
             }
             parsed.midiFxLanes.push_back(std::move(lane));
+        }
+    }
+    const auto mixValue = object->getProperty("mixAutomation");   // format 133
+    if (!mixValue.isVoid()) {
+        const auto* lanes = mixValue.getArray();
+        if (!lanes || lanes->size() > static_cast<int>(timeline::Timeline::maxMixLanes)) { error = "Invalid mixer automation lanes."; return false; }
+        for (const auto& value : *lanes) {
+            const auto* o = value.getDynamicObject();
+            automation::MixLane lane;
+            if (o == nullptr || !o->getProperty("stage").isInt() || !o->getProperty("index").isInt() || !o->getProperty("parameter").isInt()
+                || !o->getProperty("enabled").isBool()) { error = "Invalid mixer automation target."; return false; }
+            const int stage = static_cast<int>(o->getProperty("stage")), parameter = static_cast<int>(o->getProperty("parameter"));
+            if (stage < 0 || stage > 2 || parameter < 0 || parameter > 1) { error = "Invalid mixer automation target."; return false; }
+            lane.stage = static_cast<automation::MixStage>(stage);
+            lane.parameter = static_cast<automation::Parameter>(parameter);
+            lane.index = static_cast<int>(o->getProperty("index"));
+            lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
+            const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
+            if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid mixer automation points."; return false; }
+            for (const auto& p : *points) {
+                const auto* point = p.getDynamicObject();
+                if (!point || !point->getProperty("tick").isInt() || !point->getProperty("curve").isInt()
+                    || !(point->getProperty("value").isInt() || point->getProperty("value").isDouble())) {
+                    error = "Invalid mixer automation point."; return false;
+                }
+                lane.points.push_back({static_cast<int>(point->getProperty("tick")),
+                    static_cast<float>(static_cast<double>(point->getProperty("value"))),
+                    static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+                if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
+            }
+            parsed.mixLanes.push_back(std::move(lane));
         }
     }
     // The file's own scene and pattern counts are checked with the rest of the project.

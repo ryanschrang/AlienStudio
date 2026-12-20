@@ -25,9 +25,13 @@ struct LaneRef {
     // A MIDI FX device's parameter (PARITY-09) when `fxDevice` is not 0: parameter `fxParam` of the device that id
     // names in track `track`'s chain. Its value is 0 to 1 across the parameter's range.
     int fxDevice{0}, fxParam{-1};
+    // The master's volume, or a return's or group bus's volume or pan (PARITY-33 part 5) when `mixStage` is 0 or more: a
+    // MixStage (0 master, 1 return, 2 bus), strip `mixIndex` (the return slot or bus; 0 for the master) and `parameter`.
+    int mixStage{-1}, mixIndex{0};
     bool isPlugin() const noexcept { return plugin.instance != 0; }
     bool isMacro() const noexcept { return macro >= 0; }
     bool isMidiFx() const noexcept { return fxDevice != 0; }
+    bool isMix() const noexcept { return mixStage >= 0; }
     bool operator==(const LaneRef&) const = default;
 };
 inline LaneRef macroLaneRef(RackStage stage, int rack, int macro) { LaneRef r; r.stage = stage; r.rack = rack; r.macro = macro; return r; }
@@ -89,6 +93,11 @@ inline const automation::MidiFxLane* midiFxLane(const timeline::Timeline& song, 
         if (lane.track == r.track && lane.device == r.fxDevice && lane.param == r.fxParam) return &lane;
     return nullptr;
 }
+inline const automation::MixLane* mixLane(const timeline::Timeline& song, const LaneRef& r) {
+    for (const auto& lane : song.mixLanes)
+        if (static_cast<int>(lane.stage) == r.mixStage && lane.index == r.mixIndex && lane.parameter == r.parameter) return &lane;
+    return nullptr;
+}
 inline const automation::MacroLane* macroLane(const ProjectDocument& d, const LaneRef& r) {
     const auto track = macroTrack(d, r);
     if (track == 0) return nullptr;
@@ -96,11 +105,13 @@ inline const automation::MacroLane* macroLane(const ProjectDocument& d, const La
     return nullptr;
 }
 inline bool laneExists(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMix()) return mixLane(d.timeline, r) != nullptr;
     if (r.isMidiFx()) return midiFxLane(d.timeline, r) != nullptr;
     return r.isMacro() ? macroLane(d, r) != nullptr : r.isPlugin() ? pluginLane(d.timeline, r) != nullptr : trackLane(d.timeline, r) != nullptr;
 }
 // The points of the lane, or none when it does not exist yet.
 inline const std::vector<automation::Point>* pointsOf(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMix()) { const auto* lane = mixLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr; }
     if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? &lane->points : nullptr; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr; }
@@ -108,6 +119,7 @@ inline const std::vector<automation::Point>* pointsOf(const ProjectDocument& d, 
 }
 // Whether the lane plays (its read switch), or nullopt when it does not exist yet.
 inline std::optional<bool> laneEnabled(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMix()) { const auto* lane = mixLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
@@ -115,6 +127,7 @@ inline std::optional<bool> laneEnabled(const ProjectDocument& d, const LaneRef& 
 }
 // The lane's write mode; a lane that does not exist yet reads.
 inline automation::WriteMode laneMode(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMix()) { const auto* lane = mixLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
@@ -146,6 +159,20 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
 }
 
 inline juce::String laneRefusal(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMix()) {
+        if (r.isMidiFx() || r.isMacro() || r.isPlugin()) return "A lane is a mixer strip's, a MIDI effect's, a macro's or a plugin parameter's, not more than one.";
+        const auto stage = static_cast<automation::MixStage>(r.mixStage);
+        if (r.mixStage > 2 || !automation::validMixTarget(stage, r.mixIndex, r.parameter))
+            return r.mixStage > 2 ? juce::String("A mixer lane is the master's, a return's or a bus's.")
+                 : stage == automation::MixStage::master && r.parameter != automation::Parameter::volume ? juce::String("The master has a volume lane only.")
+                 : r.parameter != automation::Parameter::volume && r.parameter != automation::Parameter::pan ? juce::String("A mixer lane is a volume or a pan.")
+                 : "There is no " + juce::String(stage == automation::MixStage::returnTrack ? "return " : "bus ") + juce::String(r.mixIndex + 1) + " slot.";
+        if (stage == automation::MixStage::returnTrack && !d.returns[static_cast<std::size_t>(r.mixIndex)].used)
+            return "Return " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + r.mixIndex)) + " does not exist.";
+        if (stage == automation::MixStage::bus && !d.buses[static_cast<std::size_t>(r.mixIndex)].used)
+            return "Bus " + juce::String(r.mixIndex + 1) + " does not exist.";
+        return {};
+    }
     if (r.isMidiFx()) {
         if (r.isMacro() || r.isPlugin()) return "A lane is a MIDI effect's, a macro's or a plugin parameter's, not more than one.";
         if (r.track < 0 || r.track >= d.trackCount()) return "There is no track " + juce::String(r.track) + ".";
@@ -190,6 +217,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     }
     const bool normalized = e.lane.isPlugin() || e.lane.isMacro() || e.lane.isMidiFx();
     const auto valueRefusal = [&](float value) -> juce::String {
+        if (e.lane.isMix()) {
+            const auto stage = static_cast<automation::MixStage>(e.lane.mixStage);
+            if (std::isfinite(value) && value >= automation::mixMinimum(e.lane.parameter) && value <= automation::mixMaximum(stage, e.lane.parameter)) return {};
+            return "A mixer " + juce::String(parameterName(e.lane.parameter)) + " automation value must be from " + juce::String(automation::mixMinimum(e.lane.parameter), 1)
+                + " to " + juce::String(automation::mixMaximum(stage, e.lane.parameter), 1) + ".";
+        }
         if (normalized ? std::isfinite(value) && value >= 0.0f && value <= 1.0f : automation::validValue(e.lane.parameter, value)) return {};
         if (e.lane.isMacro()) return "A macro automation value must be from 0 to 1.";
         if (e.lane.isMidiFx()) return "A MIDI effect automation value must be from 0 to 1.";
@@ -267,6 +300,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             break;
         }
     };
+    if (e.lane.isMix()) {
+        for (auto& lane : song.mixLanes)
+            if (static_cast<int>(lane.stage) == e.lane.mixStage && lane.index == e.lane.mixIndex && lane.parameter == e.lane.parameter) { edit(lane); return {}; }
+        song.mixLanes.push_back({static_cast<automation::MixStage>(e.lane.mixStage), e.lane.mixIndex, e.lane.parameter, true, {}});
+        edit(song.mixLanes.back());
+        return {};
+    }
     if (e.lane.isMidiFx()) {
         for (auto& lane : song.midiFxLanes)
             if (lane.track == e.lane.track && lane.device == e.lane.fxDevice && lane.param == e.lane.fxParam) { edit(lane); return {}; }

@@ -165,6 +165,36 @@ static void midiFxLaneTests() {
     require(commands.execute(cmd::SetTrackMidiFx{0, moved}).ok && song.midiFxLanes.size() == 1, "reordering keeps the lane");
 }
 
+static void mixLaneTests() {
+    ToneEngine engine;
+    alien::ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    controller.pushDocumentToEngine();
+    controller.markAsNewBaseline();
+    using alien::automation::Curve;
+    const auto& song = controller.document().timeline;
+    alien::automation_edit::LaneRef master; master.mixStage = 0; master.parameter = alien::automation::Parameter::volume;
+    require(commands.execute(cmd::AddAutomationPoint{master, 0, 3.0f, Curve::linear}).ok && song.mixLanes.size() == 1
+            && song.mixLanes[0].points[0].value == 3.0f, "a point makes the master's volume lane, up to its fader's 4.0");
+    require(!commands.execute(cmd::AddAutomationPoint{master, 480, 4.5f, Curve::linear}).ok, "a master volume past 4.0 is refused");
+    auto masterPan = master; masterPan.parameter = alien::automation::Parameter::pan;
+    require(!commands.execute(cmd::AddAutomationPoint{masterPan, 0, 0.0f, Curve::linear}).ok, "the master has no pan lane");
+    alien::automation_edit::LaneRef ret; ret.mixStage = 1; ret.mixIndex = 0; ret.parameter = alien::automation::Parameter::pan;
+    require(commands.execute(cmd::AddAutomationPoint{ret, 0, -0.5f, Curve::hold}).ok && song.mixLanes.size() == 2, "return A has a pan lane");
+    auto missing = ret; missing.mixIndex = 7;
+    require(!commands.execute(cmd::AddAutomationPoint{missing, 0, 0.0f, Curve::linear}).ok, "a return that does not exist is refused");
+    auto bus = ret; bus.mixStage = 2; bus.parameter = alien::automation::Parameter::volume;
+    require(!commands.execute(cmd::AddAutomationPoint{bus, 0, 1.0f, Curve::linear}).ok, "a bus that does not exist is refused");
+    require(commands.execute(cmd::MoveAutomationPoint{master, 0, 960, 2.0f, Curve::linear}).ok && song.mixLanes[0].points[0].tick == 960, "a point moves");
+    require(commands.execute(cmd::SetAutomationMode{master, alien::automation::WriteMode::touch}).ok && song.mixLanes[0].mode == alien::automation::WriteMode::touch, "a mixer lane takes a write mode");
+    const cmd::Command point{cmd::AddAutomationPoint{ret, 480, 0.25f, Curve::linear}};
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(point), juce::JSON::parse(juce::JSON::toString(cmd::arguments(point))), error);
+    require(parsed && std::get<cmd::AddAutomationPoint>(*parsed).lane == ret, "a mixer lane round-trips through the command script");
+    require(cmd::describe(controller.document(), point).contains("return A"), "the preview names the return");
+    require(controller.undo() && song.mixLanes[0].mode == alien::automation::WriteMode::read, "undo puts the mode back");
+}
+
 static void singleCommandTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -1573,6 +1603,7 @@ int main() {
     midiOutputTargetCommandTests();
     midiFxCommandTests();
     midiFxLaneTests();
+    mixLaneTests();
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();
