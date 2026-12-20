@@ -1893,6 +1893,52 @@ static void markerChecks() {
     std::cout << "PASS: markers\n";
 }
 
+// ---- REQ-13: one list of every note ---------------------------------------------------------------------------
+static void notesListChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const std::int64_t bar = 4 * 960;
+    rack_cmd::CommandEngine commands(rig.controller);
+    rig.c.setCursor(0, false);
+    rig.menu.reset();
+    rig.rightClick(rig.ruler(2 * bar));
+    require(rig.menu.shown && entry(rig.menu.items(), TimelineCanvas::cmdNoteListBase) == nullptr, "with no notes the list has nothing to open");
+    c.setCursor(3 * bar, false); c.addMarkerAtCursor("Chorus");
+    c.setCursor(bar, false); c.addMarkerAtCursor("Verse");
+    std::uint32_t verse = 0, chorus = 0;
+    for (const auto& m : rig.t().markers) (m.name == "Verse" ? verse : chorus) = m.id;
+    require(commands.execute(rack_cmd::SetSongMarkerNote{chorus, "Everything in\nsecond line"}).ok
+            && commands.execute(rack_cmd::SetSongMarkerNote{verse, "Drums out"}).ok
+            && commands.execute(rack_cmd::SetTrackNotes{1, "Retake the vocal"}).ok, "notes are set");
+    rig.menu.reset();
+    rig.rightClick(rig.ruler(2 * bar));
+    const auto items = rig.menu.items();
+    const auto* first = entry(items, TimelineCanvas::cmdNoteListBase);
+    const auto* second = entry(items, TimelineCanvas::cmdNoteListBase + 1);
+    const auto* third = entry(items, TimelineCanvas::cmdNoteListBase + 2);
+    require(first && second && third && entry(items, TimelineCanvas::cmdNoteListBase + 3) == nullptr, "each note is one line");
+    require(first && first->text.startsWith("Track ") && first->text.endsWith("Retake the vocal"), "tracks come first");
+    require(second && second->text.contains("Verse") && second->text.contains("Drums out"), "then markers by position");
+    require(third && third->text.contains("Chorus") && third->text.endsWith("..."), "a long note is cut to its first line");
+    juce::String askedTitle, askedCurrent;
+    c.noteRequester = [&](const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> done) {
+        askedTitle = title; askedCurrent = current; done("Edited from the list");
+    };
+    rig.menu.done(TimelineCanvas::cmdNoteListBase + 1);
+    require(askedCurrent == "Drums out" && askedTitle.contains("Verse"), "choosing a marker note opens it");
+    require(rig.controller.document().timeline.findMarker(verse)->note == "Edited from the list", "and an edit is saved");
+    require(commands.undo() && rig.controller.document().timeline.findMarker(verse)->note == "Drums out", "as one Undo step");
+    rig.menu.reset();
+    rig.rightClick(rig.ruler(2 * bar));
+    rig.menu.done(TimelineCanvas::cmdNoteListBase);
+    require(askedCurrent == "Retake the vocal" && rig.controller.document().tracks[1].notes == "Edited from the list", "choosing a track note opens and saves it");
+    require(commands.execute(rack_cmd::SetSongMarkerNote{verse, {}}).ok, "a note is removed");
+    rig.menu.reset();
+    rig.rightClick(rig.ruler(2 * bar));
+    require(entry(rig.menu.items(), TimelineCanvas::cmdNoteListBase + 2) == nullptr && entry(rig.menu.items(), TimelineCanvas::cmdNoteListBase + 1) != nullptr, "and leaves the list");
+    std::cout << "PASS: notes list\n";
+}
+
 // ---- playing from the timeline -------------------------------------------------------------------------------
 static void playbackChecks() {
     Rig rig;
@@ -3241,6 +3287,7 @@ int main() {
     zoomAndScrollChecks();
     loopChecks();
     markerChecks();
+    notesListChecks();
     tempoChecks();
     meterChecks();
     playbackChecks();
