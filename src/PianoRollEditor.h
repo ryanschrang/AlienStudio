@@ -303,6 +303,11 @@ public:
         useSongChord.setName("Use Song chord for stamp");
         useSongChord.setTooltip("Use the Song chord at the first occurrence of the cursor in this placement. Root (MIDI) chooses the octave.");
         useSongChord.onClick = [this] { updateChordSource(); refreshChordPreview(); };
+        addChildComponent(scaleChord);   // MIDI-06 Chord Stamp: the triad the project scale gives the root
+        scaleChord.setButtonText("Chord from scale");
+        scaleChord.setName("Chord stamp follows project scale");
+        scaleChord.setTooltip("Stamp the triad the project scale gives the Root note (C in C major is major, D is minor, B is diminished). The root must be in the scale. Offered once a seven-note project scale is defined.");
+        scaleChord.onClick = [this] { updateChordSource(); refreshChordPreview(); };
         addChildComponent(previewChordButton);
         previewChordButton.setButtonText("Preview");
         previewChordButton.setName("Preview chord stamp");
@@ -1022,6 +1027,7 @@ public:
             seed.setBounds(360, 113, 110, 26);
             previewChordButton.setBounds(480, 113, 88, 28);
             useSongChord.setBounds(580, 113, 150, 26);
+            scaleChord.setBounds(740, 113, 150, 26);
         } else if (tools.getSelectedId() == 11) {
             const int available = getWidth() - 220;
             const int modeWidth = juce::jmin(140, available / 4);
@@ -2849,7 +2855,7 @@ private:
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
                                                                  &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &bassStyle, &recombineMode, &shapeContour,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale, &doubleScale,
-                                                                 &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
+                                                                 &chordType, &chordTypeLabel, &previewChordButton, &useSongChord, &scaleChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
                                                                  &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary, &chordSnap })
             child->setVisible(false);
@@ -3008,7 +3014,9 @@ private:
                 closeToolPanel();
             } else {
                 endEdit();
-                const auto message = !resolved ? juce::String("No changes: no Song chord at the cursor in this placement.")
+                const auto message = !resolved ? (scaleChord.getToggleState() && !useSongChord.getToggleState()
+                        ? juce::String("No changes: the root is not a note of the project scale.")
+                        : juce::String("No changes: no Song chord at the cursor in this placement."))
                     : result.status == ChordStampStatus::capacityExceeded
                     ? juce::String("No changes: the chord would exceed the ") + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + "-note limit."
                     : result.status == ChordStampStatus::outOfBounds
@@ -3138,7 +3146,13 @@ private:
     }
     std::optional<ChordStampSettings> resolvedChordSettings() const {
         auto settings = currentChordSettings();
-        if (!useSongChord.getToggleState()) return settings;
+        if (!useSongChord.getToggleState()) {
+            if (!scaleChord.getToggleState()) return settings;
+            const auto type = scaleChordType(projectMusicalScale, settings.root);
+            if (!type) return std::nullopt;
+            settings.type = *type;
+            return settings;
+        }
         const auto chord = currentSongChord();
         if (!chord) return std::nullopt;
         settings.root = settings.root / 12 * 12 + chord->root;
@@ -3148,8 +3162,11 @@ private:
     void updateChordSource() {
         const bool active = panelOpen && tools.getSelectedId() == 5;
         useSongChord.setVisible(active && songChordAvailable);
+        scaleChord.setVisible(active);
+        scaleChord.setEnabled(supportsProgressionScale(projectMusicalScale) && !useSongChord.getToggleState());
+        if (!scaleChord.isEnabled()) scaleChord.setToggleState(false, juce::dontSendNotification);
         if (!active) return;
-        chordType.setEnabled(!useSongChord.getToggleState());
+        chordType.setEnabled(!useSongChord.getToggleState() && !scaleChord.getToggleState());
         parameterLabels[0].setText(useSongChord.getToggleState() ? "Octave via MIDI" : "Root (MIDI)", juce::dontSendNotification);
         updateChordInversionRange();
     }
@@ -3198,6 +3215,7 @@ private:
         projectScaleSummary.setText(projectMusicalScale.defined
             ? "Project: " + juce::String(scalePitchClassName(projectMusicalScale.rootPitchClass)) + " " + scaleType.getItemText(static_cast<int>(projectMusicalScale.type))
             : juce::String("No project scale defined"), juce::dontSendNotification);
+        updateChordSource();   // MIDI-06: Chord from scale follows the project scale
         refreshRows(); repaint();
     }
     void updateScaleSettings() {
@@ -3291,7 +3309,7 @@ private:
     std::array<juce::Label, 3> parameterLabels;
     std::array<juce::Slider, 3> parameters;
     juce::Slider seed;
-    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords, connectScale, doubleScale;
+    juce::ToggleButton descending, previewChordButton, useSongChord, scaleChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords, connectScale, doubleScale;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
