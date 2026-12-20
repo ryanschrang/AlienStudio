@@ -110,17 +110,17 @@ private:
     static constexpr int rowHeight = 34;
 
     struct BlockRow final : juce::Component {
-        juce::Label name; juce::ToggleButton bypass{"Off"}; juce::Slider mix; juce::TextButton left{"<"}, right{">"}, remove{"x"};
+        juce::Label name; juce::ToggleButton bypass{"Off"}; juce::Slider mix; juce::TextButton edit{"Edit"}, left{"<"}, right{">"}, remove{"x"};
         BlockRow() {
             mix.setRange(0.0, 1.0, 0.01); mix.setSliderStyle(juce::Slider::LinearHorizontal); mix.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-            mix.setTitle("Dry/wet mix"); left.setTitle("Move earlier"); right.setTitle("Move later"); remove.setTitle("Remove");
+            mix.setTitle("Dry/wet mix"); edit.setTitle("Edit this tool's settings"); left.setTitle("Move earlier"); right.setTitle("Move later"); remove.setTitle("Remove");
             name.setColour(juce::Label::textColourId, ui::colours::text);
-            for (auto* c : std::array<juce::Component*, 6>{&name, &bypass, &mix, &left, &right, &remove}) addAndMakeVisible(c);
+            for (auto* c : std::array<juce::Component*, 7>{&name, &bypass, &mix, &edit, &left, &right, &remove}) addAndMakeVisible(c);
         }
         void resized() override {
             auto r = getLocalBounds().reduced(2);
             remove.setBounds(r.removeFromRight(28)); right.setBounds(r.removeFromRight(28)); left.setBounds(r.removeFromRight(28));
-            bypass.setBounds(r.removeFromRight(52)); mix.setBounds(r.removeFromRight(110)); name.setBounds(r);
+            edit.setBounds(r.removeFromRight(46)); bypass.setBounds(r.removeFromRight(52)); mix.setBounds(r.removeFromRight(110)); name.setBounds(r);
         }
         void paint(juce::Graphics& g) override { g.setColour(ui::colours::raised); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1), 4.0f); }
     };
@@ -175,6 +175,7 @@ private:
             row->mix.setValue(e.wet, juce::dontSendNotification);
             row->bypass.onClick = [this, i, r = row.get()] { if (model.setBypass(i, r->bypass.getToggleState())) refreshStatus(); };
             row->mix.onValueChange = [this, i, r = row.get()] { if (!refreshing) model.setWet(i, static_cast<float>(r->mix.getValue())); };
+            row->edit.onClick = [this, i, r = row.get()] { editBlock(i, r->edit); };
             row->left.onClick = [this, i] { if (model.move(i, i - 1)) refresh(); };
             row->right.onClick = [this, i] { if (model.move(i, i + 1)) refresh(); };
             row->remove.onClick = [this, i] { if (model.remove(i)) refresh(); };
@@ -186,6 +187,38 @@ private:
         undoButton.setEnabled(model.canUndo());
         layoutCanvas();
         refreshStatus();
+    }
+    // REQ-21 slice 2: a pop-up of sliders, one per parameter of the block, that sets the block's own settings.
+    struct ParameterPanel final : juce::Component {
+        struct Row { juce::Label name; juce::Slider value; juce::String id; };
+        std::vector<std::unique_ptr<Row>> rows;
+        ParameterPanel(plug_studio::Model& model, int block, std::function<void()> changed) {
+            for (const auto& p : model.parameters(block)) {
+                auto row = std::make_unique<Row>();
+                row->id = p.id;
+                row->name.setText(p.name, juce::dontSendNotification);
+                row->name.setColour(juce::Label::textColourId, ui::colours::text);
+                row->value.setRange(0.0, 1.0, 0.001); row->value.setSliderStyle(juce::Slider::LinearHorizontal);
+                row->value.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0); row->value.setTitle(p.name);
+                row->value.setValue(p.value, juce::dontSendNotification);
+                row->value.onValueChange = [&model, block, changed, r = row.get()] {
+                    if (model.setParameter(block, r->id, static_cast<float>(r->value.getValue()))) changed();
+                };
+                addAndMakeVisible(row->name); addAndMakeVisible(row->value);
+                rows.push_back(std::move(row));
+                if (rows.size() >= 24) break;
+            }
+            setSize(340, std::max(40, static_cast<int>(rows.size()) * 26 + 8));
+        }
+        void resized() override {
+            auto r = getLocalBounds().reduced(4);
+            for (auto& row : rows) { auto line = r.removeFromTop(26); row->name.setBounds(line.removeFromLeft(130)); row->value.setBounds(line); }
+        }
+    };
+    void editBlock(int block, juce::Component& anchor) {
+        auto panel = std::make_unique<ParameterPanel>(model, block, [this] { refreshStatus(); });
+        if (panel->rows.empty()) { setStatus("This tool has no settings to edit."); return; }
+        juce::CallOutBox::launchAsynchronously(std::move(panel), anchor.getScreenBounds(), this);
     }
     void refreshStatus() {
         undoButton.setEnabled(model.canUndo());
