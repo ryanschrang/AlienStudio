@@ -7,6 +7,7 @@
 // this file; a drag is previewed on a copy and committed once, so each gesture is
 // one undo step.
 #include "AudioGrooveExtract.h"
+#include "AudioGrooveWarp.h"
 #include "ClipBin.h"
 #include "ChordDetect.h"
 #include "ChordDetectAudio.h"
@@ -133,6 +134,8 @@ public:
     std::function<void(const juce::String&)> onMessage;
     // PARITY-29: add an extracted audio groove to the piano-roll Groove Pool.
     std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
+    // PARITY-29: the Groove Pool's names and grooves, for "Groove audio" on a warped clip.
+    std::function<std::vector<std::pair<juce::String, groove::Template>>()> onListGrooves;
     std::function<void()> onRackSampleCreated;
     std::function<void()> onViewChanged;                       // zoom or scroll changed
     std::function<void()> onStateChanged;                      // selection, cursor, loop or length changed
@@ -1024,13 +1027,15 @@ public:
         return result.changed;
     }
     // REQ-18: with `quantize`, the detected markers are snapped onto the grid as it is now (one Undo step).
-    void detectTransients(std::uint32_t id, bool quantize = false) {
+    // PARITY-29: with `groove`, each marker moves onto the groove's place for its sixteenth (AudioGrooveWarp.h).
+    void detectTransients(std::uint32_t id, bool quantize = false, std::optional<groove::Template> groove = {}) {
         juce::Component::SafePointer<TimelineCanvas> safe(this);
         const auto grid = gridTicks();
-        controller.detectRegionTransients(id, [safe, quantize, grid, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
+        controller.detectRegionTransients(id, [safe, quantize, grid, groove, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
             // The canvas may be gone by now; the edit is still the project's.
             if (quantize) markers = quantizeWarpMarkers(markers, grid, 1.0);
-            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, quantize ? "Quantize audio" : "Detect warp transients");
+            if (groove) if (const auto* r = c.document().timeline.find(clip)) markers = groove::applyToWarp(markers, *groove, groove::Settings{}, r->start - r->offset);
+            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, groove ? "Groove audio" : quantize ? "Quantize audio" : "Detect warp transients");
             if (safe == nullptr) return;
             if (!result.ok) safe->say(result.error);
             else if (result.changed) safe->afterEdit();
@@ -1429,7 +1434,7 @@ public:
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove,
-                   cmdQuickSliceBase = 6000,
+                   cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
@@ -2387,6 +2392,13 @@ private:
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
                     menu.addItem(cmdQuantizeAudio,"Quantize audio to grid (from transients)",!r->warp.empty());
+                    {   // PARITY-29: a Groove Pool groove applied through the warp markers
+                        juce::PopupMenu grooveMenu;
+                        const auto pool = onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{};
+                        for (std::size_t i = 0; i < pool.size(); ++i) grooveMenu.addItem(cmdGrooveAudioBase + static_cast<int>(i), pool[i].first, !r->warp.empty());
+                        if (pool.empty()) grooveMenu.addItem(-1, "The Groove Pool is empty", false);
+                        menu.addSubMenu("Groove audio (from transients)", grooveMenu);
+                    }
                     menu.addItem(cmdExtractAudioGroove, "Extract groove from audio to Groove Pool",
                                  source.audio != nullptr && !source.audio->streamed() && onAddGrooveToPool != nullptr);
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
@@ -2429,6 +2441,12 @@ private:
                 menu.addItem(cmdDetectSelectedChords, "Detect chords from selected clips");
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
                                            audio = source.audio, path = source.audioFilePath, chordSelection = selected](int id) {
+                if (id >= cmdGrooveAudioBase && id < cmdGrooveAudioBase + 64) {   // PARITY-29: Groove audio
+                    const auto pool = onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{};
+                    const auto index = static_cast<std::size_t>(id - cmdGrooveAudioBase);
+                    if (index < pool.size()) detectTransients(region, false, pool[index].second);
+                    return;
+                }
                 switch (id) {
                 case cmdQuickSampleSource:
                 case cmdQuickGranularSource:
@@ -4851,6 +4869,7 @@ public:
         canvas.onAddGrooveToPool = [this](const juce::String& name, const groove::Template& groove) {
             return onAddGrooveToPool ? onAddGrooveToPool(name, groove) : false;
         };
+        canvas.onListGrooves = [this] { return onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{}; };
         setName("Arrangement");
         addAndMakeVisible(sectionsButton);
         sectionsButton.setButtonText("Sections...");
@@ -4965,6 +4984,7 @@ public:
     std::function<void(std::int64_t from, std::int64_t to)> onExport;   // to == -1: through the end of the song; while exporting, the button asks to cancel with (0, -1)
     // PARITY-29: Session/Song audio extract lands in the piano-roll Groove Pool.
     std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
+    std::function<std::vector<std::pair<juce::String, groove::Template>>()> onListGrooves;   // PARITY-29: the Groove Pool
     std::function<void()> onTitleChanged;                                // the subtitle (length, clips, loop) changed
     std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;   // lets the tests answer for the user
 

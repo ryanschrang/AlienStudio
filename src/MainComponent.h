@@ -1154,6 +1154,7 @@ private:
         timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
             return pianoRoll.addGrooveToPool(name, groove);
         };
+        timelineView.onListGrooves = [this] { return pianoRoll.groovePool(); };
         timelineView.onFreezeTrack=[this](int track){startTrackFreeze(track);};
         // The automation editor offers the parameters of the plugins on the chosen track (T1-09).
         timelineView.trackAutomation().pluginParameters = [this](int track) {
