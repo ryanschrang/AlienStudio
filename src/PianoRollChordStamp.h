@@ -1,6 +1,9 @@
 #pragma once
 
 #include "PianoRollProcessing.h"
+#include "PianoRollScale.h"
+#include <bit>
+#include <optional>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -32,6 +35,25 @@ struct ChordStampResult {
     PianoRollSelection selection;
     bool changed() const noexcept { return status == ChordStampStatus::stamped; }
 };
+
+// MIDI-06: the triad the project scale gives the note `rootPitch`, stacking thirds within the scale (C in C major is major, D is
+// minor, B is diminished; harmonic minor's third degree is augmented). Only for a defined seven-note scale; empty when the project
+// has none or the note is not in it.
+inline std::optional<ChordType> scaleChordType(const ProjectMusicalScale& scale, int rootPitch) noexcept {
+    if (!scale.defined || !scale.valid() || rootPitch < 0 || rootPitch > 127) return std::nullopt;
+    const auto mask = scaleMask(scale.type);
+    if (std::popcount(mask) != 7) return std::nullopt;
+    std::array<int, 7> degrees{};
+    int count = 0;
+    for (int semitone = 0; semitone < 12; ++semitone) if (mask & (1u << semitone)) degrees[static_cast<std::size_t>(count++)] = semitone;
+    const int relative = ((rootPitch - scale.rootPitchClass) % 12 + 12) % 12;
+    int degree = -1;
+    for (int i = 0; i < 7; ++i) if (degrees[static_cast<std::size_t>(i)] == relative) degree = i;
+    if (degree < 0) return std::nullopt;
+    const auto at = [&](int index) { return degrees[static_cast<std::size_t>(index % 7)] + (index / 7) * 12; };
+    const int third = at(degree + 2) - at(degree), fifth = at(degree + 4) - at(degree);
+    return fifth == 8 ? ChordType::augmented : fifth == 6 ? ChordType::diminished : third == 3 ? ChordType::minor : ChordType::major;
+}
 
 inline ChordPitches chordPitches(const ChordStampSettings& settings) noexcept {
     ChordPitches result;

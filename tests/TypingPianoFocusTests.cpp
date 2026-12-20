@@ -594,6 +594,31 @@ static void checkPianoRollProcessing() {
     roll.setSongChordAvailable(false);
     roll.songChordAtCursor = {};
     require(roll.songChordSpans().empty(), "a Session clip shows no Song chords");
+    {   // MIDI-06: Chord Stamp can take the triad from the project scale.
+        roll.grabKeyboardFocus();
+        shortcut('c', juce::ModifierKeys::altModifier);
+        auto* fromScale = dynamic_cast<juce::ToggleButton*>(control("Chord stamp follows project scale"));
+        require(fromScale && fromScale->isShowing() && !fromScale->isEnabled() && !fromScale->getToggleState(), "Chord from scale is offered but off without a project scale");
+        roll.setProjectScaleContext({true, 0, alien::ScaleType::major}, 1);
+        fromScale = dynamic_cast<juce::ToggleButton*>(control("Chord stamp follows project scale"));
+        require(fromScale && fromScale->isEnabled(), "Chord from scale is on offer once a seven-note scale is defined");
+        click("Chord stamp follows project scale");
+        setValue("Chord root MIDI note", 62);
+        setValue("Chord inversion", 0);
+        roll.setInsertionStep(0);
+        click("Apply piano roll processing");
+        std::set<int> scaleChordPitches;
+        for (std::size_t i = 0; i < roll.getPattern().notes.size(); ++i) scaleChordPitches.insert(roll.getPattern().notes[i].pitch);
+        require(scaleChordPitches == std::set<int>({62, 65, 69}), "D in C major stamps the D minor triad");
+        roll.undo();
+        require(roll.getPattern().notes.size() == 0, "one undo removes the scale chord");
+        roll.grabKeyboardFocus();
+        shortcut('c', juce::ModifierKeys::altModifier);
+        require(dynamic_cast<juce::ToggleButton*>(control("Chord stamp follows project scale"))->getToggleState(), "Chord from scale stays on when the panel reopens");
+        setValue("Chord root MIDI note", 61);
+        click("Apply piano roll processing");
+        require(roll.isProcessingPanelOpen() && !roll.canUndo() && roll.getPattern().notes.size() == 0, "a root outside the scale is refused without history");
+    }
 
     // Scale guides change the background immediately and snap only new pitch
     // entry or deliberate pitch moves while the option is enabled.

@@ -58,5 +58,28 @@ int main() {
         settings.inversion = 0;
         require(chordPitches(settings).count >= 3, "every exposed chord type generates pitches");
     }
+    {   // MIDI-06: the triad the project scale gives a root.
+        const ProjectMusicalScale cMajor{true, 0, ScaleType::major};
+        const auto name = [&](const ProjectMusicalScale& scale, int pitch) { return scaleChordType(scale, pitch); };
+        require(name(cMajor, 60) == ChordType::major && name(cMajor, 62) == ChordType::minor && name(cMajor, 64) == ChordType::minor
+                && name(cMajor, 65) == ChordType::major && name(cMajor, 67) == ChordType::major && name(cMajor, 69) == ChordType::minor
+                && name(cMajor, 71) == ChordType::diminished, "C major gives I ii iii IV V vi vii-dim");
+        require(name(cMajor, 61) == std::nullopt && name(cMajor, 66) == std::nullopt, "a root outside the scale gives none");
+        require(name(cMajor, 72) == ChordType::major && name(cMajor, 12) == ChordType::major, "the octave does not matter");
+        const ProjectMusicalScale aMinor{true, 9, ScaleType::naturalMinor};
+        require(name(aMinor, 69) == ChordType::minor && name(aMinor, 72) == ChordType::major && name(aMinor, 74) == ChordType::minor
+                && name(aMinor, 71) == ChordType::diminished && name(aMinor, 76) == ChordType::minor, "A natural minor gives i III iv v and ii-dim");
+        const ProjectMusicalScale aHarmonic{true, 9, ScaleType::harmonicMinor};
+        require(name(aHarmonic, 72) == ChordType::augmented && name(aHarmonic, 76) == ChordType::major, "harmonic minor gives III augmented and V major");
+        const ProjectMusicalScale dDorian{true, 2, ScaleType::dorian};
+        require(name(dDorian, 62) == ChordType::minor && name(dDorian, 67) == ChordType::major && name(dDorian, 71) == ChordType::diminished, "D dorian gives i IV and vi-dim");
+        require(name({false, 0, ScaleType::major}, 60) == std::nullopt, "no project scale gives none");
+        require(name({true, 0, ScaleType::majorPentatonic}, 60) == std::nullopt && name({true, 0, ScaleType::chromatic}, 60) == std::nullopt
+                && name({true, 0, ScaleType::blues}, 60) == std::nullopt, "scales without seven notes give none");
+        require(name(cMajor, -1) == std::nullopt && name(cMajor, 128) == std::nullopt, "a pitch outside MIDI gives none");
+        ChordStampSettings stamp;
+        stamp.root = 62; stamp.type = *name(cMajor, 62);
+        require(chordPitches(stamp).values[1] == 65, "D in C major stamps D F A");
+    }
     std::cout << "PASS: chord types, inversions, stamping and transactional limits\n";
 }
