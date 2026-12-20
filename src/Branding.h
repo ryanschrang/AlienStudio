@@ -55,13 +55,20 @@ public:
     explicit SplashWindow(juce::String versionText) : version(std::move(versionText)) {
         setOpaque(false);
         setSize(720, 380);
+#if ! JUCE_WINDOWS
+        // On Windows the shadower's child windows paint an opaque black box behind the
+        // rounded card, so the native layered window is used without it there.
         shadow.setOwner(this);
+#endif
         startTimerHz(60);
     }
     ~SplashWindow() override { stopTimer(); }
 
     void showCentred() {
-        addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        // windowIsSemiTransparent makes the peer a layered window on Windows so the
+        // pixels outside the rounded card stay transparent instead of painting black.
+        addToDesktop(juce::ComponentPeer::windowIsTemporary
+                     | juce::ComponentPeer::windowIsSemiTransparent);
         if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
             setCentrePosition(display->userArea.getCentre());
         setAlwaysOnTop(true);
