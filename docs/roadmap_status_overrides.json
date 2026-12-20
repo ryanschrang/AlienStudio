@@ -145,7 +145,7 @@
   },
   "PARITY-36": {
     "state": "part",
-    "evidence": "#764, #767 add Ogg, MP3 and M4A; mono, metadata and batch not confirmed"
+    "evidence": "#764, #767 add Ogg, MP3 and M4A; the export dialog already has Mono, Title/Artist and one-render Ogg/MP3/M4A copies (WavExport.h SongExportDelivery, ExportFormatTests); this slice adds Album, Copyright and an MP3 bit rate (128-320 kbps). Not done: stems in the same pass as the copies, MP3 VBR, a BPM tag; MP3/M4A encode needs FFmpeg and is not run without ALIEN_TEST_FFMPEG"
   },
   "PARITY-37": {
     "state": "part",

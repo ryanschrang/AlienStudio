@@ -22,13 +22,16 @@ inline juce::File findFfmpeg() {
     return {};
 }
 
-inline juce::String metadataText(const juce::String& title, const juce::String& artist) {
+inline juce::String metadataText(const juce::String& title, const juce::String& artist,
+                                 const juce::String& album = {}, const juce::String& copyright = {}) {
     const auto escaped = [](const juce::String& value) {
         return value.replace("\\", "\\\\").replace("=", "\\=").replace(";", "\\;").replace("#", "\\#")
             .replace("\r\n", "\n").replaceCharacter('\r', '\n').replace("\n", "\\\n");
     };
     return ";FFMETADATA1\n" + (title.isEmpty() ? juce::String{} : "title=" + escaped(title) + "\n")
-        + (artist.isEmpty() ? juce::String{} : "artist=" + escaped(artist) + "\n");
+        + (artist.isEmpty() ? juce::String{} : "artist=" + escaped(artist) + "\n")
+        + (album.isEmpty() ? juce::String{} : "album=" + escaped(album) + "\n")
+        + (copyright.isEmpty() ? juce::String{} : "copyright=" + escaped(copyright) + "\n");
 }
 
 inline bool canLaunchEncoder(const juce::File& file) {
@@ -54,7 +57,7 @@ inline int mp3SampleRate(int renderRate) noexcept {
 // in an FFmetadata input file so punctuation in a title cannot change arguments.
 inline bool encode(const juce::File& ffmpeg, const juce::File& input, const juce::File& tags,
                    const juce::File& output, Codec codec, int renderRate, int channels, double gain,
-                   const std::atomic<bool>& cancelled, juce::String& error) {
+                   const std::atomic<bool>& cancelled, juce::String& error, int mp3Kbps = 320) {
     const bool mp3 = codec == Codec::mp3;
     const auto format = juce::String(mp3 ? "MP3" : "M4A/AAC");
     if (cancelled.load()) {
@@ -67,7 +70,7 @@ inline bool encode(const juce::File& ffmpeg, const juce::File& input, const juce
     args.addArray({"-map", "0:a:0", "-map_metadata", tags != juce::File{} ? "1" : "-1"});
     if (gain != 1.0) args.addArray({"-af", "volume=" + juce::String(gain, 17) + ":precision=float"});
     if (mp3) {
-        args.addArray({"-c:a", "libmp3lame", "-b:a", "320k", "-ar", juce::String(mp3SampleRate(renderRate)),
+        args.addArray({"-c:a", "libmp3lame", "-b:a", juce::String(mp3Kbps) + "k", "-ar", juce::String(mp3SampleRate(renderRate)),
                        "-id3v2_version", "3", "-f", "mp3"});
     } else {
         args.addArray({"-c:a", "aac", "-profile:a", "aac_low", "-b:a", channels == 1 ? "128k" : "256k",

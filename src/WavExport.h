@@ -46,8 +46,9 @@ private:
 struct SongExportDelivery {
     static constexpr int maxTagLength = 256;
     bool mono{}, oggCopy{};
-    juce::String title, artist;
+    juce::String title, artist, album, copyright;   // PARITY-36: every tag is optional; each is up to maxTagLength
     bool mp3Copy{}, aacCopy{};
+    int mp3Kbps{320};                               // constant bit rate of the MP3 copy: 128, 192, 256 or 320
     juce::File ffmpeg;
 
     bool usesExternalEncoder() const noexcept { return mp3Copy || aacCopy; }
@@ -60,11 +61,21 @@ struct SongExportDelivery {
         return formats.joinIntoString(", ");
     }
 
-    bool hasTags() const noexcept { return title.isNotEmpty() || artist.isNotEmpty(); }
-    std::unordered_map<juce::String, juce::String> tags(const char* titleKey, const char* artistKey) const {
+    static constexpr std::array<int, 4> mp3RateChoices{320, 256, 192, 128};   // the order of the dialog's list
+    static bool validMp3Kbps(int kbps) noexcept { return kbps == 128 || kbps == 192 || kbps == 256 || kbps == 320; }
+    bool tagsFit() const noexcept {
+        return title.length() <= maxTagLength && artist.length() <= maxTagLength && album.length() <= maxTagLength
+            && copyright.length() <= maxTagLength;
+    }
+    bool hasTags() const noexcept { return title.isNotEmpty() || artist.isNotEmpty() || album.isNotEmpty() || copyright.isNotEmpty(); }
+    // The key each format names a tag by (a RIFF INFO name for WAV, an ID3-style or Vorbis comment name for Ogg).
+    struct TagKeys { const char* title; const char* artist; const char* album; const char* copyright; };
+    std::unordered_map<juce::String, juce::String> tags(const TagKeys& keys) const {
         std::unordered_map<juce::String, juce::String> entries;
-        if (title.isNotEmpty()) entries.emplace(titleKey, title);
-        if (artist.isNotEmpty()) entries.emplace(artistKey, artist);
+        if (title.isNotEmpty()) entries.emplace(keys.title, title);
+        if (artist.isNotEmpty()) entries.emplace(keys.artist, artist);
+        if (album.isNotEmpty()) entries.emplace(keys.album, album);
+        if (copyright.isNotEmpty()) entries.emplace(keys.copyright, copyright);
         return entries;
     }
 };
@@ -129,7 +140,8 @@ inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::Fil
         case ExportFormat::wav: break;
     }
     return juce::WavAudioFormat().createWriterFor(stream, options.withMetadataValues(
-        delivery.tags(juce::WavAudioFormat::riffInfoTitle, juce::WavAudioFormat::riffInfoArtist)));
+        delivery.tags({juce::WavAudioFormat::riffInfoTitle, juce::WavAudioFormat::riffInfoArtist,
+                       juce::WavAudioFormat::riffInfoProductName, juce::WavAudioFormat::riffInfoCopyright})));
 }
 
 inline std::unique_ptr<juce::AudioFormatWriter> openOggExportWriter(const juce::File& file, int rate, int channels,
@@ -138,7 +150,8 @@ inline std::unique_ptr<juce::AudioFormatWriter> openOggExportWriter(const juce::
     if (!stream) return {};
     return juce::OggVorbisAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}
         .withSampleRate(rate).withNumChannels(channels).withBitsPerSample(32).withQualityOptionIndex(6)
-        .withMetadataValues(delivery.tags(juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist)));
+        .withMetadataValues(delivery.tags({juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist,
+                                           juce::OggVorbisAudioFormat::id3album, "COPYRIGHT"})));
 }
 // Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze.
 inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false) {
@@ -235,9 +248,12 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         error = "Use Song or loop export for mono, tags, and additional formats.";
         return false;
     }
-    if (delivery.title.length() > SongExportDelivery::maxTagLength || delivery.artist.length() > SongExportDelivery::maxTagLength
-        || (delivery.hasTags() && !batch && options.file.format != ExportFormat::wav)) {
-        error = "Title and artist need WAV or a compressed copy and can each contain up to 256 characters.";
+    if (!delivery.tagsFit() || (delivery.hasTags() && !batch && options.file.format != ExportFormat::wav)) {
+        error = "Tags need WAV or a compressed copy, and title, artist, album and copyright can each contain up to 256 characters.";
+        return false;
+    }
+    if (delivery.mp3Copy && !SongExportDelivery::validMp3Kbps(delivery.mp3Kbps)) {
+        error = "The MP3 bit rate is 128, 192, 256 or 320 kbps.";
         return false;
     }
     if (external && !delivery.ffmpeg.existsAsFile()) {
@@ -736,7 +752,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         std::unique_ptr<juce::TemporaryFile> tags;
         if (delivery.hasTags()) {
             tags = std::make_unique<juce::TemporaryFile>(folder->staging.getChildFile("tags.ffmeta"));
-            if (!tags->getFile().replaceWithText(external_export::metadataText(delivery.title, delivery.artist), false, false, "\n")) {
+            if (!tags->getFile().replaceWithText(external_export::metadataText(delivery.title, delivery.artist, delivery.album, delivery.copyright), false, false, "\n")) {
                 error = "Could not store the export tags.";
                 return false;
             }
@@ -745,7 +761,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         const auto encode = [&](const char* extension, external_export::Codec codec) {
             const auto output = folder->staging.getChildFile(target.getFileName() + extension);
             return external_export::encode(delivery.ffmpeg, staging->getFile(), metadata, output, codec,
-                                           options.file.sampleRate, channels, gain, cancelled, error);
+                                           options.file.sampleRate, channels, gain, cancelled, error, delivery.mp3Kbps);
         };
         if ((delivery.mp3Copy && !encode(".mp3", external_export::Codec::mp3))
             || (delivery.aacCopy && !encode(".m4a", external_export::Codec::aac))) return false;
