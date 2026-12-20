@@ -24,6 +24,8 @@
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
+#include "DjModuleLoader.h"
+#include "DjModulePanel.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
 #include "CommandPalette.h"
@@ -448,6 +450,7 @@ public:
         oscRemote.onClock = [this](const alien::osc_control::ClockAction& clock) { applyOscClock(clock); };
         oscRemote.onAction = [this](const alien::osc_control::Action& action) { applyOscAction(action); };
         applyOscRuntime(alien::loadOscSettings(alien::oscSettingsFile()), false);
+        loadDjModule();
         const auto oscStatus = oscRuntimeStatusText();
         syncViewButtons();
         startTimerHz(20);
@@ -806,6 +809,7 @@ private:
             Menu::State s;
             s.busy=projectBusy||controller.isBusy();
             s.pluginsOff=pluginHost.externalPluginsOff;
+            s.djModuleFound=djModuleFound;
             s.recording=controller.isRecording()||activeCapture!=nullptr;
             s.playing=engine.playing.load();s.view=tabs.getCurrentTabIndex();
             s.deviceView=workspace.isDeviceView();s.keyboardVisible=keyboardVisible;
@@ -908,6 +912,7 @@ private:
                 case Menu::userManual:openHelpDocument(alien::help::Document::userManual);break;
                 case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
+                case Menu::djModule:openDjModule();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
                         "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
@@ -2798,6 +2803,39 @@ private:
         panel->update(doc.tracks[track].name, labels, doc.sceneCount(),
                       !projectBusy && !controller.isBusy() && !controller.isRecording()
                           && !controller.isTrackFrozen(track), hits);
+    }
+
+    // DJ-01: the optional DJ module. Absent is normal (the menu entry stays hidden); a file that is there but
+    // will not load keeps the entry so the user can read why and what to do.
+    static void djModuleLog(int level, const char* message) {
+        alien::DiagnosticLog(alien::DiagnosticLog::defaultFile("dj-module.log")).write(level == 2 ? "error" : level == 1 ? "warn" : "info", message);
+    }
+    void loadDjModule() {
+        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        const auto dataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+        const auto override = juce::SystemStats::getEnvironmentVariable("ALIEN_DJ_MODULE_DIR", {});
+        const auto settingsDir = dataDir.getChildFile("Alien Studio").getChildFile("DJ").getFullPathName().toStdString();
+        AlienDjHost host{};
+        host.structSize = sizeof(AlienDjHost);
+        host.abiVersion = ALIEN_DJ_ABI_VERSION;
+        host.settingsDirUtf8 = settingsDir.c_str();
+        host.log = &MainComponent::djModuleLog;
+        const auto paths = alien::dj::candidatePaths(exeDir.getFullPathName().toStdString(),
+                                                     dataDir.getFullPathName().toStdString(), override.toStdString());
+        djLoad = djModule.loadFirst(paths, host);
+        djModuleFound = djLoad.status != alien::dj::LoadStatus::notFound;
+        if (djModuleFound && djLoad.status != alien::dj::LoadStatus::loaded) djModuleLog(1, djLoad.message.c_str());
+    }
+    void openDjModule() {
+        if (djModuleWindow) { djModuleWindow->toFront(true); return; }
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, djModule.info()));
+        options.dialogTitle = "DJ module";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        djModuleWindow = options.launchAsync();
     }
 
     void openScriptConsole() {
@@ -5476,7 +5514,10 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, djModuleWindow;
+    alien::dj::ModuleLoader djModule;
+    alien::dj::LoadResult djLoad;
+    bool djModuleFound{};
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();

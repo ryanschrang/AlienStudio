@@ -134,6 +134,17 @@ target_include_directories(AlienDeviceTiming PRIVATE src)
 target_compile_definitions(AlienDeviceTiming PRIVATE JUCE_APPLICATION_NAME_STRING="AlienDeviceTiming" JUCE_APPLICATION_VERSION_STRING="0.1")
 target_link_libraries(AlienDeviceTiming PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+# AlienDJ: the optional DJ module (DJ-01), shipped by its own Setup beside the app. No JUCE: the app loads it
+# through the plain C interface in src/DjModuleAbi.h (src/DjModuleLoader.h). Its output goes to
+# <build>/dj/<config> so the main installer, which packages *.exe from the app folder, never picks it up.
+add_library(AlienDJ SHARED src/dj/DjModule.cpp)
+target_compile_features(AlienDJ PRIVATE cxx_std_20)
+target_compile_definitions(AlienDJ PRIVATE ALIEN_DJ_VERSION="${PROJECT_VERSION}")
+set_target_properties(AlienDJ PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dj"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/dj/Debug"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/dj/Release")
+
 # The Release app-check group builds both command-line tools. They use the same JUCE
 # modules and plugin-host settings, so compile those modules once and share them.
 add_library(AlienHostToolsJuceShared STATIC)
@@ -648,6 +659,22 @@ if(BUILD_TESTING)
     target_include_directories(SandboxTransportTests PRIVATE src)
     target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
+
+    # DJ-01: the optional DJ module loader against real libraries (good, wrong version, cannot start, wrong exports).
+    # Plain C++ (no JUCE). The module itself is the AlienDJ target below; the test libraries are the same
+    # source compiled to report another version or to fail to start.
+    add_library(AlienDJTestBadAbi SHARED src/dj/DjModule.cpp)
+    target_compile_definitions(AlienDJTestBadAbi PRIVATE ALIEN_DJ_TEST_ABI_OFFSET=1)
+    add_library(AlienDJTestCreateFails SHARED src/dj/DjModule.cpp)
+    target_compile_definitions(AlienDJTestCreateFails PRIVATE ALIEN_DJ_TEST_CREATE_FAILS=1)
+    add_library(AlienDJTestNoFunctions SHARED tests/dj/DjTestNoFunctions.cpp)
+    add_executable(DjModuleLoaderTests tests/DjModuleLoaderTests.cpp)
+    target_include_directories(DjModuleLoaderTests PRIVATE src)
+    target_compile_features(DjModuleLoaderTests PRIVATE cxx_std_20)
+    target_link_libraries(DjModuleLoaderTests PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(DjModuleLoaderTests AlienDJ AlienDJTestBadAbi AlienDJTestCreateFails AlienDJTestNoFunctions)
+    add_test(NAME DjModuleLoaderTests COMMAND DjModuleLoaderTests
+        $<TARGET_FILE:AlienDJ> $<TARGET_FILE:AlienDJTestBadAbi> $<TARGET_FILE:AlienDJTestCreateFails> $<TARGET_FILE:AlienDJTestNoFunctions>)
 
     # Part 2 / B7: host client + AlienPluginWorker load a real VST3 over the transport (when the test plugin builds).
 
