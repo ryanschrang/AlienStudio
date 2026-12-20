@@ -3229,7 +3229,8 @@ private:
                                       "Lossless + M4A", "Lossless + Ogg + M4A", "Lossless + MP3 + M4A",
                                       "Lossless + Ogg + MP3 + M4A"}, "Deliverables");
         window->addComboBox("channels", {"Stereo", "Mono"}, "Channels");
-        window->addComboBox("mp3rate", {"320 kbps", "256 kbps", "192 kbps", "128 kbps"}, "MP3 bit rate");
+        window->addComboBox("mp3rate", {"320 kbps", "256 kbps", "192 kbps", "128 kbps", "Variable, V0 (best)", "Variable, V2", "Variable, V4"}, "MP3 bit rate");
+        window->addComboBox("bpmtag", {"No tempo tag", "Write the project tempo (MP3, M4A)"}, "Tempo tag");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
@@ -3306,8 +3307,10 @@ private:
             delivery.artist = window->getTextEditorContents("artist").trim();
             delivery.album = window->getTextEditorContents("album").trim();
             delivery.copyright = window->getTextEditorContents("copyright").trim();
-            delivery.mp3Kbps = alien::SongExportDelivery::mp3RateChoices[static_cast<std::size_t>(
-                std::clamp(window->getComboBoxComponent("mp3rate")->getSelectedItemIndex(), 0, 3))];
+            const int rateChoice = std::clamp(window->getComboBoxComponent("mp3rate")->getSelectedItemIndex(), 0, 6);
+            delivery.mp3Kbps = alien::SongExportDelivery::mp3RateChoices[static_cast<std::size_t>(std::min(rateChoice, 3))];
+            if (rateChoice >= 4) delivery.mp3Vbr = (rateChoice - 4) * 2;   // V0, V2, V4
+            if (window->getComboBoxComponent("bpmtag")->getSelectedItemIndex() == 1) delivery.bpm = std::round(safe->controller.document().bpm);
             if (delivery.hasTags() && settings.format != alien::ExportFormat::wav && !delivery.hasCopies()) {
                 safe->timelineView.setStatus("Tags need WAV or a compressed copy.");
                 return;

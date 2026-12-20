@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: this slice adds an MP3 variable bit rate (V0, V2, V4) and a tempo tag (MP3 TBPM, M4A tmpo) to the export dialog and SongExportDelivery. ExportFormatTests (Debug) check the tag text, the FFmpeg command line for constant and variable rates, and refusal of a bad tempo or quality. Not verified: real FFmpeg encoding of a VBR MP3 or a tagged copy (ALIEN_TEST_FFMPEG was not set here, no FFmpeg on this machine), the dialog in the running app. Still open: stems in the same pass as the copies, so PARITY-36 stays part.
