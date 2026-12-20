@@ -57,6 +57,7 @@
 #include "PluginPanel.h"
 #include "MasteringChain.h"
 #include "RackPreset.h"
+#include "PlugStudioView.h"
 #include "PluginPresetBrowser.h"
 #include "PluginPreflight.h"
 #include "PluginBlocklist.h"
@@ -4745,13 +4746,61 @@ private:
         if (stage == alien::RackStage::track)
             menu.addItem(3, "Save instrument rack as preset...", !state->instrument.descriptionXml.isEmpty() || !state->layers.empty());
         menu.addItem(2, "Load preset...", !controller.isTrackFrozen(pluginTarget()));
+        menu.addSeparator();   // REQ-21: build a personal effect from the stock tools
+        menu.addItem(4, "Plug Studio...");
+        menu.addItem(5, "Save rack as user device...", !state->effects.empty());
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.rackPresetButton()), [safe](int id) {
             if (safe == nullptr) return;
             if (id == 1) safe->saveRackPreset();
             else if (id == 3) safe->saveInstrumentRackPreset();
             else if (id == 2) safe->chooseRackPreset();
+            else if (id == 4) safe->openPlugStudio(std::nullopt);
+            else if (id == 5) safe->openPlugStudioFromRack();
         });
+    }
+    // REQ-21 slice 1: Plug Studio. A resizable window to build a device from stock tools, save it to Documents/Alien Studio/
+    // User Devices and insert it into the rack the Plugins page shows (one Undo step).
+    void openPlugStudio(std::optional<alien::user_device::Device> start) {
+        if (plugStudioWindow != nullptr) {
+            if (start) if (auto* view = dynamic_cast<alien::PlugStudioView*>(plugStudioWindow->getContentComponent())) view->startFrom(std::move(*start));
+            plugStudioWindow->toFront(true); return;
+        }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        auto* view = new alien::PlugStudioView([safe](const alien::user_device::Device& device) -> juce::String {
+            if (safe == nullptr) return {};
+            return safe->insertUserDevice(device);
+        });
+        if (start) view->startFrom(std::move(*start));
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(view);
+        options.dialogTitle = "Plug Studio";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        options.escapeKeyTriggersCloseButton = false;
+        plugStudioWindow = options.launchAsync();
+    }
+    void openPlugStudioFromRack() {
+        snapshotPlugins(SnapshotReason::save);
+        const auto [stage, rack] = pluginRackAddress();
+        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        if (state == nullptr || state->effects.empty()) { pluginPanel.setStatus("This rack has no effects to save as a device."); return; }
+        auto device = alien::user_device::fromRack(*state, {});
+        if (const auto why = alien::user_device::problem(device); why.isNotEmpty()) { pluginPanel.setStatus(why); return; }
+        openPlugStudio(std::move(device));
+    }
+    juce::String insertUserDevice(const alien::user_device::Device& device) {
+        if (projectBusy || controller.isBusy()) return "Wait for the save, import or export to finish.";
+        if (controller.isTrackFrozen(pluginTarget())) return "Unfreeze the track before changing its instrument or effects.";
+        const auto [stage, rack] = pluginRackAddress();
+        const auto result = alien::user_device::insert(controller, stage, rack, device, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
+        if (result.ok) applyMacros(false);
+        refreshPlugins();
+        const auto name = device.name.isEmpty() ? juce::String("the device") : device.name;
+        if (result.ok) pluginPanel.setStatus("Inserted " + name + " (" + juce::String(device.rack.effects.size()) + " effects). One Undo removes it.");
+        return result.ok ? "Inserted " + name + ". One Undo removes it." : result.error;
     }
     void saveRackPreset() {
         snapshotPlugins(SnapshotReason::save);   // the plugins' current sound, not the state they were loaded with
@@ -5399,7 +5448,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();
