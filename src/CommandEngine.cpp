@@ -2000,6 +2000,26 @@ PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track
     return out;
 }
 
+PitchCorrectClipResult cleanSampleClip(ProjectController& controller, int track, int scene, const juce::File& folder, sample_clean::Preset preset) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Cleaning needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > sample_clean::maxSeconds) return refuse("Cleaning reads at most two minutes of audio.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the cleaned clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " clean",
+                                         sample_clean::renderClip(*clip.audio, preset), "Clean sample");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
 PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits) {
     PitchCorrectClipResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
