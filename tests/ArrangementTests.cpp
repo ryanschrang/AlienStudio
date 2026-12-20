@@ -199,7 +199,9 @@ int main() {
     slicedDrumExportTests();
     mailboxTests();
     // Clips point at shared notes, so a song snapshot stays small (it was 16 MiB of copied notes).
-    static_assert(sizeof(alien::ArrangementPlayback) < 64 * 1024, "a song snapshot holds pointers, not notes");
+    // The clip table grows with tracks x scenes (the 64 KiB limit is for the default 32 x 64 profile).
+    static_assert(sizeof(alien::ArrangementPlayback) < 64 * 1024 * (alien::maxSessionTracks * alien::maxSessionScenes) / (32 * 64) + 1,
+                  "a song snapshot holds pointers, not notes");
     {
         alien::SharedPianoRoll none;
         check(none.shared() == nullptr && none->notes.size() == 0 && none->valid() && &none.get() == &alien::emptyPianoRoll(),
