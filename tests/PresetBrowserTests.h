@@ -161,6 +161,47 @@ static void presetBrowserChecks() {
         require(slider(sawEditor, "Harmonic 1 level") == nullptr, "a saw has no harmonic sliders");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // INST-05: a modal patch's struck material is editable, saved and loaded; other patches carry none.
+        int modalBase = 0;
+        while (alien::presets[static_cast<std::size_t>(modalBase)].waveform != alien::Waveform::modal) ++modalBase;
+        alien::user_synth::Preset bar{"User bar", modalBase, alien::presets[static_cast<std::size_t>(modalBase)]};
+        bar.patch.material = 2;   // Glass
+        alien::user_synth::Preset saw{"Saw", 0, alien::presets[0]};
+        require(alien::user_synth::save(patchFile, {saw, bar}), "writes a modal patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.material == 2, "round trips the material");
+        auto fixture = juce::JSON::parse(patchFile);
+        require(!fixture.getArray()->getReference(0).hasProperty("material") && fixture.getArray()->getReference(1).hasProperty("material"), "only modal patches carry a material");
+        auto* barFields = fixture.getArray()->getReference(1).getDynamicObject();
+        barFields->removeProperty("material");
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)), "writes a file without a material");
+        const auto inherited = alien::user_synth::load(patchFile);
+        require(inherited && inherited->back().patch.material == alien::presets[static_cast<std::size_t>(modalBase)].material, "an older file keeps the factory material");
+        barFields->setProperty("material", 4);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "a material out of range is refused");
+        barFields->setProperty("material", 1.5);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "a fractional material is refused");
+        const auto back = alien::user_synth::fromVar(alien::user_synth::toVar(modalBase, bar.patch));
+        require(back && back->patch.material == 2 && !alien::user_synth::sameEditable(bar.patch, alien::presets[static_cast<std::size_t>(modalBase)]), "project JSON carries the material, and it counts as an edit");
+        const auto comboBox = [](alien::SynthPatchEditor& editor, const juce::String& name) -> juce::ComboBox* {
+            for (auto* child : editor.getChildren()) if (auto* c = dynamic_cast<juce::ComboBox*>(child); c && c->getName() == name) return c;
+            return nullptr;
+        };
+        alien::Patch heard{}; bool retriggered = false; alien::user_synth::Preset saved;
+        alien::SynthPatchEditor editor(bar, [&](alien::Patch patch, bool retrigger) { heard = patch; retriggered = retrigger; },
+                                       [&](alien::user_synth::Preset preset) { saved = std::move(preset); return true; }, {});
+        auto* material = comboBox(editor, "Material");
+        require(material != nullptr && material->getNumItems() == alien::modal::materialCount && material->getSelectedId() == 3 && material->getItemText(0) == "Wooden bar" && material->getItemText(3) == "Membrane",
+                "the editor offers the four materials, set to the patch's");
+        if (material) material->setSelectedId(4, juce::sendNotificationSync);
+        require(heard.material == 3 && retriggered, "choosing a material auditions it");
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(saved.name == "User bar" && saved.patch.material == 3, "Save keeps the chosen material");
+        alien::SynthPatchEditor sawEditor(saw, {}, {}, {});
+        require(comboBox(sawEditor, "Material") == nullptr, "a saw has no material choice");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-03 part 2: a user wavetable is saved with its patch, imported from a WAV file, drawn and played.
         namespace wt = alien::wavetable;
         wt::Harmonics shape{}; shape[0] = 1.0f; shape[2] = 0.5f; shape[wt::userHarmonics + 1] = 0.25f;

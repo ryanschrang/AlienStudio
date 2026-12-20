@@ -108,6 +108,20 @@ static void projectSettingCommandChecks() {
             require(!cmd::parse(cmd::name(withLevels), broken, error) && error.contains("addLevels"), "two levels are refused");
         }
 
+        {   // INST-05: a struck patch's material travels in the script form and is refused out of range.
+            int modalBase = 0;
+            while (alien::presets[static_cast<std::size_t>(modalBase)].waveform != alien::Waveform::modal) ++modalBase;
+            auto bar = alien::presets[static_cast<std::size_t>(modalBase)]; bar.material = 3;
+            const cmd::Command withMaterial{cmd::SetLiveUserPatch{modalBase, bar}};
+            const auto text = juce::JSON::toString(cmd::arguments(withMaterial));
+            const auto again = cmd::parse(cmd::name(withMaterial), juce::JSON::parse(text), error);
+            require(again && juce::JSON::toString(cmd::arguments(*again)) == text && std::get<cmd::SetLiveUserPatch>(*again).patch.material == 3,
+                    "SetLiveUserPatch keeps the material through JSON");
+            auto broken = juce::JSON::parse(text);
+            broken.getDynamicObject()->setProperty("material", 9);
+            require(!cmd::parse(cmd::name(withMaterial), broken, error) && error.contains("material"), "a material out of range is refused");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
