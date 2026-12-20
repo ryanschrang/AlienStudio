@@ -4,6 +4,7 @@
 #include "AudioFileWrite.h"
 #include "PitchCorrectRender.h"
 #include "DenoiseRender.h"
+#include "SampleCleanRender.h"
 #include "PitchNotes.h"
 #include "MusicalContext.h"
 #include "ClipTempo.h"
@@ -810,6 +811,10 @@ PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track
 // Denoise (REQ-20 slice 2): the clip rendered offline with the noise heard between `noiseFromSec` and `noiseToSec` taken out
 // (DenoiseRender.h), by `amount` 0 to 1, saved in `folder` and placed in the next empty cell (the original stays), as one Undo step.
 PitchCorrectClipResult denoiseClip(ProjectController& controller, int track, int scene, const juce::File& folder, double noiseFromSec, double noiseToSec, double amount);
+// Clean sample (REQ-20 slice 1): a Session audio clip rendered offline through a fixed chain of stock processors chosen by
+// `preset` (SampleCleanRender.h), saved as a WAV in `folder` and placed in the next empty cell of its track (the original
+// stays), as one Undo step. At most two minutes of decoded audio; no model, no network.
+PitchCorrectClipResult cleanSampleClip(ProjectController& controller, int track, int scene, const juce::File& folder, sample_clean::Preset preset);
 
 // Match to the project tempo (TEMPO-02): a Session audio clip's tempo is detected (ClipTempo.h), and the clip is
 // time-stretched with its pitch kept (TempoWarp.h) to the project tempo, saved as a WAV in `folder` and placed in the
