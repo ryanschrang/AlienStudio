@@ -150,7 +150,9 @@ Milestone F (Perform) starts only after the shared clip model (T1-03) is stable.
 
 - **Source conversion pipeline (CONV-01 to CONV-03):** audio -> stems -> MIDI, chords and
   groove -> sampler or instrument -> editable pattern. Stem separation alone no longer
-  differentiates (Ableton Live 12 has it); the pipeline does.
+  differentiates (Ableton Live 12 has it); the pipeline does. CONV-02 turnkey plan (PARITY-35):
+  download MIT-licensed HT-Demucs ONNX on first use, then separate a clip into tracks;
+  see [STEM_SEPARATION_PLAN.md](STEM_SEPARATION_PLAN.md).
 - **Global musical intelligence (INTEL-01):** one chord and scale context in the project
   model feeding the Piano Roll, patterns, bass generator, arpeggiator, Session Players, pitch
   correction and the arrangement, instead of eight disconnected "smart" features. Protect this
@@ -221,6 +223,24 @@ Asked for directly while using Alien Studio. Plan: [SAMPLE_CLEANUP_AND_PLUG_STUD
 | --- | --- | --- | --- | --- |
 | REQ-20 | Import an MP3 or other sample and clean it up, with an optional AI cleanup filter | Medium | Owner request 2026-12-18 | Audio import; stock EQ, gate, de-esser; PARITY-39 for a later spectral editor |
 | REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools and reuse it like a plugin | Medium | Owner request 2026-12-18 | FX rack presets; rack macros; plugin browser; detachable editors |
+
+## Wish-list requests (added 2026-12-20, not scheduled)
+
+Public wishes for other DAWs, quoted by the owner on 2026-12-20, ranked by effort in [STEM_SEPARATION_PLAN.md](STEM_SEPARATION_PLAN.md) (feasibility table). Not scheduled ahead of Tier 1. The stem separation request is PARITY-35 (see CONV-02), not a REQ row. First wave: REQ-22, REQ-23, PARITY-35.
+
+| ID | Request | Priority | Evidence | Builds on |
+| --- | --- | --- | --- | --- |
+| REQ-22 | CPU load shown per plugin, sorted by cost | Medium | Owner-quoted forum reports 2026-12-20; no counts. Single master CPU meter hides the cause of crackles. | REQ-17 per-track CPU |
+| REQ-23 | Hover a control and move a hardware knob to map it, with no MIDI-learn step | Medium | Owner-quoted forum reports 2026-12-20; no counts. | MIDI Learn bar; PluginMidiLearn; MidiControllerMappings |
+| REQ-24 | Custom session folder layout and file-naming wildcards per template | Low | Owner-quoted forum reports 2026-12-20; no counts. | Portable projects; export settings |
+| REQ-25 | Cached audio preview of a closed project, heard before heavy plugins load | Low | Owner-quoted forum reports 2026-12-20; no counts. A browser preview is not possible from a desktop app: plan is a preview file saved beside the project, played from the Open dialog. | Song export (WavExport) |
+| REQ-26 | Branching, searchable undo history with named snapshots | Medium | Owner-quoted forum reports 2026-12-20; no counts. | DocumentHistory (linear, 200 steps, shared-content snapshots) |
+| REQ-27 | Post-fader insert slots and Control Room monitor routing | Low | Owner-quoted forum reports 2026-12-20; no counts. | Mixer routing (T1-05); cue/PFL (PARITY-26) |
+| REQ-28 | FL-style piano roll entry: single-click notes, right-click delete, polyphonic slides | Low | Owner-quoted forum reports 2026-12-20; no counts. Slides need a note-model change. | Piano Roll |
+| REQ-29 | Attach LFOs, envelopes and audio-rate modulators to any plugin parameter | Low | Owner-quoted forum reports 2026-12-20; no counts. | PARITY-34 (rack macro modulation) |
+| REQ-30 | Open and save projects in the open DAWproject interchange format | Low | Owner-quoted forum reports 2026-12-20; no counts. AAF/OMF are not planned: reported unreliable for tempo, routing and automation. | Project loading; Command Engine |
+| REQ-31 | Record plugin versions in the project and warn on mismatch | Low | Owner-quoted forum reports 2026-12-20; no counts. Installing or sandboxing old versions depends on vendors and is out of scope. | Plugin library; blocklist |
+| REQ-32 | Real-time online co-editing of one session | Low | Owner-quoted forum reports 2026-12-20; no counts. Tier 4 research only. | PARITY-42; CLOUD-01 |
 
 ## Earlier roadmap notes
 
