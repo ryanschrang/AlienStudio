@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 19 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 21 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 11 | 1 | 0 |
 | Tier 2 workstreams (5) | 3 | 2 | 0 |
-| Feature checklist (116) | 56 | 28 | 32 |
+| Feature checklist (116) | 57 | 28 | 31 |
 | FL / Ableton parity backlog (43) | 22 | 19 | 2 |
 
 ## Tier 1: DAW foundation
@@ -22,7 +22,7 @@
 | T1-03 One clip/pattern model shared by Create, Perform and Arrange | Finished in code | None listed | Windows cross-view acceptance remains |
 | T1-04 Universal tracks and higher limits | Finished in code | supported limits still 16 tracks / 32 scenes until E releases a profile | Audio interface (ASIO), a second machine and hands-on use of a 32-track grid pending; releasing the 32/64 profile is a decision |
 | T1-05 Mixer routing: groups, buses, sidechain, flexible returns | Finished in code | None (direct track outputs and track Cue/PFL are merged (#726, #770, #725); the roadmap text still lists them as pending) | Windows listening checks remain; Windows listening pending |
-| T1-06 Piano Roll V1 completion | Finished in code | None listed | Windows listening and manual checks pending |
+| T1-06 Piano Roll V1 completion | Finished in code | a note-off under the pedal (value 64 or more) keeps sounding until it lifts, and a key still held when the pedal lifts is not cut | Windows listening and manual checks pending |
 | T1-07 Recording completion | Partly done | MIDI clip envelopes and independent envelope loop lengths are not built; Session clips and linked automation stamps still open | Windows listening checks pending |
 | T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
 | T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +6 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +1 more in the full status |
@@ -59,7 +59,7 @@
 | PARITY-03 | Broader Audio Import Formats (FLAC, AIFF, OGG, M4A/AAC, REX) | High | Low–Medium | #710 FLAC/AIFF/OGG; #832 M4A/AAC; this PR adds REX1 (.rex) AIFF+MARK and open uncompressed RX2 fixture import + slice-to-pads bounds (RexImportTests); proprietary compressed REX2 (REX Shared Library) and .rcy remain refused — see docs/AUDIO_REX.md |
 | PARITY-04 | Piano Roll Vertical Zoom, Triplet/Fine/Free Snap & High-Res Expression | High | Low–Medium | #712 |
 | PARITY-05 | Inline Arrangement Automation Lanes & Automation-Follows-Clips | High | Medium | #779, #776, #772 |
-| PARITY-06 | Arbitrary MIDI CC Lanes in Piano Roll (CC1, CC64, CC11, Pitch Bend) | High | Medium | #736 started the CC and pitch-bend lanes |
+| PARITY-06 | Arbitrary MIDI CC Lanes in Piano Roll (CC1, CC64, CC11, Pitch Bend) | High | Medium | #736 started the CC and pitch-bend lanes; main also has Channel Pressure and Program Change lanes, CC/pitch bend/pressure playback to plug-ins, import/export and draw tools; this slice makes the built-in synth follow CC 7 volume, CC 11 expression and the CC 64 sustain pedal. Not confirmed: ramp/step editing, linked lane edits; the built-in synth steps (no smoothing) between lane values |
 | PARITY-07 | Consolidate Selection / Render-in-Place & Freeze-to-Flatten | High | Medium | #732, #733 |
 | PARITY-08 | Non-Destructive Per-Clip Pitch Transpose, Fine Detune & Formants | High | Medium | #730, #734 |
 | PARITY-09 | Per-Track Real-Time MIDI Effect Chains (MIDI FX Rack) | High | Medium | #738, #741, #742 |
@@ -104,6 +104,7 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #949 (2026-12-20) PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
 - #948 (2026-12-20) REQ-22: CPU load per plugin
 - #947 (2026-12-20) LIVE-04: make Library::prune linear so MemoryPeakTests runs at 64x128
 - #946 (2026-12-20) DOCS-WISHLIST: roadmap rows REQ-22 to REQ-32 and stem separation plan
@@ -143,11 +144,10 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #910 (2026-12-18) HELP-DOCS: Open the User Manual and What's New from the Help menu and ship both PDFs in Windows builds
 - #909 (2026-12-18) Rework user manual into a professional DAW reference manual
 - #908 (2026-12-18) Publish illustrated Alien Studio user manual and PDF README
-- #907 (2026-12-18) Add optional MDA VST3 plugin suite
 
 ## Open pull requests
 
-- #949 PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
+- #950 PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
 
 ## AI assistant (AI-01, not scheduled)
 

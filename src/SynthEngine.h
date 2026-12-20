@@ -668,8 +668,30 @@ public:
             v.portamentoVelocityStep = (v.portamentoVelocity - v.velocity) / samples;
         }
     }
+    // PARITY-06: with the channel's sustain pedal down (CC 64 at 64 or more) a note-off only marks the voice; it sounds
+    // on until the pedal lifts. A voice already releasing is left alone.
     void noteOff(int note, int channel = 0) noexcept {
-        for (auto& v : voices) if (v.note == note && v.channel == channel) v.envelope.stop();
+        const bool pedal = channel >= 0 && channel < static_cast<int>(sustainDown.size()) && sustainDown[static_cast<std::size_t>(channel)];
+        for (auto& v : voices) {
+            if (v.note != note || v.channel != channel) continue;
+            if (pedal && v.envelope.state() != Envelope::Stage::release) v.sustained = true;
+            else v.envelope.stop();
+        }
+    }
+    // CC 7 (volume) and CC 11 (expression) scale the level of every note on a channel, 0 to 1 of full; a channel
+    // that never receives them plays at full level, as before. Their product is what a voice reads.
+    void setVolume(int channel, int value) noexcept { setLevel(volume, channel, value); }
+    void setExpressionLevel(int channel, int value) noexcept { setLevel(expressionCc, channel, value); }
+    // What the per-channel state PARITY-06 adds costs each SynthEngine, in bytes (the memory test counts it).
+    static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool);
+    // CC 64: lifting the pedal releases the notes it was holding.
+    void setSustain(int channel, int value) noexcept {
+        if (channel < 0 || channel >= static_cast<int>(sustainDown.size())) return;
+        const bool down = value >= 64;
+        auto& state = sustainDown[static_cast<std::size_t>(channel)];
+        if (state && !down)
+            for (auto& v : voices) if (v.channel == channel && v.sustained) { v.sustained = false; v.envelope.stop(); }
+        state = down;
     }
     void setPitchWheel(int channel, int value) noexcept {
         if (channel >= 0 && channel < static_cast<int>(pitchSemitones.size()))
@@ -712,6 +734,7 @@ public:
     void allSoundOff() noexcept {
         voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
         pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
+        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false);   // PARITY-06
     }
     void allSoundOff(int channel) noexcept {
         for (auto& v : voices) if (v.channel == channel) v = {};
@@ -719,6 +742,8 @@ public:
             pitchSemitones[static_cast<std::size_t>(channel)]=0.0;
             modulation[static_cast<std::size_t>(channel)]=0.0;
             pressure[static_cast<std::size_t>(channel)]=0.0; slide[static_cast<std::size_t>(channel)]=0.0;   // MIDI-08
+            const auto i = static_cast<std::size_t>(channel);                                                  // PARITY-06
+            volume[i] = 1.0f; expressionCc[i] = 1.0f; sustainDown[i] = false;
         }
     }
     std::size_t activeVoices() const noexcept {
@@ -839,7 +864,9 @@ public:
             v.filtered += v.filterCoefficient * (value - v.filtered);
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
-            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel;
+            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel
+                * (v.channel >= 0 && v.channel < static_cast<int>(volume.size())
+                       ? static_cast<double>(volume[static_cast<std::size_t>(v.channel)] * expressionCc[static_cast<std::size_t>(v.channel)]) : 1.0);
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -1049,6 +1076,7 @@ private:
         double pulseWidth{0.5}, pwmDepth{}, pwmPhase{}, pwmIncrement{};                   // INST-11 PWM
         double unisonDetune{12.0}; std::array<double, unison::voices> unisonPhase{};      // INST-11 unison
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
+        bool sustained{};   // PARITY-06: its note-off came while the sustain pedal was down
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
     std::array<Voice, maxVoices> voices{};
@@ -1058,6 +1086,14 @@ private:
     std::size_t span{};
     std::array<double,128> pitchSemitones{},modulation{};
     std::array<double,128> pressure{}, slide{}; bool mpe{};   // MIDI-08
+    // PARITY-06: per-channel CC 7 and CC 11 (each 0..1, full until set; a voice reads their product) and the sustain pedal.
+    std::array<float,128> volume = filled(1.0f), expressionCc = filled(1.0f);
+    std::array<bool,128> sustainDown{};
+    static constexpr std::array<float,128> filled(float x) noexcept { std::array<float,128> a{}; for (auto& v : a) v = x; return a; }
+    static void setLevel(std::array<float,128>& which, int channel, int value) noexcept {
+        if (channel >= 0 && channel < static_cast<int>(which.size()))
+            which[static_cast<std::size_t>(channel)] = static_cast<float>(std::clamp(value, 0, 127) / 127.0);
+    }
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
     const TuningTable* tuning{};   // MIDI-09
 };

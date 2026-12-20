@@ -726,6 +726,9 @@ static void rackQueueTests() {
             // SynthEngine's Patch gains the user table's slot number.
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * (alien::SynthEngine::maxVoices * (sizeof(const float*) + sizeof(int) + 4) + 2 * sizeof(alien::Patch))
+            // PARITY-06: every SynthEngine holds per-channel volume, expression and sustain-pedal state.
+            + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
+                * alien::SynthEngine::controllerStateBytes
             // PARITY-15: each track's user-patch slot (three patches) is made with the engine.
             + static_cast<std::size_t>(alien::maxSessionTracks) * (sizeof(alien::user_synth::LivePatchSlot) + 64);
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)

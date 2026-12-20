@@ -981,10 +981,70 @@ static void pwmUnisonTests() {
     }
 }
 
+// PARITY-06: CC 7 (volume), CC 11 (expression) and CC 64 (sustain pedal) on the built-in synth.
+static void channelControllerTests() {
+    using namespace alien;
+    const Patch patch{Waveform::sine, 0.001, 0.01, 1.0, 0.02, 20000.0};
+    const auto played = [&](int volume, int expression, int channel) {
+        SynthEngine synth; synth.prepare(48000); synth.setPatch(patch);
+        if (volume >= 0) synth.setVolume(2, volume);
+        if (expression >= 0) synth.setExpressionLevel(2, expression);
+        synth.noteOn(57, 1.0f, channel);
+        (void)energy(synth, 4800);
+        return energy(synth, 4800);
+    };
+    const double full = played(-1, -1, 2);
+    require(full > 0.0, "a note plays at full level before any CC 7 or CC 11");
+    require(std::abs(played(127, 127, 2) / full - 1.0) < 1e-9, "volume and expression at 127 leave the level alone");
+    const double half = played(64, -1, 2) / full;
+    require(std::abs(half - std::pow(64.0 / 127.0, 2.0)) < 0.01, "CC 7 scales the level by value / 127");
+    require(std::abs(played(-1, 64, 2) / full - half) < 1e-9, "CC 11 scales the level the same way");
+    require(std::abs(played(64, 64, 2) / full - std::pow(64.0 / 127.0, 4.0)) < 0.01, "volume and expression multiply");
+    require(played(0, -1, 2) == 0.0, "CC 7 at 0 is silent");
+    require(std::abs(played(0, -1, 3) / full - 1.0) < 1e-9 || played(0, -1, 3) > 0.0, "another channel keeps its own level");
+    {
+        SynthEngine synth; synth.prepare(48000); synth.setPatch(patch);
+        synth.setVolume(2, 0); synth.allSoundOff();
+        synth.noteOn(57, 1.0f, 2); (void)energy(synth, 480);
+        require(energy(synth, 480) > 0.0, "all sound off puts volume back to full");
+    }
+    {   // The sustain pedal holds a released note until it lifts.
+        SynthEngine synth; synth.prepare(48000); synth.setPatch(patch);
+        synth.setSustain(2, 127);
+        synth.noteOn(57, 1.0f, 2); (void)energy(synth, 480);
+        synth.noteOff(57, 2);
+        require(energy(synth, 9600) > 0.0 && synth.activeVoices() == 1, "a note released under the pedal keeps sounding");
+        synth.setSustain(2, 0);
+        (void)energy(synth, 4800);
+        require(synth.activeVoices() == 0, "lifting the pedal lets the held note release");
+    }
+    {   // Without the pedal, or below its threshold, a note-off releases as before.
+        SynthEngine synth; synth.prepare(48000); synth.setPatch(patch);
+        synth.setSustain(2, 63);
+        synth.noteOn(57, 1.0f, 2); (void)energy(synth, 480);
+        synth.noteOff(57, 2); (void)energy(synth, 4800);
+        require(synth.activeVoices() == 0, "a pedal value under 64 does not hold a note");
+    }
+    {   // The pedal belongs to its channel, and a note held down when the pedal lifts is not cut.
+        SynthEngine synth; synth.prepare(48000); synth.setPatch(patch);
+        synth.setSustain(2, 127);
+        synth.noteOn(57, 1.0f, 3); (void)energy(synth, 480);
+        synth.noteOff(57, 3); (void)energy(synth, 4800);
+        require(synth.activeVoices() == 0, "the pedal on one channel does not hold another channel's note");
+        synth.noteOn(60, 1.0f, 2); (void)energy(synth, 480);
+        synth.setSustain(2, 0); (void)energy(synth, 4800);
+        require(synth.activeVoices() == 1, "lifting the pedal leaves a key still held down sounding");
+        synth.allSoundOff();
+        require(synth.activeVoices() == 0, "all sound off clears the voices");
+    }
+    std::cout << "Built-in synth volume, expression and sustain pedal passed\n";
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
     slideTargetTests();
+    channelControllerTests();
     layerTests();
     recordedExpressionTests();
     stringTests();
