@@ -15,6 +15,7 @@
 #include "AutomationClips.h"
 #include "CommandEngine.h"
 #include "NoteBox.h"
+#include "NotesList.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
 #include "TempoRamp.h"
@@ -966,6 +967,27 @@ public:
                 if (slot >= 0 && safe->clipCommand(command::SetTrackNotes{slot, text}).changed) { safe->repaint(); safe->notifyView(); }
             });
     }
+    // REQ-13: every note in the project; picking one opens it for editing.
+    std::vector<note_list::Entry> allNotes() const { return note_list::collect(controller.document(), committed()); }
+    void editListedNote(const note_list::Entry& e) {
+        if (e.onMarker) editMarkerNote(e.marker); else editTrackNotes(e.track);
+    }
+    void addNotesSubmenu(juce::PopupMenu& menu) const {
+        const auto notes = allNotes();
+        juce::PopupMenu list;
+        for (std::size_t i = 0; i < notes.size() && i < maxListedNotes; ++i)
+            list.addItem(cmdNoteListBase + static_cast<int>(i),
+                         note_list::summary(notes[i], notes[i].onMarker ? "Bar " + barBeat(notes[i].tick) : juce::String()));
+        menu.addSubMenu("Notes (" + juce::String(notes.size()) + ")", list, !notes.empty());
+    }
+    bool handleNoteListChoice(int id) {
+        if (id < cmdNoteListBase || id >= cmdNoteListBase + static_cast<int>(maxListedNotes)) return false;
+        const auto notes = allNotes();
+        const auto index = static_cast<std::size_t>(id - cmdNoteListBase);
+        if (index < notes.size()) editListedNote(notes[index]);
+        return true;
+    }
+    static constexpr std::size_t maxListedNotes = 1000;
     void askForNote(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> done) {
         if (noteRequester) { noteRequester(title, current, std::move(done)); return; }
         showNoteBox(*this, title, current, timeline::maxNoteCharacters, std::move(done));
@@ -1410,7 +1432,7 @@ public:
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
-                   cmdTrackNotes = 290, cmdMarkerNote,
+                   cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
@@ -2939,6 +2961,7 @@ private:
         } else if (hit.zone == Zone::markerStrip || hit.zone == Zone::ruler) {
             juce::PopupMenu menu;
             menu.addItem(cmdAddMarker, "Add marker here");
+            addNotesSubmenu(menu);
             if (hit.zone == Zone::ruler) {
                 menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
                 menu.addSeparator();
@@ -2957,6 +2980,7 @@ private:
             }
             launch(std::move(menu), area, [this, tick](int id) {
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
+                else if (handleNoteListChoice(id)) {}
                 else if (id == cmdConsolidate && timeSelection) consolidateSelection();
                 else if (id == cmdTempo) askTempo(tick);
                 else if (id >= cmdRampShapeBase && id < cmdRampShapeBase + tempo_ramp::shapeCount)
