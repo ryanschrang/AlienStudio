@@ -161,6 +161,43 @@ static void presetBrowserChecks() {
         require(slider(sawEditor, "Harmonic 1 level") == nullptr, "a saw has no harmonic sliders");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // INST-04: a two-operator FM patch's ratio, index and decay are editable, auditioned, saved and loaded; other patches show none.
+        int fmBase = 0;
+        while (alien::presets[static_cast<std::size_t>(fmBase)].waveform != alien::Waveform::fm) ++fmBase;
+        alien::user_synth::Preset bell{"User bell", fmBase, alien::presets[static_cast<std::size_t>(fmBase)]};
+        bell.patch.fmRatio = 3.5; bell.patch.fmIndex = 7.25; bell.patch.fmDecay = 1.5;
+        alien::user_synth::Preset saw{"Saw", 0, alien::presets[0]};
+        require(alien::user_synth::save(patchFile, {saw, bell}), "writes an FM patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.fmRatio == 3.5 && both->back().patch.fmIndex == 7.25 && both->back().patch.fmDecay == 1.5,
+                "round trips the FM ratio, index and decay");
+        const auto var = alien::user_synth::toVar(fmBase, bell.patch);
+        const auto back = alien::user_synth::fromVar(var);
+        require(back && back->patch.fmIndex == 7.25 && !alien::user_synth::sameEditable(bell.patch, alien::presets[static_cast<std::size_t>(fmBase)]),
+                "project JSON carries the FM settings, and they count as an edit");
+        const auto slider = [](alien::SynthPatchEditor& editor, const juce::String& name) -> juce::Slider* {
+            for (auto* child : editor.getChildren()) if (auto* s = dynamic_cast<juce::Slider*>(child); s && s->getName() == name) return s;
+            return nullptr;
+        };
+        alien::Patch heard{}; bool retriggered = false; alien::user_synth::Preset savedBell;
+        alien::SynthPatchEditor editor(bell, [&](alien::Patch patch, bool retrigger) { heard = patch; retriggered = retrigger; },
+                                       [&](alien::user_synth::Preset preset) { savedBell = std::move(preset); return true; }, {});
+        auto* ratio = slider(editor, "FM ratio");
+        auto* index = slider(editor, "FM index");
+        auto* decay = slider(editor, "FM decay (s)");
+        require(ratio && index && decay && std::abs(ratio->getValue() - 3.5) < 1e-9 && std::abs(index->getValue() - 7.25) < 1e-9,
+                "an FM patch shows ratio, index and decay at its values");
+        if (index) index->setValue(12.0, juce::sendNotificationSync);
+        require(heard.fmIndex == 12.0 && !retriggered, "moving the index auditions it");
+        if (decay) decay->setValue(0.25, juce::sendNotificationSync);
+        require(heard.fmDecay == 0.25 && retriggered, "moving the decay retriggers the audition note");
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(savedBell.name == "User bell" && savedBell.patch.fmIndex == 12.0 && savedBell.patch.fmDecay == 0.25 && savedBell.patch.fmRatio == 3.5, "Save keeps the edited FM settings");
+        alien::SynthPatchEditor sawEditor(saw, {}, {}, {});
+        require(slider(sawEditor, "FM ratio") == nullptr && slider(sawEditor, "FM index") == nullptr, "a saw has no FM sliders");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-05: a modal patch's struck material is editable, saved and loaded; other patches carry none.
         int modalBase = 0;
         while (alien::presets[static_cast<std::size_t>(modalBase)].waveform != alien::Waveform::modal) ++modalBase;
