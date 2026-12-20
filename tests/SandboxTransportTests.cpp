@@ -2,6 +2,7 @@
 // the bounded audio-thread exchange, the watchdog rules, and a real second process that really
 // crashes, really hangs and really outlives a host that stopped. No plugin and no JUCE: the worker
 // here is this same program started with "--worker", answering each block with half its level.
+#include "SandboxProtocol.h"
 #include "SandboxTransport.h"
 #include <atomic>
 #include <cmath>
@@ -163,6 +164,97 @@ static void testRingStress() {
     std::uint32_t size = 0;
     for (int i = 0; i < 1000; ++i) { ring.tryPush(buf, 100); ring.tryPop(buf, 300, size); }
     check(allocations == before, "pushing and popping allocates nothing");
+}
+
+// ---------------------------------------------------------------------------------------------
+// MIDI in the audio frame (part 3): same frame as the samples, sample positions kept, bounded, no allocation
+// ---------------------------------------------------------------------------------------------
+static void testMidiInFrame() {
+    using alien::sandbox::proto::MidiWriter;
+    using alien::sandbox::proto::forEachMidiEvent;
+
+    // The byte format alone.
+    {
+        std::uint8_t bytes[64]{};
+        MidiWriter writer{bytes, sizeof bytes, 0};
+        const std::uint8_t noteOn[3]{0x90, 60, 100}, noteOff[3]{0x80, 60, 0};
+        check(writer.add(5, noteOn, 3) && writer.add(90, noteOff, 3), "two events are written");
+        check(!writer.add(1, noteOn, 0), "an empty event is refused");
+        std::vector<std::uint32_t> at; std::vector<int> first;
+        forEachMidiEvent(bytes, writer.used, [&](std::uint32_t o, const std::uint8_t* b, std::uint32_t n) { at.push_back(o); first.push_back(b[0]); check(n == 3, "event length survives"); });
+        check(at.size() == 2 && at[0] == 5 && at[1] == 90 && first[0] == 0x90 && first[1] == 0x80, "events read back in order with their sample positions");
+        MidiWriter tiny{bytes, 8, 0};
+        check(!tiny.add(0, noteOn, 3), "an event that does not fit is refused, not truncated");
+        int seen = 0;
+        forEachMidiEvent(bytes, writer.used - 2, [&](std::uint32_t, const std::uint8_t*, std::uint32_t) { ++seen; });
+        check(seen == 1, "a truncated payload yields only its whole events");
+        std::uint8_t junk[8]{1, 0, 0, 0, 0xff, 0xff, 1, 2};
+        forEachMidiEvent(junk, sizeof junk, [&](std::uint32_t, const std::uint8_t*, std::uint32_t) { ++seen; });
+        check(seen == 1, "a length that overruns the payload is ignored");
+    }
+
+    ChannelConfig config; config.maxChannels = 2; config.maxFrames = 256; config.audioBlocks = 4; config.midiBytes = 256;
+    std::string error;
+    auto host = Channel::create(config, error);
+    check(host != nullptr, "a channel with MIDI room is created");
+    if (!host) return;
+    auto worker = Channel::open(host->name(), error);
+    check(worker != nullptr && worker->header().midiCapacity == 256, "the worker reads the MIDI capacity from the header");
+    if (!worker) return;
+
+    HostPort port(*host);
+    check(port.midiCapacity() == 256, "the host port reports the MIDI capacity");
+    std::atomic<bool> stop{false};
+    std::atomic<int> lastMidiBytes{-1}, lastFirstOffset{-1}, lastStatus{-1};
+    std::thread workerThread([&] {
+        WorkerPort wp(*worker);
+        std::vector<float> out(2 * 256);
+        WorkerPort::Block block;
+        while (!stop) {
+            if (!wp.next(block)) { std::this_thread::yield(); continue; }
+            lastMidiBytes = static_cast<int>(block.midiBytes);
+            int first = -1, status = -1;
+            forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t o, const std::uint8_t* b, std::uint32_t) { if (first < 0) { first = static_cast<int>(o); status = b[0]; } });
+            lastFirstOffset = first; lastStatus = status;
+            const std::size_t count = static_cast<std::size_t>(block.channels) * block.frames;
+            for (std::size_t i = 0; i < count; ++i) out[i] = block.samples[i] * 0.5f;
+            for (int tries = 0; tries < 100000 && !stop && !wp.respond(block.sequence, block.channels, block.frames, out.data()); ++tries) std::this_thread::yield();
+        }
+    });
+    port.setAvailable(true);
+    Audio audio(2, 128);
+    audio.fill(3);
+
+    std::uint8_t payload[64]{};
+    MidiWriter writer{payload, sizeof payload, 0};
+    const std::uint8_t noteOn[3]{0x90, 64, 90};
+    writer.add(77, noteOn, 3);
+    check(port.exchange(audio.inPtr.data(), 2, audio.outPtr.data(), 2, 128, 2'000'000, payload, writer.used) == HostPort::Result::ok && audio.isHalfOfInput(),
+          "a block with MIDI still returns its audio");
+    check(lastMidiBytes == static_cast<int>(writer.used) && lastFirstOffset == 77 && lastStatus == 0x90, "the worker saw the block's MIDI at its sample position");
+
+    audio.fill(4);
+    check(port.exchange(audio.inPtr.data(), 2, audio.outPtr.data(), 2, 128, 2'000'000) == HostPort::Result::ok && lastMidiBytes == 0, "a block without MIDI carries none");
+    std::vector<std::uint8_t> tooBig(300, 0);
+    audio.fill(5);
+    check(port.exchange(audio.inPtr.data(), 2, audio.outPtr.data(), 2, 128, 2'000'000, tooBig.data(), 300) == HostPort::Result::ok && lastMidiBytes == 0,
+          "MIDI past the channel's room is not sent, and the audio still is");
+
+    int wrong = 0;
+    const std::size_t before = allocations;
+    for (int i = 0; i < 1000; ++i) {
+        audio.fill(i);
+        if (port.exchange(audio.inPtr.data(), 2, audio.outPtr.data(), 2, 128, 2'000'000, payload, writer.used) != HostPort::Result::ok || !audio.isHalfOfInput() || lastFirstOffset != 77) ++wrong;
+    }
+    check(wrong == 0, "1000 blocks with MIDI round-trip correctly");
+    check(allocations == before, "exchanging MIDI allocates nothing");
+    stop = true;
+    workerThread.join();
+
+    // A channel made without MIDI room refuses to carry any, and the audio is unaffected.
+    ChannelConfig plain; plain.maxChannels = 2; plain.maxFrames = 256; plain.audioBlocks = 4;
+    auto host2 = Channel::create(plain, error);
+    check(host2 != nullptr && host2->header().midiCapacity == 0, "a default channel has no MIDI room");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -373,6 +465,7 @@ int main(int argc, char** argv) {
     testRing();
     testRingStress();
     testExchange();
+    testMidiInFrame();
     testWatchdog();
     testEcho();
     testCrash();

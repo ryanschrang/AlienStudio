@@ -3,7 +3,9 @@
 //
 // Audio stays on the audio rings (SandboxTransport.h). These frames ride the event rings:
 // the host loads and prepares a VST3 in the worker; the worker answers Ok or Error.
-// MIDI, parameter automation, editors and crash-restore are later parts.
+// getState / state let the host keep a recent copy of the plugin state so a replacement worker can be
+// restored after a crash (part 5). MIDI for instruments travels in the audio frame (part 3); parameter
+// automation and editors are later parts.
 #include "SandboxTransport.h"
 #include <algorithm>
 #include <mutex>
@@ -16,8 +18,10 @@ namespace alien::sandbox::proto {
 enum class Msg : std::uint32_t {
     load = 1,       // host -> worker: VST3 description XML + optional state
     prepare = 2,    // host -> worker: sample rate + block size
+    getState = 3,   // host -> worker: send the plugin's current state (answered with state, or error)
     ok = 100,       // worker -> host (optional PrepareInfo after prepare)
     error = 101,    // worker -> host: utf-8 reason
+    state = 102,    // worker -> host: the plugin state as base64 utf-8
 };
 
 #pragma pack(push, 1)
@@ -95,6 +99,41 @@ struct PrepareInfo {
 };
 #pragma pack(pop)
 
+// MIDI rides in the audio frame (SandboxTransport.h), after the samples, so a block's events reach the worker
+// with that block and keep their sample positions. Each event: uint32 sample offset, uint16 length, bytes.
+// No JUCE and no allocation: the audio thread writes into a buffer sized when the plugin was loaded.
+constexpr std::uint32_t midiEventHeaderBytes = 6;
+
+struct MidiWriter {
+    std::uint8_t* data{nullptr};
+    std::uint32_t capacity{0}, used{0};
+    // False when the event does not fit (the caller counts it and decides what to carry over).
+    bool add(std::uint32_t sampleOffset, const std::uint8_t* bytes, std::uint32_t length) noexcept {
+        if (data == nullptr || length == 0 || length > 0xffffu || capacity - used < midiEventHeaderBytes + length || used > capacity) return false;
+        const std::uint16_t len16 = static_cast<std::uint16_t>(length);
+        std::memcpy(data + used, &sampleOffset, 4);
+        std::memcpy(data + used + 4, &len16, 2);
+        std::memcpy(data + used + midiEventHeaderBytes, bytes, length);
+        used += midiEventHeaderBytes + length;
+        return true;
+    }
+};
+
+// Calls fn(sampleOffset, bytes, length) for every well-formed event; stops at the first malformed one.
+template <typename Fn>
+inline void forEachMidiEvent(const std::uint8_t* data, std::uint32_t bytes, Fn&& fn) {
+    std::uint32_t at = 0;
+    while (data != nullptr && bytes - at >= midiEventHeaderBytes && at <= bytes) {
+        std::uint32_t offset = 0;
+        std::uint16_t length = 0;
+        std::memcpy(&offset, data + at, 4);
+        std::memcpy(&length, data + at + 4, 2);
+        if (length == 0 || bytes - at - midiEventHeaderBytes < length) return;
+        fn(offset, data + at + midiEventHeaderBytes, static_cast<std::uint32_t>(length));
+        at += midiEventHeaderBytes + length;
+    }
+}
+
 // Live supervisors: beat them while a load/prepare wait blocks the message thread so sibling
 // workers do not think the host died (their orphan timeout is short).
 namespace detail {
@@ -150,37 +189,56 @@ struct Reply {
     bool ok{false};
     std::string error;
     PrepareInfo info{};
+    bool hasState{false};
+    std::string state;   // base64, set when the worker answered getState
 };
 
-// Spins on the worker event ring until Ok/Error or the deadline. Message thread only.
-// Beats every registered sandbox so a long load cannot orphan siblings.
-inline Reply waitReply(Sandbox& sandbox, std::int64_t waitMicros) {
-    Reply reply;
-    std::vector<std::uint8_t> frame(sandbox.sharedChannel() ? sandbox.sharedChannel()->header().eventCapacity : 16 * 1024);
-    const std::int64_t deadline = nowMicros() + waitMicros;
-    while (nowMicros() < deadline) {
-        beatAllSandboxes();
-        sandbox.poll(Sandbox::nowMillis(), false);
+inline bool pushGetState(Sandbox& sandbox) { return push(sandbox, Msg::getState, nullptr, 0); }
+
+// Non-blocking. Reads at most the replies already queued. Returns true once a terminal reply was read into
+// `reply`. With wantState the caller waits for a state (or an error): a late ok from an earlier request is
+// skipped. Without it a late state frame is skipped, so an abandoned getState cannot answer a later load.
+inline bool tryReadReply(Sandbox& sandbox, std::vector<std::uint8_t>& frame, Reply& reply, bool wantState) {
+    if (frame.empty()) frame.resize(sandbox.sharedChannel() ? sandbox.sharedChannel()->header().eventCapacity : 16 * 1024);
+    for (int guard = 0; guard < 64; ++guard) {
         std::uint32_t size = 0;
-        if (!sandbox.tryPopWorkerEvent(frame.data(), static_cast<std::uint32_t>(frame.size()), size) || size == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            continue;
-        }
+        if (!sandbox.tryPopWorkerEvent(frame.data(), static_cast<std::uint32_t>(frame.size()), size) || size == 0) return false;
         Msg type{};
         const std::uint8_t* payload = nullptr;
         std::uint32_t payloadBytes = 0;
         if (!decode(frame.data(), size, type, payload, payloadBytes)) continue;
-        if (type == Msg::ok) {
-            reply.ok = true;
-            if (payloadBytes >= sizeof(PrepareInfo) && payload != nullptr)
-                std::memcpy(&reply.info, payload, sizeof(PrepareInfo));
-            return reply;
-        }
         if (type == Msg::error) {
             reply.error.assign(reinterpret_cast<const char*>(payload), payloadBytes);
             if (reply.error.empty()) reply.error = "worker reported an error";
-            return reply;
+            return true;
         }
+        if (wantState && type == Msg::state) {
+            reply.ok = true;
+            reply.hasState = true;
+            reply.state.assign(reinterpret_cast<const char*>(payload), payloadBytes);
+            return true;
+        }
+        if (!wantState && type == Msg::ok) {
+            reply.ok = true;
+            if (payloadBytes >= sizeof(PrepareInfo) && payload != nullptr)
+                std::memcpy(&reply.info, payload, sizeof(PrepareInfo));
+            return true;
+        }
+    }
+    return false;
+}
+
+// Spins on the worker event ring until Ok/Error (or State/Error with wantState) or the deadline.
+// Message thread only. Beats every registered sandbox so a long load cannot orphan siblings.
+inline Reply waitReply(Sandbox& sandbox, std::int64_t waitMicros, bool wantState = false) {
+    Reply reply;
+    std::vector<std::uint8_t> frame;
+    const std::int64_t deadline = nowMicros() + waitMicros;
+    while (nowMicros() < deadline) {
+        beatAllSandboxes();
+        sandbox.poll(Sandbox::nowMillis(), false);
+        if (tryReadReply(sandbox, frame, reply, wantState)) return reply;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     reply.error = "timed out waiting for the plugin worker";
     return reply;

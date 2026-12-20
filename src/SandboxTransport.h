@@ -24,8 +24,8 @@
 // a short spin it yields the time slice. The wait is bounded by the caller's deadline.
 //
 // What this part does not do (see docs/changes/PLUGIN-SANDBOX-design.md): load a plugin, editor
-// windows, parameters and state, MIDI timing inside a block, latency compensation, or any change to
-// the project file.
+// windows, parameters and state, latency compensation, or any change to the project file. (An audio frame
+// can carry a block's MIDI after its samples: BlockHeader::midiBytes, ChannelConfig::midiBytes.)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -62,7 +62,7 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "the rings need l
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "the header needs lock-free 32-bit atomics");
 
 constexpr std::uint32_t magic = 0x58425341u;      // "ASBX"
-constexpr std::uint32_t protocolVersion = 1;
+constexpr std::uint32_t protocolVersion = 2;   // 2: an audio frame may carry MIDI after its samples
 constexpr std::size_t cacheLine = 64;
 
 inline std::int64_t nowMicros() noexcept {
@@ -152,6 +152,7 @@ struct SharedHeader {
     std::uint32_t version{0};
     std::uint32_t audioCapacity{0}, eventCapacity{0};  // ring sizes in bytes, multiples of 8
     std::uint32_t maxChannels{0}, maxFrames{0};
+    std::uint32_t midiCapacity{0};                     // the most MIDI bytes one host->worker audio frame carries after its samples
     alignas(cacheLine) std::atomic<std::uint64_t> hostHeartbeat{0};     // the host raises it; the worker exits if it stops
     alignas(cacheLine) std::atomic<std::uint64_t> workerHeartbeat{0};   // the worker raises it every loop pass
     alignas(cacheLine) std::atomic<std::uint32_t> workerState{static_cast<std::uint32_t>(WorkerState::starting)};
@@ -164,6 +165,7 @@ struct ChannelConfig {
     std::uint32_t maxFrames{1024};
     std::uint32_t audioBlocks{4};          // how many full blocks each audio ring can hold
     std::uint32_t eventBytes{16 * 1024};
+    std::uint32_t midiBytes{0};            // MIDI room per audio block (0: this channel carries no MIDI)
 };
 
 struct BlockHeader {
@@ -171,7 +173,7 @@ struct BlockHeader {
     std::uint16_t channels{0};
     std::uint16_t flags{0};
     std::uint32_t frames{0};
-    std::uint32_t reserved{0};
+    std::uint32_t midiBytes{0};           // host->worker: bytes of MIDI that follow the samples (0 when none)
 };
 constexpr std::uint32_t blockBytes(std::uint32_t channels, std::uint32_t frames) noexcept {
     return static_cast<std::uint32_t>(sizeof(BlockHeader)) + channels * frames * 4u;
@@ -188,7 +190,7 @@ public:
         if (config.maxChannels == 0 || config.maxChannels > 64 || config.maxFrames == 0 || config.audioBlocks == 0) { error = "invalid channel configuration"; return nullptr; }
         static std::atomic<std::uint32_t> counter{0};
         std::string name = uniqueName(counter.fetch_add(1));
-        std::uint32_t audio = round8(blockBytes(config.maxChannels, config.maxFrames) + 8) * config.audioBlocks;
+        std::uint32_t audio = round8(blockBytes(config.maxChannels, config.maxFrames) + config.midiBytes + 8) * config.audioBlocks;
         std::uint32_t events = round8(std::max<std::uint32_t>(config.eventBytes, 256));
         auto channel = std::unique_ptr<Channel>(new Channel());
         channel->mapSize = sizeFor(audio, events);
@@ -197,7 +199,7 @@ public:
         new (h) SharedHeader();                                       // the mapping is zero-filled; construct the atomics properly anyway
         h->version = protocolVersion;
         h->audioCapacity = audio; h->eventCapacity = events;
-        h->maxChannels = config.maxChannels; h->maxFrames = config.maxFrames;
+        h->maxChannels = config.maxChannels; h->maxFrames = config.maxFrames; h->midiCapacity = config.midiBytes;
         channel->layout();
         for (Ring* r : {&channel->hostAudio, &channel->workerAudio, &channel->hostEvents, &channel->workerEvents}) r->reset();
         h->magicWord.store(magic, std::memory_order_release);
@@ -338,7 +340,7 @@ public:
 
     explicit HostPort(Channel& c)
         : channel(c),
-          outbound(blockBytes(c.header().maxChannels, c.header().maxFrames)),
+          outbound(blockBytes(c.header().maxChannels, c.header().maxFrames) + c.header().midiCapacity),
           inbound(blockBytes(c.header().maxChannels, c.header().maxFrames)) {}   // allocated here, off the audio thread
 
     // The supervisor says whether a worker is up. While false, exchange() outputs silence at once.
@@ -349,15 +351,20 @@ public:
 
     // Sends `frames` samples of `inChannels` input, waits up to `waitMicros` for the worker's answer and
     // writes it to `out` (`outChannels` channels). On any failure `out` is silence. Audio thread.
-    Result exchange(const float* const* in, int inChannels, float* const* out, int outChannels, int frames, std::int64_t waitMicros) noexcept {
+    // `midi` (optional) travels in the same frame as the samples, so the worker sees exactly this block's events.
+    // The caller keeps it within midiCapacity(); a larger payload is not sent (the block still is).
+    Result exchange(const float* const* in, int inChannels, float* const* out, int outChannels, int frames, std::int64_t waitMicros,
+                    const std::uint8_t* midi = nullptr, std::uint32_t midiBytes = 0) noexcept {
         auto silence = [&] { for (int c = 0; c < outChannels; ++c) std::memset(out[c], 0, sizeof(float) * static_cast<std::size_t>(frames)); };
         inExchange.store(true, std::memory_order_seq_cst);
         if (!available.load(std::memory_order_seq_cst)) { inExchange.store(false, std::memory_order_seq_cst); silence(); return Result::unavailable; }
-        const Result r = run(in, inChannels, out, outChannels, frames, waitMicros);
+        const Result r = run(in, inChannels, out, outChannels, frames, waitMicros, midi, midiBytes);
         inExchange.store(false, std::memory_order_seq_cst);
         if (r != Result::ok) { silence(); ++stats_.dropouts; } else ++stats_.exchanged;
         return r;
     }
+
+    std::uint32_t midiCapacity() const noexcept { return channel.header().midiCapacity; }
 
     // Message thread (or any one thread): proves to the worker that the host is alive.
     void beat() noexcept { channel.header().hostHeartbeat.fetch_add(1, std::memory_order_relaxed); }
@@ -367,16 +374,21 @@ public:
     void resetSequence() noexcept { nextSequence = 0; }
 
 private:
-    Result run(const float* const* in, int inChannels, float* const* out, int outChannels, int frames, std::int64_t waitMicros) noexcept {
+    Result run(const float* const* in, int inChannels, float* const* out, int outChannels, int frames, std::int64_t waitMicros,
+               const std::uint8_t* midi, std::uint32_t midiBytes) noexcept {
         auto& header = channel.header();
         if (inChannels < 0 || outChannels < 0 || frames <= 0 || static_cast<std::uint32_t>(inChannels) > header.maxChannels || static_cast<std::uint32_t>(outChannels) > header.maxChannels || static_cast<std::uint32_t>(frames) > header.maxFrames) return Result::tooLarge;
         const std::uint32_t sequence = ++nextSequence;
         BlockHeader bh;
         bh.sequence = sequence; bh.channels = static_cast<std::uint16_t>(inChannels); bh.frames = static_cast<std::uint32_t>(frames);
+        if (midi == nullptr || midiBytes > header.midiCapacity) midiBytes = 0;
+        bh.midiBytes = midiBytes;
         std::memcpy(outbound.data(), &bh, sizeof bh);
         float* samples = reinterpret_cast<float*>(outbound.data() + sizeof bh);
         for (int c = 0; c < inChannels; ++c) std::memcpy(samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), in[c], sizeof(float) * static_cast<std::size_t>(frames));
-        if (!channel.hostToWorkerAudio().tryPush(outbound.data(), blockBytes(static_cast<std::uint32_t>(inChannels), static_cast<std::uint32_t>(frames)))) return Result::queueFull;
+        const std::uint32_t sampleEnd = blockBytes(static_cast<std::uint32_t>(inChannels), static_cast<std::uint32_t>(frames));
+        if (midiBytes > 0) std::memcpy(outbound.data() + sampleEnd, midi, midiBytes);
+        if (!channel.hostToWorkerAudio().tryPush(outbound.data(), sampleEnd + midiBytes)) return Result::queueFull;
 
         const std::int64_t deadline = nowMicros() + waitMicros;
         int spins = 0;
@@ -415,9 +427,9 @@ private:
 class WorkerPort {
 public:
     explicit WorkerPort(Channel& c)
-        : channel(c), buffer(blockBytes(c.header().maxChannels, c.header().maxFrames)), reply(blockBytes(c.header().maxChannels, c.header().maxFrames)) {}
+        : channel(c), buffer(blockBytes(c.header().maxChannels, c.header().maxFrames) + c.header().midiCapacity), reply(blockBytes(c.header().maxChannels, c.header().maxFrames)) {}
 
-    struct Block { std::uint32_t sequence{}, channels{}, frames{}; const float* samples{}; };   // planar: channel c starts at samples + c * frames
+    struct Block { std::uint32_t sequence{}, channels{}, frames{}; const float* samples{}; const std::uint8_t* midi{}; std::uint32_t midiBytes{}; };   // planar: channel c starts at samples + c * frames
 
     void setState(WorkerState s) noexcept { channel.header().workerState.store(static_cast<std::uint32_t>(s), std::memory_order_release); }
     void beat() noexcept { channel.header().workerHeartbeat.fetch_add(1, std::memory_order_relaxed); }
@@ -431,8 +443,10 @@ public:
             BlockHeader bh;
             if (size < sizeof bh) continue;
             std::memcpy(&bh, buffer.data(), sizeof bh);
-            if (size < blockBytes(bh.channels, bh.frames)) continue;
-            block = {bh.sequence, bh.channels, bh.frames, reinterpret_cast<const float*>(buffer.data() + sizeof bh)};
+            const std::uint32_t sampleEnd = blockBytes(bh.channels, bh.frames);
+            if (size < sampleEnd || bh.midiBytes > size - sampleEnd) continue;
+            block = {bh.sequence, bh.channels, bh.frames, reinterpret_cast<const float*>(buffer.data() + sizeof bh),
+                     bh.midiBytes > 0 ? buffer.data() + sampleEnd : nullptr, bh.midiBytes};
             return true;
         }
         return false;

@@ -268,6 +268,8 @@ public:
         pluginHost.sandboxEnabled = false;
         pluginHost.tabbedEditors = appearance.tabbedPluginEditors;
         pluginPanel.setSandboxEnabled(false);
+        pluginHost.sandboxInstruments = false;
+        pluginPanel.setSandboxInstrumentsEnabled(false);
         // A plugin that crashed while hosted earlier is refused before the safety check is even asked.
         pluginHost.preflight = [this](const juce::PluginDescription& description) {
             if (const auto refused = blocklist.refusal(description); refused.isNotEmpty()) return refused;
@@ -5002,6 +5004,17 @@ private:
                         ? "Third-party VST3 effects will load in a separate process. Instruments and stock devices stay in-process."
                         : "Plugins load in-process again (faults are contained on the calling thread only).");
                 }
+                break;
+            }
+            case C::toggleSandboxInstruments: {
+                pluginHost.sandboxInstruments = pluginPanel.sandboxInstrumentsIsEnabled();
+                pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
+                if (pluginHost.sandboxInstruments && !pluginHost.sandboxWorker.existsAsFile())
+                    pluginPanel.setStatus("Out-of-process hosting needs AlienPluginWorker beside the app (it was not found).");
+                else
+                    pluginPanel.setStatus(pluginHost.sandboxInstruments
+                        ? "Third-party VST3 instruments will load in a separate process (stereo output only). Instruments already loaded stay as they are until reloaded."
+                        : "Instruments load in-process again.");
                 break;
             }
             case C::openScanLog: openDiagnosticFile(lastScanFile(), "No scan has been run yet."); break;

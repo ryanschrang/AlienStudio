@@ -96,7 +96,7 @@ public:
     ~Processor() override { if (behaviour.crashUnload) crashNow(); }
 
     const juce::String getName() const override { return "Alien Test Plugin"; }
-    bool acceptsMidi() const override { return behaviour.instrument; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return behaviour.tail; }
     int getNumPrograms() override { return 1; }
@@ -143,14 +143,21 @@ public:
         const float g = gain->get(), m = mix->get(), t = tone->get();
         const int delay = actualDelay();
         if (behaviour.instrument) {
-            for (const auto meta : midi) {
-                const auto msg = meta.getMessage();
-                if (msg.isNoteOn()) { note = msg.getNoteNumber(); gate = true; envelope = 1.0f; }
-                else if (msg.isNoteOff() && msg.getNoteNumber() == note) gate = false;
-                else if (msg.isAllNotesOff() || msg.isAllSoundOff()) gate = false;
-            }
-            const double hz = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+            auto event = midi.begin();
+            const auto end = midi.end();
+            double hz = 440.0 * std::pow(2.0, (note - 69) / 12.0);
             for (int i = 0; i < n; ++i) {
+                while (event != end && (*event).samplePosition <= i) {
+                    const auto msg = (*event).getMessage();
+                    if (msg.isNoteOn()) {
+                        note = msg.getNoteNumber();
+                        hz = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+                        gate = true;
+                        envelope = 1.0f;
+                    } else if (msg.isNoteOff() && msg.getNoteNumber() == note) gate = false;
+                    else if (msg.isAllNotesOff() || msg.isAllSoundOff()) gate = false;
+                    ++event;
+                }
                 envelope = gate ? 1.0f : envelope * 0.9995f;
                 const float s = static_cast<float>(std::sin(phase)) * 0.3f * g * envelope;
                 phase += juce::MathConstants<double>::twoPi * hz / sampleRate;

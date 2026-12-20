@@ -257,6 +257,9 @@ public:
     // B7 / roadmap 8.2 part 2: when true and sandboxWorker exists, third-party VST3 *effects* load in
     // AlienPluginWorker (out-of-process). Instruments and stock devices stay in-process. Off by default.
     bool sandboxEnabled{false};
+    // Part 3: the same for third-party VST3 *instruments*. Only the main stereo output is used; an instrument with aux
+    // outputs keeps them only in-process. Off by default; needs sandboxWorker too.
+    bool sandboxInstruments{false};
     juce::File sandboxWorker;   // AlienPluginWorker beside the app; empty = defaultSandboxWorkerExecutable()
     // A plug-in's editor under a slim bar: MIDI Learn, Clear, and what is mapped. The editor keeps its own size and
     // gesture handling; the bar only shows the owner's state.
@@ -804,7 +807,7 @@ public:
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
-        // Sandboxed slots: run the worker watchdog (no auto-restart until crash-restore exists).
+        // Sandboxed slots: run the worker watchdog; a dead or stalled worker is restarted and restored (up to 3 times a minute).
         const auto collect = [this](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get()) return;
             if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
@@ -1254,7 +1257,7 @@ private:
             slot.bypass=state.bypass;
         }
         bool usedSandbox = index==PluginRuntime::midiEffectSlot;
-        if (sandboxEnabled && !instrument) {
+        if (index!=PluginRuntime::midiEffectSlot && (instrument ? sandboxInstruments : sandboxEnabled)) {
             juce::PluginDescription description;
             if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
                 && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
