@@ -736,7 +736,7 @@ if(BUILD_TESTING)
         add_dependencies(PluginEndToEndTests AlienTestPlugin_VST3 AlienPluginCheck)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
         target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
-        target_link_libraries(PluginEndToEndTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        target_link_libraries(PluginEndToEndTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
 
