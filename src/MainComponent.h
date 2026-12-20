@@ -3153,7 +3153,7 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title and artist are written to WAV and compressed files.",
+        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title, artist and album are written to WAV and compressed files; copyright to WAV, MP3 and M4A.",
                                              juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
@@ -3162,6 +3162,7 @@ private:
                                       "Lossless + M4A", "Lossless + Ogg + M4A", "Lossless + MP3 + M4A",
                                       "Lossless + Ogg + MP3 + M4A"}, "Deliverables");
         window->addComboBox("channels", {"Stereo", "Mono"}, "Channels");
+        window->addComboBox("mp3rate", {"320 kbps", "256 kbps", "192 kbps", "128 kbps"}, "MP3 bit rate");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
@@ -3177,8 +3178,10 @@ private:
         window->addTextEditor("toBar", juce::String(offeredBars.to), "To bar (included)");
         window->addTextEditor("title", {}, "Title");
         window->addTextEditor("artist", {}, "Artist");
-        window->getTextEditor("title")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
-        window->getTextEditor("artist")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
+        window->addTextEditor("album", {}, "Album");
+        window->addTextEditor("copyright", {}, "Copyright");
+        for (const char* tag : {"title", "artist", "album", "copyright"})
+            window->getTextEditor(tag)->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
         window->getComboBoxComponent("copies")->setSelectedItemIndex(0, juce::dontSendNotification);
         window->getComboBoxComponent("channels")->setSelectedItemIndex(0, juce::dontSendNotification);
         const auto last = controller.document().exportSettings;
@@ -3234,8 +3237,12 @@ private:
             delivery.mono = window->getComboBoxComponent("channels")->getSelectedItemIndex() == 1;
             delivery.title = window->getTextEditorContents("title").trim();
             delivery.artist = window->getTextEditorContents("artist").trim();
+            delivery.album = window->getTextEditorContents("album").trim();
+            delivery.copyright = window->getTextEditorContents("copyright").trim();
+            delivery.mp3Kbps = alien::SongExportDelivery::mp3RateChoices[static_cast<std::size_t>(
+                std::clamp(window->getComboBoxComponent("mp3rate")->getSelectedItemIndex(), 0, 3))];
             if (delivery.hasTags() && settings.format != alien::ExportFormat::wav && !delivery.hasCopies()) {
-                safe->timelineView.setStatus("Title and artist need WAV or a compressed copy.");
+                safe->timelineView.setStatus("Tags need WAV or a compressed copy.");
                 return;
             }
             if (!(settings == safe->controller.document().exportSettings))
