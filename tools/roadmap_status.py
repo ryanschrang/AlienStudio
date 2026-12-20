@@ -231,12 +231,22 @@ def parity_rows(text, note_list, over):
 
 
 def p0_rows(spec, note_list):
+    """One row per WS-n heading. The state comes from the spec's own status table
+    (`| WS-n ... | Done | where it lives | tests |`), so editing the spec is what moves the page;
+    a workstream missing from that table falls back to its change notes."""
+    said = {}
+    for m in re.finditer(r"^\|\s*WS-(\d+)\b[^|]*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|", spec, re.M):
+        said[int(m.group(1))] = (m.group(2), m.group(3))
     rows = []
     for m in re.finditer(r"^## \d+\. (WS-(\d+): .+)$", spec, re.M):
         n = int(m.group(2))
         mine = [x for x in note_list if x.get("file", "").startswith(f"P0-0{n}-")]
-        rows.append({"id": f"P0-0{n}", "title": m.group(1), "notes": len(mine),
-                     "state": "part" if mine else "plan"})
+        if n in said:
+            state, where = state_of(said[n][0]), said[n][1].replace("`", "")
+        else:
+            state, where = ("part" if mine else "plan"), ""
+        rows.append({"id": f"P0-0{n}", "title": m.group(1).strip(), "notes": len(mine), "state": state,
+                     "where": where})
     return rows
 
 
@@ -356,10 +366,10 @@ def to_markdown(d):
         add("")
     add("## Professional-adoption gaps (P0, from the competitive audit)")
     add("")
-    add("| Workstream | State | Change notes so far |")
+    add("| Workstream | State | Where it lives |")
     add("| --- | --- | --- |")
     for r in d["p0"]:
-        add(f"| {r['title']} | {LABEL[r['state']]} | {r['notes']} |")
+        add(f"| {r['title']} | {LABEL[r['state']]} | {md_cell(r['where']) if r['where'] else str(r['notes']) + ' change notes'} |")
     add("")
     add("## FL Studio / Ableton parity backlog")
     add("")
@@ -454,7 +464,7 @@ def to_html(d):
     parity = "".join(f"<tr><td>{escape(r['id'])}</td><td>{escape(r['feature'])}</td><td>{escape(r['priority'])}</td>"
                      f"<td>{escape(r['effort'])}</td><td>{pill(r['state'])} <span class='own'>{escape(r['status'])}</span></td></tr>"
                      for r in d["parity"])
-    p0 = "".join(f"<tr><td>{escape(r['title'])}</td><td>{pill(r['state'])}</td><td>{r['notes']}</td></tr>" for r in d["p0"])
+    p0 = "".join(f"<tr><td>{escape(r['title'])}</td><td>{pill(r['state'])}</td><td>{escape(r['where']) if r['where'] else str(r['notes']) + ' change notes'}</td></tr>" for r in d["p0"])
     ai = "".join(f"<tr><td>{escape(g['name'])}</td><td>{escape(g['want'])}</td><td>{escape(g['have'])}</td></tr>" for g in d["ai"]["groups"])
     merged = "".join(f"<li>#{p['number']} <span class='own'>{p['date']}</span> {escape(p['title'])}</li>" for p in d["merged"])
     opened = "".join(f"<li>#{p['number']} {escape(p['title'])}</li>" for p in d["open"])
@@ -472,7 +482,7 @@ a listening or hardware check waiting on you is shown separately and never count
 <nav><a href="#t1">Tier 1</a><a href="#t2">Tier 2</a><a href="#p0">P0 gaps</a><a href="#parity">FL / Ableton parity</a><a href="#merged">Merged PRs</a><a href="#ai">AI assistant</a><a href="#gaps">Audit gaps</a><a href="#checklist">Checklist</a></nav>
 <section id="t1"><h2>Tier 1: DAW foundation</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier1'])}</tbody></table></div></section>
 <section id="t2"><h2>Tier 2: what makes Alien Studio competitive</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier2'])}</tbody></table></div></section>
-<section id="p0"><h2>Professional-adoption gaps (P0)</h2><p class="sub">From P0_IMPLEMENTATION_SPEC.md; state is read from the change notes written for each workstream.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Change notes</th></tr></thead><tbody>{p0}</tbody></table></div></section>
+<section id="p0"><h2>Professional-adoption gaps (P0)</h2><p class="sub">From P0_IMPLEMENTATION_SPEC.md; state is read from the status table at the top of that file.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Where it lives</th></tr></thead><tbody>{p0}</tbody></table></div></section>
 <section id="parity"><h2>FL Studio / Ableton parity backlog</h2><p class="sub">From FL_ABLETON_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
 <section id="merged"><h2>Recently merged</h2><p class="sub">The 40 most recent merged pull requests, so finished work shows even when a doc row has not caught up.</p><ul>{merged}</ul><h2>Open pull requests</h2><ul>{opened}</ul></section>
 <section id="ai"><h2>AI assistant (AI-01, not scheduled)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. The assistant is not built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
