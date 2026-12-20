@@ -436,7 +436,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case macro_edit::Kind::value: return "Set " + title + " to " + juce::String(edit->value, 3);
         case macro_edit::Kind::rename: return "Rename " + title + (edit->name.trim().isEmpty() ? juce::String(" back to its number") : " to \"" + edit->name.trim() + "\"");
         case macro_edit::Kind::map: return "Let " + title + " move " + device + "'s \"" + edit->target.parameterId + "\" from " + juce::String(edit->target.from, 3) + " to " + juce::String(edit->target.to, 3);
-        case macro_edit::Kind::follower: return juce::String(edit->follower.on ? "Make " : "Stop ") + title + (edit->follower.on ? " follow track " + juce::String(edit->followerTrack + 1) : juce::String(" following a track"));
+        case macro_edit::Kind::follower: return juce::String(edit->follower.on ? "Make " : "Stop ") + title + (edit->follower.on ? (edit->followerTrack == masterFollow ? juce::String(" follow the master") : edit->followerTrack >= returnFollowBase ? " follow return " + juce::String(edit->followerTrack - returnFollowBase + 1) : " follow track " + juce::String(edit->followerTrack + 1)) : juce::String(" following a track"));
         case macro_edit::Kind::lfo: return juce::String(edit->lfo.on ? "Turn on" : "Turn off") + " the LFO of " + title + " (" + juce::String(edit->lfo.sync ? "synced, " : "") + "depth " + juce::String(edit->lfo.depth, 2) + ")";
         case macro_edit::Kind::unmap: return "Stop " + title + " moving " + device + "'s \"" + edit->target.parameterId + "\"";
         }
