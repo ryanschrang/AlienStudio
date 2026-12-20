@@ -393,7 +393,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editVelocityEnvelope = 3340, editCcEnvelope = 3341;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editVelocityEnvelope = 3340, editCcEnvelope = 3341, cleanSampleBase = 3350;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -505,6 +505,13 @@ public:
             menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
                                                              : "Pitch-correct to the project scale (set a project scale first)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
+        if (sourceClip.isAudioClip()) {   // REQ-20 slice 1: stock-chain cleanup, never a denoiser
+            juce::PopupMenu clean;
+            const bool canClean = canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr;
+            for (int p = 0; p < sample_clean::presetCount; ++p)
+                clean.addItem(cleanSampleBase + p, sample_clean::presetName(static_cast<sample_clean::Preset>(p)), canClean);
+            menu.addSubMenu("Clean sample (new clip in the next empty cell; removes rumble, offset and quiet noise, not steady hiss)", clean, canClean);
+        }
         if (sourceClip.isAudioClip())   // PITCH-01 part 2
             menu.addItem(editNotePitch, "Edit note pitch... (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
@@ -550,7 +557,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || (choice >= cleanSampleBase && choice < cleanSampleBase + sample_clean::presetCount) || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -692,6 +699,14 @@ public:
                 const auto made = command::matchClipToTempo(c, track, scene, safe->generatedAudioFolder());
                 safe->setImportStatus(made.result.ok ? "Heard " + juce::String(made.heard, 1) + " BPM" + (made.bars > 0 ? " (" + juce::String(made.bars) + " bars)" : juce::String{})
                                                            + "; the matched copy is in scene " + juce::String(made.scene + 1) + ". One Undo removes it."
+                                                     : made.result.error, made.result.ok ? made.file.getFullPathName() : juce::String{});
+                if (made.result.changed) safe->structureChanged(false);
+                return;
+            }
+            if (choice >= cleanSampleBase && choice < cleanSampleBase + sample_clean::presetCount) {
+                if (!safe->generatedAudioFolder) return;
+                const auto made = command::cleanSampleClip(c, track, scene, safe->generatedAudioFolder(), static_cast<sample_clean::Preset>(choice - cleanSampleBase));
+                safe->setImportStatus(made.result.ok ? "Cleaned copy in scene " + juce::String(made.scene + 1) + ". The original is kept. One Undo removes it."
                                                      : made.result.error, made.result.ok ? made.file.getFullPathName() : juce::String{});
                 if (made.result.changed) safe->structureChanged(false);
                 return;
