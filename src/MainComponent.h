@@ -4462,6 +4462,13 @@ private:
             follow.addItem(100, "On", f.source != 0 || document.trackCount() > 0, f.on);
             for (int t = 0; t < document.trackCount(); ++t) source.addItem(110 + t, document.tracks[static_cast<std::size_t>(t)].name, true, t == sourceSlot);
             follow.addSubMenu("Follow track", source);
+            {   // PARITY-34 part 5: a return track or the master can be followed too.
+                juce::PopupMenu busSource;
+                for (int r = 0; r < alien::maxReturns; ++r)
+                    busSource.addItem(5000 + r, "Return " + juce::String(r + 1), true, document.trackSlot(alien::TrackId{f.source}, alien::TrackRole::returnTrack) == r);
+                busSource.addItem(5100, "Master", true, document.trackSlot(alien::TrackId{f.source}, alien::TrackRole::master) == 0);
+                follow.addSubMenu("Follow return or master", busSource);
+            }
             for (int i = 0; i < 4; ++i) attack.addItem(150 + i, juce::String(attacks[i]) + " ms", true, std::abs(f.attackMs - attacks[i]) < 0.01f);
             follow.addSubMenu("Attack", attack);
             for (int i = 0; i < 4; ++i) release.addItem(160 + i, juce::String(releases[i]) + " ms", true, std::abs(f.releaseMs - releases[i]) < 0.01f);
@@ -4483,6 +4490,12 @@ private:
             [safe, macro, stage, rack, where, choices, current](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= 5000 && id <= 5100) {
+                auto f = current.follower;
+                const int track = id == 5100 ? alien::masterFollow : alien::returnFollowBase + (id - 5000);
+                safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, true, track, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold}}, "Change macro follower");
+                return;
+            }
             if (id >= 100 && id < 200) {
                 static constexpr float attacks[] = {1.0f, 5.0f, 20.0f, 100.0f}, releases[] = {50.0f, 150.0f, 500.0f, 2000.0f};
                 static constexpr float depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f}, gains[] = {0.5f, 1.0f, 2.0f, 4.0f};

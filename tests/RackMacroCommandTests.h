@@ -311,6 +311,20 @@ static void macroFollowerChecks() {
                 && commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, false, -1, 5.0, 150.0, 1.0, 2.0}).changed
                 && alien::automation_edit::macroLfoPlayback(c.document()).empty(), "turning both off plays nothing");
     }
+    {   // PARITY-34 part 5: a follower can listen to a return or the master as well as a Session track.
+        const auto followed = [&]() { return alien::automation_edit::macroLfoPlayback(c.document()); };
+        require(commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, true, alien::returnFollowBase + 2, 5.0, 150.0, 0.5, 1.0}).changed
+                && followerOf().source == c.document().trackId(alien::TrackRole::returnTrack, 2).value
+                && followed().size() == 1 && followed()[0].source == alien::maxSessionTracks + 2, "a follower can listen to a return, which plays after the Session tracks' slots");
+        require(commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, true, alien::masterFollow, 5.0, 150.0, 0.5, 1.0}).changed
+                && followerOf().source == c.document().trackId(alien::TrackRole::master, 0).value
+                && followed().size() == 1 && followed()[0].source == alien::maxSessionTracks + alien::maxReturns, "or the master, which plays last");
+        require(commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, true, -1, 9.0, 150.0, 0.5, 1.0}).changed
+                && followerOf().source == c.document().trackId(alien::TrackRole::master, 0).value, "-1 keeps a master that is being followed");
+        require(commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5.0, 150.0, 0.5, 1.0}).changed && followed()[0].source == 1, "and it can go back to a Session track");
+        for (const int bad : {alien::returnFollowBase + alien::maxReturns, alien::returnFollowBase - 1, alien::masterFollow + 1})
+            require(!commands.preview(cmd::SetMacroFollower{RackStage::track, 0, 2, true, bad, 5.0, 150.0, 0.5, 1.0}).ok, "a return that is not there, or a number that names nothing, is refused");
+    }
     for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 99, 5, 150, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 0, 150, 0.5, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 9000, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 2, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, std::numeric_limits<double>::quiet_NaN(), 1}},

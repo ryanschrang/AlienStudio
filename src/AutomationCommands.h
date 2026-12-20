@@ -35,6 +35,15 @@ inline TrackRole roleOf(RackStage stage) noexcept {
     return stage == RackStage::master ? TrackRole::master : stage == RackStage::returnTrack ? TrackRole::returnTrack
          : stage == RackStage::bus ? TrackRole::bus : TrackRole::session;
 }
+// PARITY-34 part 5: where a follower's source sits in the engine's list of levels: a Session track's slot, then
+// maxSessionTracks + a return's slot, then the master last. -1 when the source is gone.
+inline int followedSlot(const ProjectDocument& d, std::uint64_t source) {
+    const TrackId id{source};
+    if (const int session = d.trackSlot(id, TrackRole::session); session >= 0) return session;
+    if (const int ret = d.trackSlot(id, TrackRole::returnTrack); ret >= 0 && ret < maxReturns) return maxSessionTracks + ret;
+    if (d.trackSlot(id, TrackRole::master) == 0) return maxSessionTracks + maxReturns;
+    return -1;
+}
 // The universal track identity of a macro lane's rack, or 0 when there is no such rack.
 inline std::uint64_t macroTrack(const ProjectDocument& d, const LaneRef& r) {
     if (sidechain_edit::rackOf(d, r.stage, r.rack) == nullptr) return 0;
@@ -324,7 +333,7 @@ inline std::vector<automation::MacroLfoPlayback> macroLfoPlayback(const ProjectD
             if ((!macro.lfo.on && !macro.follower.on) || macro.targets.empty()) continue;
             automation::MacroLfoPlayback playback;
             playback.track = d.trackId(roleOf(stage), index).value; playback.macro = m; playback.base = macro.value; playback.lfo = macro.lfo; playback.follower = macro.follower;
-            if (macro.follower.on) playback.source = d.trackSlot(TrackId{macro.follower.source}, TrackRole::session);
+            if (macro.follower.on) playback.source = followedSlot(d, macro.follower.source);
             for (const auto& t : macro.targets) playback.targets.push_back({{t.instance, t.parameterId.toStdString()}, t.from, t.to});
             result.push_back(std::move(playback));
         }
