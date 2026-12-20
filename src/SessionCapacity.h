@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 // The supported Session profile is 32 tracks and 64 scenes. Alternate profiles
 // can be compiled with the CMake ALIEN_SESSION_TRACKS and ALIEN_SESSION_SCENES settings.
 #ifndef ALIEN_MAX_SESSION_TRACKS
