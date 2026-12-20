@@ -10,6 +10,17 @@ Open the **Devices** panel (`Shift+Tab`) to browse the factory sounds of the bui
 2. Click **Audition C4** to hear the selected sound.
 3. Click **Use preset** to assign it, or **Edit synth** to change its settings.
 
+### Editing and saving a synth sound
+
+**Edit synth** opens the controls of the selected sound. Every control auditions as you change it, and **Save** keeps the sound in your preset library.
+
+- Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
+- An additive sound has a drawbar slider for each of its first eight harmonics.
+- A struck sound has a **Material** drop-down (Wooden bar, Metal bar, Glass or Membrane) besides **Strike hardness** and **Ring time (s)**.
+- A wavetable sound can play a table of your own. **Import WAV...** reads a single cycle, or a file of two or more whole 2048-sample cycles (up to eight frames). A frame slider with **Add frame** and **Remove**, and a harmonic-bar area, let you draw each frame. **Built-in** goes back to the standard table. Imported cycles keep their harmonic levels but not their phase.
+
+In the preset browser, **Favourite** stars the selected sound (the button then reads **Unstar**), and **Favourites** shows only starred sounds. Starred sounds are listed first and are found by searching *fav*. **Use on track** plays a saved sound of yours on the selected Session track, and **Use on rack** plays it on the selected Channel Rack channel. Choosing a factory sound, sample or plugin in its place clears the saved sound.
+
 Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel can have its own synth, sample or plugin.
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
@@ -28,6 +39,10 @@ Alien Studio hosts 64-bit (x64) VST3 plugins. On Windows, a VST3 plugin can be a
 
 Alien Studio also scans in the background when it starts, unless you turn this off.
 
+### The plugin library
+
+Click **Library** in the **Plugins** workspace for one searchable list of every plugin file Alien Studio knows about, whether it loaded (OK), was blocked, crashed, timed out, is incompatible or is missing. Each row shows its folder and the scanner's explanation. Use the search box and the state, kind and sort filters to narrow the list, and the row's **Rescan**, **Allow**, **Show in folder** and **Remove from list** buttons. **Add folder...** remembers a folder, including its subfolders, to search at startup and with **Scan all**. A remembered folder that is unreachable (for example an unplugged drive) keeps its plugins in the list. The library also reports plugins that the open project uses but cannot find.
+
 ## Plugin safety
 
 Alien Studio protects your session from plugins that misbehave:
@@ -41,6 +56,10 @@ Alien Studio protects your session from plugins that misbehave:
 | Next session | A plugin that crashed is blocked until its file changes, for example after an update. |
 
 To allow a blocked plugin to load again, choose **Scan VST3 › Blocked plugins**, then choose to allow the plugin. Check the scan log and the plugin host log for details about any problem.
+
+## Running plugins in a separate process (experimental)
+
+The **Scan VST3** menu has two switches: **Run effect plugins in a separate process (experimental)** and **Run instrument plugins in a separate process (experimental, stereo output only)**. Both are off by default. A plugin that runs this way is hosted by a worker process. If the worker crashes or stalls, Alien Studio restarts it with the plugin's recent settings (kept every five seconds and when you save), while the slot is silent. After three restarts in a minute the slot is switched off. Instruments run this way keep sample-accurate notes, and held notes are released when a worker is replaced. They have no extra outputs or MIDI output.
 
 ## Plugin presets
 

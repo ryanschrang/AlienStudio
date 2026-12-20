@@ -62,6 +62,16 @@ Orchestral and other sample libraries often use key switches to select articulat
 
 During plugin playback, MIDI output and MIDI export, Alien Studio sends the key switch before the first note that uses it. Built-in instruments ignore articulations.
 
+## Grooves on clips and tracks
+
+The **Groove Pool** in the Piano Roll menu holds grooves that you imported or extracted from audio. Apply one to a clip as a live groove with its amount, timing, velocity and randomize boxes. To play it on every MIDI clip of the Session track, choose **Play <groove> on the whole track...** and set the same boxes; choose **Remove the track's groove** to take it off. The notes stay as written. A clip's own live groove wins over the track's, and **Commit** bakes only the clip's own groove. The track groove is saved with the project, and one **Undo** reverses it.
+
+> **Note:** MIDI clip export ignores the track groove. An older version of Alien Studio refuses a project that has one.
+
+## Chord qualities
+
+Chord detection, the Song chord track and the chord stamp in the Piano Roll know fifteen chord qualities. Beside the first nine, they include **Major 6**, **Minor 6**, **Diminished 7**, **Half-diminished 7**, **Minor-major 7** and **7sus4**.
+
 ## MPE and alternative tunings
 
 MIDI Polyphonic Expression (MPE) gives each note its own pitch bend, pressure and timbre. Alien Studio records, edits and plays back per-note expression with instruments that support MPE. Play two notes at the same time to confirm that the expression of one note does not affect the other.

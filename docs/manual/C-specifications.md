@@ -48,6 +48,9 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The hardware profiles for the Akai MPD218 and the Novation FLkey 2 Mini have been tested with automated MIDI tests, not with every physical unit.
 - MIDI 2.0, Ableton Link, MIDI clock and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
 - Of the MDA plugin suite, DX10 and Delay have passed the Windows compatibility check. The other plugins in the suite have not yet been checked individually.
+- The new Live Stretch, plugin library, separate-process plugin hosting, synth sound editors, Session envelopes and note-pitch editing, and track grooves have been tested with automated tests. They have not all been listened to or tried on real recordings, hardware or plugin collections.
+- A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 64 scenes.
+- Separate-process hosting of instruments has not been run with a wide range of real instruments.
 - Stem separation needs a separate model and runtime and is not part of the standard installation.
 
 If you find a problem with any feature, please report it as described in Section B.5.
