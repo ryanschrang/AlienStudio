@@ -509,6 +509,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
+    if (const auto* c = std::get_if<SetSyncSource>(&command)) return juce::String("Follow ") + c->settings.sourceName() + " for the project clock";
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return c->groove.on() ? "Play every MIDI clip on " + detail::trackTitle(d, c->track) + " with a groove" : "Remove the groove from " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
@@ -734,6 +735,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         if (!c->drumKit) { settings.preset = c->preset; settings.usesCustomPatch = false; }
         return {};
     }
+    if (const auto* c = std::get_if<SetSyncSource>(&command)) { d.sync = c->settings; return {}; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.assignGroove(c->groove);
         return {};
@@ -981,6 +983,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
     }
+    if (const auto* c = std::get_if<SetSyncSource>(&command)) return c->settings.valid() ? juce::String{} : juce::String("The sync source is internal, MIDI Clock, Ableton Link, MTC or OSC.");
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return c->groove.valid() ? juce::String{} : juce::String("A track groove needs 16 cells in range and percentages from 0 to 100.");
@@ -1298,6 +1301,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
+    if (const auto* c = std::get_if<SetSyncSource>(&command)) return controller.document().sync == c->settings || controller.applySyncSettings(c->settings);
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.sameGroove(c->groove) || controller.setTrackGroove(c->track, c->groove);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);

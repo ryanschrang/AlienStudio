@@ -16,7 +16,34 @@ titled with the ID).
 | Separate installer | `packaging/windows/AlienDJ.iss`, `tools/build_dj_installer.ps1` |
 | Loader tests against real libraries | `tests/DjModuleLoaderTests.cpp` |
 
-There is no audio, no deck and no mixer yet.
+## What exists (DJ-02)
+
+| Piece | Where |
+| --- | --- |
+| Two decks, trim and channel faders, crossfader (sharp or smooth), master, headphone cue bus | `src/dj/DjEngine.h` |
+| ABI version 2: `prepare`, `load_track`, `command`, `state`, `overview`, `render` | `src/DjModuleAbi.h`, `src/dj/DjModule.cpp` |
+| The module's audio on the shared device (main to outputs 1-2, cue to the project's cue output pair) | `src/DjHostAudio.h` |
+| File decode (any format Alien Studio imports) and resample to the device rate | `src/DjTrackDecoder.h` |
+| Deck window: load or drop a file, play, cue, seek on the waveform, tempo, keylock, faders, meters | `src/DjModulePanel.h` |
+| Engine tests (bit-exact playback, tempo, pitch, crossfader, cue bus, no allocation, no torn state) | `tests/DjEngineTests.cpp` |
+
+How a deck plays: at unity tempo it copies samples (bit-exact); with a tempo change and Keylock on it uses
+`LiveStretcher` (Signalsmith, pitch kept); with Keylock off it resamples (Hermite) so the pitch follows.
+Tracks are held in memory as floats, resampled to the device rate when loaded, up to 15 minutes each
+(streaming from disk comes later). If the device's sample rate changes, loaded tracks are dropped and must
+be loaded again.
+
+Threads: `prepare`, `load_track`, `command`, `state` and `overview` belong to the message thread. `render`
+belongs to the audio thread: no lock, no allocation (tested). Commands go in through a lock-free queue and
+the state comes out through a seqlock, so the window never waits for the audio thread.
+
+Headphone cue goes to the cue output pair set for the project (`CueOutput.h`) and is dropped when there is
+none active; the window says so.
+
+## Not done in DJ-02
+
+Beat grids, sync, loops, hot cues, EQ and effects (DJ-03 to DJ-05), controllers (DJ-06), and the limiter
+(the main bus is clamped at full scale for now).
 
 ## Where the module is looked for
 
@@ -39,9 +66,10 @@ The version is an exact match (`ALIEN_DJ_ABI_VERSION`). The app and module are b
 and installed at the same version; any other number is refused with a message naming both versions. Change
 a struct or a function signature in `DjModuleAbi.h` and bump the number in the same change.
 
-## Not done in DJ-01
+## Not verified
 
-- Listening, audio and controller checks (nothing plays yet).
+- Listening checks: how it sounds, latency, the headphone cue on a real interface, and a loaded device at
+  64 / 128 / 256 sample buffers.
 - Installing the DJ Setup on a clean Windows 11 machine, and upgrading or uninstalling it (the script is
   written and compiled by the nightly workflow, but nobody has run the result).
 - Third-party notices: nothing is ported from Open DJ or ClubCraft in DJ-01. Add them to

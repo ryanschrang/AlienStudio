@@ -555,6 +555,8 @@ public:
     bool applyRecordSettings(const RecordSettings& settings);
     // P0-04: live side of SetExportSettings (the document only; an export reads it when it starts).
     bool applyExportSettings(const ExportFileSettings& settings);
+    // P0 WS-2: the document side of SetSyncSource; the app switches the live clock.
+    bool applySyncSettings(const SyncSettings& settings);
     bool applyTrackFolders(const TrackFolders& folders);
     // P0 WS-3: the project's MIDI controller mappings (the engine follows through ControllerDispatcher::sync).
     bool applyControllerMappings(std::vector<controller_map::Mapping> table);

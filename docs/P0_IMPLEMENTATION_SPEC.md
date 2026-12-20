@@ -1,6 +1,28 @@
 # P0 implementation spec - professional adoption gaps
 
-Status: proposal, 2026-12-06. Parent: [COMPETITIVE_AUDIT.md](COMPETITIVE_AUDIT.md).
+Status: **all five workstreams are done** (checked 2026-12-20). Proposed 2026-12-06. Parent:
+[COMPETITIVE_AUDIT.md](COMPETITIVE_AUDIT.md). The design text below is the original proposal and was not rewritten;
+the table and the list after it say where the shipped code differs.
+
+| Workstream | State | Where it lives | Tests |
+| --- | --- | --- | --- |
+| WS-1 MIDI output and external instruments | Done | `MidiOutputTarget.h`, `MidiOutputEngine.h` (pipe), `MidiOutputDeviceManager.h`, `MidiOutputPanel.h`; `SetTrackMidiOutput`, `SetTrackMidiOutputOptions` | `MidiOutputTests`, `ExternalDeviceTests`, `MidiOutputPanelTests`, `CommandEngineTests` |
+| WS-2 Synchronisation | Done | `ExternalSyncEngine.h`, `MidiClockSync.h` (in and out), `MtcSync.h`, `OscRemote.h`, `OscControl.h`, Ableton Link in `MainComponent.h`; `SyncSettings.h` and `SetSyncSource` (format 132) save the source | `ExternalSyncTests`, `MidiClockSyncTests`, `OscControlTests`, `SessionProjectTests`, `CommandEngineTests` |
+| WS-3 Control surfaces | Done | `ControllerMapping.h`, `ControllerDispatcher.h`, `MackieHui.h`, `ControlSurfacePanel.h`; `MapController`, `ClearControllerMapping` | `ControlSurfaceTests`, `MidiControllerMappingsTests`, `CommandEngineTests` |
+| WS-4 Export options | Done | `ExportSettings.h`, `WavExport.h`; `SetExportSettings` | `ExportFormatTests`, `DeterministicStreamedExportTests` |
+| WS-5 Automation write, latch and touch | Done | `Automation.h` (curves, `WriteMode`), `AutomationWriter.h`; `SetAutomationMode`, `WriteAutomationLane` | `AutomationWriterTests`, `AutomationCommandTests`, `AutomationTests` |
+
+Differences from this spec:
+
+- **Format numbers.** The workstreams landed in other orders under other numbers (export settings 61, normalize 64,
+  controller mappings 67, the sync source 132), not 61 to 65.
+- **Sync settings.** The project saves only the sync source (`"sync"`: `midiClock`, `link`, `mtc` or `osc`; absent
+  means internal). `sendMidiClock` stays per output (`MidiOutputTarget::sendClock`). OSC enable and port stay in the
+  opt-in application file `OscRemote.xml`, so a shared project cannot open a network listener. There is no
+  `mtcFrameRate` setting because `MtcSync.h` reads the rate from the incoming stream. There is no `SetSyncOptions`.
+- **Link** is always built in (header-only, pinned in `CMakeLists.txt`); there is no `ALIEN_ENABLE_LINK` option.
+- **Not verified in the app:** no real hardware clock, Link peer, MTC source, MCU surface or external synth has been
+  used; the acceptance lists below still need a person with that hardware.
 
 This spec turns the five P0 recommendations in the competitive audit into an
 implementable plan: MIDI output and external instruments, synchronisation,

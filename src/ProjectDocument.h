@@ -166,6 +166,7 @@ struct ProjectDocument {
     ProjectMusicalScale musicalScale;
     ProjectTuning tuning;   // MIDI-09
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
+    SyncSettings sync;                   // P0 WS-2: the external clock the project follows
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
     double bpm{120.0};
@@ -620,7 +621,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.sync == b.sync) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
         || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
         || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
@@ -688,6 +689,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
     data.exportSettings = doc.exportSettings;
+    data.sync = doc.sync;
     data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
     data.synthPreset = doc.livePreset;
@@ -775,6 +777,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
     doc.exportSettings = data.exportSettings;
+    doc.sync = data.sync;
     doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
     doc.livePreset = data.synthPreset;
