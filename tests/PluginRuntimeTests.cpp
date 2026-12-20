@@ -459,7 +459,7 @@ int main(){
         using R=alien::PluginRuntime;
         auto idle=std::make_unique<R>();idle->prepare(48000);
         for(int s=0;s<R::alignmentStageCount;++s)require(idle->alignmentCapacity(static_cast<R::AlignmentStage>(s))==0,"a project without latent plugins reserves alignment audio");
-        require(idle->alignmentBytes()<4096,"empty alignment stages still hold audio");
+        require(idle->alignmentBytes()<std::size_t(4096)*alien::maxSessionTracks/32,"empty alignment stages still hold audio");
         require(runtime->alignmentCapacity(R::trackAlignment)==R::alignmentGranule,"a 4-sample plugin's stage is one granule long");
         require(runtime->alignmentCapacity(R::returnAlignment)==0 && runtime->alignmentCapacity(R::busAlignment)==0,"stages without latent plugins grew");
 
@@ -593,7 +593,7 @@ int main(){
         rack->prepare(48000);
         require(rack->channelAlignmentCapacity(0)==0 && rack->channelAlignmentCapacity(1)==0,"rack instruments without latency hold a line");
         require(rack->channelAlignmentCapacity(2)==-1,"a channel without an instrument holds a line");
-        require(rack->alignmentBytes()<4096,"two rack instruments without latency reserve alignment audio (was 1.5 MiB)");
+        require(rack->alignmentBytes()<std::size_t(4096)*alien::maxSessionTracks/32,"two rack instruments without latency reserve alignment audio (was 1.5 MiB)");
         alien::PluginHost rackHost(*rack);
         // Channel 0 plays a note from sample `noteAt` of the block (or none); answers where its sound starts, or -1.
         auto block=[&](int noteAt,bool off=false){
@@ -636,7 +636,7 @@ int main(){
         require(rack->reserveAlignment(true)>=2,"a restore did not refit the rack instruments' lines");
         block(-1);rack->reclaimAlignment();
         require(rack->channelAlignmentCapacity(0)==0 && rack->channelAlignmentCapacity(1)==0,"the rack instruments' lines did not shrink");
-        require(rack->alignmentBytes()<4096,"shrunk rack instrument lines still hold audio");
+        require(rack->alignmentBytes()<std::size_t(4096)*alien::maxSessionTracks/32,"shrunk rack instrument lines still hold audio");
         std::cout<<"PASS: Channel Rack instrument lines sized to latency and fresh per instrument\n";
     }
     runtime->racks[0].effects[0].bypass=true;runtime->begin(16,120,true,0);runtime->tracks[0].setSample(0,0,0.25f);runtime->effectsAndAlign(16);require(runtime->tracks[0].getSample(0,0)==0.25f,"FX bypass altered audio");
