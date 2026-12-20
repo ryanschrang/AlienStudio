@@ -60,6 +60,7 @@
 #include "ConvolutionImport.h"
 #include "PluginPanel.h"
 #include "MasteringChain.h"
+#include "MacroModulate.h"
 #include "RackPreset.h"
 #include "PlugStudioView.h"
 #include "PluginPresetBrowser.h"
@@ -4545,6 +4546,19 @@ private:
         if (pluginName.isNotEmpty()) map.addSubMenu(pluginName, plugin);
         if (choices.empty()) map.addItem(-1, "No loaded plugin in this rack has automatable parameters", false);
         menu.addSubMenu("Move a parameter", map);
+        {   // PARITY-34 part 6: the macro's LFO retargeted to one parameter in a single step
+            juce::PopupMenu lfoMap, lfoPlugin;
+            juce::String lfoPluginName;
+            for (std::size_t i = 0; i < choices.size(); ++i) {
+                if (choices[i].plugin != lfoPluginName) {
+                    if (lfoPluginName.isNotEmpty()) lfoMap.addSubMenu(lfoPluginName, lfoPlugin);
+                    lfoPlugin = {}; lfoPluginName = choices[i].plugin;
+                }
+                lfoPlugin.addItem(6000 + static_cast<int>(i), choices[i].parameter);
+            }
+            if (lfoPluginName.isNotEmpty()) lfoMap.addSubMenu(lfoPluginName, lfoPlugin);
+            if (!choices.empty()) menu.addSubMenu("Move one parameter with the LFO", lfoMap);
+        }
         if (!current.targets.empty()) {
             juce::PopupMenu reverse, stop;
             for (std::size_t i = 0; i < current.targets.size(); ++i) {
@@ -4656,6 +4670,13 @@ private:
                 window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
                     if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::RenameRackMacro{stage, rack, macro, window->getTextEditorContents("name")}}, "Rename macro");
                 }), true);
+                return;
+            }
+            if (id >= 6000) {   // PARITY-34 part 6
+                const auto& choice = choices[static_cast<std::size_t>(id - 6000)];
+                const auto parameter = juce::String(choice.target.parameterId);
+                const float now = safe->pluginHost.parameterValue(where, choice.target.instance, parameter);
+                safe->runMacroCommands(alien::macro_modulate::lfoOnParameter(stage, rack, macro, current.targets, current.lfo, choice.target.instance, parameter, now), "Move a parameter with the LFO");
                 return;
             }
             if (id >= 4000) {

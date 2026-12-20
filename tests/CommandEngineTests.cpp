@@ -671,6 +671,7 @@ static void relinkAudioCommandChecks() {
 #include "DeviceCommandTests.h"
 #include "PluginPresetCommandTests.h"
 #include "AudioGrooveWarp.h"
+#include "MacroModulate.h"
 #include "RackMacroCommandTests.h"
 #include "RackMacroAutomationTests.h"
 #include "RackPresetTests.h"
