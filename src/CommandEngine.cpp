@@ -182,6 +182,15 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::add: case Kind::addSynth: break;
         }
     }
+    if (const auto edit = linkedAutomationEdit(command)) {   // T1-07
+        const auto& r = edit->lane;
+        const auto name = juce::String::fromUTF8(edit->clip.name.c_str());
+        if (edit->kind == automation_link::Kind::editClip) return "Edit the linked automation clip \"" + name + "\" everywhere it is stamped";   // no lane: its track is -1
+        const auto where = r.isPlugin() ? "plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
+            : juce::String(automation_edit::parameterName(r.parameter)) + " automation of " + detail::trackTitle(d, r.track);
+        if (edit->kind == automation_link::Kind::stamp) return "Stamp the linked automation clip \"" + name + "\" on " + where;
+        return "Unlink the automation stamps on " + where;
+    }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
         const auto lane = r.isMidiFx()
@@ -655,6 +664,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto edit = songEdit(command)) return song_edit::apply(d, *edit);
     if (const auto edit = songClipEdit(command)) return song_clip::apply(d, *edit);
     if (const auto edit = automationEdit(command)) return automation_edit::apply(d, *edit);
+    if (const auto edit = linkedAutomationEdit(command)) return automation_link::apply(d, *edit);
     if (std::holds_alternative<MapController>(command) || std::holds_alternative<ClearControllerMapping>(command)) {   // P0 WS-3
         d.controllerMappings = mappingsAfter(d, command); return {};
     }
@@ -869,6 +879,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto edit = songEdit(command)) return song_edit::refusal(d, *edit);
     if (const auto edit = songClipEdit(command)) return song_clip::refusal(d, *edit);
     if (const auto edit = automationEdit(command)) return automation_edit::refusal(d, *edit);
+    if (const auto edit = linkedAutomationEdit(command)) return automation_link::refusal(d, *edit);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         if (c->bus < -1)
@@ -1144,6 +1155,9 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
         if (const auto edit = automationEdit(command))
             if (const auto why = controller.automationRefusal(*edit); why.isNotEmpty()) return refused(why);
     for (const auto& command : commands)
+        if (const auto edit = linkedAutomationEdit(command))
+            if (const auto why = controller.linkedAutomationRefusal(*edit); why.isNotEmpty()) return refused(why);
+    for (const auto& command : commands)
         if (const auto edit = clipNotesEdit(command))
             if (const auto why = controller.clipNotesRefusal(*edit); why.isNotEmpty()) return refused(why);
     for (const auto& command : commands)
@@ -1256,6 +1270,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto edit = songEdit(command)) return controller.applySongCommand(*edit);
     if (const auto edit = songClipEdit(command)) return controller.applySongClipCommand(*edit);
     if (const auto edit = automationEdit(command)) return controller.applyAutomationCommand(*edit);
+    if (const auto edit = linkedAutomationEdit(command)) return controller.applyLinkedAutomation(*edit);
     if (const auto* c = std::get_if<LoadRackSample>(&command)) return controller.applyRackSampleCommand(*rackChannelEdit(command), c->clip, c->share);
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) return controller.applyRackMultisampleCommand(*rackChannelEdit(command), c->clips, c->share);
     if (const auto edit = rackChannelEdit(command)) return controller.applyRackChannelCommand(*edit);
@@ -1609,6 +1624,17 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveSongSection>(&command)) { e.kind = Kind::moveSection; e.section = c->section; e.ticks = c->start; return e; }
     if (const auto* c = std::get_if<CopySongSection>(&command)) { e.kind = Kind::copySection; e.section = c->section; e.ticks = c->start; return e; }
     if (const auto* c = std::get_if<SwapSongSections>(&command)) { e.kind = Kind::swapSections; e.section = c->first; e.other = c->second; return e; }
+    return std::nullopt;
+}
+
+std::optional<automation_link::Edit> linkedAutomationEdit(const Command& command) {
+    automation_link::Edit e;
+    if (const auto* c = std::get_if<StampLinkedAutomation>(&command)) {
+        e.kind = automation_link::Kind::stamp; e.lane = c->lane; e.clip = c->clip; e.start = c->start; e.span = c->span; e.repeats = c->repeats; e.low = c->low; e.high = c->high;
+        return e;
+    }
+    if (const auto* c = std::get_if<EditLinkedAutomationClip>(&command)) { e.kind = automation_link::Kind::editClip; e.clip = c->clip; return e; }
+    if (const auto* c = std::get_if<UnlinkAutomationStamps>(&command)) { e.kind = automation_link::Kind::unlink; e.lane = c->lane; return e; }
     return std::nullopt;
 }
 

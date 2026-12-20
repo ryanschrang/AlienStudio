@@ -2033,6 +2033,16 @@ bool ProjectController::applyAutomationCommand(const automation_edit::Edit& e) {
     return automation_edit::apply(doc,e).isEmpty();
 }
 
+juce::String ProjectController::linkedAutomationRefusal(const automation_link::Edit& e) const {
+    if(tempoLocked() && e.kind!=automation_link::Kind::unlink)return "Stop recording before changing automation while the song has warped audio.";
+    return {};
+}
+
+bool ProjectController::applyLinkedAutomation(const automation_link::Edit& e) {
+    if(busy || linkedAutomationRefusal(e).isNotEmpty())return false;
+    return automation_link::apply(doc,e).isEmpty();
+}
+
 bool ProjectController::applySongClipCommand(const song_clip::Edit& e) {
     if(busy || songClipRefusal(e).isNotEmpty())return false;
     return song_clip::apply(doc,e).isEmpty();

@@ -82,5 +82,8 @@ ALIEN_COMMAND_CONVERSION(CompTrackPlaylist)
 ALIEN_COMMAND_CONVERSION(SetTrackUserPatch)
 ALIEN_COMMAND_CONVERSION(SetTrackGroove)
 ALIEN_COMMAND_CONVERSION(SetSyncSource)
-static_assert(std::variant_size_v<CommandVariant> == 234, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(StampLinkedAutomation)
+ALIEN_COMMAND_CONVERSION(EditLinkedAutomationClip)
+ALIEN_COMMAND_CONVERSION(UnlinkAutomationStamps)
+static_assert(std::variant_size_v<CommandVariant> == 237, "list a new command type above");
 } // namespace alien::command

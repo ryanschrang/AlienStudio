@@ -4318,6 +4318,20 @@ private:
         menu.addSubMenu("Stamp automation clip", stampClip, !clips.empty());
         menu.addSubMenu("Rename automation clip", renameClip, !clips.empty());
         menu.addSubMenu("Delete automation clip", deleteClip, !clips.empty());
+        // T1-07: linked stamps. The clip is kept in the project; editing it rewrites every stamp made from it.
+        menu.addSeparator();
+        const bool linkable = !lane->isMacro() && !lane->isMidiFx();
+        juce::PopupMenu stampLinked, editLinked;
+        for (std::size_t i = 0; i < clips.size() && i < maxClipsListed; ++i) {
+            juce::PopupMenu where;
+            for (int w = 0; w < 7; ++w) where.addItem(2000 + static_cast<int>(i) * 10 + w, stampWhere[w]);
+            stampLinked.addSubMenu(juce::String(clips[i].name), where);
+        }
+        const auto& pooled = controller.document().automationLinks.pool;
+        for (std::size_t i = 0; i < pooled.size() && i < 100; ++i) editLinked.addItem(800 + static_cast<int>(i), juce::String(pooled[i].name));
+        menu.addSubMenu("Stamp linked automation clip", stampLinked, linkable && !clips.empty());
+        menu.addSubMenu("Update linked clip from this range", editLinked, linkable && !pooled.empty());
+        menu.addItem(450, "Unlink stamps on this lane", linkable);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsButton), [this, safe = juce::Component::SafePointer<TrackAutomationEditor>(this), lane = *lane](int id) {
             if (safe == nullptr || id == 0) return;
             applyTool(lane, id);
@@ -4384,9 +4398,30 @@ private:
             tell(automation_clips::remove(folder, clips[i].name) ? "Deleted " + juce::String(clips[i].name) + "." : juce::String("Could not delete the automation clip."));
             return;
         }
-        // Stamp: 1000 + clip * 10 + where.
-        const auto index = static_cast<std::size_t>((id - 1000) / 10);
-        const int where = (id - 1000) % 10;
+        if (id == 450) {
+            const auto why = command::CommandEngine(controller).batch({command::UnlinkAutomationStamps{lane}}, "Unlink automation stamps").error;
+            refresh();
+            tell(why);
+            return;
+        }
+        if (id >= 800 && id < 900) {
+            const auto& pool = d.automationLinks.pool;
+            const auto i = static_cast<std::size_t>(id - 800);
+            std::int64_t a = 0, b = 0;
+            if (i >= pool.size()) return;
+            if (held == nullptr || !toolRange(held, a, b)) { tell("This lane has no shape to take: draw some points, or set a loop range."); return; }
+            const auto clip = automation_clips::capture(*held, a, b, low, high, pool[i].name);
+            if (!clip) { tell("That range has no points to take."); return; }
+            const auto why = command::CommandEngine(controller).batch({command::EditLinkedAutomationClip{*clip}}, "Edit linked automation clip").error;
+            refresh();
+            tell(why);
+            return;
+        }
+        // Stamp: 1000 + clip * 10 + where; linked stamps are the same plus 1000.
+        const bool linked = id >= 2000;
+        const int code = linked ? id - 1000 : id;
+        const auto index = static_cast<std::size_t>((code - 1000) / 10);
+        const int where = (code - 1000) % 10;
         if (index >= clips.size() || where < 0 || where > 6) return;
         std::int64_t from = 0, to = 0;
         const bool haveRange = toolRange(held, from, to);
@@ -4403,7 +4438,8 @@ private:
         }
         const auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
         if (placed.empty()) { tell("That automation clip does not fit there."); return; }
-        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
+        const auto why = linked ? command::CommandEngine(controller).batch({command::StampLinkedAutomation{lane, clips[index], start, span, repeats, low, high}}, "Stamp linked automation clip").error
+            : command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
         refresh();
         tell(why);
     }

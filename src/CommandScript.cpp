@@ -610,6 +610,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 202) { error = "WriteAutomationLane takes recorded points, which cannot be written as arguments."; return std::nullopt; }
+    if (index >= 234 && index <= 236) { error = juce::String(detail::stableName(index)) + " takes a prepared automation clip, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
     static std::array<juce::StringArray, detail::stableCommandCount> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
@@ -709,6 +710,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     }
     allowed[232] = juce::StringArray{"track", "groove"};
     allowed[233] = juce::StringArray{"source"};
+    allowed[234] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
+    allowed[235] = juce::StringArray{};
+    allowed[236] = juce::StringArray{};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
