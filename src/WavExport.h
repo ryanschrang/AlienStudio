@@ -68,14 +68,15 @@ struct SongExportDelivery {
             && copyright.length() <= maxTagLength;
     }
     bool hasTags() const noexcept { return title.isNotEmpty() || artist.isNotEmpty() || album.isNotEmpty() || copyright.isNotEmpty(); }
-    // The key each format names a tag by (a RIFF INFO name for WAV, an ID3-style or Vorbis comment name for Ogg).
+    // The key each format names a tag by (a RIFF INFO name for WAV, an ID3-style name for Ogg). A null key leaves that tag
+    // out: JUCE's Ogg writer only stores title, artist, album, comment, date, genre and track number.
     struct TagKeys { const char* title; const char* artist; const char* album; const char* copyright; };
     std::unordered_map<juce::String, juce::String> tags(const TagKeys& keys) const {
         std::unordered_map<juce::String, juce::String> entries;
         if (title.isNotEmpty()) entries.emplace(keys.title, title);
         if (artist.isNotEmpty()) entries.emplace(keys.artist, artist);
         if (album.isNotEmpty()) entries.emplace(keys.album, album);
-        if (copyright.isNotEmpty()) entries.emplace(keys.copyright, copyright);
+        if (copyright.isNotEmpty() && keys.copyright != nullptr) entries.emplace(keys.copyright, copyright);
         return entries;
     }
 };
@@ -151,7 +152,7 @@ inline std::unique_ptr<juce::AudioFormatWriter> openOggExportWriter(const juce::
     return juce::OggVorbisAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}
         .withSampleRate(rate).withNumChannels(channels).withBitsPerSample(32).withQualityOptionIndex(6)
         .withMetadataValues(delivery.tags({juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist,
-                                           juce::OggVorbisAudioFormat::id3album, "COPYRIGHT"})));
+                                           juce::OggVorbisAudioFormat::id3album, nullptr})));
 }
 // Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze.
 inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false) {

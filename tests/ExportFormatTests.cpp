@@ -203,9 +203,14 @@ static void batchDeliveryTests() {
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         return reader && reader->metadataValues[album] == "Export album" && reader->metadataValues[copyright] == "(c) 2026 Export";
     };
-    check(extraTags(wav, juce::WavAudioFormat::riffInfoProductName, juce::WavAudioFormat::riffInfoCopyright)
-          && extraTags(ogg, juce::OggVorbisAudioFormat::id3album, "COPYRIGHT"),
-          "both formats store album and copyright in their own metadata");
+    // JUCE's Ogg writer stores title, artist and album but has no copyright comment, so only the WAV carries copyright.
+    check(extraTags(wav, juce::WavAudioFormat::riffInfoProductName, juce::WavAudioFormat::riffInfoCopyright),
+          "WAV stores album and copyright in its INFO chunk");
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(ogg));
+        check(reader && reader->metadataValues[juce::OggVorbisAudioFormat::id3album] == "Export album",
+              "Ogg stores the album");
+    }
 
     options.file.normalize = true;
     const auto normalized = root.getChildFile("Normalized");

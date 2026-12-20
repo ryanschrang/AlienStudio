@@ -3152,7 +3152,7 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title, artist, album and copyright are written to WAV and compressed files.",
+        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title, artist and album are written to WAV and compressed files; copyright to WAV, MP3 and M4A.",
                                              juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
