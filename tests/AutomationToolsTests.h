@@ -165,6 +165,20 @@ static void automationToolsChecks() {
         require(clamped[0].value == 0.0f && clamped[1].value == 1.0f, "tilted values stay inside the lane's range");
         require(tools::tilt(flat, 0, 1000, 0.0, 0.0f, 1.0f) == flat, "no tilt changes nothing");
 
+        // PARITY-33 part 4: time skew moves points in time, keeps the ends, values and order.
+        const std::vector<au::Point> evenly{point(0, 0.1f), point(250, 0.2f), point(500, 0.3f), point(750, 0.4f), point(1000, 0.5f)};
+        const auto early = tools::skew(evenly, 0, 1000, 2.0);
+        require(early.size() == 5 && early.front().tick == 0 && early.back().tick == 1000, "skew keeps the first and last points where they are");
+        require(early[2].tick == 250 && early[1].tick < 250 && early[3].tick < 750, "a power above 1 pulls the points toward the start");
+        require(early[1].value == 0.2f && early[4].value == 0.5f, "skew changes no value");
+        const auto late = tools::skew(evenly, 0, 1000, 0.5);
+        require(late[2].tick == 707 && late[1].tick > 250, "a power below 1 pushes the points toward the end");
+        require(tools::skew(evenly, 0, 1000, 1.0) == evenly && tools::skew(evenly, 0, 1000, 0.0) == evenly && tools::skew(evenly, 0, 1000, -1.0) == evenly, "a power of 1 or one that is not usable changes nothing");
+        bool skewRising = true;
+        for (const double power : {0.2, 0.67, 1.5, 4.0, 50.0}) { const auto s = tools::skew(evenly, 0, 1000, power); for (std::size_t i = 1; i < s.size(); ++i) skewRising = skewRising && s[i].tick > s[i - 1].tick; }
+        require(skewRising, "skewed points stay in strictly rising tick order");
+        require(tools::skew({point(0, 0.1f), point(1, 0.2f), point(2, 0.3f), point(1000, 0.4f)}, 0, 1000, 8.0).size() < 4, "points that land on one tick keep only the first");
+
         // Written through WriteAutomationLane, a transform is one Undo step.
         auto engine = std::make_unique<ToneEngine>();
         alien::ProjectController c(*engine);
@@ -176,7 +190,7 @@ static void automationToolsChecks() {
         const auto lo = au::minimum(au::Parameter::volume), hi = au::maximum(au::Parameter::volume);
         const std::vector<au::Point> source{point(0, 0.2f), point(480, 1.4f, au::Curve::hold), point(960, 0.7f)};
         require(commands.execute(cmd::WriteAutomationLane{ref, 0, 960, std::make_shared<const std::vector<au::Point>>(source)}).ok && held() == source, "a lane to transform");
-        for (const auto& shaped : {tools::flip(source, 0, 960, lo, hi), tools::reverse(source, 0, 960), tools::tilt(source, 0, 960, 0.25, lo, hi)}) {
+        for (const auto& shaped : {tools::flip(source, 0, 960, lo, hi), tools::reverse(source, 0, 960), tools::tilt(source, 0, 960, 0.25, lo, hi), tools::skew(source, 0, 960, 2.0)}) {
             require(commands.execute(cmd::WriteAutomationLane{ref, 0, 960, std::make_shared<const std::vector<au::Point>>(shaped)}).ok && held() == shaped, "a transformed range is written to the lane");
             require(alien::toProjectData(c.document()).valid(), "the project stays valid after a transform");
             require(c.undo() && held() == source, "one Undo takes the transform back");

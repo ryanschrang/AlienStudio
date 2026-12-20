@@ -4298,6 +4298,9 @@ private:
         menu.addItem(120, "Flip upside down");
         menu.addItem(121, "Reverse (play it backwards)");
         menu.addSubMenu("Tilt", tilt);
+        juce::PopupMenu skewMenu;
+        for (int i = 0; i < 4; ++i) skewMenu.addItem(150 + i, skewNames[i]);
+        menu.addSubMenu("Time skew (bend the timing)", skewMenu);
         // PARITY-18 part 1: reusable automation clips, kept in the user's own folder so every project can use them.
         menu.addSeparator();
         menu.addItem(400, "Save range as automation clip...");
@@ -4322,6 +4325,8 @@ private:
     }
     static constexpr std::size_t maxClipsListed = 40;
     static constexpr double tiltAmounts[] = {-0.5, -0.25, -0.1, 0.1, 0.25, 0.5};
+    static constexpr double skewPowers[] = {2.0, 1.5, 0.67, 0.5};
+    static constexpr const char* skewNames[] = {"Earlier, strong", "Earlier", "Later", "Later, strong"};
     static constexpr const char* tiltNames[] = {"Down, strong", "Down", "Down, light", "Up, light", "Up", "Up, strong"};
     static juce::File clipFolder() {
         return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("AutomationClips");
@@ -4433,6 +4438,7 @@ private:
             if (held == nullptr || held->empty()) { tell("This lane has no points to reshape yet."); return; }
             if (id == 120) { result = automation_tools::flip(*held, from, to, low, high); name = "Flip automation"; }
             else if (id == 121) { result = automation_tools::reverse(*held, from, to); name = "Reverse automation"; }
+            else if (id >= 150 && id < 160) { const int i = id - 150; if (i < 0 || i > 3) return; result = automation_tools::skew(*held, from, to, skewPowers[i]); name = "Skew automation timing"; }
             else if (id >= 130 && id < 200) { const int i = id - 130; if (i < 0 || i > 5) return; result = automation_tools::tilt(*held, from, to, tiltAmounts[i], low, high); name = "Tilt automation"; }
             else if (id >= 200) { const int i = id - 200; if (i < 0 || i > 5) return; result = automation_tools::scale(*held, from, to, factors[i], low, high); name = "Scale automation"; }
             else { const int i = id - 100; if (i < 0 || i > 2) return; result = automation_tools::thin(*held, from, to, tolerances[i] * static_cast<double>(high - low)); name = "Thin automation"; }
