@@ -34,6 +34,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         const auto source = d.trackId(TrackRole::session, e.track);
         for (auto& track : d.tracks)
             if (track.settings.auxInput.source == source) track.settings.auxInput = {};
+        d.playlistsTrackDeleted(d.tracks[static_cast<std::size_t>(e.track)].id);
         d.timeline.trackDeleted(e.track); d.channelRack.trackDeleted(e.track); d.sidechainTrackDeleted(e.track);
         d.tracks.erase(d.tracks.begin()+e.track);
         for (auto& scene : d.cells) scene.erase(scene.begin()+e.track);

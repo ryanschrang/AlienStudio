@@ -1,0 +1,4 @@
+roadmap-id: PARITY-32
+roadmap: Session playlists (PARITY-32, slice 1, no screen yet): a Session track can hold named alternative clip columns. One is showing (it is the track's column in the Session grid); the others are parked, one clip per scene. The EditSessionPlaylist command adds, switches to, renames and deletes them, each one Undo step. Project format 132 stores them. A switch is refused while a Song clip plays a cell of the track; slice 1 parks MIDI clips only. The Session view, comping and audio columns stay open.
+checklist-id: PARITY-32
+checklist: Partly done. Session playlists work as commands and in the saved project (format 132): scene add, delete and move and track delete keep parked columns in step, and prune keeps parked clips. No Session view control, no audio or rack clips in a playlist, no comping, and nothing has been tried in the app yet.

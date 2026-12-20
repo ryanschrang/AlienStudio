@@ -87,6 +87,20 @@ bool SessionProjectData::validTrackRegistry() const {
 bool SessionProjectData::valid() const noexcept {
     if (!trackRegistry.entries().empty() && !validTrackRegistry()) return false;
     if (!trackFolders.valid()) return false;
+    {   // PARITY-32 (format 132): at least two playlists per track, exactly one active, parked columns one clip per scene and MIDI only
+        std::map<int, std::pair<int, int>> perTrack;   // total, active
+        for (const auto& playlist : sessionPlaylists) {
+            if (playlist.track < 0 || playlist.track >= trackCount() || playlist.name.isEmpty() || playlist.name.length() > static_cast<int>(maxSessionPlaylistNameChars)) return false;
+            auto& [total, active] = perTrack[playlist.track];
+            ++total; active += playlist.active ? 1 : 0;
+            if (playlist.active) { if (!playlist.column.empty()) return false; continue; }
+            if (static_cast<int>(playlist.column.size()) != sceneCount()) return false;
+            for (const auto& clip : playlist.column)
+                if (clip.rackClip != 0 || clip.audioFilePath.isNotEmpty() || clip.audioLoop || clip.audioPitch.active()) return false;
+        }
+        for (const auto& [track, counts] : perTrack)
+            if (counts.first < 2 || counts.first > static_cast<int>(maxSessionPlaylistsPerTrack) || counts.second != 1) return false;
+    }
     for (const auto& folder : trackFolders.all())
         for (const auto id : folder.members) {
             const auto owner = trackRegistry.resolve(id);
@@ -564,6 +578,21 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     rootObject->setProperty("trackRegistry", trackRegistryToVar(project.trackRegistry));
     rootObject->setProperty("trackReferences", trackReferencesToVar(project));
     if (!project.trackFolders.empty()) rootObject->setProperty("trackFolders", trackFoldersToVar(project.trackFolders));   // format 108
+    if (!project.sessionPlaylists.empty()) {   // format 132: Session playlists
+        juce::Array<juce::var> playlists;
+        for (const auto& playlist : project.sessionPlaylists) {
+            auto value = juce::var(new juce::DynamicObject());
+            auto* object = value.getDynamicObject();
+            object->setProperty("track", playlist.track); object->setProperty("name", playlist.name); object->setProperty("active", playlist.active);
+            if (!playlist.active) {
+                juce::Array<juce::var> column;
+                for (const auto& clip : playlist.column) column.add(projectClipToVar(clip));
+                object->setProperty("column", juce::var(column));
+            }
+            playlists.add(value);
+        }
+        rootObject->setProperty("sessionPlaylists", juce::var(playlists));
+    }
     rootObject->setProperty("launchQuantizationSteps", project.launchQuantizationSteps);
     rootObject->setProperty("legacyRackSceneLaunch", project.legacyRackSceneLaunch);
     rootObject->setProperty("selectedTrack", project.selectedTrack);
@@ -2476,6 +2505,30 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     if (rootObject->hasProperty("trackFolders")) {   // format 108: collapsible track folders
         if (formatVersion < 108 || !trackFoldersFromVar(rootObject->getProperty("trackFolders"), parsed.trackFolders)) {
             error = "Invalid track folders."; return false;
+        }
+    }
+    if (rootObject->hasProperty("sessionPlaylists")) {   // format 132: Session playlists
+        const auto* playlists = rootObject->getProperty("sessionPlaylists").getArray();
+        if (formatVersion < 132) { error = "Session playlists require format 132."; return false; }
+        if (playlists == nullptr || playlists->size() > static_cast<int>(maxSessionTracks * maxSessionPlaylistsPerTrack)) { error = "Invalid Session playlists."; return false; }
+        for (const auto& item : *playlists) {
+            const auto* object = item.getDynamicObject();
+            if (object == nullptr || !object->getProperty("track").isInt() || !object->getProperty("name").isString() || !object->getProperty("active").isBool()) {
+                error = "Invalid Session playlist fields."; return false;
+            }
+            SessionPlaylistData playlist;
+            playlist.track = static_cast<int>(object->getProperty("track")); playlist.name = object->getProperty("name").toString();
+            playlist.active = static_cast<bool>(object->getProperty("active"));
+            if (!playlist.active) {
+                const auto* column = object->getProperty("column").getArray();
+                if (column == nullptr || column->size() > maxSessionScenes) { error = "Invalid Session playlist column."; return false; }
+                for (const auto& cell : *column) {
+                    SessionProjectClip clip;
+                    if (!parseProjectClip(cell.getDynamicObject(), clip, error)) return false;
+                    playlist.column.push_back(std::move(clip));
+                }
+            }
+            parsed.sessionPlaylists.push_back(std::move(playlist));
         }
     }
     if (!parsed.valid()) { error = "Project settings are outside the supported range."; return false; }

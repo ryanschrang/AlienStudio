@@ -221,6 +221,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end));
         return result;
     }
+    if (const auto* c = std::get_if<EditSessionPlaylist>(&command)) {
+        static const char* const actions[] = {"add", "play", "rename", "remove"};
+        object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->kind)]);
+        if (c->kind != session_playlist::Kind::create) object->setProperty("playlist", c->playlist);
+        if (c->kind == session_playlist::Kind::create || c->kind == session_playlist::Kind::rename) object->setProperty("name", c->name);
+        return result;
+    }
     if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
         static const char* const actions[] = {"add", "play", "rename", "remove"};
         object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->action)]);
@@ -707,6 +714,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         allowed[231] = trackPatchArgs;
     }
     allowed[232] = juce::StringArray{"track", "groove"};
+    allowed[233] = juce::StringArray{"track", "action", "playlist", "name"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1057,6 +1065,18 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
+            break;
+        }
+        case 233: {   // EditSessionPlaylist: "playlist" for all but "add", "name" for "add" and "rename"
+            EditSessionPlaylist edit;
+            edit.track = integer("track");
+            static const juce::StringArray actions{"add", "play", "rename", "remove"};
+            const auto action = actions.indexOf(text("action"));
+            if (ok && action < 0) { error = commandName + " takes the action \"add\", \"play\", \"rename\" or \"remove\"."; ok = false; }
+            edit.kind = static_cast<session_playlist::Kind>(juce::jmax(0, action));
+            if (action > 0) edit.playlist = integer("playlist");
+            if (action == 0 || action == 2) edit.name = text("name");
+            command = std::move(edit);
             break;
         }
         case 232: {   // SetTrackGroove: a track and a groove object (an amount of 0 removes it)

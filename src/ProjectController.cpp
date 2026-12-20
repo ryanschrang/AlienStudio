@@ -620,6 +620,18 @@ void ProjectController::pushDocumentToEngine() {
     publishArrangement();
 }
 
+bool ProjectController::applySessionPlaylistCommand(const session_playlist::Edit& edit) {
+    if (busy || isRecording()) return false;
+    auto next = doc;
+    if (session_playlist::apply(next, edit).isNotEmpty()) return false;
+    if (sameContent(next, doc)) return true;
+    // A switch or a new playlist changes what the track's column launches: stop what it plays first.
+    if (edit.kind == session_playlist::Kind::create || edit.kind == session_playlist::Kind::switchTo) stopEverySlot();
+    doc = std::move(next);
+    pushDocumentToEngine();
+    return true;
+}
+
 bool ProjectController::applyTrackStructureCommand(const track_structure::Edit& edit) {
     if (busy) return false;
     {
