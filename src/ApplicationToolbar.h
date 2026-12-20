@@ -28,6 +28,7 @@ public:
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
         oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
+        djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
@@ -44,6 +45,7 @@ public:
         int view{};
         juce::String undoLabel, redoLabel;
         bool pluginsOff{};
+        bool djModuleFound{};
     };
     std::function<State()> queryState;
     // CLOUD-01: whether saves keep versions, and the open project's kept versions (newest first). Asked only
@@ -115,6 +117,7 @@ public:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
             case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: return idle;
             case loadOffPlugins: return idle && s.pluginsOff;
+            case djModule: return true;
             case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
             case exportSong: return idle && s.hasSong;
             case exportLoop: return idle && s.hasSong && s.hasLoop;
@@ -286,7 +289,10 @@ public:
                 item(commandPalette, locale::tr(locale::Id::commandPalette),
                      keymap.shortcutFor(keys::Action::commandPalette));
                 item(about, locale::tr(locale::Id::aboutAlienStudio)); break;
-            case 6: item(scriptConsole, locale::tr(locale::Id::scriptConsole)); break;
+            case 6:
+                item(scriptConsole, locale::tr(locale::Id::scriptConsole));
+                if (s.djModuleFound) item(djModule, locale::tr(locale::Id::djModule));
+                break;
             default: break;
         }
         return menu;

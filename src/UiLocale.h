@@ -128,6 +128,7 @@ enum class Id {
     whatsNew,
     aboutAlienStudio,
     scriptConsole,
+    djModule,
 
     // OSC settings panel (PARITY-19)
     oscSettingsTitle,
@@ -294,6 +295,7 @@ inline const char* english(Id id) {
         case Id::whatsNew: return "What's New";
         case Id::aboutAlienStudio: return "About Alien Studio...";
         case Id::scriptConsole: return "Script Console...";
+        case Id::djModule: return "DJ module...";
         case Id::oscSettingsTitle: return "OSC remote control";
         case Id::oscEnableListen: return "Listen for OSC (UDP, no password)";
         case Id::oscListenPort: return "Listen port";
@@ -445,6 +447,7 @@ inline const char* spanish(Id id) {
         case Id::whatsNew: return "Novedades";
         case Id::aboutAlienStudio: return "Acerca de Alien Studio...";
         case Id::scriptConsole: return "Consola de scripts...";
+        case Id::djModule: return "Módulo DJ...";
         case Id::oscSettingsTitle: return "Control remoto OSC";
         case Id::oscEnableListen: return "Escuchar OSC (UDP, sin contraseña)";
         case Id::oscListenPort: return "Puerto de escucha";

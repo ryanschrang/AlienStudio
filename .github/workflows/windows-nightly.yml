@@ -22,6 +22,9 @@ on:
     paths:
       - 'packaging/**'
       - 'tools/build_installer.ps1'
+      - 'tools/build_dj_installer.ps1'
+      - 'src/dj/**'
+      - 'src/DjModule*.h'
       - '.github/workflows/windows-nightly.yml'
   workflow_dispatch:
 permissions:
@@ -57,6 +60,10 @@ jobs:
       - name: Build AlienStudio (Release)
         timeout-minutes: 150
         run: cmake --build build --config Release --target AlienStudio --parallel 1
+      # The optional DJ module (DJ-01) has its own Setup, built from the same sources at the same version.
+      - name: Build AlienDJ (Release)
+        timeout-minutes: 20
+        run: cmake --build build --config Release --target AlienDJ --parallel 1
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -68,11 +75,20 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: ./tools/build_installer.ps1 -Version "${{ steps.version.outputs.version }}"
+      - name: Build DJ module installer
+        shell: pwsh
+        run: ./tools/build_dj_installer.ps1 -Version "${{ steps.version.outputs.version }}"
       - name: Upload installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AlienStudio-Setup
           path: build/installer/AlienStudio-Setup-*.exe
+          if-no-files-found: error
+      - name: Upload DJ module installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: AlienStudio-DJ-Setup
+          path: build/installer/AlienStudio-DJ-Setup-*.exe
           if-no-files-found: error
 
   publish:
@@ -90,7 +106,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: AlienStudio-Setup
+          pattern: AlienStudio-*Setup
+          merge-multiple: true
           path: dist
       - name: Publish to the nightly pre-release
         env:
@@ -112,4 +129,4 @@ jobs:
           else
             gh release create nightly --repo "${REPO}" --prerelease --title "Alien Studio nightly ${VERSION}" --notes "${notes}" --verify-tag
           fi
-          gh release upload nightly dist/AlienStudio-Setup-*.exe --repo "${REPO}" --clobber
+          gh release upload nightly dist/AlienStudio-*Setup-*.exe --repo "${REPO}" --clobber

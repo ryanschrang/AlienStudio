@@ -9,6 +9,6 @@ files: src/DjHostServices.h, src/DjModuleLoader.h, src/dj/, tests/DjModuleLoader
 format-bump: none
 depends-on: none
 blocked-by: none
-next: ABI header and loader with tests, then AlienDJ target and Tools menu entry
+next: PR open for review; DJ-02 two-deck core after merge
 updated: 2026-12-20T14:00:00-05:00
 notes: No audio in DJ-01. Plan: docs/changes note only; no ROADMAP edits.
