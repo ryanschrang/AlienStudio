@@ -307,3 +307,14 @@ Plan: [SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md](SAMPLE_CLEANUP_AND_PLUG_STUDIO_PL
 | --- | --- | --- | --- |
 | REQ-20 | Import a sample and clean it up, with an optional AI cleanup filter | Planned | Medium priority. Owner request. MP3 import exists; Clean sample, denoise and AI cleanup do not. Slices in the plan. |
 | REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools | Planned | Medium priority. Owner request. FX rack presets exist. The Plug Studio canvas, face macros, and named user device do not. Slices in the plan. |
+| REQ-22 | CPU load shown per plugin, sorted by cost | Planned | Owner-quoted forum reports 2026-12-20; no counts. Single master CPU meter hides the cause of crackles. Not scheduled. |
+| REQ-23 | Hover a control and move a hardware knob to map it, with no MIDI-learn step | Planned | Owner-quoted forum reports 2026-12-20; no counts. Not scheduled. |
+| REQ-24 | Custom session folder layout and file-naming wildcards per template | Planned | Owner-quoted forum reports 2026-12-20; no counts. Not scheduled. |
+| REQ-25 | Cached audio preview of a closed project, heard before heavy plugins load | Planned | Owner-quoted forum reports 2026-12-20; no counts. A browser preview is not possible from a desktop app: plan is a preview file saved beside the project, played from the Open dialog. Not scheduled. |
+| REQ-26 | Branching, searchable undo history with named snapshots | Planned | Owner-quoted forum reports 2026-12-20; no counts. Not scheduled. |
+| REQ-27 | Post-fader insert slots and Control Room monitor routing | Planned | Owner-quoted forum reports 2026-12-20; no counts. Not scheduled. |
+| REQ-28 | FL-style piano roll entry: single-click notes, right-click delete, polyphonic slides | Planned | Owner-quoted forum reports 2026-12-20; no counts. Slides need a note-model change. Not scheduled. |
+| REQ-29 | Attach LFOs, envelopes and audio-rate modulators to any plugin parameter | Planned | Owner-quoted forum reports 2026-12-20; no counts. Not scheduled. |
+| REQ-30 | Open and save projects in the open DAWproject interchange format | Planned | Owner-quoted forum reports 2026-12-20; no counts. AAF/OMF are not planned: reported unreliable for tempo, routing and automation. Not scheduled. |
+| REQ-31 | Record plugin versions in the project and warn on mismatch | Planned | Owner-quoted forum reports 2026-12-20; no counts. Installing or sandboxing old versions depends on vendors and is out of scope. Not scheduled. |
+| REQ-32 | Real-time online co-editing of one session | Planned | Owner-quoted forum reports 2026-12-20; no counts. Tier 4 research only. Not scheduled. |
