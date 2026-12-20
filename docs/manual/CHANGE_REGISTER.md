@@ -1,10 +1,11 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to ab770e67 (December 19, 2026).
-All 728 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 1b1fa926 (December 19, 2026).
+All 729 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-19 | [#938](https://github.com/ryanschrang/AlienStudio/pull/938) / 1b1fa926 | Fix black border around the startup splash on Windows • fix/splash-black-border |
 | 2026-12-19 | [#937](https://github.com/ryanschrang/AlienStudio/pull/937) / ab770e67 | REQ-13: list every track and marker note in the Song ruler menu • claude/req-13-notes-list |
 | 2026-12-19 | [#936](https://github.com/ryanschrang/AlienStudio/pull/936) / c199c464 | MIDI-05: play a groove on a whole track, saved in the project • midi-05/track-groove |
 | 2026-12-19 | [#933](https://github.com/ryanschrang/AlienStudio/pull/933) / 6259b79b | LIVE-04: fix RackLaunchTests stack overflow and fixed limits in two tests at 64x128 • live-04/capacity-64x128 |

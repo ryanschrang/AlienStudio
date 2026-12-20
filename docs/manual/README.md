@@ -1,6 +1,6 @@
 # User manual source
 
-Edition: December 2026, describing main commit ab770e67 (December 19, 2026).
+Edition: December 2026, describing main commit 1b1fa926 (December 19, 2026).
 
 - [User Manual PDF](../Alien_Studio_User_Manual.pdf)
 - [What's New PDF](../Alien_Studio_README.pdf), with the full merged-change register as its appendix

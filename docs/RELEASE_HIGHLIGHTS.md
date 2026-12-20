@@ -1,7 +1,7 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit ab770e67 on December 19, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 1b1fa926 on December 19, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
@@ -97,6 +97,7 @@ The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-
 ## Help, documentation and capacity
 - #910 adds Help > User manual and Help > What's New, which open the PDFs shipped beside the program.
 - #933 adds a CI-only 64-track, 128-scene candidate profile. The release profile stays at 32 tracks and 64 scenes.
+- #938 removes the black border around the startup splash on Windows. The splash is now a layered window and skips the drop shadow there.
 
 ## Release status and resources
 | Status | Meaning |
