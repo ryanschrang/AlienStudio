@@ -230,7 +230,7 @@ Public wishes for other DAWs, quoted by the owner on 2026-12-20, ranked by effor
 
 | ID | Request | Priority | Evidence | Builds on |
 | --- | --- | --- | --- | --- |
-| REQ-22 | CPU load shown per plugin, sorted by cost | Medium | Owner-quoted forum reports 2026-12-20; no counts. Single master CPU meter hides the cause of crackles. | REQ-17 per-track CPU |
+| REQ-22 | CPU load shown per plugin, sorted by cost | Medium | Owner-quoted forum reports 2026-12-20; no counts. Built: click a Mixer track's CPU readout to list its plugins, dearest first (smoothed share per plugin; instruments, layers, FX, MIDI effect). Track strips only: returns, buses and the master are measured but have no list yet. Tested with stand-in plugins; not checked with real plugins or by eye. | REQ-17 per-track CPU |
 | REQ-23 | Hover a control and move a hardware knob to map it, with no MIDI-learn step | Medium | Owner-quoted forum reports 2026-12-20; no counts. | MIDI Learn bar; PluginMidiLearn; MidiControllerMappings |
 | REQ-24 | Custom session folder layout and file-naming wildcards per template | Low | Owner-quoted forum reports 2026-12-20; no counts. | Portable projects; export settings |
 | REQ-25 | Cached audio preview of a closed project, heard before heavy plugins load | Low | Owner-quoted forum reports 2026-12-20; no counts. A browser preview is not possible from a desktop app: plan is a preview file saved beside the project, played from the Open dialog. | Song export (WavExport) |

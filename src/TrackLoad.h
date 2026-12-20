@@ -1,10 +1,11 @@
 #pragma once
-// REQ-17: how much of each audio block a track's plugins use, and the delay they add, as the Mixer strip shows them.
+// REQ-17, REQ-22: how much of each audio block a track's plugins use, and the delay they add, as the Mixer strip shows them.
 // Pure helpers: the audio thread only reads the clock and stores one number per track.
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace alien::track_load {
 inline constexpr float maxShare = 4.0f;   // the readout stops at 400 percent
@@ -30,5 +31,15 @@ inline double latencyMs(std::int64_t samples, double rate) noexcept {
 inline juce::String text(float shareOfBlock, double latencyMilliseconds) {
     const double ms = std::isfinite(latencyMilliseconds) ? std::max(0.0, latencyMilliseconds) : 0.0;
     return "CPU " + juce::String(percent(shareOfBlock)) + "%  " + juce::String(juce::roundToInt(ms)) + " ms";
+}
+// REQ-22: what each plugin of one rack costs. The audio thread stores one smoothed share per plugin; the message thread
+// lists them, dearest first, so a crackling session shows its cause.
+struct PluginCost { juce::String name; float share{}; };
+inline void sortByCost(std::vector<PluginCost>& costs) {
+    std::stable_sort(costs.begin(), costs.end(), [](const PluginCost& a, const PluginCost& b) { return a.share > b.share; });
+}
+// "Reverb  12%": one line of the list.
+inline juce::String costLine(const PluginCost& cost) {
+    return (cost.name.isEmpty() ? juce::String("Plugin") : cost.name) + "  " + juce::String(percent(cost.share)) + "%";
 }
 } // namespace alien::track_load
