@@ -159,6 +159,8 @@ static void batchDeliveryTests() {
     const auto stereo = readBack(stereoFile);
 
     options.delivery = {true, true, "Export title", "Export artist"};
+    options.delivery.album = "Export album";
+    options.delivery.copyright = "(c) 2026 Export";
     const auto folder = root.getChildFile("Song exports");
     std::optional<alien::MasterExportLevels> levels;
     check(render(folder, &levels), "render a two-format mono delivery");
@@ -197,6 +199,18 @@ static void batchDeliveryTests() {
     check(tagsPresent(wav, juce::WavAudioFormat::riffInfoTitle, juce::WavAudioFormat::riffInfoArtist)
           && tagsPresent(ogg, juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist),
           "both formats store title and artist in their own metadata");
+    const auto extraTags = [&](const juce::File& file, const char* album, const char* copyright) {
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        return reader && reader->metadataValues[album] == "Export album" && reader->metadataValues[copyright] == "(c) 2026 Export";
+    };
+    // JUCE's Ogg writer stores title, artist and album but has no copyright comment, so only the WAV carries copyright.
+    check(extraTags(wav, juce::WavAudioFormat::riffInfoProductName, juce::WavAudioFormat::riffInfoCopyright),
+          "WAV stores album and copyright in its INFO chunk");
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(ogg));
+        check(reader && reader->metadataValues[juce::OggVorbisAudioFormat::id3album] == "Export album",
+              "Ogg stores the album");
+    }
 
     options.file.normalize = true;
     const auto normalized = root.getChildFile("Normalized");
@@ -229,6 +243,16 @@ static void externalCodecTests() {
           "MP3 retains standard rates and halves the higher render rates");
     check(metadataText("a=b; #x", "a\\b").contains("title=a\\=b\\; \\#x\nartist=a\\\\b\n"),
           "FFmetadata values escape delimiters and backslashes");
+    check(metadataText("t", "a", "Al=bum", "(c) x").endsWith("album=Al\\=bum\ncopyright=(c) x\n")
+          && !metadataText("t", "a").contains("album=") && !metadataText("t", "a").contains("copyright="),
+          "FFmetadata carries album and copyright only when they are set");
+    alien::SongExportDelivery rates;
+    check(rates.mp3Kbps == 320 && alien::SongExportDelivery::validMp3Kbps(128) && alien::SongExportDelivery::validMp3Kbps(256)
+          && !alien::SongExportDelivery::validMp3Kbps(0) && !alien::SongExportDelivery::validMp3Kbps(100)
+          && alien::SongExportDelivery::mp3RateChoices.front() == 320,
+          "the MP3 bit rate defaults to 320 and is one of 128, 192, 256 or 320");
+    rates.album = juce::String::repeatedString("x", alien::SongExportDelivery::maxTagLength + 1);
+    check(!rates.tagsFit() && rates.hasTags(), "an album past the tag length does not fit");
 
     Song s;
     s.project->channelRack.channels[0].pan = -0.75f;

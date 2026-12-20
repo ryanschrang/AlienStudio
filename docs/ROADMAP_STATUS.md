@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 20 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 21 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 11 | 1 | 0 |
 | Tier 2 workstreams (5) | 3 | 2 | 0 |
-| Feature checklist (116) | 56 | 28 | 32 |
+| Feature checklist (116) | 57 | 28 | 31 |
 | FL / Ableton parity backlog (43) | 22 | 19 | 2 |
 
 ## Tier 1: DAW foundation
@@ -89,7 +89,7 @@
 | PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | part 1 added thinning, scaling and an LFO stamp (src/AutomationTools.h). Part 2 added a Pencil toggle in the Song automation editor (automation_tools::pencil, one Undo step). Part 3 adds Flip, Reverse and Tilt to the tools menu (automation_tools::flip, reverse, tilt; one Undo step each through WriteAutomationLane), with AutomationToolsTests. Not tried by hand in the app. The extra targets (Master, bus, return, bypass, channel rack) and a time skew are not done. |
 | PARITY-34 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Medium | Medium | parts 1 (#816) and 2 added an LFO and an envelope follower on each rack macro; part 3 added a response curve and threshold for the follower (MacroFollower::shape, SetMacroFollower curve and threshold, project format 107). Part 4 puts them on screen: Response curve and Threshold submenus in the macro's Envelope follower menu (choices in src/MacroFollower.h, checked by RackMacroCommandTests). The formula remapper and modulators that drive any parameter directly are not started; a follower listens to a Session track only. Windows listening and CPU checks not run. |
 | PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | part 1 (#822): after a separation, or from File > "Add stems from a folder...", four named tracks in one Undo step with each stem WAV placed together (src/StemImportPlan.h; StemSeparationTests). Part 2 (this PR): the stems can start at the Song cursor, and after separating a file a Song clip plays unstretched from its first sample, "Under the original clip" lines them up with it and mutes it in the same Undo step (stem_import::underOriginal / atTick, StemSeparationTests). The separation needs the optional ONNX adapter (off by default). Not done: a selected range, replacing the source, other stem layouts; not run with a real model. |
-| PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | #764, #767 add Ogg, MP3 and M4A; mono, metadata and batch not confirmed |
+| PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | #764, #767 add Ogg, MP3 and M4A; the export dialog already has Mono, Title/Artist and one-render Ogg/MP3/M4A copies (WavExport.h SongExportDelivery, ExportFormatTests); this slice adds Album, Copyright (not in Ogg) and an MP3 bit rate (128-320 kbps). Not done: stems in the same pass as the copies, MP3 VBR, a BPM tag; MP3/M4A encode needs FFmpeg and is not run without ALIEN_TEST_FFMPEG |
 | PARITY-37 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Medium | High | #747 parallel effect chains; no modular patcher |
 | PARITY-38 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Medium | High | A4 #797 enables JUCE Audio Unit hosting on Apple; B7 #799 adds AlienPluginWorker/SandboxPlugin opt-in OOP path for VST3 effects (SandboxPluginTests); CLAP host and ARA2 not started; instruments/editors/crash-restore and AU sandbox still deferred |
 | PARITY-39 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Medium | High | not started |
@@ -104,6 +104,7 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #949 (2026-12-20) PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
 - #948 (2026-12-20) REQ-22: CPU load per plugin
 - #947 (2026-12-20) LIVE-04: make Library::prune linear so MemoryPeakTests runs at 64x128
 - #946 (2026-12-20) DOCS-WISHLIST: roadmap rows REQ-22 to REQ-32 and stem separation plan
@@ -143,11 +144,10 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #910 (2026-12-18) HELP-DOCS: Open the User Manual and What's New from the Help menu and ship both PDFs in Windows builds
 - #909 (2026-12-18) Rework user manual into a professional DAW reference manual
 - #908 (2026-12-18) Publish illustrated Alien Studio user manual and PDF README
-- #907 (2026-12-18) Add optional MDA VST3 plugin suite
 
 ## Open pull requests
 
-- #949 PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
+- #950 PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
 
 ## AI assistant (AI-01, not scheduled)
 
