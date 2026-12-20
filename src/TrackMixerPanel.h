@@ -83,6 +83,7 @@ public:
         loadLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
         loadLabel.setTooltip("CPU: how much of each audio block this track's plugins use (smoothed). The time is the delay they add; every track is held back to match the slowest.");
         loadLabel.setInterceptsMouseClicks(true, false);
+        loadLabel.addMouseListener(this, false);
         updateLoad();
         gain.setDoubleClickReturnValue(true, 100.0);
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
@@ -311,6 +312,17 @@ public:
 
     // REQ-17: "CPU 3%  12 ms" above the volume fader; hidden while the track has no plugins.
     std::function<double(int)> latencyMs;
+    // REQ-22: click the readout to list what each plugin of the track costs, dearest first.
+    std::function<std::vector<track_load::PluginCost>(int)> pluginCosts;
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (e.eventComponent != &loadLabel || e.mouseWasDraggedSinceMouseDown() || !pluginCosts) return;
+        juce::PopupMenu menu;
+        menu.addSectionHeader("CPU by plugin");
+        const auto costs = pluginCosts(track);
+        if (costs.empty()) menu.addItem(1, "No plugin is running", false);
+        for (const auto& cost : costs) menu.addItem(1, track_load::costLine(cost), false);
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&loadLabel));
+    }
     void updateLoad() {
         const auto& tracks = controller.document().tracks;
         const bool any = track >= 0 && track < static_cast<int>(tracks.size()) && [&] {
@@ -1240,6 +1252,7 @@ public:
     // Called whenever a strip control changes the engine. "committed" is true
     // for discrete changes and at the end of a fader/knob drag.
     std::function<void(int)> onTrackMixCommandExecuted;
+    std::function<std::vector<track_load::PluginCost>(int)> trackPluginCosts;   // REQ-22
     std::function<double(int)> trackLatencyMs;   // REQ-17: the milliseconds a track's plugins delay it (the owner knows the rate)
     // Master edits are already committed by CommandEngine; refresh only.
     std::function<void()> onMasterCommandExecuted;
@@ -1281,6 +1294,7 @@ public:
         for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
             strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
+            strip->pluginCosts = [this](int index) { return trackPluginCosts ? trackPluginCosts(index) : std::vector<track_load::PluginCost>{}; };
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
             strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };

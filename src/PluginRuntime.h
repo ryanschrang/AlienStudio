@@ -208,6 +208,23 @@ public:
     // REQ-17: per track, the smoothed share of a block's time its instrument and FX take (track_load::share). The audio
     // thread is the only writer.
     std::array<std::atomic<float>, maxSessionTracks> trackLoad{};
+    // REQ-22: the same share for each plugin, by rack and slot number (-1 is the instrument, up to midiEffectSlot). The audio
+    // thread stores one number each time a plugin runs; pluginCosts() reads them on the message thread.
+    static constexpr int loadCodes = midiEffectSlot + 2;
+    std::array<std::atomic<float>, static_cast<std::size_t>(rackCount) * loadCodes> slotLoad{};
+    // The plugins of one rack that are running, dearest first. Message thread only (it reads the rack's slots).
+    std::vector<track_load::PluginCost> pluginCosts(int rack) {
+        std::vector<track_load::PluginCost> costs;
+        if (rack < 0 || rack >= rackCount) return costs;
+        auto& r = racks[static_cast<std::size_t>(rack)];
+        for (int code = -1; code <= midiEffectSlot; ++code) {
+            const auto& slot = r.slotAt(code);
+            const float share = slotLoad[static_cast<std::size_t>(rack) * loadCodes + static_cast<std::size_t>(code + 1)].load(std::memory_order_relaxed);
+            if (slot.processor && !slot.bypass && !slot.faulted.get() && share > 0.0f) costs.push_back({slot.name, share});
+        }
+        track_load::sortByCost(costs);
+        return costs;
+    }
     juce::AudioBuffer<float> live, master;
     std::array<juce::AudioBuffer<float>, maxReturns> returns;   // what the tracks send to each return, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> buses;       // the tracks routed to each group bus, then its FX
@@ -1260,7 +1277,13 @@ private:
         if (effect && inputs==1) for (int i=0;i<samples;++i) pointers[0][i]=pointers[1][i]=0.5f*(pointers[0][i]+pointers[1][i]);
         juce::AudioBuffer<float> view(pointers.data(),keyed?4:std::max(2,wide),samples);
         fault::Fault fault;
+        const auto started=juce::Time::getHighResolutionTicks();
         const bool completed=fault::guarded([&]{ slot.processor->processBlock(view,messages); },fault);
+        if (rack>=0 && rack<rackCount && index>=-1 && index<=midiEffectSlot) {   // REQ-22: one store, no lock
+            auto& load=slotLoad[static_cast<std::size_t>(rack)*loadCodes+static_cast<std::size_t>(index+1)];
+            load.store(track_load::smoothed(load.load(std::memory_order_relaxed),
+                track_load::share(juce::Time::getHighResolutionTicks()-started,juce::Time::getHighResolutionTicksPerSecond(),samples,rate)),std::memory_order_relaxed);
+        }
         if (completed && outputs==1) std::memcpy(pointers[1],pointers[0],sizeof(float)*static_cast<std::size_t>(samples));
         const auto aux = index == -1 && rack >= 0 && rack < maxSessionTracks
             ? auxDestinations[static_cast<std::size_t>(rack)] : 0;

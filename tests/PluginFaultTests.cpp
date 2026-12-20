@@ -588,6 +588,20 @@ static void hostTests() {
         const float load = rt->trackLoad[0].load();
         check(std::isfinite(load) && load >= 0.0f && load <= maxShare && rt->trackLoad[1].load() == 0.0f, "the runtime publishes a sane load and leaves an empty track at zero");
     }
+    // REQ-22: what each plugin of a track costs, dearest first.
+    {
+        using namespace alien::track_load;
+        std::vector<PluginCost> costs{{"Delay", 0.02f}, {"Reverb", 0.12f}, {"EQ", 0.02f}};
+        sortByCost(costs);
+        check(costs[0].name == "Reverb" && costs[1].name == "Delay" && costs[2].name == "EQ", "dearest first, ties keep their order");
+        check(costLine({"Reverb", 0.12f}) == "Reverb  12%" && costLine({{}, 0.5f}) == "Plugin  50%", "one line per plugin, unnamed ones read Plugin");
+        auto rt = std::make_unique<PluginRuntime>(); auto a = std::make_shared<Counters>(); auto b = std::make_shared<Counters>();
+        place(*rt, 0, 0, plan(), a); place(*rt, 0, 1, plan(), b);
+        check(rt->pluginCosts(0).empty() && rt->pluginCosts(-1).empty() && rt->pluginCosts(PluginRuntime::rackCount).empty(), "no block run yet, or a bad rack, lists nothing");
+        for (int n = 0; n < 400; ++n) { rt->begin(64, 120, true, 0); fill(*rt, 0, 0.25f, 64); rt->effectsAndAlign(64); }
+        for (const auto& c : rt->pluginCosts(0)) check(std::isfinite(c.share) && c.share > 0.0f && c.share <= maxShare, "each listed cost is a sane share");
+        check(rt->pluginCosts(1).empty(), "a rack with no plugin lists nothing");
+    }
     // REQ-16: a name given to a plugin is what reports use, and giving one does not reload the plugin.
     {
         add("named", plan());
