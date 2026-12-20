@@ -1849,6 +1849,12 @@ bool ProjectController::applyExportSettings(const ExportFileSettings& settings) 
     return true;
 }
 
+bool ProjectController::applySyncSettings(const SyncSettings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.sync = settings;
+    return true;
+}
+
 bool ProjectController::applyTrackFolders(const TrackFolders& folders) {
     if (busy || trackFoldersRefusal(doc, folders).isNotEmpty()) return false;
     doc.trackFolders = folders;

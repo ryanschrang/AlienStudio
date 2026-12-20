@@ -44,11 +44,11 @@
 
 | Workstream | State | Change notes so far |
 | --- | --- | --- |
-| WS-1: MIDI output and external instruments | Not started | 0 |
-| WS-2: Synchronisation | Not started | 0 |
-| WS-3: Control surfaces | Not started | 0 |
-| WS-4: Export options | Not started | 0 |
-| WS-5: Automation write, latch and touch | Not started | 0 |
+| WS-1: MIDI output and external instruments | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
+| WS-2: Synchronisation | Done; the saved sync source is format 132 (see P0_IMPLEMENTATION_SPEC.md) | 1 |
+| WS-3: Control surfaces | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
+| WS-4: Export options | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
+| WS-5: Automation write, latch and touch | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
 
 ## FL Studio / Ableton parity backlog
 
