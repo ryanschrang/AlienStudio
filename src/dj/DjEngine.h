@@ -114,12 +114,30 @@ public:
         Track* old = track;
         track = next;
         pos = 0; cuePoint = 0; playing = false; mode = Mode::none;
+        bpm = 0; firstBeat = 0; key = -1; synced = false; rateScale = 1.0; tempo = 0; phaseError = 0; phaseLocked = false;
         stretch.reset();
         return old;
     }
     Track* track{};
     bool playing{}, keylock{true}, cueSend{};
     double pos{}, cuePoint{}, tempo{};
+    // Analysis, given by the app. bpm 0 means no grid.
+    double bpm{}, firstBeat{}, rateScale{1.0}, phaseError{};
+    int key{-1};
+    bool synced{}, phaseLocked{};
+
+    bool hasGrid() const noexcept { return track && bpm > 0.0; }
+    double framesPerBeat() const noexcept { return track && bpm > 0.0 ? track->sampleRate * 60.0 / bpm : 0.0; }
+    // Where the playhead is within its beat, 0 to 1 (0 on the beat); -1 without a grid.
+    double beatPhase() const noexcept {
+        if (!hasGrid()) return -1.0;
+        const double fpb = framesPerBeat();
+        double x = std::fmod((pos - firstBeat) / fpb, 1.0);
+        if (x < 0.0) x += 1.0;
+        return x;
+    }
+    // The tempo the listener hears, in BPM.
+    double effectiveBpm() const noexcept { return bpm * (1.0 + tempo) * rateScale; }
     float trim{1.0f}, trimDb{}, fader{1.0f}, peak{};
 
     void setPlaying(bool on) noexcept {
@@ -138,10 +156,7 @@ public:
         pos = std::clamp(fraction, 0.0, 1.0) * static_cast<double>(track->frames);
         mode = Mode::none;
     }
-    void setTempo(double value) noexcept {
-        tempo = std::clamp(value, -0.16, 0.16);
-        mode = Mode::none;
-    }
+    void setTempo(double value) noexcept { tempo = std::clamp(value, -0.16, 0.16); }
     void setKeylock(bool on) noexcept { keylock = on; mode = Mode::none; }
 
     // Writes n frames of this deck, before any gain. Silence when stopped or empty.
@@ -154,13 +169,18 @@ public:
         const float* sl = track->left.data();
         const float* sr = track->right.data();
         const auto frames = track->frames;
-        const double rate = 1.0 + tempo;
-        const bool direct = std::abs(tempo) < 1e-9 && pos == std::floor(pos);
+        const double rate = (1.0 + tempo) * rateScale;
+        const bool direct = std::abs(tempo) < 1e-9 && rateScale == 1.0 && pos == std::floor(pos);
         const Mode wanted = direct ? Mode::direct : keylock ? Mode::stretched : Mode::resampled;
         if (wanted != mode) {
             mode = wanted;
             anchorPos = pos; anchorTick = tick;
+            lastRate = rate;
             stretch.reset();
+        } else if (rate != lastRate) {
+            // A new speed carries on from where the deck is, without restarting the stretcher.
+            anchorPos = pos; anchorTick = tick;
+            lastRate = rate;
         }
         for (int i = 0; i < n; ++i) {
             if (pos >= static_cast<double>(frames) || pos < 0.0) {
@@ -196,7 +216,7 @@ private:
     double rate_{};
     alien::LiveStretcher stretch;
     Mode mode{Mode::none};
-    double tick{}, anchorPos{}, anchorTick{};
+    double tick{}, anchorPos{}, anchorTick{}, lastRate{1.0};
 };
 
 class Engine {
@@ -254,7 +274,7 @@ public:
 
     // Message thread only (single producer).
     bool post(const AlienDjCommand& command) noexcept {
-        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_UNLOAD) return false;
+        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_QUANTIZE) return false;
         Cmd cmd{};
         cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value;
         return commands.push(cmd);
@@ -309,10 +329,33 @@ private:
                 continue;
             }
             switch (c.type) {
-                case ALIEN_DJ_CMD_PLAY: if (d) d->setPlaying(c.value >= 0.5); break;
+                case ALIEN_DJ_CMD_PLAY:
+                    if (d) {
+                        if (c.value >= 0.5 && !d->playing && quantize) alignToLeader(c.deck);
+                        d->setPlaying(c.value >= 0.5);
+                    }
+                    break;
                 case ALIEN_DJ_CMD_CUE: if (d) d->pressCue(); break;
                 case ALIEN_DJ_CMD_SEEK: if (d) d->seek(c.value); break;
-                case ALIEN_DJ_CMD_TEMPO: if (d) d->setTempo(c.value); break;
+                case ALIEN_DJ_CMD_TEMPO:
+                    if (d) { d->setTempo(c.value); d->synced = false; d->rateScale = 1.0; d->phaseLocked = false; }
+                    break;
+                case ALIEN_DJ_CMD_GRID_BPM:
+                    if (d && d->track) { d->bpm = c.value >= 40.0 && c.value <= 250.0 ? c.value : 0.0; if (d->bpm == 0.0) d->synced = false; }
+                    break;
+                case ALIEN_DJ_CMD_GRID_FIRST_BEAT:
+                    if (d && d->track) d->firstBeat = std::clamp(c.value, 0.0, static_cast<double>(d->track->frames));
+                    break;
+                case ALIEN_DJ_CMD_KEY:
+                    if (d && d->track) d->key = c.value >= 0.0 && c.value < 24.0 ? static_cast<int>(c.value) : -1;
+                    break;
+                case ALIEN_DJ_CMD_SYNC:
+                    if (d) {
+                        d->synced = c.value >= 0.5 && d->hasGrid();
+                        if (!d->synced) { d->rateScale = 1.0; d->phaseLocked = false; }
+                    }
+                    break;
+                case ALIEN_DJ_CMD_QUANTIZE: quantize = c.value >= 0.5; break;
                 case ALIEN_DJ_CMD_KEYLOCK: if (d) d->setKeylock(c.value >= 0.5); break;
                 case ALIEN_DJ_CMD_TRIM_DB:
                     if (d) { d->trimDb = static_cast<float>(std::clamp(c.value, -12.0, 12.0)); d->trim = std::pow(10.0f, d->trimDb / 20.0f); }
@@ -331,7 +374,55 @@ private:
         }
     }
 
+    // The fold that brings `ratio` nearest 1 (half, same or double time), so 70 BPM can follow 140.
+    static double foldOctave(double ratio, bool& folded) noexcept {
+        double best = ratio;
+        folded = false;
+        for (const double k : {0.5, 2.0})
+            if (std::abs(std::log(ratio * k)) < std::abs(std::log(best))) { best = ratio * k; folded = true; }
+        return best;
+    }
+
+    // Phase of the other deck minus this one, in beats from -0.5 to 0.5.
+    static double wrapBeats(double x) noexcept { x = std::fmod(x + 0.5, 1.0); if (x < 0.0) x += 1.0; return x - 0.5; }
+
+    // The deck sync follows: the other one, when it plays to a grid.
+    const Deck* leaderOf(int d) const noexcept {
+        const auto& other = decks[static_cast<std::size_t>(1 - d)];
+        return other.hasGrid() && other.playing ? &other : nullptr;
+    }
+
+    // Starts a deck on the other deck's beat by moving it to the nearest matching beat position.
+    void alignToLeader(int d) noexcept {
+        auto& deck = decks[static_cast<std::size_t>(d)];
+        const Deck* lead = leaderOf(d);
+        if (!lead || !deck.hasGrid()) return;
+        const double err = wrapBeats(lead->beatPhase() - deck.beatPhase());
+        const double moved = deck.pos + err * deck.framesPerBeat();
+        if (moved >= 0.0 && moved < static_cast<double>(deck.track->frames)) deck.pos = moved;
+    }
+
+    // Once per chunk: follow the leader's tempo, then nudge the speed until the beats line up.
+    void applySync() noexcept {
+        for (int d = 0; d < ALIEN_DJ_DECKS; ++d) {
+            auto& deck = decks[static_cast<std::size_t>(d)];
+            if (!deck.synced) continue;
+            const Deck* lead = leaderOf(d);
+            if (!deck.hasGrid() || !lead || !deck.playing) { deck.rateScale = 1.0; deck.phaseLocked = false; continue; }
+            bool folded = false;
+            const double ratio = foldOctave(lead->effectiveBpm() / deck.bpm, folded);
+            deck.tempo = std::clamp(ratio - 1.0, -0.16, 0.16);
+            const bool reachable = std::abs(ratio - 1.0) <= 0.16;
+            if (folded || !reachable) { deck.rateScale = 1.0; deck.phaseError = 0.0; deck.phaseLocked = false; continue; }
+            const double err = wrapBeats(lead->beatPhase() - deck.beatPhase());
+            deck.phaseError = err;
+            deck.phaseLocked = std::abs(err) < 0.02;
+            deck.rateScale = std::abs(err) < 0.001 ? 1.0 : 1.0 + std::clamp(0.25 * err, -0.03, 0.03);
+        }
+    }
+
     void renderChunk(int n, float* mainL, float* mainR, float* cueL, float* cueR) noexcept {
+        applySync();
         float cfGain[ALIEN_DJ_DECKS];
         crossfaderGains(crossfader, curve, cfGain[0], cfGain[1]);
         std::fill(mainL, mainL + n, 0.0f); std::fill(mainR, mainR + n, 0.0f);
@@ -387,11 +478,14 @@ private:
             out.sampleRate = deck.track ? deck.track->sampleRate : 0.0;
             out.tempo = deck.tempo;
             out.cuePointFrames = deck.cuePoint;
+            out.synced = deck.synced; out.key = deck.key; out.hasGrid = deck.hasGrid(); out.phaseLocked = deck.phaseLocked;
+            out.bpm = deck.hasGrid() ? deck.bpm : 0.0; out.firstBeatFrames = deck.firstBeat;
+            out.beatPhase = deck.beatPhase(); out.phaseError = deck.phaseError;
             out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb;
             if (deck.track) std::memcpy(out.title, deck.track->title, sizeof(out.title));
         }
         s.crossfader = crossfader; s.master = master; s.cueLevel = cueLevel;
-        s.mainPeakL = peakL; s.mainPeakR = peakR; s.cuePeak = peakCue; s.curve = curve;
+        s.mainPeakL = peakL; s.mainPeakR = peakR; s.cuePeak = peakCue; s.curve = curve; s.quantize = quantize;
         published.write(s);
     }
 
@@ -405,6 +499,7 @@ private:
     std::array<bool, ALIEN_DJ_DECKS> smoothValid{false, false};
     float crossfader{0.5f}, master{1.0f}, cueLevel{1.0f}, peakL{}, peakR{}, peakCue{};
     int curve{1};
+    bool quantize{};
     double rate_{};
     int block_{};
 };

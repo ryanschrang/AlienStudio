@@ -226,10 +226,88 @@ int main() {
         for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // keylock
         cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, 0); cmd(e, ALIEN_DJ_CMD_KEYLOCK, 1, 0);
         for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // resample
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 115.0); cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1); cmd(e, ALIEN_DJ_CMD_QUANTIZE, 0, 1);
+        for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // sync with phase lock
         cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.2); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.9); cmd(e, ALIEN_DJ_CMD_CUE, 1, 0);
         for (int i = 0; i < 10; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());
         counting = false;
         check(allocations == 0, "render allocates nothing (direct, keylock, resample, seek, commands)");
+    }
+    {   // Grid, key and sync: the app gives the module a grid; the module follows the other deck's tempo and beat.
+        auto setup = [&](Engine& e, double bpmA, double bpmB) {
+            e.prepare(rate, 256);
+            load(e, 0, sine(220.0, 40.0)); load(e, 1, sine(330.0, 40.0));
+            cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, bpmA); cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 0, 0.0);
+            cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, bpmB); cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 1, 0.0);
+            cmd(e, ALIEN_DJ_CMD_KEY, 0, 21); cmd(e, ALIEN_DJ_CMD_KEY, 1, 99);
+            pump(e, 1);
+        };
+        Engine e; setup(e, 120.0, 110.0);
+        auto s = e.state();
+        check(s.deck[0].hasGrid == 1 && s.deck[0].bpm == 120.0 && s.deck[0].key == 21 && s.deck[1].key == -1, "grid and key reach the state (a bad key is ignored)");
+        check(near(s.deck[0].beatPhase, 0.0, 1e-9), "phase 0 on the first beat");
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.0005); pump(e, 1);   // 40 s * 48000 * 0.0005 = 960 frames, a twenty-fifth of a beat
+        check(near(e.state().deck[0].beatPhase, 960.0 / 24000.0, 1e-6), "beat phase follows the playhead (120 BPM is 24000 frames a beat)");
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 5.0); pump(e, 1);
+        check(e.state().deck[1].hasGrid == 0 && e.state().deck[1].bpm == 0.0 && e.state().deck[1].beatPhase == -1.0, "a bad tempo clears the grid");
+        cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1); pump(e, 1);
+        check(e.state().deck[1].synced == 0, "sync needs a grid");
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 110.0);
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.0); cmd(e, ALIEN_DJ_CMD_SEEK, 1, 0.3 * 26181.8 / (40.0 * rate)); pump(e, 1);
+        cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1); pump(e, 1);
+        check(e.state().deck[1].synced == 1 && e.state().deck[1].tempo == 0.0, "synced but the other deck is not playing: tempo is left alone");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); pump(e, 256);
+        s = e.state();
+        check(near(s.deck[1].tempo, 120.0 / 110.0 - 1.0, 1e-6), "deck B takes deck A's tempo (110 to 120 BPM)");
+        check(std::abs(s.deck[1].phaseError) > 0.1 && s.deck[1].phaseLocked == 0, "deck B starts out of phase");
+        for (int i = 0; i < 12 * 48000 / 256; ++i) pump(e, 256);
+        s = e.state();
+        check(std::abs(s.deck[1].phaseError) < 0.02 && s.deck[1].phaseLocked == 1, "deck B pulls into phase within 12 s");
+        check(near(s.deck[1].beatPhase, s.deck[0].beatPhase, 0.03) || near(std::abs(s.deck[1].beatPhase - s.deck[0].beatPhase), 1.0, 0.03), "the two playheads sit at the same point in the beat");
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 1, 0.01); pump(e, 256);
+        check(e.state().deck[1].synced == 0 && near(e.state().deck[1].tempo, 0.01, 1e-12), "moving the tempo ends sync");
+        cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1); pump(e, 256);
+        cmd(e, ALIEN_DJ_CMD_SYNC, 1, 0); pump(e, 256);
+        check(e.state().deck[1].synced == 0, "sync off");
+    }
+    {   // Half time: 60 BPM against 120 follows at its own speed, without phase lock.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 20.0)); load(e, 1, sine(330.0, 20.0));
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 61.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1);
+        pump(e, 256); pump(e, 256);
+        const auto s = e.state();
+        check(near(s.deck[1].tempo, 60.0 / 61.0 - 1.0, 1e-6) && s.deck[1].phaseLocked == 0, "half time: tempo follows at 60/61, no phase lock");
+        Engine f; f.prepare(rate, 256);
+        load(f, 0, sine(220.0, 20.0)); load(f, 1, sine(330.0, 20.0));
+        cmd(f, ALIEN_DJ_CMD_GRID_BPM, 0, 150.0); cmd(f, ALIEN_DJ_CMD_GRID_BPM, 1, 125.0);
+        cmd(f, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(f, ALIEN_DJ_CMD_PLAY, 1, 1); cmd(f, ALIEN_DJ_CMD_SYNC, 1, 1);
+        pump(f, 256); pump(f, 256);
+        check(near(f.state().deck[1].tempo, 0.16, 1e-9) && f.state().deck[1].phaseLocked == 0, "out of the +/-16 % range: limited, not locked");
+    }
+    {   // Quantized start: deck B starts on deck A's beat.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 30.0)); load(e, 1, sine(330.0, 30.0));
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 120.0);
+        cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 0, 0.0); cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 1, 5000.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        for (int i = 0; i < 10; ++i) pump(e, 256);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); pump(e, 256);
+        auto s = e.state();
+        check(s.quantize == 0 && std::abs(s.deck[1].beatPhase - s.deck[0].beatPhase) > 0.1, "without quantize it starts where it is");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 1, 0); cmd(e, ALIEN_DJ_CMD_SEEK, 1, 0.01); cmd(e, ALIEN_DJ_CMD_QUANTIZE, 0, 1);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); pump(e, 256);
+        s = e.state();
+        const double diff = std::abs(s.deck[1].beatPhase - s.deck[0].beatPhase);
+        check(s.quantize == 1 && (diff < 0.005 || diff > 0.995), "with quantize it starts on the other deck's beat");
+        cmd(e, ALIEN_DJ_CMD_QUANTIZE, 0, 0);
+    }
+    {   // A replaced track clears its grid, sync and key.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 5.0));
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_KEY, 0, 3); pump(e, 1);
+        load(e, 0, sine(330.0, 5.0)); pump(e, 1);
+        check(e.state().deck[0].hasGrid == 0 && e.state().deck[0].key == -1, "a new track starts without a grid or key");
     }
     {   // A reader on another thread never sees a torn state while the audio thread renders.
         Engine e; e.prepare(rate, 64);
