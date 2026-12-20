@@ -2,6 +2,7 @@
 // moved out of SessionProject.h unchanged so that each file including the header no longer compiles them.
 // Built into the app and AlienCore; see ALIEN_SESSION_PROJECT_TESTS in CMakeLists.txt.
 #include "SessionProject.h"
+#include "ClipGrooveJson.h"
 #include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
 #include "UserSynthPatch.h"
@@ -310,17 +311,7 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
     if (clip.rackClip != 0) clipObject->setProperty("rackClip", instanceIdString(clip.rackClip));
     const PianoRollPattern& pattern = clip.pattern;
     clipObject->setProperty("loopSteps", pattern.loopSteps);
-    if (!(pattern.groove == ClipGroove{})) {   // PARITY-29 part 2 (format 106): the clip's live groove
-        auto grooveValue = juce::var(new juce::DynamicObject());
-        auto* g = grooveValue.getDynamicObject();
-        juce::Array<juce::var> cells;
-        for (const auto& cell : pattern.groove.grid) cells.add(juce::Array<juce::var>{cell.timingTicks, cell.velocityDelta});
-        g->setProperty("grid", cells);
-        g->setProperty("timing", pattern.groove.timing); g->setProperty("velocity", pattern.groove.velocity);
-        g->setProperty("random", pattern.groove.random); g->setProperty("amount", pattern.groove.amount);
-        g->setProperty("seed", static_cast<juce::int64>(pattern.groove.seed));
-        clipObject->setProperty("groove", grooveValue);
-    }
+    if (!(pattern.groove == ClipGroove{})) clipObject->setProperty("groove", clipGrooveToVar(pattern.groove));   // PARITY-29 part 2 (format 106): the clip's live groove
     for (const auto& [name, envelope] : {std::pair{"midiVelocityEnvelope", &pattern.velocityEnvelope},
                                         std::pair{"midiCcEnvelope", &pattern.ccEnvelope}}) {
         if (envelope->points.empty()) continue;
@@ -553,6 +544,14 @@ juce::var trackReferencesToVar(const SessionProjectData& p) {
     return result;
 }
 
+// MIDI-05: a track's saved groove. Out of line so the large parser keeps a small stack frame.
+static bool readTrackGroove(const juce::var& value, TrackSettings& track) {
+    ClipGroove groove;
+    if (!clipGrooveFromVar(value, groove)) return false;
+    track.assignGroove(groove);
+    return true;
+}
+
 juce::String serializeSessionProject(const SessionProjectData& source) {
     if (!source.valid()) return {};
     auto project = source;
@@ -692,6 +691,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto* object = value.getDynamicObject();
         object->setProperty("preset", track.preset);
         if (track.usesCustomPatch) object->setProperty("userPatch", user_synth::toVar(track.preset, track.customPatch));   // format 125
+        if (track.groove) object->setProperty("groove", clipGrooveToVar(*track.groove));   // MIDI-05 (format 131)
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
@@ -1084,26 +1084,7 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         error = "A project clip has an unsupported loop length."; return false;
     }
     if (clipObject->hasProperty("groove")) {
-        const auto value = clipObject->getProperty("groove");
-        const auto* g = value.getDynamicObject();
-        const auto cells = g != nullptr ? g->getProperty("grid") : juce::var();
-        const auto* grid = cells.getArray();
-        const auto integer = [g](const char* name) { return g->hasProperty(name) && g->getProperty(name).isInt() ? static_cast<int>(g->getProperty(name)) : -1; };
-        if (g == nullptr || grid == nullptr || grid->size() != ClipGroove::cells || integer("timing") < 0 || integer("velocity") < 0
-            || integer("random") < 0 || integer("amount") < 0 || !(g->getProperty("seed").isInt64() || g->getProperty("seed").isInt())) {
-            error = "A project clip has an invalid groove."; return false;
-        }
-        for (int i = 0; i < ClipGroove::cells; ++i) {
-            const auto* cell = (*grid)[i].getArray();
-            if (cell == nullptr || cell->size() != 2 || !(*cell)[0].isInt() || !((*cell)[1].isDouble() || (*cell)[1].isInt())) {
-                error = "A project clip has an invalid groove."; return false;
-            }
-            built->groove.grid[static_cast<std::size_t>(i)] = {static_cast<int>((*cell)[0]), static_cast<double>((*cell)[1])};
-        }
-        built->groove.timing = integer("timing"); built->groove.velocity = integer("velocity");
-        built->groove.random = integer("random"); built->groove.amount = integer("amount");
-        built->groove.seed = static_cast<std::uint32_t>(static_cast<juce::int64>(g->getProperty("seed")));
-        if (!built->groove.valid()) { error = "A project clip has an invalid groove."; return false; }
+        if (!clipGrooveFromVar(clipObject->getProperty("groove"), built->groove)) { error = "A project clip has an invalid groove."; return false; }
     }
     for (auto [name, envelope] : {std::pair{"midiVelocityEnvelope", &built->velocityEnvelope},
                                  std::pair{"midiCcEnvelope", &built->ccEnvelope}}) {
@@ -1842,6 +1823,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("groove")) {   // MIDI-05: a groove every MIDI clip on the track plays
+                if (formatVersion < 131) { error = "A track groove requires format 131."; return false; }
+                if (!readTrackGroove(object->getProperty("groove"), track)) { error = "A project track has an invalid groove."; return false; }
+            }
             if (object->hasProperty("userPatch")) {   // PARITY-15: a saved user patch on the track's synth
                 if (formatVersion < 125) { error = "A track's user synth patch requires format 125."; return false; }
                 if (formatVersion < 130 && object->getProperty("userPatch").hasProperty(user_synth::tableKey)) { error = "A user wavetable requires format 130."; return false; }

@@ -1,4 +1,5 @@
 #pragma once
+#include "PianoRollGroove.h"
 // SetLivePreset and SetLaunchQuantization: the live synth sound and the Session launch timing as commands. The
 // Devices page and the Session header's Beat/Bar box run them.
 static void projectSettingCommandChecks() {
@@ -192,6 +193,47 @@ static void projectSettingCommandChecks() {
         alien::SessionProjectData refused; loadError.clear();
         require(!alien::parseSessionProject(juce::JSON::toString(older), refused, loadError) && loadError.contains("125"),
                 "a track patch before format 125 is refused");
+        require(c.undo() && alien::sameContent(before, c.document()), "leave the suite on the baseline");
+    }
+
+    // MIDI-05: a groove every MIDI clip on a track plays (format 131).
+    {
+        const auto before = c.document();
+        alien::groove::Template swing;
+        swing.grid[1] = {60, -0.2}; swing.grid[3] = {60, -0.2};
+        const auto shaper = alien::groove::toClipGroove(swing, {100, 100, 0, 100, 5});
+        const cmd::SetTrackGroove set{1, shaper};
+        (void)engine->trackGrooves[0].consume(); (void)engine->trackGrooves[1].consume();   // the mailboxes hold the project's load
+        const auto preview = commands.preview(cmd::Command{set});
+        require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && engine->trackGrooves[1].consume() == nullptr,
+                "SetTrackGroove Preview changes no track");
+        const auto result = commands.execute(set);
+        require(result.ok && result.changed && d.tracks[1].settings.grooveRef() == shaper && c.undoLabel() == "Set track groove", "SetTrackGroove stores the groove on the track");
+        const auto* published = engine->trackGrooves[1].consume();
+        require(published != nullptr && *published == shaper && engine->trackGrooves[0].consume() == nullptr, "the engine gets the groove for that track only");
+        require(cmd::describe(c.document(), cmd::Command{set}).contains("groove") && !commands.execute(set).changed, "the same groove again is no edit");
+        require(c.undo() && alien::sameContent(before, c.document()) && engine->trackGrooves[1].consume() != nullptr, "Undo takes the groove off");
+        require(c.redo() && d.tracks[1].settings.grooveRef() == shaper, "Redo puts it back");
+        auto wild = shaper; wild.amount = 400;
+        require(!commands.execute(cmd::SetTrackGroove{1, wild}).ok && !commands.execute(cmd::SetTrackGroove{99, shaper}).ok, "a bad groove or track is refused");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+        const auto* back = parsed ? std::get_if<cmd::SetTrackGroove>(&*parsed) : nullptr;
+        require(back != nullptr && back->track == 1 && back->groove == shaper, "SetTrackGroove round-trips through JSON");
+        auto broken = juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set})));
+        broken.getDynamicObject()->setProperty("groove", 3);
+        require(!cmd::parse(cmd::name(cmd::Command{set}), broken, error) && error.contains("groove"), "a script without a real groove is refused");
+
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData roundTrip; juce::String loadError;
+        require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 131, "a track groove is saved in format 131");
+        require(alien::parseSessionProject(json, roundTrip, loadError), loadError.isNotEmpty() ? loadError.toRawUTF8() : "track groove failed to parse");
+        require(roundTrip.trackSettings[1].grooveRef() == shaper && !roundTrip.trackSettings[0].grooveRef().on(), "the parsed project keeps the track groove");
+        require(alien::fromProjectData(roundTrip).tracks[1].settings.grooveRef() == shaper, "the document keeps the track groove");
+        auto older = juce::JSON::parse(json);
+        older.getDynamicObject()->setProperty("version", 130);
+        alien::SessionProjectData refused; loadError.clear();
+        require(!alien::parseSessionProject(juce::JSON::toString(older), refused, loadError) && loadError.contains("131"), "a track groove before format 131 is refused");
         require(c.undo() && alien::sameContent(before, c.document()), "leave the suite on the baseline");
     }
 }

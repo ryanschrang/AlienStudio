@@ -388,8 +388,8 @@ if(BUILD_TESTING)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(CommandEngineTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
-    # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB.
-    target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB (16 MB since the track groove, MIDI-05, grew the command and track types).
+    target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:16777216>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 60)
     add_executable(RackProjectTests tests/RackProjectTests.cpp)

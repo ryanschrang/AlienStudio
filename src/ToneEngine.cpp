@@ -12,7 +12,7 @@ bool ToneEngine::prepareTracks(int tracks) noexcept {
             diskStreams.reserve(t * 2); diskStreams.reserve(t * 2 + 1);
             diskStreams.reserve(sessionTracks * 2 + t * 2); diskStreams.reserve(sessionTracks * 2 + t * 2 + 1);
             pianoRollNotes.reserve(t); pianoRollLaunches.reserve(t); rolls.reserve(t);
-            midiFxChains.reserve(t); midiFx.reserve(t);
+            midiFxChains.reserve(t); midiFx.reserve(t); trackGrooves.reserve(t);
             reservedSlots.store(t + 1, std::memory_order_release);
         }
     } catch (const std::exception&) {
@@ -565,6 +565,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         auto& fx = midiFx[track];
         const auto emit = [this, track](int n, float v, bool on) noexcept { sendPatternDirect(track, n, v, on); };
         if (const auto* chain = midiFxChains.ready(track).consume()) fx.adopt(*chain, emit);
+        if (const auto* groove = trackGrooves.ready(track).consume()) rolls[track].trackGroove = *groove;   // MIDI-05
         // The Song's lanes for this track's effects, read where the song is at the start of the block (like plugin
         // parameter lanes). Only the numbers change, so nothing sounding is cut; with no lane playing the chain
         // goes back to the numbers the person set.

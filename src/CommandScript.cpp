@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "ClipGrooveJson.h"
 #include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
 
@@ -368,6 +369,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         object->setProperty("track", c->track);
         object->setProperty("base", c->base);
@@ -558,6 +560,14 @@ juce::var arguments(const Command& command) {
     return result;
 }
 
+// MIDI-05: SetTrackGroove's groove argument. Out of line so the large parser keeps a small stack frame.
+static bool parseTrackGroove(int track, const juce::var& value, std::optional<Command>& out) {
+    ClipGroove groove;
+    if (!clipGrooveFromVar(value, groove)) return false;
+    out = SetTrackGroove{track, groove};
+    return true;
+}
+
 std::optional<Command> parse(const juce::String& commandName, const juce::var& args, juce::String& error) {
     std::size_t index = 0;
     while (index < detail::stableCommandCount && commandName != detail::stableName(index)) ++index;
@@ -696,6 +706,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         for (const auto& control : user_synth::intControls) trackPatchArgs.add(control.key);
         allowed[231] = trackPatchArgs;
     }
+    allowed[232] = juce::StringArray{"track", "groove"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1046,6 +1057,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
+            break;
+        }
+        case 232: {   // SetTrackGroove: a track and a groove object (an amount of 0 removes it)
+            if (ok && (object == nullptr || !parseTrackGroove(integer("track"), object->getProperty("groove"), command))) {
+                error = commandName + " needs a \"groove\" with 16 cells, percentages from 0 to 100 and a seed.";
+                ok = false;
+            }
             break;
         }
         case 231: {   // SetTrackUserPatch: a track, a factory base and the editable continuous fields

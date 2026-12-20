@@ -1372,6 +1372,16 @@ private:
             if (rollTarget.placement != 0) timelineView.refresh();
         };
         pianoRoll.onEditArticulations = [this] { editArticulations(); };
+        pianoRoll.onTrackGroove = [this](const alien::ClipGroove& groove) {   // MIDI-05: a groove for the whole track
+            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture || rollTarget.rack) return;
+            const int track = controller.document().selectedTrack;
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackGroove{track, groove});
+            const auto note = !result.ok ? result.error
+                : !result.changed ? juce::String("The track already plays that groove.")
+                : groove.on() ? "Every MIDI clip on track " + juce::String(track + 1) + " now plays the groove (from its next start); its notes are as written."
+                              : "Track " + juce::String(track + 1) + " no longer has a groove.";
+            statusBar.setProjectStatus(note, note);
+        };
         pianoRoll.onGhostSourceChanged = [this](alien::GhostNoteSource) {
             if (pianoRoll.isMultiClipEditing() || multiClip.active()) loadSelectedClip();   // a different set of clips to edit
             else refreshGhostNotes();

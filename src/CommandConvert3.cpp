@@ -80,5 +80,6 @@ ALIEN_COMMAND_CONVERSION(SetSongMarkerNote)
 ALIEN_COMMAND_CONVERSION(SetDeviceLabel)
 ALIEN_COMMAND_CONVERSION(CompTrackPlaylist)
 ALIEN_COMMAND_CONVERSION(SetTrackUserPatch)
-static_assert(std::variant_size_v<CommandVariant> == 232, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetTrackGroove)
+static_assert(std::variant_size_v<CommandVariant> == 233, "list a new command type above");
 } // namespace alien::command
