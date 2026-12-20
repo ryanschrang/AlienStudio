@@ -506,6 +506,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command))
+        return c->groove.on() ? "Play every MIDI clip on " + detail::trackTitle(d, c->track) + " with a groove" : "Remove the groove from " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
         return "Play " + detail::trackTitle(d, c->track) + (c->base >= 0 && c->base < alien::presetCount
             ? " with a custom patch based on " + juce::String(alien::presetNames[static_cast<std::size_t>(c->base)])
@@ -727,6 +729,10 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         settings.instrument = c->drumKit ? 1 : 0;
         if (!c->drumKit) { settings.preset = c->preset; settings.usesCustomPatch = false; }
+        return {};
+    }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].settings.assignGroove(c->groove);
         return {};
     }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
@@ -971,6 +977,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
+    }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        return c->groove.valid() ? juce::String{} : juce::String("A track groove needs 16 cells in range and percentages from 0 to 100.");
     }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
@@ -1285,6 +1295,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
+    if (const auto* c = std::get_if<SetTrackGroove>(&command))
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.sameGroove(c->groove) || controller.setTrackGroove(c->track, c->groove);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) return controller.setLiveSoundSettings(drumOf(*c), controller.document().liveStrings);
     if (const auto* c = std::get_if<SetLiveStrings>(&command)) return controller.setLiveSoundSettings(controller.document().liveDrum, stringsOf(*c));

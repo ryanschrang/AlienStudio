@@ -417,6 +417,8 @@ public:
     std::function<void()> onEditCommitted;
     // REQ-10: the shown clip's track list; empty and unavailable for a Channel Rack channel.
     std::function<void()> onEditArticulations;
+    // MIDI-05: assigns a groove to the whole track the roll edits (an amount of 0 removes it). Unset on a roll with no track.
+    std::function<void(const ClipGroove&)> onTrackGroove;
     void setArticulations(std::vector<alien::Articulation> list, bool available) { articulationList = std::move(list); articulationsAvailable = available; }
     // Positive velocity starts a preview; zero releases that same pitch.
     std::function<void(int, float)> onAudition;
@@ -2164,6 +2166,11 @@ public:
                 pool.addItem(saveGrooveActionBase + static_cast<int>(i), "Save " + grooves[i].name + " to file...");
             pool.addItem(loadGrooveAction, "Load groove from file...", grooves.size() < maxGrooves);
             pool.addSeparator();
+            // MIDI-05: a groove every MIDI clip on the track plays, saved in the project; a clip's own live groove wins.
+            for (std::size_t i = 0; i < grooves.size(); ++i)
+                pool.addItem(trackGrooveActionBase + static_cast<int>(i), "Play " + grooves[i].name + " on the whole track...", static_cast<bool>(onTrackGroove));
+            pool.addItem(removeTrackGrooveAction, "Remove the track's groove", static_cast<bool>(onTrackGroove));
+            pool.addSeparator();
             pool.addItem(editLiveGrooveAction, "Edit live groove...", editingClips == 1 && !locked && pattern.groove.on());
             pool.addItem(bakeLiveGrooveAction, "Bake the live groove into the notes", editingClips == 1 && !locked && pattern.groove.on());
             pool.addItem(removeLiveGrooveAction, "Remove the live groove", editingClips == 1 && !locked && !(pattern.groove == ClipGroove{}));
@@ -2282,6 +2289,9 @@ private:
                     safe->askCommitGroove(static_cast<std::size_t>(action - grooveActionBase), false);
                 else if (action >= liveGrooveActionBase && action < liveGrooveActionBase + static_cast<int>(maxGrooves))
                     safe->askCommitGroove(static_cast<std::size_t>(action - liveGrooveActionBase), true);
+                else if (action >= trackGrooveActionBase && action < trackGrooveActionBase + static_cast<int>(maxGrooves))
+                    safe->askCommitGroove(static_cast<std::size_t>(action - trackGrooveActionBase), true, true);
+                else if (action == removeTrackGrooveAction) { if (safe->onTrackGroove) safe->onTrackGroove(ClipGroove{}); }
                 else if (action == editLiveGrooveAction) safe->askEditLiveGroove();
                 else if (action == bakeLiveGrooveAction) safe->bakeLiveGroove();
                 else if (action == removeLiveGrooveAction) safe->removeLiveGroove();
@@ -2294,7 +2304,8 @@ private:
     std::vector<alien::Articulation> articulationList;
     bool articulationsAvailable{};
     static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, bakeLiveGrooveAction = 82, removeLiveGrooveAction = 83, editLiveGrooveAction = 84,
-                         grooveActionBase = 100, liveGrooveActionBase = 140, loadGrooveAction = 85, saveGrooveActionBase = 200;
+                         grooveActionBase = 100, liveGrooveActionBase = 140, loadGrooveAction = 85, saveGrooveActionBase = 200,
+                         trackGrooveActionBase = 240, removeTrackGrooveAction = 86;
     static constexpr std::size_t maxGrooves = 32;
     struct NamedGroove { juce::String name; groove::Template value; };
     std::vector<NamedGroove> grooves;
@@ -2400,11 +2411,13 @@ private:
         showStatus("The live groove is removed; the notes were never changed.");
     }
     // `live`: the clip carries the groove and plays it, notes untouched; otherwise Commit writes it into the notes.
-    void askCommitGroove(std::size_t index, bool live) {
-        if (locked || editingClips != 1 || index >= grooves.size() || (!live && pattern.notes.empty())) return;
+    // `track`: the groove goes to the whole track (onTrackGroove) instead of this clip.
+    void askCommitGroove(std::size_t index, bool live, bool track = false) {
+        if (track ? !onTrackGroove || index >= grooves.size()
+                  : (locked || editingClips != 1 || index >= grooves.size() || (!live && pattern.notes.empty()))) return;
         const auto selectedGroove = grooves[index].value;
         const auto revision = grooveTargetRevision;
-        auto* dialog = new juce::AlertWindow(live ? "Play Groove Live" : "Commit Groove", grooves[index].name, juce::MessageBoxIconType::NoIcon, this);
+        auto* dialog = new juce::AlertWindow(track ? "Play Groove on Track" : live ? "Play Groove Live" : "Commit Groove", grooves[index].name, juce::MessageBoxIconType::NoIcon, this);
         dialog->addTextEditor("timing", "100", "Timing %");
         dialog->addTextEditor("velocity", "100", "Velocity %");
         dialog->addTextEditor("random", "0", "Humanize %");
@@ -2414,13 +2427,21 @@ private:
         dialog->addButton(live ? "Apply" : "Commit", 1, juce::KeyPress(juce::KeyPress::returnKey));
         dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<PianoRollEditor> safe(this);
-        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, selectedGroove, revision, live](int action) {
-            if (!safe || action != 1 || safe->locked || safe->editingClips != 1 || revision != safe->grooveTargetRevision) return;
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, selectedGroove, revision, live, track](int action) {
+            if (!safe || action != 1 || revision != safe->grooveTargetRevision) return;
+            if (track ? !safe->onTrackGroove : (safe->locked || safe->editingClips != 1)) return;
             const auto percent = [dialog](const char* field) {
                 const auto value = dialog->getTextEditorContents(field);
                 return value.isNotEmpty() && value.containsOnly("0123456789") ? value.getIntValue() : -1;
             };
             const groove::Settings entered{percent("timing"), percent("velocity"), percent("random"), percent("amount")};
+            if (track) {
+                if (!entered.valid()) { safe->showStatus("Enter percentages from 0 to 100."); return; }
+                const auto carried = groove::toClipGroove(selectedGroove, entered);
+                if (!carried.valid()) { safe->showStatus("That groove cannot be played on a track."); return; }
+                safe->onTrackGroove(carried);
+                return;
+            }
             if (live) {
                 if (!entered.valid()) { safe->showStatus("Enter percentages from 0 to 100."); return; }
                 const auto carried = groove::toClipGroove(selectedGroove, entered);

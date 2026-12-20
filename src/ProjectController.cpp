@@ -590,6 +590,8 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t t = 0; t < engine.tracks.size(); ++t) {   // PARITY-09: each track's MIDI FX chain (none for a slot not in use)
         if (t < doc.tracks.size()) engine.midiFxChains[t].publish(doc.tracks[t].settings.midiFx);
         else if (engine.midiFxChains.reserved(t)) engine.midiFxChains[t].publish(midifx::ChainSettings{});
+        if (t < doc.tracks.size()) engine.trackGrooves[t].publish(doc.tracks[t].settings.grooveRef());   // MIDI-05
+        else if (engine.trackGrooves.reserved(t)) engine.trackGrooves[t].publish(ClipGroove{});
     }
     engine.masterControls.gain.store(doc.masterGain);
     for (std::size_t r = 0; r < engine.returns.size(); ++r) {
@@ -1025,6 +1027,15 @@ bool ProjectController::setTrackSound(int track, int preset, bool drumKit) {
     return true;
 }
 
+bool ProjectController::setTrackGroove(int track, const ClipGroove& groove) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || !groove.valid()) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.sameGroove(groove)) return false;
+    settings.assignGroove(groove);
+    engine.trackGrooves[static_cast<std::size_t>(track)].publish(groove);
+    return true;
+}
+
 bool ProjectController::setTrackUserPatch(int track, int base, const Patch& patch) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || isTrackFrozen(track)
         || !user_synth::validLive(base, patch)) return false;
@@ -1065,6 +1076,7 @@ void ProjectController::trackSettingsEdited(int track) {
     // back to the document.
     next.midiOut = previous.midiOut;
     next.midiFx = previous.midiFx;   // PARITY-09: the engine's snapshot carries no MIDI FX chain
+    next.groove = previous.groove;   // MIDI-05: nor the track's groove
     next.usesCustomPatch = previous.usesCustomPatch;   // PARITY-15: nor the track's user patch
     next.customPatch = previous.customPatch;
     if (next.preset != previous.preset && previous.usesCustomPatch) {   // another factory sound took the track over

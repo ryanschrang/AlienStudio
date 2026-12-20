@@ -161,6 +161,30 @@ struct ClipGroove {
     }
 };
 
+// MIDI-05: a track's groove reaches the audio thread through three buffers, as a MIDI FX chain does (one writer, one
+// reader, the newest wins, nothing allocates or waits).
+class GrooveMailbox {
+public:
+    bool publish(const ClipGroove& groove) noexcept {
+        if (!groove.valid()) return false;
+        buffers[back] = groove;
+        back = middle.exchange(back | dirty, std::memory_order_acq_rel) & indexMask;
+        return true;
+    }
+    // Audio thread: the newest groove, or null when nothing changed since the last call.
+    const ClipGroove* consume() noexcept {
+        if ((middle.load(std::memory_order_acquire) & dirty) == 0) return nullptr;
+        front = middle.exchange(front, std::memory_order_acq_rel) & indexMask;
+        return &buffers[front];
+    }
+private:
+    static constexpr unsigned dirty = 4, indexMask = 3;
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    std::array<ClipGroove, 3> buffers{};
+    std::atomic<unsigned> middle{1};
+    unsigned front{}, back{2};
+};
+
 // A clip controller lane's value, sent to a scheduler's send overload as it plays. `channels` is the set of MIDI
 // channels the clip's notes name: bit 0 for notes with none, bits 1-16 for that channel.
 struct ClipControl {
@@ -553,7 +577,7 @@ public:
         if (!replacement.valid() || clipIndex < -1 || !std::isfinite(startStep) || startStep < 0.0) return false;
         stop(send);
         sourceCcEnabled = enableSourceCc;
-        pattern.assign(replacement);
+        pattern.assign(replacement, &trackGroove);
         active.fill(false);
         held.fill(0); clearVoices();
         pending = false; synchronizedPending = false;
@@ -590,7 +614,7 @@ public:
     bool queuePattern(const PianoRollPattern& replacement, int clipIndex, bool waitForSynchronizedLaunch = false,
                       int launchQuantizationSteps = launchAtLoopStart, bool legato = false) noexcept {
         if (!replacement.valid() || clipIndex < -1) return false;
-        pendingPattern.assign(replacement);
+        pendingPattern.assign(replacement, &trackGroove);
         pendingClip = clipIndex;
         pendingQuantizationSteps = launchQuantizationSteps >= 0 ? launchQuantizationSteps : launchAtLoopStart;
         pendingLegato = legato;
@@ -699,13 +723,15 @@ private:
         LoadedEnvelope velocity, cc;
         std::uint32_t channels{1};
         int loopSteps{PianoRollPattern::defaultLoopSteps};
-        void assign(const PianoRollPattern& source) noexcept {
+        // `track`: the groove of the track the clip plays on (MIDI-05). A clip's own live groove wins over it.
+        void assign(const PianoRollPattern& source, const ClipGroove* track = nullptr) noexcept {
             count = std::min(source.notes.size(), PianoRollPattern::maxNotes);
             std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
             loopSteps = source.loopSteps;
             velocity.assign(source.velocityEnvelope); cc.assign(source.ccEnvelope);
             // A clip's live groove is applied here, once, so the scheduler plays the notes as the groove shapes them.
-            if (source.groove.on()) for (std::size_t i = 0; i < count; ++i) notes[i] = source.groove.shape(notes[i], loopSteps);
+            const ClipGroove* shaper = source.groove.on() ? &source.groove : (track != nullptr && track->on() ? track : nullptr);
+            if (shaper != nullptr) for (std::size_t i = 0; i < count; ++i) notes[i] = shaper->shape(notes[i], loopSteps);
             controls = std::min(source.controllers.size(), PianoRollPattern::maxControllerPoints);
             for (std::size_t i = 0; i < controls; ++i) {
                 const auto& point = source.controllers[i];
@@ -1001,7 +1027,7 @@ private:
             for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
             step = -1; nextStep = 0; untilStep = 0;
         }
-        pattern.assign(replacement);
+        pattern.assign(replacement, &trackGroove);
         active = retained;
         voiceNote = moved; voicesInUse = 0;
         for (const int owner : voiceNote) if (owner >= 0) ++voicesInUse;
@@ -1010,6 +1036,11 @@ private:
     }
     Loaded pattern;
     Loaded pendingPattern;
+public:
+    // MIDI-05: the groove of the track this scheduler plays for. It shapes every clip loaded from now on that carries no
+    // groove of its own (the notes stay as written); a clip already loaded keeps the groove it started with.
+    ClipGroove trackGroove{};
+private:
     std::array<bool, PianoRollPattern::maxNotes> active{};
     std::array<std::uint16_t, 17 * 128> held{};
     std::array<int, expressionVoices> voiceNote{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // MIDI-08 part 2

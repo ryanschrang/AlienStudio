@@ -15,6 +15,7 @@
 #include "MidiFx.h"
 #include "CueOutput.h"
 #include "InstrumentAuxInput.h"
+#include "PianoRollSequence.h"
 #include "UserSynthPatch.h"
 
 namespace alien {
@@ -116,6 +117,16 @@ struct TrackSettings {
     // The engine keeps it in a patch slot, not in atomics, so snapshot() leaves these at their defaults.
     bool usesCustomPatch{};
     Patch customPatch{};
+    // MIDI-05 (format 131): a groove every MIDI clip on this track plays, shaping the notes at playback only. A clip's own
+    // live groove wins. The engine keeps it in a mailbox, so snapshot() leaves it at the default. Held by pointer (null:
+    // none) because a track's settings are copied everywhere and a groove is a few hundred bytes.
+    std::shared_ptr<const ClipGroove> groove;
+    // The groove helpers make no ClipGroove temporary, so the very large functions that call them keep small stack frames.
+    const ClipGroove& grooveRef() const noexcept { static const ClipGroove none{}; return groove ? *groove : none; }
+    bool sameGroove(const ClipGroove& value) const noexcept { return grooveRef() == value; }
+    bool sameGroove(const TrackSettings& other) const noexcept { return grooveRef() == other.grooveRef(); }
+    void assignGroove(const ClipGroove& value) { groove = value == grooveNone() ? nullptr : std::make_shared<const ClipGroove>(value); }
+    static const ClipGroove& grooveNone() noexcept { static const ClipGroove none{}; return none; }
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
@@ -129,7 +140,7 @@ struct TrackSettings {
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
             && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16
             && auxInput.valid() && midiFx.valid() && vca >= -1 && vca < maxVcas
-            && (!usesCustomPatch || user_synth::validLive(preset, customPatch));
+            && (!usesCustomPatch || user_synth::validLive(preset, customPatch)) && (!groove || groove->valid());
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {

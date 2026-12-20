@@ -67,6 +67,35 @@ static void clipGrooveChecks() {
     for (plain.sample = 0; plain.sample < 1600; ++plain.sample) a1.nextSample(plain);
     for (grooved.sample = 0; grooved.sample < 1600; ++grooved.sample) a2.nextSample(grooved);
     require(plain.n > 0 && grooved.n > 0 && grooved.ev[0].first > plain.ev[0].first, "the player starts the swung note later than the straight one");
+
+    // MIDI-05: a track's groove shapes a clip that has none, exactly as the clip's own would; the clip's own wins.
+    {
+        Rec onTrack, ownWins, untouched;
+        PianoRollScheduler t1, t2, t3;
+        PianoRollMailbox plainBox, liveBox, plainBox2;
+        plainBox.publish(p); liveBox.publish(live); plainBox2.publish(p);
+        t1.trackGroove = shaper;
+        auto flat = shaper; flat.amount = 0;
+        t2.trackGroove = flat;                    // a track groove that is off leaves the clip's own alone
+        t1.beginBlock(plainBox, true, 800, 120, onTrack);
+        t2.beginBlock(liveBox, true, 800, 120, ownWins);
+        t3.beginBlock(plainBox2, true, 800, 120, untouched);
+        for (onTrack.sample = 0; onTrack.sample < 1600; ++onTrack.sample) t1.nextSample(onTrack);
+        for (ownWins.sample = 0; ownWins.sample < 1600; ++ownWins.sample) t2.nextSample(ownWins);
+        for (untouched.sample = 0; untouched.sample < 1600; ++untouched.sample) t3.nextSample(untouched);
+        require(onTrack.n > 0 && onTrack.ev[0].first == grooved.ev[0].first, "a track's groove moves the note exactly as the clip's own groove does");
+        require(untouched.n > 0 && untouched.ev[0].first == plain.ev[0].first, "no groove anywhere leaves the note where it was written");
+        require(ownWins.n > 0 && ownWins.ev[0].first == grooved.ev[0].first, "a clip's own groove still plays when the track has none");
+        PianoRollScheduler t4;
+        PianoRollMailbox liveBox2; Rec clipWins;
+        liveBox2.publish(live);
+        auto other = groove::toClipGroove(swing, {100, 100, 0, 50, 1});
+        t4.trackGroove = other;                   // a different track groove: the clip's own is the one that plays
+        t4.beginBlock(liveBox2, true, 800, 120, clipWins);
+        for (clipWins.sample = 0; clipWins.sample < 1600; ++clipWins.sample) t4.nextSample(clipWins);
+        require(clipWins.n > 0 && clipWins.ev[0].first == grooved.ev[0].first, "the clip's own groove wins over the track's");
+        require(p.notes[1].startStep == 1.0, "the notes stay as written");
+    }
 }
 
 // PARITY-29 groove files: save and load give the same groove; anything malformed is refused with a reason.

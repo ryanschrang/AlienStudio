@@ -278,6 +278,7 @@ public:
     // PARITY-09 MIDI FX: each track's chain, published by the message thread and adopted at the start of a block. The
     // chain sits between the track's clip playback and its instrument (see sendPattern).
     MailboxSlots<alien::midifx::ChainMailbox, sessionTracks> midiFxChains;
+    MailboxSlots<alien::GrooveMailbox, sessionTracks> trackGrooves;   // MIDI-05: the groove each track's clips play
     // Audio thread, or a test between callbacks: whether a track's chain changes its notes, and how many notes it sounds.
     bool midiFxActive(std::size_t track) const noexcept { return track < sessionTracks && midiFx.reserved(track) && midiFx[track].active(); }
     int midiFxSounding(std::size_t track) const noexcept { return track < sessionTracks && midiFx.reserved(track) ? midiFx[track].sounding() : 0; }
