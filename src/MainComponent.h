@@ -1413,6 +1413,7 @@ private:
         };
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
+        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity); };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
         pianoRoll.onImportMidiFile = [this](const juce::File& file) {
@@ -2447,7 +2448,6 @@ private:
         const bool stepMode = engine.patternMode.load() == 0;
         const int currentStep = stepMode && isPlaying ? engine.currentStep.load() : -1;
         stepsView.setPlayhead(currentStep);
-        stepsView.setPlaying(isPlaying && stepMode);
         const auto& d = controller.document();
         const bool rackMode = engine.patternMode.load() == 3;
         const int rackStep = rackMode && isPlaying ? engine.rackStep.load() : -1;
