@@ -20,7 +20,7 @@ struct ExportFileSettings {
     // rendered once to a 32-bit float file, then scaled (and dithered) into the chosen format; nothing is limited.
     bool normalize{false};
     static constexpr double normalizeTarget = -1.0;
-    // T2-03 (format 141): with normalize on, an integrated loudness to aim for instead of the peak, or 0 for the peak.
+    // T2-03 (format 142): with normalize on, an integrated loudness to aim for instead of the peak, or 0 for the peak.
     static constexpr std::array<int, 4> loudnessTargets{-14, -16, -18, -23};
     int loudnessTarget{0};
     // What a normalized export scales the whole render by, from the render's true peak and integrated loudness. A

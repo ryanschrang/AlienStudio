@@ -1151,12 +1151,12 @@ static void exportSettingsFormatTests() {
         const auto saved = alien::serializeSessionProject(normalized);
         require(saved.contains("\"normalize\"") && alien::parseSessionProject(saved, parsed, error) && parsed.exportSettings.normalize
                 && parsed.exportSettings == normalized.exportSettings, "normalize round-trips");
-        auto loud = normalized; loud.exportSettings.loudnessTarget = -16;   // T2-03 (format 141)
+        auto loud = normalized; loud.exportSettings.loudnessTarget = -16;   // T2-03 (format 142)
         const auto loudSaved = alien::serializeSessionProject(loud);
         require(!saved.contains("loudnessTarget") && alien::parseSessionProject(loudSaved, parsed, error)
                 && parsed.exportSettings == loud.exportSettings, "a loudness target round-trips");
-        auto before = juce::JSON::parse(loudSaved); before.getDynamicObject()->setProperty("version", 140);
-        require(!alien::parseSessionProject(juce::JSON::toString(before), parsed, error), "a format 140 file cannot hold a loudness target");
+        auto before = juce::JSON::parse(loudSaved); before.getDynamicObject()->setProperty("version", 141);
+        require(!alien::parseSessionProject(juce::JSON::toString(before), parsed, error), "a format 141 file cannot hold a loudness target");
         auto older = juce::JSON::parse(saved); older.getDynamicObject()->setProperty("version", 63);
         require(!alien::parseSessionProject(juce::JSON::toString(older), parsed, error), "a format 63 file cannot ask for normalizing");
         auto bad = juce::JSON::parse(saved); bad.getDynamicObject()->getProperty("export").getDynamicObject()->setProperty("normalize", 1);
@@ -1169,7 +1169,7 @@ static void exportSettingsFormatTests() {
     std::cout << "PASS: export settings are saved" << std::endl;
 }
 
-// T2-03 (format 140): the mastering assistant's settings are saved with the project; the default writes nothing.
+// T2-03 (format 141): the mastering assistant's settings are saved with the project; the default writes nothing.
 static void masteringSettingsFormatTests() {
     alien::SessionProjectData source, parsed; juce::String error;
     require(!alien::serializeSessionProject(source).contains("\"mastering\""), "the default mastering settings write nothing");
@@ -1178,8 +1178,8 @@ static void masteringSettingsFormatTests() {
     source.mastering.level = alien::reference::Match::target; source.mastering.referencePath = "C:/music/reference.wav";
     const auto json = alien::serializeSessionProject(source);
     require(alien::parseSessionProject(json, parsed, error) && parsed.mastering == source.mastering, "mastering settings round-trip");
-    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 139);
-    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 140"), "a format 139 file cannot hold them");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 140);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 141"), "a format 140 file cannot hold them");
     old.getDynamicObject()->removeProperty("mastering");
     require(alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && parsed.mastering.isDefault(), "an older project opens with the defaults");
     for (int edit = 0; edit < 5; ++edit) {
@@ -1547,6 +1547,17 @@ static void midiEnvelopeFormatChecks() {
     auto old = juce::JSON::parse(json);
     old.getDynamicObject()->setProperty("version", 128);
     require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "older formats refuse source MIDI modulation envelopes");
+    auto other = source;
+    pattern.ccController = 74;
+    other.clips[0][0].pattern = pattern;
+    other.clips[0][1].pattern = pattern;
+    const auto otherJson = alien::serializeSessionProject(other);
+    require(alien::parseSessionProject(otherJson, loaded, error) && loaded.clips[0][0].pattern->ccController == 74,
+            "a clip envelope's controller round-trips");
+    auto older = juce::JSON::parse(otherJson);
+    older.getDynamicObject()->setProperty("version", 139);
+    require(!alien::parseSessionProject(juce::JSON::toString(older), loaded, error), "format 139 refuses another controller");
+    pattern.ccController = 1;
     auto invalid = source;
     pattern.ccEnvelope.points[0].value = .5f;
     invalid.clips[0][1].pattern = pattern;

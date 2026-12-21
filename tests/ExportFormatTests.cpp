@@ -44,7 +44,7 @@ static void settingsTests() {
         check(!plain.normalize && normalized.valid() && !normalized.isDefault() && normalized.describe() == "48 kHz, 24-bit WAV, normalized to -1 dBTP",
               "normalize is an option, off by default");
     }
-    {   // T2-03 (format 141): a loudness target, under the -1 dBTP ceiling.
+    {   // T2-03 (format 142): a loudness target, under the -1 dBTP ceiling.
         ExportFileSettings loud{ExportFormat::wav, 24, false}; loud.normalize = true; loud.loudnessTarget = -16;
         check(plain.loudnessTarget == 0 && loud.valid() && loud.describe() == "48 kHz, 24-bit WAV, normalized to -16 LUFS",
               "a loudness target is valid and described");

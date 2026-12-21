@@ -493,6 +493,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     midi.processRoutedWithToken([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
         [this](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
             if (channel < 0) {
+                djMidi.reset();
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 controllerMappings.releaseHeldNotes();
                 talkback.setEngaged(false, 0);
@@ -500,6 +501,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
             }
+            if (djMidi.takeControl(channel, controller, value)) return;   // DJ-06
             // Routed MIDI controls follow the same track filter as notes.
             bool routed = false, hasListeners = false;
             for (std::size_t t = 0; t < sessionTracks; ++t) {
@@ -537,6 +539,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            if (djMidi.takeNote(channel, note, on)) return true;   // DJ-06: the DJ window's pads come first
             const bool talkbackBound = talkback.midiSource.load(std::memory_order_relaxed) == 1
                 && talkback.midiChannel.load(std::memory_order_relaxed) == channel
                 && talkback.midiControl.load(std::memory_order_relaxed) == note;
@@ -861,7 +864,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }
-    // PARITY-18: MIDI clip CC1 envelopes, once per block at the block's first song tick, before instruments.
+    // PARITY-18: MIDI clip CC envelopes, once per block at the block's first song tick, before instruments.
     // sampleOffset 0 so the CC sits at the front of the block's MIDI (notes already queued during the sample loop).
     if (playNow && modeNow == 2) {
         const double at = automationTicks[0] >= 0.0 ? automationTicks[0] : timelineTick;
@@ -1696,6 +1699,7 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
 void ToneEngine::clearTrack(std::size_t track, bool hard) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
+    restoreMidiClipCc(track);
     endTail(track, hard);
     if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
     else {
@@ -1729,8 +1733,9 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
     lane.active = true; lane.source = region.source; lane.clip = region.clip; lane.start = region.start; lane.end = region.end();
     lane.offset = region.offset; lane.audioOffset = region.audioOffset; lane.gain = region.gain;
     lane.volume.set(region.volumeEnvelope, region.volumeLoop); lane.pan.set(region.panEnvelope, region.panLoop);
+    restoreMidiClipCc(track);
     lane.velocity.set(region.velocityEnvelope, region.velocityLoop); lane.cc.set(region.ccEnvelope, region.ccLoop);
-    midiClipCcLast[track] = -1;
+    lane.ccController = region.ccController;
     lane.fadeIn = region.fadeIn; lane.fadeOut = region.fadeOut; lane.loopSource = region.loopSource; lane.reversed = region.reversed; lane.audio = clip.audio;
     lane.fadeInCurve = region.fadeInCurve; lane.fadeOutCurve = region.fadeOutCurve; lane.crossfadeCurve = region.crossfadeCurve;
     lane.crossfade = clip.audio != nullptr ? region.crossfade : 0;
@@ -1841,7 +1846,9 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
         lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
         lane.volume.set(region->volumeEnvelope, region->volumeLoop); lane.pan.set(region->panEnvelope, region->panLoop);
+        if (region->ccEnvelope.empty() || region->ccController != lane.ccController) restoreMidiClipCc(track);
         lane.velocity.set(region->velocityEnvelope, region->velocityLoop); lane.cc.set(region->ccEnvelope, region->ccLoop);
+        lane.ccController = region->ccController;
         lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
         if (tails[track].active) tails[track].curve = region->crossfadeCurve;
         lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;
@@ -2544,6 +2551,7 @@ void ToneEngine::sendMidiControl(int channel, int controller, int value) noexcep
 }
 
 void ToneEngine::resetMidiControllers() noexcept {
+    for(std::size_t track=0;track<sessionTracks;++track) restoreMidiClipCc(track);   // PARITY-18
     for(int channel=0;channel<16;++channel) {
         synth.setPitchWheel(channel+9,8192); synth.setModulation(channel+9,0);
         synth.setPressure(channel+9,0); synth.setSlide(channel+9,64);   // MIDI-08
@@ -2694,7 +2702,18 @@ void ToneEngine::applyMidiClipCc(std::size_t track, double contentTick) noexcept
     const int value = juce::jlimit(0, 127, juce::roundToInt(lane.cc.at(contentTick, 0.0) * 127.0));
     if (value == midiClipCcLast[track]) return;
     midiClipCcLast[track] = value;
-    sendPatternControl(track, alien::ClipControl{midiClipCcController, value, 1u});
+    midiClipCcNumber[track] = lane.ccController;
+    sendPatternControl(track, alien::ClipControl{lane.ccController, value, 1u});
+}
+
+// The controller an envelope was moving goes back to where it rests (PianoRollScheduler::restValue; one with no rest
+// value keeps its last value, as a recorded controller lane does).
+void ToneEngine::restoreMidiClipCc(std::size_t track) noexcept {
+    if (track >= sessionTracks || midiClipCcLast[track] < 0) return;
+    const int rest = alien::PianoRollScheduler::restValue(midiClipCcNumber[track]);
+    if (rest >= 0 && rest != midiClipCcLast[track])
+        sendPatternControl(track, alien::ClipControl{midiClipCcNumber[track], rest, 1u});
+    midiClipCcLast[track] = -1;
 }
 
 void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {

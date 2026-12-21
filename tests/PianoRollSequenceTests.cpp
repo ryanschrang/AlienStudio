@@ -863,6 +863,40 @@ static void modulationEnvelopeTests() {
         "shortening a clip trims and bounds modulation points");
 }
 
+// PARITY-18: a clip's cc envelope can drive any controller, not only CC1.
+static void envelopeControllerTests() {
+    auto pattern = std::make_unique<PianoRollPattern>();
+    pattern->loopSteps = 4;
+    pattern->add(60, 0, 1, .8f);
+    const auto cc = MidiClipEnvelope::parse("0:0.5", "0", timeline::ClipEnvelopeTarget::cc, 960);
+    require(cc.has_value(), "envelope parses");
+    pattern->ccEnvelope = *cc;
+    require(pattern->ccController == 1, "a clip drives the modulation wheel unless told otherwise");
+    pattern->ccController = 11;
+    require(pattern->setControllerPoint({0, 11, 20}) && pattern->setControllerPoint({0, 1, 33}) && pattern->valid(),
+            "recorded lanes sit beside the envelope");
+    struct Log {
+        int lastExpression{-1}, lastWheel{-1};
+        bool heardRecorded{};
+        void operator()(int, float, bool) noexcept {}
+        void operator()(ClipControl c) noexcept {
+            if (c.controller == 11) { lastExpression = c.value; heardRecorded |= c.value == 20; }
+            if (c.controller == 1) lastWheel = c.value;
+        }
+    } log;
+    auto scheduler = std::make_unique<PianoRollScheduler>();
+    auto mailbox = std::make_unique<PianoRollMailbox>();
+    require(mailbox->publish(*pattern), "publish");
+    scheduler->beginBlock(*mailbox, true, 48000.0, 120.0, log);
+    for (int i = 0; i < 100; ++i) scheduler->nextSample(log);
+    require(log.lastExpression == 64 && !log.heardRecorded, "the envelope drives CC11 and replaces its recorded lane");
+    require(log.lastWheel == 33, "the recorded CC1 lane still plays");
+    scheduler->stop(log);
+    require(log.lastExpression == 127, "stopping brings expression back to full");
+    pattern->ccController = 120;
+    require(!pattern->valid(), "channel mode messages are not envelope targets");
+}
+
 static void controllerPlaybackTests() {
     constexpr int bend = MidiControllerPoint::pitchBend;
     auto pattern = std::make_unique<PianoRollPattern>();
@@ -1019,6 +1053,7 @@ int main() {
     controllerPointTests();
     controllerPlaybackTests();
     modulationEnvelopeTests();
+    envelopeControllerTests();
     modelTests();
     expressionTests();
     fractionalModelTests();
