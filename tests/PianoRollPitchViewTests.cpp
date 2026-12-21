@@ -144,6 +144,33 @@ static void gestures() {
     std::puts("PASS: drawing, dragging, selecting and auditioning with hidden rows");
 }
 
+// PARITY-06: dragging a note takes its controller lane points; points it only passes over stay.
+static void controllerDrag() {
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 16;
+    p.add(60, 0, 2);   // screen row 11 of the 24 shown from 48
+    p.setControllerPoint({0, 1, 10});
+    p.setControllerPoint({PianoRollPattern::toTicks(4), 1, 55});
+    editor.setPattern(p);
+    const std::vector<MidiControllerPoint> moved{{PianoRollPattern::toTicks(4), 1, 55}, {PianoRollPattern::toTicks(8), 1, 10}};
+    editor.mouseDown(mouse(editor, cell(11, 0.5f)));
+    editor.mouseDrag(mouse(editor, cell(11, 4.5f)));
+    editor.mouseDrag(mouse(editor, cell(11, 8.5f)));
+    editor.mouseUp(mouse(editor, cell(11, 8.5f)));
+    require(editor.getPattern().notes[0].startStep == 8 && editor.getPattern().controllers == moved,
+            "the point follows the dragged note and the one it passed over stays");
+    editor.undo();
+    require(samePianoRollPattern(editor.getPattern(), p), "one undo restores the note and the points");
+    // A note drawn over a point and placed by the same drag leaves the point where it was.
+    editor.mouseDown(mouse(editor, cell(10, 4.2f)));
+    editor.mouseDrag(mouse(editor, cell(10, 12.2f)));
+    editor.mouseUp(mouse(editor, cell(10, 12.2f)));
+    require(editor.getPattern().notes.size() == 2 && editor.getPattern().controllers == p.controllers,
+            "placing a new note moves no points");
+    std::puts("PASS: controller points follow a dragged note");
+}
+
 // Arrow keys step through the rows that are shown: in Scale rows, up from E is F, not a semitone that is hidden.
 static void arrows() {
     juce::Component host;
@@ -262,7 +289,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
-    gestures();
+    gestures(); controllerDrag();
     arrows();
     spanishLabels();
     noteLanes();
