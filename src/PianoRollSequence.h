@@ -277,7 +277,7 @@ struct PianoRollPattern {
     std::vector<PianoRollNote> notes;
     std::vector<MidiControllerPoint> controllers;
     MidiClipEnvelope velocityEnvelope, ccEnvelope;
-    int ccController{1};   // the controller ccEnvelope drives (format 139)
+    int ccController{1};   // the controller ccEnvelope drives (format 140)
     bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}
         && velocityEnvelope.points.empty() && ccEnvelope.points.empty(); }
     bool hasModulation() const noexcept { return !velocityEnvelope.points.empty() || !ccEnvelope.points.empty(); }

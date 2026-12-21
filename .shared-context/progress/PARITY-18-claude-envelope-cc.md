@@ -6,7 +6,7 @@ status: released
 pr: https://github.com/ryanschrang/AlienStudio/pull/992
 cloud-agent: 
 files: src/ClipEnvelope.h, src/Timeline.h, src/PianoRollSequence.h, src/SessionProject.cpp, src/SongClipCommands.h, src/CommandEngine.h, src/CommandScript.cpp, src/ToneEngine.cpp, src/TimelineView.h, src/SessionView.h
-format-bump: 139
+format-bump: 140
 depends-on: none
 blocked-by: none
 next: none

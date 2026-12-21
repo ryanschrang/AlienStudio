@@ -336,7 +336,7 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         encoded.getDynamicObject()->setProperty("points", points);
         if (envelope->repeat != 0) encoded.getDynamicObject()->setProperty("repeat", static_cast<int>(envelope->repeat));
         if (envelope == &pattern.ccEnvelope && pattern.ccController != 1)
-            encoded.getDynamicObject()->setProperty("controller", pattern.ccController);   // format 139
+            encoded.getDynamicObject()->setProperty("controller", pattern.ccController);   // format 140
         clipObject->setProperty(name, encoded);
     }
     if (!pattern.controllers.empty()) {
@@ -685,6 +685,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("recording", recordingVar);
     }
     rootObject->setProperty("channelRack", rack::rackToVar(project.channelRack, true));
+    {   // REQ-29: only channels with something on a macro are written.
+        juce::Array<juce::var> list;
+        for (const auto& [lane, state] : project.channelRacks) {
+            if (std::none_of(state.macros.begin(), state.macros.end(), [](const RackMacro& m) { return !m.isDefault(); }) && state.macroVariations.empty()) continue;
+            auto* entry = new juce::DynamicObject();
+            entry->setProperty("lane", instanceIdString(lane)); entry->setProperty("rack", rackToVar(state));
+            list.add(juce::var(entry));
+        }
+        if (!list.isEmpty()) rootObject->setProperty("channelMacros", list);
+    }
     juce::Array<juce::var> pluginRacks;
     for (const auto& pluginRack : project.plugins) pluginRacks.add(rackToVar(pluginRack));
     rootObject->setProperty("plugins", juce::var(pluginRacks));
@@ -955,7 +965,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.panLoop > 0) object->setProperty("panLoop", static_cast<int>(r.panLoop));
             if (r.velocityLoop > 0) object->setProperty("velocityLoop", static_cast<int>(r.velocityLoop));   // format 124
             if (r.ccLoop > 0) object->setProperty("ccLoop", static_cast<int>(r.ccLoop));
-            if (r.ccController != 1 && !r.ccEnvelope.empty()) object->setProperty("ccController", r.ccController);   // format 139
+            if (r.ccController != 1 && !r.ccEnvelope.empty()) object->setProperty("ccController", r.ccController);   // format 140
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
             if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
                 const auto& all = project.timeline.versions;
@@ -2276,7 +2286,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& clip = parsed.clips[static_cast<std::size_t>(sceneIndex)][static_cast<std::size_t>(trackIndex)];
             if (!parseProjectClip((*tracks)[trackIndex].getDynamicObject(), clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
-            if (formatVersion < 139 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
+            if (formatVersion < 140 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
         }
     }
     if (const auto placementsValue = rootObject->getProperty("placementClips"); !placementsValue.isVoid()) {
@@ -2290,7 +2300,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             std::uint64_t id{};
             if (!parseProjectClip(object, clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
-            if (formatVersion < 139 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
+            if (formatVersion < 140 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
             if (!parseInstanceId(object->getProperty("id"), id) || id == 0 || parsed.placementClips.count(id) != 0
                 || !object->getProperty("name").isString() || clip.audioFilePath.isNotEmpty() || clip.link != 0) {
                 error = "A Song clip is invalid."; return false;
@@ -2326,10 +2336,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (!region.velocityEnvelope.empty() || !region.ccEnvelope.empty() || region.velocityLoop != 0 || region.ccLoop != 0) {
                         error = "MIDI velocity and CC clip envelopes require format 124."; return false;
                     }
-        if (formatVersion < 139)
+        if (formatVersion < 140)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
-                    if (region.ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
+                    if (region.ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
         if (formatVersion < 27)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
@@ -2469,6 +2479,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (rootObject->hasProperty("channelMacros")) {   // format 139
+        if (formatVersion < 139) { error = "Channel Rack macros require format 139."; return false; }
+        const auto* list = rootObject->getProperty("channelMacros").getArray();
+        if (list == nullptr || list->size() > rack::maxChannels) { error = "The Channel Rack macros are not valid."; return false; }
+        for (const auto& item : *list) {
+            const auto* entry = item.getDynamicObject();
+            std::uint64_t lane{};
+            PluginRackState state;
+            if (entry == nullptr || !parseInstanceId(entry->getProperty("lane"), lane) || !rackFromVar(entry->getProperty("rack"), state)) { error = "The Channel Rack macros are not valid."; return false; }
+            parsed.channelRacks[lane] = std::move(state);
+        }
+    }
     if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
         if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)

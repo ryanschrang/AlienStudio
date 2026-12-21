@@ -429,7 +429,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto edit = macroEdit(command); edit && (edit->kind == macro_edit::Kind::storeVariation || edit->kind == macro_edit::Kind::removeVariation || edit->kind == macro_edit::Kind::renameVariation)) {
         const auto rackName = detail::rackTitle(d, edit->stage, edit->rack);
         if (edit->kind == macro_edit::Kind::storeVariation && edit->variation == -1) return "Keep " + rackName + "'s macro values as the variation \"" + edit->name.trim() + "\"";
-        const auto* rack = sidechain_edit::rackOf(d, edit->stage, edit->rack);
+        const auto* rack = sidechain_edit::macroRackOf(d, edit->stage, edit->rack);
         if (rack == nullptr || edit->variation < 0 || static_cast<std::size_t>(edit->variation) >= rack->macroVariations.size())
             return "Invalid macro variation slot.";
         const auto& variations = rack->macroVariations;
@@ -437,10 +437,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return juce::String(edit->kind == macro_edit::Kind::storeVariation ? "Update " : "Forget ") + rackName + "'s macro variation \"" + variations[static_cast<std::size_t>(edit->variation)].name + "\"";
     }
     if (const auto edit = macroEdit(command)) {
-        const auto& macro = sidechain_edit::rackOf(d, edit->stage, edit->rack)->macros[static_cast<std::size_t>(edit->macro)];
+        const auto& macro = sidechain_edit::macroRackOf(d, edit->stage, edit->rack)->macros[static_cast<std::size_t>(edit->macro)];
         const auto title = macroDisplayName(macro, edit->macro) + " on " + detail::rackTitle(d, edit->stage, edit->rack);
         juce::String device = "a device";
-        if (const auto* rack = sidechain_edit::rackOf(d, edit->stage, edit->rack)) {
+        if (const auto* rack = sidechain_edit::macroRackOf(d, edit->stage, edit->rack)) {
             if (rack->instrument.instanceId == edit->target.instance) device = pluginDisplayName(rack->instrument);
             for (const auto& layer : rack->layers) {
                 if (layer.instrument.instanceId == edit->target.instance) device = pluginDisplayName(layer.instrument);

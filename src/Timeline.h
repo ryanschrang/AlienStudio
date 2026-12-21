@@ -355,7 +355,7 @@ struct Region {
     std::uint32_t version{};
     std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio and MIDI clips, never rack patterns
     std::vector<EnvelopePoint> velocityEnvelope, ccEnvelope;  // MIDI clips only (format 124)
-    int ccController{1};   // the controller ccEnvelope drives (format 139)
+    int ccController{1};   // the controller ccEnvelope drives (format 140)
     std::int64_t volumeLoop{}, panLoop{};   // each envelope's own repeat length; 0 follows the clip
     std::int64_t velocityLoop{}, ccLoop{};
     const std::vector<EnvelopePoint>& envelope(ClipEnvelopeTarget target) const noexcept {

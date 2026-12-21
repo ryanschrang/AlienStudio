@@ -530,10 +530,10 @@ inline juce::String trackTitle(const ProjectDocument& d, int track) {
 }
 
 inline const char* stageName(RackStage stage) noexcept {
-    return stage == RackStage::master ? "master" : stage == RackStage::bus ? "bus" : stage == RackStage::returnTrack ? "return" : "track";
+    return stage == RackStage::channel ? "channel" : stage == RackStage::master ? "master" : stage == RackStage::bus ? "bus" : stage == RackStage::returnTrack ? "return" : "track";
 }
 inline std::optional<RackStage> stageNamed(const juce::String& name) {
-    for (const auto stage : {RackStage::track, RackStage::bus, RackStage::returnTrack, RackStage::master}) if (name == stageName(stage)) return stage;
+    for (const auto stage : {RackStage::track, RackStage::bus, RackStage::returnTrack, RackStage::master, RackStage::channel}) if (name == stageName(stage)) return stage;
     return {};
 }
 inline std::optional<KeySource> keySourceNamed(const juce::String& name) {
@@ -542,6 +542,7 @@ inline std::optional<KeySource> keySourceNamed(const juce::String& name) {
 }
 inline juce::String rackTitle(const ProjectDocument& d, RackStage stage, int rack) {
     if (stage == RackStage::master) return "the master";
+    if (stage == RackStage::channel) return "rack channel " + juce::String(rack + 1);
     if (stage == RackStage::track) return trackTitle(d, rack);
     return stage == RackStage::bus ? "bus \"" + d.buses[static_cast<std::size_t>(rack)].name + "\""
                                    : "return \"" + d.returns[static_cast<std::size_t>(rack)].name + "\"";

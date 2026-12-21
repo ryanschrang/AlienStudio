@@ -188,6 +188,9 @@ struct ProjectDocument {
     StepSequence steps;
     alien::timeline::Timeline timeline;   // the Arrangement view: where clips and rack patterns sit on the song
     PluginRackState masterPlugins;
+    // REQ-29: each plugin channel's macros, by the channel's lane. Only `instrument` (which names the channel's plugin)
+    // and the macros are used. ensureChannelRacks keeps one for every plugin channel.
+    std::map<std::uint64_t, PluginRackState> channelRacks;
     std::array<ReturnTrack, maxReturns> returns = defaultReturnTracks();   // return tracks, by slot
     std::array<GroupBus, maxBuses> buses{};          // group buses, by slot
     std::array<VcaSettings, maxVcas> vcas{};         // VCA faders (format 87)
@@ -487,6 +490,20 @@ struct ProjectDocument {
     // clip names, and clips of deleted slots are dropped. Each slot must come back exactly from what the library now
     // holds; if one does not, or `next` is invalid, nothing changes and this returns false. Channels, routing and
     // view settings are taken as they are.
+    // A plugin channel whose plugin changed starts with fresh macros; a channel without a plugin has none.
+    void ensureChannelRacks() {
+        std::map<std::uint64_t, PluginRackState> next;
+        for (int c = 0; c < channelRack.channelCount; ++c) {
+            const auto& info = channelRack.info[static_cast<std::size_t>(c)];
+            if (!info.hasPlugin()) continue;
+            const auto lane = channelRack.lanes[static_cast<std::size_t>(c)];
+            auto& entry = next[lane];
+            if (const auto found = channelRacks.find(lane); found != channelRacks.end() && found->second.instrument.instanceId == info.pluginInstance()) entry = found->second;
+            entry.instrument.instanceId = info.pluginInstance();
+            entry.instrument.descriptionXml = juce::String::fromUTF8(info.pluginDescription().c_str());
+        }
+        channelRacks = std::move(next);
+    }
     bool setRack(rack::Project next) {
         if (!next.valid()) return false;
         auto lib = library;
@@ -545,6 +562,7 @@ struct ProjectDocument {
         channelRack = std::move(next);
         timeline = std::move(rebound);
         trackRegistry = std::move(identities);
+        ensureChannelRacks();
         prune();
         return true;
     }
@@ -665,6 +683,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.usesCustomPatch == y.usesCustomPatch && (!x.usesCustomPatch || user_synth::sameEditable(x.customPatch, y.customPatch));
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
+    if (a.channelRacks != b.channelRacks) return false;
     if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || a.crossfadePosition != b.crossfadePosition
         || !(a.recording == b.recording) || a.returns != b.returns
         || a.buses != b.buses || a.vcas != b.vcas) return false;
@@ -728,6 +747,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     }
     data.timeline = doc.timeline;
     data.masterPlugins = doc.masterPlugins;
+    data.channelRacks = doc.channelRacks;
     for (std::size_t r = 0; r < doc.returns.size(); ++r) {
         const auto& ret = doc.returns[r];
         data.returns[r] = {ret.used, ret.used ? ret.name : juce::String{}, ret.settings};
@@ -839,7 +859,9 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.vcas = data.vcas;
 
     // Each saved pattern becomes a clip of its own (copies made with addPattern stay independent).
+    doc.channelRacks = data.channelRacks;
     if (!doc.setRack(data.channelRack)) doc.channelRack = data.channelRack;   // only for data that failed validation
+    doc.ensureChannelRacks();
     std::map<std::uint64_t, std::uint64_t> rackIds;
     for (int p = 0; p < data.channelRack.patternCount; ++p)
         rackIds[data.channelRack.clips[static_cast<std::size_t>(p)]] = doc.channelRack.clips[static_cast<std::size_t>(p)];

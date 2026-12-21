@@ -1564,6 +1564,32 @@ static void pluginInstrumentMenu() {
             && entry(menu, ChannelRackGrid::cmdPluginEditor) != nullptr, "its instrument is ticked, and its editor is offered");
     grid.runChannelCommand(1, ChannelRackGrid::cmdPluginEditor);
     require(opened == 1, "Open instrument editor asks the owner to open it");
+    int macros = -1;
+    grid.onOpenChannelMacros = [&](int row) { macros = row; };
+    require(entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdChannelMacros) != nullptr
+            && entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdChannelMacros) == nullptr, "a plugin channel offers its macros");
+    grid.runChannelCommand(1, ChannelRackGrid::cmdChannelMacros);
+    require(macros == 1, "Macros... asks the owner to show them");
+    {   // REQ-29: the eight knobs of a plugin channel.
+        alien::ChannelMacroPanel panel;
+        alien::PluginRackState state;
+        state.macros[2].name = "Bright"; state.macros[2].value = 0.5f;
+        bool there = true;
+        panel.state = [&]() -> std::optional<alien::PluginRackState> { if (!there) return std::nullopt; return state; };
+        int turned = -1, menuFor = -1; double to = -1; bool gone = false;
+        panel.onValue = [&](int m, double v, const juce::String&) { turned = m; to = v; };
+        panel.onMenu = [&](int m, juce::Component&) { menuFor = m; };
+        panel.onGone = [&] { gone = true; };
+        panel.refresh();
+        require(panel.nameButton(2).getButtonText() == "Bright" && std::abs(panel.knob(2).getValue() - 50.0) < 0.01, "the knobs show the channel's macros");
+        panel.knob(3).setValue(25.0, juce::sendNotificationSync);
+        require(turned == 3 && std::abs(to - 0.25) < 1e-6, "turning a knob reports it");
+        panel.nameButton(4).onClick();
+        require(menuFor == 4, "a name opens that macro's menu");
+        there = false;
+        panel.refresh();
+        require(gone, "and the panel closes when the channel loses its plugin");
+    }
     grid.pluginInstruments = [] { return juce::StringArray{}; };
     require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::pluginBase - 1)->enabled, "with none scanned, the menu says how to find them");
     std::puts("PASS: VST3 instruments in the channel menu");
