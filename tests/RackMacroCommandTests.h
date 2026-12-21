@@ -248,6 +248,48 @@ static void macroLfoChecks() {
     }
 }
 
+// REQ-29: a Channel Rack plugin channel has macros of its own, driven by the same commands.
+static void channelMacroChecks() {
+    using alien::RackStage;
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::SetRackChannelPlugin{1, "<PLUGIN name=\"Test\"/>", "Test"}).changed, "channel plugin fixture");
+    const auto instance = c.document().channelRack.info[1].pluginInstance();
+    const auto lane = c.document().channelRack.lanes[1];
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto macro = [&]() { return c.document().channelRacks.at(lane).macros.view()[0]; };
+    require(commands.execute(cmd::MapRackMacro{RackStage::channel, 1, 0, instance, "cutoff", 0, 1}).changed, "a channel macro maps to its instrument");
+    require(commands.execute(cmd::SetRackMacro{RackStage::channel, 1, 0, 0.75}).changed && macro().value == 0.75f && macro().targets.size() == 1, "and keeps a value");
+    require(commands.execute(cmd::SetMacroLfo{RackStage::channel, 1, 0, true, 0, true, 1, 2, 0.5, 0}).changed, "and an LFO");
+    const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+    require(played.size() == 1 && played[0].track == c.document().trackId(alien::TrackRole::rack, 1).value && played[0].targets[0].parameter.instance == instance,
+            "which the engine is given to play");
+    require(!commands.execute(cmd::SetRackMacro{RackStage::channel, 0, 0, 0.5}).ok, "a channel with no plugin has no macros");
+    require(!commands.execute(cmd::InsertDevice{RackStage::channel, 1, 0, deviceEffect("Filter")}).ok, "a channel takes no effects");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->channelRacks.at(lane).macros == c.document().channelRacks.at(lane).macros, "channel macros are saved");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 138);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("139"), "an older format cannot hold them");
+    }
+    require(commands.execute(cmd::DuplicateRackChannel{1}).changed, "copy the channel");
+    {
+        const auto copyInstance = c.document().channelRack.info[2].pluginInstance();
+        const auto& copy = c.document().channelRacks.at(c.document().channelRack.lanes[2]).macros.view()[0];
+        require(copyInstance != instance && copy.value == 0.75f && copy.targets.size() == 1 && copy.targets[0].instance == copyInstance,
+                "the copy has the macros, pointed at its own plugin");
+    }
+    require(commands.execute(cmd::SetRackChannelPlugin{1, "<PLUGIN name=\"Other\"/>", "Other"}).changed && macro().targets.empty() && macro().value == 0.0f,
+            "another plugin starts with fresh macros");
+    while (c.canUndo()) c.undo();
+    require(alien::sameContent(before, c.document()), "Undo takes it all back");
+    std::puts("PASS: Channel Rack plugin channels have their own macros");
+}
+
 // REQ-29: the note envelope as a command (Preview, Undo, refusals, format) and what the engine is given to play.
 static void macroEnvelopeChecks() {
     using alien::RackStage;

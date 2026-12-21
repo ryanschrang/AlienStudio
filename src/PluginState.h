@@ -24,13 +24,15 @@ inline constexpr int maxPluginStateChars = 24 * 1024 * 1024;
 enum class KeySource : std::uint8_t { track, trackPostFader, bus, returnTrack };
 // Where in the mix a rack runs. Each block runs the tracks' FX, then the faders, then the buses' FX,
 // then the returns' FX, then the master's, so a key is ready only for the stages after it is made.
-enum class RackStage { track, bus, returnTrack, master };
+// `channel` is a Channel Rack plugin channel (REQ-29): it has macros only, no effects or sidechains.
+enum class RackStage { track, bus, returnTrack, master, channel };
 inline bool keyReady(RackStage stage, KeySource from) noexcept {
     switch (stage) {
     case RackStage::track: return from == KeySource::track;
     case RackStage::bus: return from == KeySource::track || from == KeySource::trackPostFader;
     case RackStage::returnTrack: return from != KeySource::returnTrack;
     case RackStage::master: return true;
+    case RackStage::channel: return false;
     }
     return false;
 }

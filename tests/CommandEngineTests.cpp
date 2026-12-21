@@ -1603,6 +1603,7 @@ int main() {
     macroLfoChecks();
     macroFollowerChecks();
     macroEnvelopeChecks();
+    channelMacroChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
     instrumentRackPresetChecks();
