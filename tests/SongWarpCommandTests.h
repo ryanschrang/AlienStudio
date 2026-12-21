@@ -101,6 +101,25 @@ static void songWarpCommandChecks() {
     step(cmd::SetSongClipWarp{id, {}}, "Set warp markers", [&] { return warp().empty(); }, "SetSongClipWarp with no markers turns warp off");
     require(commands.execute(cmd::SetSongClipWarp{midi, {}}).ok, "turning warp off where it is off changes nothing");
 
+    // PARITY-29: a groove on audio through its warp markers; the ends stay, the audio's own seconds stay.
+    {
+        alien::groove::Template swing;
+        swing.grid[1].timingTicks = 30; swing.grid[2].timingTicks = -20;
+        const std::vector<tl::WarpMarker> found{{0, 0.0}, {250, 0.26}, {475, 0.49}, {bar, 2.0}};
+        const auto full = alien::groove::applyToWarp(found, swing, {}, 0);
+        require(full == std::vector<tl::WarpMarker>{{0, 0.0}, {270, 0.26}, {460, 0.49}, {bar, 2.0}} && tl::validWarp(full),
+                "each transient moves onto its sixteenth's groove position, keeping its source time");
+        alien::groove::Settings half; half.amountPercent = 50;
+        require(alien::groove::applyToWarp(found, swing, half, 0)[1].tick == 255 && alien::groove::applyToWarp(found, swing, half, 0)[2].tick == 470, "the amount scales the offsets");
+        alien::groove::Settings none; none.timingPercent = 0;
+        const auto flat = alien::groove::applyToWarp(found, swing, none, 0);
+        require(flat[1].tick == 240 && flat[2].tick == 480, "with no timing the transients still land on their sixteenths");
+        require(alien::groove::applyToWarp({{0, 0.0}, {250, 0.26}, {262, 0.27}, {bar, 2.0}}, swing, {}, 0).size() == 3, "a marker that would land on its neighbour is dropped");
+        require(alien::groove::applyToWarp({{0, 0.0}, {bar, 2.0}}, swing, {}, 0).size() == 2 && alien::groove::applyToWarp(found, swing, {101}, 0) == found, "no transients or a bad setting leaves the markers alone");
+        require(alien::groove::applyToWarp(found, swing, {}, bar)[1].tick == 270 && alien::groove::applyToWarp(found, swing, {}, 240)[1].tick == 220,
+                "the sixteenth is counted from the Song's grid, where the clip's content starts");
+    }
+
     // REQ-18: quantize detected transients onto the grid; one Undo step.
     {
         const std::int64_t grid = bar / 4;

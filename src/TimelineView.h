@@ -7,6 +7,7 @@
 // this file; a drag is previewed on a copy and committed once, so each gesture is
 // one undo step.
 #include "AudioGrooveExtract.h"
+#include "AudioGrooveWarp.h"
 #include "ClipBin.h"
 #include "ChordDetect.h"
 #include "ChordDetectAudio.h"
@@ -133,6 +134,8 @@ public:
     std::function<void(const juce::String&)> onMessage;
     // PARITY-29: add an extracted audio groove to the piano-roll Groove Pool.
     std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
+    // PARITY-29: the Groove Pool's names and grooves, for "Groove audio" on a warped clip.
+    std::function<std::vector<std::pair<juce::String, groove::Template>>()> onListGrooves;
     std::function<void()> onRackSampleCreated;
     std::function<void()> onViewChanged;                       // zoom or scroll changed
     std::function<void()> onStateChanged;                      // selection, cursor, loop or length changed
@@ -1024,13 +1027,15 @@ public:
         return result.changed;
     }
     // REQ-18: with `quantize`, the detected markers are snapped onto the grid as it is now (one Undo step).
-    void detectTransients(std::uint32_t id, bool quantize = false) {
+    // PARITY-29: with `groove`, each marker moves onto the groove's place for its sixteenth (AudioGrooveWarp.h).
+    void detectTransients(std::uint32_t id, bool quantize = false, std::optional<groove::Template> groove = {}) {
         juce::Component::SafePointer<TimelineCanvas> safe(this);
         const auto grid = gridTicks();
-        controller.detectRegionTransients(id, [safe, quantize, grid, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
+        controller.detectRegionTransients(id, [safe, quantize, grid, groove, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
             // The canvas may be gone by now; the edit is still the project's.
             if (quantize) markers = quantizeWarpMarkers(markers, grid, 1.0);
-            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, quantize ? "Quantize audio" : "Detect warp transients");
+            if (groove) if (const auto* r = c.document().timeline.find(clip)) markers = groove::applyToWarp(markers, *groove, groove::Settings{}, r->start - r->offset);
+            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, groove ? "Groove audio" : quantize ? "Quantize audio" : "Detect warp transients");
             if (safe == nullptr) return;
             if (!result.ok) safe->say(result.error);
             else if (result.changed) safe->afterEdit();
@@ -1429,7 +1434,7 @@ public:
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove,
-                   cmdQuickSliceBase = 6000,
+                   cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
@@ -2387,6 +2392,13 @@ private:
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
                     menu.addItem(cmdQuantizeAudio,"Quantize audio to grid (from transients)",!r->warp.empty());
+                    {   // PARITY-29: a Groove Pool groove applied through the warp markers
+                        juce::PopupMenu grooveMenu;
+                        const auto pool = onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{};
+                        for (std::size_t i = 0; i < pool.size(); ++i) grooveMenu.addItem(cmdGrooveAudioBase + static_cast<int>(i), pool[i].first, !r->warp.empty());
+                        if (pool.empty()) grooveMenu.addItem(-1, "The Groove Pool is empty", false);
+                        menu.addSubMenu("Groove audio (from transients)", grooveMenu);
+                    }
                     menu.addItem(cmdExtractAudioGroove, "Extract groove from audio to Groove Pool",
                                  source.audio != nullptr && !source.audio->streamed() && onAddGrooveToPool != nullptr);
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
@@ -2429,6 +2441,12 @@ private:
                 menu.addItem(cmdDetectSelectedChords, "Detect chords from selected clips");
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
                                            audio = source.audio, path = source.audioFilePath, chordSelection = selected](int id) {
+                if (id >= cmdGrooveAudioBase && id < cmdGrooveAudioBase + 64) {   // PARITY-29: Groove audio
+                    const auto pool = onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{};
+                    const auto index = static_cast<std::size_t>(id - cmdGrooveAudioBase);
+                    if (index < pool.size()) detectTransients(region, false, pool[index].second);
+                    return;
+                }
                 switch (id) {
                 case cmdQuickSampleSource:
                 case cmdQuickGranularSource:
@@ -4075,6 +4093,7 @@ public:
     static constexpr int noParameter = 999;   // the greyed-out item shown where a target has no plugin parameters
     static constexpr int macroBase = 900;     // parameter chooser ids of the rack's macros
     static constexpr int fxBase = 5000;       // parameter chooser ids of the track's MIDI effect numbers (PARITY-09)
+    static constexpr int mixBase = 800;       // parameter chooser ids of a master, return or bus strip's Volume (800) and Pan (801) (PARITY-33)
     // One MIDI effect number of the chosen track: its effect's id in the chain, and which of the effect's numbers.
     struct FxChoice { int device{}, param{}; juce::String label; };
 
@@ -4322,6 +4341,20 @@ private:
         menu.addSubMenu("Stamp automation clip", stampClip, !clips.empty());
         menu.addSubMenu("Rename automation clip", renameClip, !clips.empty());
         menu.addSubMenu("Delete automation clip", deleteClip, !clips.empty());
+        // T1-07: linked stamps. The clip is kept in the project; editing it rewrites every stamp made from it.
+        menu.addSeparator();
+        const bool linkable = !lane->isMacro() && !lane->isMidiFx();
+        juce::PopupMenu stampLinked, editLinked;
+        for (std::size_t i = 0; i < clips.size() && i < maxClipsListed; ++i) {
+            juce::PopupMenu where;
+            for (int w = 0; w < 7; ++w) where.addItem(2000 + static_cast<int>(i) * 10 + w, stampWhere[w]);
+            stampLinked.addSubMenu(juce::String(clips[i].name), where);
+        }
+        const auto& pooled = controller.document().automationLinks.pool;
+        for (std::size_t i = 0; i < pooled.size() && i < 100; ++i) editLinked.addItem(800 + static_cast<int>(i), juce::String(pooled[i].name));
+        menu.addSubMenu("Stamp linked automation clip", stampLinked, linkable && !clips.empty());
+        menu.addSubMenu("Update linked clip from this range", editLinked, linkable && !pooled.empty());
+        menu.addItem(450, "Unlink stamps on this lane", linkable);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsButton), [this, safe = juce::Component::SafePointer<TrackAutomationEditor>(this), lane = *lane](int id) {
             if (safe == nullptr || id == 0) return;
             applyTool(lane, id);
@@ -4359,7 +4392,7 @@ private:
         const auto& d = controller.document();
         const auto* held = automation_edit::pointsOf(d, lane);
         const bool limited = !normalized();
-        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        const float low = limited ? parameterMinimum() : 0.0f, high = limited ? parameterMaximum() : 1.0f;
         if (id == 400) {
             std::int64_t from = 0, to = 0;
             if (held == nullptr || !toolRange(held, from, to)) { tell("This lane has no shape to save yet: draw some points, or set a loop range."); return; }
@@ -4388,9 +4421,30 @@ private:
             tell(automation_clips::remove(folder, clips[i].name) ? "Deleted " + juce::String(clips[i].name) + "." : juce::String("Could not delete the automation clip."));
             return;
         }
-        // Stamp: 1000 + clip * 10 + where.
-        const auto index = static_cast<std::size_t>((id - 1000) / 10);
-        const int where = (id - 1000) % 10;
+        if (id == 450) {
+            const auto why = command::CommandEngine(controller).batch({command::UnlinkAutomationStamps{lane}}, "Unlink automation stamps").error;
+            refresh();
+            tell(why);
+            return;
+        }
+        if (id >= 800 && id < 900) {
+            const auto& pool = d.automationLinks.pool;
+            const auto i = static_cast<std::size_t>(id - 800);
+            std::int64_t a = 0, b = 0;
+            if (i >= pool.size()) return;
+            if (held == nullptr || !toolRange(held, a, b)) { tell("This lane has no shape to take: draw some points, or set a loop range."); return; }
+            const auto clip = automation_clips::capture(*held, a, b, low, high, pool[i].name);
+            if (!clip) { tell("That range has no points to take."); return; }
+            const auto why = command::CommandEngine(controller).batch({command::EditLinkedAutomationClip{*clip}}, "Edit linked automation clip").error;
+            refresh();
+            tell(why);
+            return;
+        }
+        // Stamp: 1000 + clip * 10 + where; linked stamps are the same plus 1000.
+        const bool linked = id >= 2000;
+        const int code = linked ? id - 1000 : id;
+        const auto index = static_cast<std::size_t>((code - 1000) / 10);
+        const int where = (code - 1000) % 10;
         if (index >= clips.size() || where < 0 || where > 6) return;
         std::int64_t from = 0, to = 0;
         const bool haveRange = toolRange(held, from, to);
@@ -4407,7 +4461,8 @@ private:
         }
         const auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
         if (placed.empty()) { tell("That automation clip does not fit there."); return; }
-        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
+        const auto why = linked ? command::CommandEngine(controller).batch({command::StampLinkedAutomation{lane, clips[index], start, span, repeats, low, high}}, "Stamp linked automation clip").error
+            : command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
         refresh();
         tell(why);
     }
@@ -4420,7 +4475,7 @@ private:
         const auto& d = controller.document();
         const auto* held = automation_edit::pointsOf(d, lane);
         const bool limited = !normalized();
-        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        const float low = limited ? parameterMinimum() : 0.0f, high = limited ? parameterMaximum() : 1.0f;
         std::int64_t from = 0, to = 0;
         if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; }
         else if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; }
@@ -4457,6 +4512,7 @@ private:
     // The chosen lane, as the automation commands name it, or none where there is no plugin parameter to choose.
     std::optional<automation_edit::LaneRef> laneRef() const {
         automation_edit::LaneRef lane;
+        if (mixSelected()) { lane.mixStage = static_cast<int>(mixStrip()->first); lane.mixIndex = mixStrip()->second; lane.parameter = selectedParameter(); return lane; }
         if (const int macro = selectedMacro(); macro >= 0) {
             if (const auto rack = macroRack()) return automation_edit::macroLaneRef(rack->first, rack->second, macro);
             return std::nullopt;
@@ -4510,6 +4566,10 @@ private:
         juce::StringArray items;
         juce::Array<int> ids;
         if (trackChosen()) { items.add("Volume"); items.add("Pan"); ids.add(1); ids.add(2); }
+        else if (const auto strip = mixStrip()) {   // PARITY-33: a master, return or bus has a Volume lane (and a Pan lane, but the master)
+            items.add("Volume"); ids.add(mixBase);
+            if (strip->first != automation::MixStage::master) { items.add("Pan"); ids.add(mixBase + 1); }
+        }
         const auto& returns = controller.document().returns;
         for (int r = 0; r < maxReturns && trackChosen(); ++r) {
             const auto& ret = returns[static_cast<std::size_t>(r)];
@@ -4549,6 +4609,7 @@ private:
         parameterBox.clear(juce::dontSendNotification);
         for (int i = 0; i < items.size(); ++i) parameterBox.addItem(items[i], ids[i]);
         int restored = 0;
+        if (mixStrip() && ids.contains(selected) && (selected == mixBase || selected == mixBase + 1)) restored = selected;   // Volume or Pan stays chosen
         if (!macros.isEmpty()) {
             juce::PopupMenu macroMenu;
             for (int m = 0; m < macros.size(); ++m) macroMenu.addItem(macroBase + m, macros[m]);
@@ -4575,8 +4636,8 @@ private:
         // otherwise back to Volume, or (where there is no Volume) to the first plugin parameter, then the first macro.
         if (restored != 0) { parameterBox.setSelectedId(restored, juce::dontSendNotification); if (restored < pluginBase) chosenPlugin.reset(); }
         else if (!trackChosen()) {
-            if (pluginChoices.empty() && macros.isEmpty()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
-            parameterBox.setSelectedId(!pluginChoices.empty() ? pluginBase : !macros.isEmpty() ? macroBase : noParameter, juce::dontSendNotification);
+            if (pluginChoices.empty() && macros.isEmpty() && !mixStrip()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
+            parameterBox.setSelectedId(mixStrip() ? mixBase : !pluginChoices.empty() ? pluginBase : !macros.isEmpty() ? macroBase : noParameter, juce::dontSendNotification);
             const auto* first = selectedPlugin();
             chosenPlugin = first != nullptr ? std::optional<automation::ParameterTarget>(first->target) : std::nullopt;
         }
@@ -4587,9 +4648,24 @@ private:
         const int index = parameterBox.getSelectedId() - pluginBase;
         return index >= 0 && index < static_cast<int>(pluginChoices.size()) ? &pluginChoices[static_cast<std::size_t>(index)] : nullptr;
     }
-    automation::Parameter selectedParameter() const { return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1)); }
-    float low() const { return normalized() ? 0.0f : automation::minimum(selectedParameter()); }
-    float high() const { return normalized() ? 1.0f : automation::maximum(selectedParameter()); }
+    automation::Parameter selectedParameter() const {
+        if (mixSelected()) return parameterBox.getSelectedId() == mixBase + 1 ? automation::Parameter::pan : automation::Parameter::volume;
+        return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1));
+    }
+    // PARITY-33: the chosen master, return or bus (its strip), and whether its Volume or Pan is what the parameter box shows.
+    std::optional<std::pair<automation::MixStage, int>> mixStrip() const {
+        if (trackChosen()) return std::nullopt;
+        const int rack = selectedRack();
+        if (rack == PluginRuntime::masterIndex) return std::pair{automation::MixStage::master, 0};
+        if (PluginRuntime::isReturn(rack)) return std::pair{automation::MixStage::returnTrack, rack - PluginRuntime::returnBase};
+        if (PluginRuntime::isBus(rack)) return std::pair{automation::MixStage::bus, rack - PluginRuntime::busBase};
+        return std::nullopt;
+    }
+    bool mixSelected() const { const int id = parameterBox.getSelectedId(); return (id == mixBase || id == mixBase + 1) && mixStrip().has_value(); }
+    float parameterMinimum() const { return mixSelected() ? automation::mixMinimum(selectedParameter()) : automation::minimum(selectedParameter()); }
+    float parameterMaximum() const { return mixSelected() ? automation::mixMaximum(mixStrip()->first, selectedParameter()) : automation::maximum(selectedParameter()); }
+    float low() const { return normalized() ? 0.0f : parameterMinimum(); }
+    float high() const { return normalized() ? 1.0f : parameterMaximum(); }
     // The chosen macro lane's rack, by track identity (0 when it cannot be resolved).
     std::uint64_t macroTrack() const {
         const auto lane = laneRef();
@@ -4597,6 +4673,11 @@ private:
     }
     // Calls f with the chosen lane (a track lane, a plugin parameter lane or a macro lane) if it exists.
     template <class F> void withLane(const timeline::Timeline& t, F&& f) const {
+        if (mixSelected()) {
+            const auto strip = *mixStrip();
+            for (const auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
+            return;
+        }
         if (const int macro = selectedMacro(); macro >= 0) {
             const auto track = macroTrack();
             for (const auto& lane : t.macroLanes) if (track != 0 && lane.track == track && lane.macro == macro) { f(lane); return; }
@@ -4616,6 +4697,12 @@ private:
     }
     // Calls f with the chosen lane, adding it first if it does not exist yet.
     template <class F> void withEditable(timeline::Timeline& t, F&& f) {
+        if (mixSelected()) {
+            const auto strip = *mixStrip();
+            for (auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
+            t.mixLanes.push_back({strip.first, strip.second, selectedParameter(), true, {}});
+            f(t.mixLanes.back()); return;
+        }
         if (const int macro = selectedMacro(); macro >= 0) {
             const auto track = macroTrack();
             if (track == 0) return;
@@ -4851,6 +4938,7 @@ public:
         canvas.onAddGrooveToPool = [this](const juce::String& name, const groove::Template& groove) {
             return onAddGrooveToPool ? onAddGrooveToPool(name, groove) : false;
         };
+        canvas.onListGrooves = [this] { return onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{}; };
         setName("Arrangement");
         addAndMakeVisible(sectionsButton);
         sectionsButton.setButtonText("Sections...");
@@ -4965,6 +5053,7 @@ public:
     std::function<void(std::int64_t from, std::int64_t to)> onExport;   // to == -1: through the end of the song; while exporting, the button asks to cancel with (0, -1)
     // PARITY-29: Session/Song audio extract lands in the piano-roll Groove Pool.
     std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
+    std::function<std::vector<std::pair<juce::String, groove::Template>>()> onListGrooves;   // PARITY-29: the Groove Pool
     std::function<void()> onTitleChanged;                                // the subtitle (length, clips, loop) changed
     std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;   // lets the tests answer for the user
 

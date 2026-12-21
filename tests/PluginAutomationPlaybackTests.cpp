@@ -341,7 +341,8 @@ static void editor() {
     require(c.timeline().parameterLanes.size() == lanesBefore + 1 && c.timeline().parameterLanes.back().target == automation::ParameterTarget{501, "cutoff"}
             && c.timeline().automationLanes.empty(), "drawing there makes the instrument's lane");
     track->setSelectedId(TrackAutomationEditor::targetBase + PluginRuntime::masterIndex, juce::sendNotificationSync);
-    require(parameter->getNumItems() == 8 && parameter->getSelectedId() == TrackAutomationEditor::macroBase, "the master without plugins offers its macros");
+    require(parameter->getNumItems() == 9 && parameter->getSelectedId() == TrackAutomationEditor::mixBase, "the master without plugins offers its Volume, then its macros");
+    parameter->setSelectedId(TrackAutomationEditor::macroBase, juce::sendNotificationSync);
     editor.mouseDown(mouse(editor, {450, 100}));
     editor.mouseUp(mouse(editor, {450, 100}));
     require(c.timeline().macroLanes.size() == 2 && c.timeline().macroLanes[1].track == c.document().trackId(TrackRole::master).value

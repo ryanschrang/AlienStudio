@@ -713,6 +713,33 @@ static void midiFxLaneEngineTests() {
     require(restored, "after the Song, the chain plays the numbers the person set");
 }
 
+// PARITY-33 part 5: a Song's master volume lane silences or passes the mix while the Song plays.
+static void mixLaneEngineTests() {
+    const auto energyWith = [](std::optional<float> masterValue) {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        auto song = std::make_shared<alien::ArrangementPlayback>();
+        song->timeline.setLengthBars(2);
+        require(song->timeline.placeBars(0, 0, 0, 1), "mix lane test region");
+        song->clips[0][0].pattern = heldPattern(60);
+        if (masterValue) {
+            alien::automation::MixLane lane;
+            lane.stage = alien::automation::MixStage::master; lane.parameter = alien::automation::Parameter::volume;
+            lane.points = {{0, *masterValue, alien::automation::Curve::linear}};
+            song->timeline.mixLanes.push_back(lane);
+            require(song->timeline.valid(), "the Song with a master lane is valid");
+        }
+        engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song));
+        engine.patternMode.store(2); engine.playing.store(true);
+        offline.render(4096);   // the master fader glides to the lane
+        return offline.render(4096);
+    };
+    const double plain = energyWith(std::nullopt), muted = energyWith(0.0f), quiet = energyWith(0.5f);
+    require(plain > 0.0001, "the Song sounds with no lane");
+    require(muted < plain * 0.0001, "a master volume lane at zero silences the Song");
+    require(quiet < plain * 0.5 && quiet > plain * 0.05, "a master volume lane at half turns it down");
+}
+
 static void midiFxEngineTests() {
     using alien::midifx::Kind;
     const auto routeTrack = [](ToneEngine& engine, std::size_t track) {
@@ -1821,6 +1848,7 @@ static void mtcSongTransportTests() {
 int main() {
     midiFxEngineTests();
     midiFxLaneEngineTests();
+    mixLaneEngineTests();
     midiFxLiveInputTests();
     externalSyncTransportTests();
     mtcSongTransportTests();

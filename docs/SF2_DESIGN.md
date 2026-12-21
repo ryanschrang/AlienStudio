@@ -34,7 +34,7 @@ SF2 is the one stock-instrument item T2-02 still lists as deferred. This is the 
 
 ## Part 2b (done): choosing the preset
 
-Done in this PR: field `soundFontPreset` on the channel (format 135), `SetRackChannelSoundFontPreset` with Undo/script, and a menu picker. Remaining below.
+Done in this PR: field `soundFontPreset` on the channel (format 136), `SetRackChannelSoundFontPreset` with Undo/script, and a menu picker. Remaining below.
 
 ## Part 2b leftovers
 

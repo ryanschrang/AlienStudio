@@ -479,6 +479,9 @@ struct Timeline {
     // MIDI FX parameter lanes (PARITY-09, format 78), one per track, device and parameter.
     static constexpr std::size_t maxMidiFxLanes = 1024;
     std::vector<automation::MidiFxLane> midiFxLanes;
+    // The master's, the returns' and the group buses' volume and pan lanes (PARITY-33, format 133), one per strip and parameter.
+    static constexpr std::size_t maxMixLanes = 1 + 2 * maxReturns + 2 * maxBuses;
+    std::vector<automation::MixLane> mixLanes;
     // The tempo before the first tempo change. The owner keeps it equal to the
     // project tempo; it is not part of the timeline's content.
     double tempo{120.0};
@@ -547,6 +550,7 @@ struct Timeline {
         for (const auto& lane : parameterLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         for (const auto& lane : macroLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         for (const auto& lane : midiFxLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
+        for (const auto& lane : mixLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         return end;
     }
     int minLengthBars() const noexcept {
@@ -614,6 +618,12 @@ struct Timeline {
                 if (midiFxLanes[i].track == midiFxLanes[j].track && midiFxLanes[i].device == midiFxLanes[j].device
                     && midiFxLanes[i].param == midiFxLanes[j].param) return false;
         }
+        if (mixLanes.size() > maxMixLanes) return false;
+        for (std::size_t i = 0; i < mixLanes.size(); ++i) {
+            if (!mixLanes[i].valid(length())) return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if (mixLanes[i].stage == mixLanes[j].stage && mixLanes[i].index == mixLanes[j].index && mixLanes[i].parameter == mixLanes[j].parameter) return false;
+        }
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
@@ -664,14 +674,14 @@ struct Timeline {
     // Same song, whatever the tempo bookkeeping.
     bool operator==(const Timeline& o) const noexcept {
         return lengthBars == o.lengthBars && loopEnabled == o.loopEnabled && loopStart == o.loopStart
-            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && versions == o.versions && parked == o.parked && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes && midiFxLanes == o.midiFxLanes
+            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && versions == o.versions && parked == o.parked && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes && midiFxLanes == o.midiFxLanes && mixLanes == o.mixLanes
             && tempoChanges == o.tempoChanges && meterChanges == o.meterChanges && sections == o.sections && chords == o.chords;
     }
     // Would the audio engine play these two identically? Names, colours, ids and
     // groups do not change the sound, so editing them must not republish the song.
     bool playbackEquals(const Timeline& o) const noexcept {
         if (lengthBars != o.lengthBars || loopEnabled != o.loopEnabled || loopStart != o.loopStart
-            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes || macroLanes != o.macroLanes || midiFxLanes != o.midiFxLanes
+            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes || macroLanes != o.macroLanes || midiFxLanes != o.midiFxLanes || mixLanes != o.mixLanes
             || tempoChanges != o.tempoChanges || meterChanges != o.meterChanges) return false;
         for (std::size_t i = 0; i < regions.size(); ++i) {
             const auto& a = regions[i]; const auto& b = o.regions[i];

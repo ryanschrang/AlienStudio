@@ -63,9 +63,52 @@ The grid is one constant tempo per track; tracks whose tempo drifts, or whose de
 or beat, need the grid editing, which is not built yet. Key is the detector's best guess and can be the relative
 major or minor.
 
+## What exists (DJ-04)
+
+| Piece | Where |
+| --- | --- |
+| 8 hot cues per deck (empty pad sets, set pad jumps, Shift-click clears), snapped to the beat with Quantize | `src/dj/DjEngine.h` |
+| Loops: auto loop of 0.25 to 32 beats (the same size again leaves it), manual in and out, halve and double, reloop | `src/dj/DjEngine.h` |
+| Beat jump (+/-8 and 4 beats in the window; any size up to 256 through the ABI) | `src/dj/DjEngine.h` |
+| 3-band EQ (-26 to +6 dB, 200 Hz and 2.2 kHz crossovers) with a kill per band, and a one-knob low-pass or high-pass filter | `src/dj/DjMixer.h` |
+| Pads, loop buttons, jump buttons, EQ with kills and the filter in each deck, and cue and loop marks on the waveform | `src/DjModulePanel.h` |
+| Tests | `tests/DjMixerTests.cpp`, `tests/DjEngineTests.cpp` |
+
+ABI version 4: `AlienDjCommand` gained `index` (the pad or band), and the deck state carries the cues, the loop, the
+EQ, the kills and the filter.
+
+In direct mode a loop repeats the source bit for bit. With keylock or a tempo change the stretcher restarts at each
+wrap, so a very short loop (under about a tenth of a second) may sound rough. Without a grid a beat is taken as half
+a second so loops and jumps still work. EQ and filter come after the deck and before its fader, and the headphone cue
+is taken after them and before the fader (pre-fader, post-EQ, post-effects), so you hear what you are about to bring in.
+
+Not in DJ-04: a library browser (decks take a file by button or drag and drop for now), saving cues with the track,
+and loop roll and slip mode.
+
+## What exists (DJ-05)
+
+| Piece | Where |
+| --- | --- |
+| Three effect slots per deck: any Alien Studio stock effect or a scanned VST3 effect, each with bypass, dry/wet and its editor | `src/DjFxChain.h`, `src/DjModulePanel.h` |
+| Insert hook in the module (ABI version 5): called per deck and chunk, after the EQ and filter, before the fader and the cue send | `src/dj/DjEngine.h`, `src/DjModuleAbi.h` |
+| Effects that follow tempo (delay, auto pan, beat repeat) read the deck's tempo (track BPM with its tempo change) as the host tempo | `src/DjFxChain.h` |
+| Tests | `tests/DjFxChainTests.cpp`, the insert block in `tests/DjEngineTests.cpp` and `tests/DjModuleLoaderTests.cpp` |
+
+The module is JUCE-free, so it cannot host effects. It calls the hook the app gives it (`alien_dj_set_insert`), set
+before audio starts, and the app's chain processes the deck's audio in place on the audio thread.
+
+A plugin that crashes, throws or returns NaN is switched off, the deck plays on without it (that chunk's audio is
+restored), the slot shows why, and the plugin is parked and never called again, not even to be destroyed. Changing a
+slot takes a short spin lock; if the audio thread meets it, that deck plays dry for that chunk. Plugins load in this
+process behind the fault guard.
+
+Not in DJ-05: the plugin sandbox worker (third-party plugins load in this process), latency compensation (an
+effect that reports latency, such as a look-ahead limiter, is not aligned), saving slots with the DJ settings,
+effects on the master bus, MIDI learn of plugin parameters, and beat-synced effect presets.
+
 ## Not done yet
 
-Loops, hot cues, EQ and effects (DJ-04, DJ-05), controllers (DJ-06), and the limiter
+Controllers (DJ-06), and the limiter
 (the main bus is clamped at full scale for now).
 
 ## Where the module is looked for

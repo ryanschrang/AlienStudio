@@ -1,6 +1,6 @@
 #pragma once
 // SetRackChannelSoundFontPreset (T2-02 part 2b): which preset of a SoundFont a channel plays, as one Undo step, saved in
-// format 135. RackEngineTests plays a clip's preset; ChannelRackViewTests has no menu check (it needs a real file).
+// format 136. RackEngineTests plays a clip's preset; ChannelRackViewTests has no menu check (it needs a real file).
 #include "Sf2TestFont.h"
 #include "SoundFontImport.h"
 static void rackSoundFontCommandChecks() {
@@ -40,7 +40,7 @@ static void rackSoundFontCommandChecks() {
     require(commands.execute(cmd::AddRackChannel{"snare"}).changed, "a built-in sound channel");
     says({rack.channelCount - 1, 1}, "SoundFont");
 
-    // Saved (format 135), read back, a bad value refused; a new sample goes back to the first preset.
+    // Saved (format 136), read back, a bad value refused; a new sample goes back to the first preset.
     require(commands.execute(edit).changed, "chosen again");
     {
         const auto saved = alien::rack::rackToVar(rack);

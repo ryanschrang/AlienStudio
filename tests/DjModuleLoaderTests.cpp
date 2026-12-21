@@ -70,6 +70,14 @@ int main(int argc, char** argv) {
               && state.deck[0].positionFrames == 512.0 && std::string(state.deck[0].title) == "End to end", "state through the library");
         std::vector<float> peaks(ALIEN_DJ_OVERVIEW_BINS);
         check(api.overview(module, 0, peaks.data(), ALIEN_DJ_OVERVIEW_BINS) == ALIEN_DJ_OVERVIEW_BINS, "overview through the library");
+        // DJ-05: the app's effects hook, through the library.
+        struct Hook { static void halve(void*, int, float* l, float* r, int n) { for (int i = 0; i < n; ++i) { l[i] *= 0.5f; r[i] *= 0.5f; } } };
+        check(api.setInsert != nullptr && api.setInsert(module, &Hook::halve, nullptr) == 1, "insert hook set through the library");
+        api.render(module, 512, mL.data(), mR.data(), cL.data(), cR.data());
+        bool halved = true;
+        for (std::size_t i = 0; i < 512; ++i) halved = halved && mL[i] == left[512 + i] * 0.5f && mR[i] == right[512 + i] * 0.5f;
+        check(halved, "the hook's change reaches the rendered main bus");
+        check(api.setInsert(module, nullptr, nullptr) == 1, "insert hook cleared");
         AlienDjCommand nonsense{12345, 0, 0.0};
         check(api.command(module, &nonsense) == 0 && api.command(module, nullptr) == 0, "bad commands refused through the library");
         loader.unload();

@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 3u
+#define ALIEN_DJ_ABI_VERSION 5u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -48,6 +48,7 @@ struct AlienDjInfo {
 
 #define ALIEN_DJ_DECKS 2
 #define ALIEN_DJ_OVERVIEW_BINS 1024
+#define ALIEN_DJ_HOT_CUES 8
 
 // What a command's `value` means. Decks are 0 and 1; commands that are not about a deck ignore `deck`.
 enum {
@@ -69,13 +70,28 @@ enum {
     ALIEN_DJ_CMD_GRID_FIRST_BEAT,   // deck: frame of a beat in the track (any beat; the first is best)
     ALIEN_DJ_CMD_KEY,               // deck: root + 12 if minor (0 is C major, 12 is C minor), -1 none
     ALIEN_DJ_CMD_SYNC,              // deck: 1 follows the other deck's tempo and phase, 0 stops
-    ALIEN_DJ_CMD_QUANTIZE           // 1 starts a deck on the other deck's beat, 0 starts it where it is
+    ALIEN_DJ_CMD_QUANTIZE,          // 1 starts a deck on the other deck's beat, 0 starts it where it is
+    // Version 4. `index` is the second number a command needs.
+    ALIEN_DJ_CMD_HOT_CUE,           // deck, index 0-7: empty, set it here; set, jump to it (value 1 also plays)
+    ALIEN_DJ_CMD_HOT_CUE_SET,       // deck, index: set it at the playhead, replacing any
+    ALIEN_DJ_CMD_HOT_CUE_CLEAR,     // deck, index
+    ALIEN_DJ_CMD_LOOP_BEATS,        // deck: loop this many beats from here (0.25 to 32); the same size again leaves the loop
+    ALIEN_DJ_CMD_LOOP_IN,           // deck: mark the loop start
+    ALIEN_DJ_CMD_LOOP_OUT,          // deck: mark the loop end and start looping
+    ALIEN_DJ_CMD_LOOP_TOGGLE,       // deck: leave the loop, or go back into the last one
+    ALIEN_DJ_CMD_LOOP_RESIZE,       // deck: value below 1 halves the loop, otherwise doubles it
+    ALIEN_DJ_CMD_BEAT_JUMP,         // deck: move the playhead by this many beats (negative goes back)
+    ALIEN_DJ_CMD_EQ_GAIN,           // deck, index 0 low 1 mid 2 high: gain in dB, -26 to +6
+    ALIEN_DJ_CMD_EQ_KILL,           // deck, index 0-2: 1 silences the band
+    ALIEN_DJ_CMD_FILTER             // deck: -1 low-pass at its lowest, 0 off, +1 high-pass at its highest
 };
 
 struct AlienDjCommand {
     std::int32_t type;
     std::int32_t deck;
     double value;
+    std::int32_t index;   // version 4; zero where a command does not use it
+    std::int32_t reserved;
 };
 
 struct AlienDjDeckState {
@@ -83,6 +99,10 @@ struct AlienDjDeckState {
     std::int32_t synced, key, hasGrid, phaseLocked;   // key: root + 12 if minor, -1 none
     double positionFrames, lengthFrames, sampleRate, tempo, cuePointFrames;
     double bpm, firstBeatFrames, beatPhase, phaseError;   // bpm 0 and phases -1 and 0 without a grid; error in beats
+    double hotCueFrames[ALIEN_DJ_HOT_CUES];                // -1 where empty
+    double loopInFrames, loopOutFrames;                    // -1 where not marked
+    std::int32_t loopActive, killMask;                     // killMask bit 0 low, 1 mid, 2 high
+    float eqDb[3], filter;
     float peak, fader, trimDb, reserved;
     char title[96];
 };
@@ -105,6 +125,11 @@ using AlienDjLoadTrackFn = int (*)(void*, int deck, const float* left, const flo
 using AlienDjCommandFn = int (*)(void*, const AlienDjCommand*);             // 0 when the queue is full.
 using AlienDjStateFn = int (*)(void*, AlienDjState*);
 using AlienDjOverviewFn = int (*)(void*, int deck, float* peaks, int bins); // Peak per bin, 0 to 1; returns the bins written.
+// Version 5. Called on the audio thread from inside render, once per deck and chunk, after the deck's EQ and filter
+// and before its fader, the crossfader and the headphone send. It changes the audio in place and may not block.
+using AlienDjInsertFn = void (*)(void* user, int deck, float* left, float* right, int frames);
+// Message thread, with the audio callback not running (before audio starts, or after it stops). Null clears it.
+using AlienDjSetInsertFn = int (*)(void*, AlienDjInsertFn, void* user);
 using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, float* cueL, float* cueR);   // Overwrites the four buffers.
 
 }
@@ -118,4 +143,5 @@ using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, 
 #define ALIEN_DJ_FN_COMMAND "alien_dj_command"
 #define ALIEN_DJ_FN_STATE "alien_dj_state"
 #define ALIEN_DJ_FN_OVERVIEW "alien_dj_overview"
+#define ALIEN_DJ_FN_SET_INSERT "alien_dj_set_insert"
 #define ALIEN_DJ_FN_RENDER "alien_dj_render"

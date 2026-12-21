@@ -5,6 +5,7 @@
 // own playback: main goes to the first two output channels, cue to the cue output pair chosen for the
 // project (CueOutput.h), and cue is dropped when no such pair is active.
 #include "CueOutput.h"
+#include "DjFxChain.h"
 #include "DjModuleLoader.h"
 #include <atomic>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -14,14 +15,15 @@ namespace alien::dj {
 
 class DjHostAudio final : public juce::AudioIODeviceCallback {
 public:
-    DjHostAudio(const Api& moduleApi, void* moduleInstance, const alien::CueOutputControls& cueControls)
-        : api(moduleApi), instance(moduleInstance), cue(cueControls) {}
+    DjHostAudio(const Api& moduleApi, void* moduleInstance, const alien::CueOutputControls& cueControls, DjFxChain* effects = nullptr)
+        : api(moduleApi), instance(moduleInstance), cue(cueControls), fx(effects) {}
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override {
         const double rate = device->getCurrentSampleRate();
         chunk = std::max(256, device->getCurrentBufferSizeSamples());
         for (auto& s : scratch) s.assign(static_cast<std::size_t>(chunk), 0.0f);
         outputChannels.store(device->getActiveOutputChannels().countNumberOfSetBits());
+        if (fx) fx->prepare(rate, chunk);   // before the module renders: its effects run inside render
         ready = api.prepare(instance, rate, chunk) == 1;
         sampleRateNow.store(rate);
     }
@@ -66,6 +68,7 @@ private:
     void* instance;
     const alien::CueOutputControls& cue;
     std::array<std::vector<float>, 4> scratch;
+    DjFxChain* fx{};
     int chunk{512};
     bool ready{};
     std::atomic<double> sampleRateNow{0.0};

@@ -11,6 +11,7 @@
 // the replaced track comes back through a second queue, so it is freed on the message thread, never in render().
 #include "../DjModuleAbi.h"
 #include "../LiveStretch.h"
+#include "DjMixer.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -107,6 +108,7 @@ public:
     void prepare(double rate) {
         rate_ = rate;
         stretch.prepare(rate);
+        strip.prepare(rate);
         mode = Mode::none;
     }
     // Takes the new track; returns the one it replaced (for the message thread to free).
@@ -115,6 +117,7 @@ public:
         track = next;
         pos = 0; cuePoint = 0; playing = false; mode = Mode::none;
         bpm = 0; firstBeat = 0; key = -1; synced = false; rateScale = 1.0; tempo = 0; phaseError = 0; phaseLocked = false;
+        hotCue.fill(-1.0); loopIn = loopOut = -1.0; loopActive = false;
         stretch.reset();
         return old;
     }
@@ -125,6 +128,19 @@ public:
     double bpm{}, firstBeat{}, rateScale{1.0}, phaseError{};
     int key{-1};
     bool synced{}, phaseLocked{};
+    // DJ-04: hot cues and a loop, in source frames (-1 where not set), and the channel's tone controls.
+    std::array<double, ALIEN_DJ_HOT_CUES> hotCue = [] { std::array<double, ALIEN_DJ_HOT_CUES> a{}; a.fill(-1.0); return a; }();
+    double loopIn{-1.0}, loopOut{-1.0};
+    bool loopActive{};
+    ChannelStrip strip;
+
+    // Frames in one beat; without a grid, half a second (120 BPM) so loops and jumps still mean something.
+    double beatFrames() const noexcept { return hasGrid() ? framesPerBeat() : (rate_ > 0 ? rate_ * 0.5 : 24000.0); }
+    void jumpTo(double frame) noexcept {
+        if (!track) return;
+        pos = std::clamp(frame, 0.0, static_cast<double>(track->frames));
+        mode = Mode::none;
+    }
 
     bool hasGrid() const noexcept { return track && bpm > 0.0; }
     double framesPerBeat() const noexcept { return track && bpm > 0.0 ? track->sampleRate * 60.0 / bpm : 0.0; }
@@ -189,6 +205,11 @@ public:
                 std::fill(l + i, l + n, 0.0f);
                 std::fill(r + i, r + n, 0.0f);
                 return;
+            }
+            if (loopActive && pos >= loopOut) {
+                pos -= loopOut - loopIn;
+                if (pos < loopIn || pos >= loopOut) pos = loopIn;
+                if (mode == Mode::stretched) { anchorPos = pos; anchorTick = tick; }   // a jump back: the stretcher restarts here
             }
             if (mode == Mode::direct) {
                 const auto at = static_cast<std::size_t>(pos);
@@ -274,9 +295,9 @@ public:
 
     // Message thread only (single producer).
     bool post(const AlienDjCommand& command) noexcept {
-        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_QUANTIZE) return false;
+        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_FILTER) return false;
         Cmd cmd{};
-        cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value;
+        cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value; cmd.index = command.index;
         return commands.push(cmd);
     }
 
@@ -308,6 +329,9 @@ public:
         publish();
     }
 
+    // Message thread, with audio not running. The app's per-deck effects hook (see AlienDjInsertFn).
+    void setInsert(AlienDjInsertFn fn, void* user) noexcept { insertFn = fn; insertUser = user; }
+
     // Frees tracks the audio thread has replaced. Message thread.
     void collect() noexcept {
         Track* old = nullptr;
@@ -315,7 +339,7 @@ public:
     }
 
 private:
-    struct Cmd { int type{}; int deck{}; double value{}; Track* track{}; bool install{}; };
+    struct Cmd { int type{}; int deck{}; double value{}; int index{}; Track* track{}; bool install{}; };
 
     void applyCommands() noexcept {
         Cmd c;
@@ -356,6 +380,57 @@ private:
                     }
                     break;
                 case ALIEN_DJ_CMD_QUANTIZE: quantize = c.value >= 0.5; break;
+                case ALIEN_DJ_CMD_HOT_CUE:
+                    if (d && d->track && c.index >= 0 && c.index < ALIEN_DJ_HOT_CUES) {
+                        auto& cue = d->hotCue[static_cast<std::size_t>(c.index)];
+                        if (cue < 0.0) cue = snapped(*d, d->pos);
+                        else { d->jumpTo(cue); if (c.value >= 0.5) d->setPlaying(true); }
+                    }
+                    break;
+                case ALIEN_DJ_CMD_HOT_CUE_SET:
+                    if (d && d->track && c.index >= 0 && c.index < ALIEN_DJ_HOT_CUES) d->hotCue[static_cast<std::size_t>(c.index)] = snapped(*d, d->pos);
+                    break;
+                case ALIEN_DJ_CMD_HOT_CUE_CLEAR:
+                    if (d && c.index >= 0 && c.index < ALIEN_DJ_HOT_CUES) d->hotCue[static_cast<std::size_t>(c.index)] = -1.0;
+                    break;
+                case ALIEN_DJ_CMD_LOOP_BEATS:
+                    if (d && d->track && c.value >= 0.25 && c.value <= 32.0) {
+                        const double length = std::round(c.value * d->beatFrames());
+                        if (d->loopActive && std::abs((d->loopOut - d->loopIn) - length) < 1.5) { d->loopActive = false; break; }
+                        const double in = std::round(snapped(*d, d->pos));
+                        setLoop(*d, in, in + length);
+                    }
+                    break;
+                case ALIEN_DJ_CMD_LOOP_IN:
+                    if (d && d->track) { d->loopIn = std::round(snapped(*d, d->pos)); d->loopOut = -1.0; d->loopActive = false; }
+                    break;
+                case ALIEN_DJ_CMD_LOOP_OUT:
+                    if (d && d->track && d->loopIn >= 0.0) {
+                        const double out = std::round(snapped(*d, d->pos));
+                        if (out > d->loopIn + minLoopFrames) setLoop(*d, d->loopIn, out);
+                    }
+                    break;
+                case ALIEN_DJ_CMD_LOOP_TOGGLE:
+                    if (d && d->track) {
+                        if (d->loopActive) d->loopActive = false;
+                        else if (d->loopIn >= 0.0 && d->loopOut > d->loopIn) {
+                            d->loopActive = true;
+                            if (d->pos < d->loopIn || d->pos >= d->loopOut) d->jumpTo(d->loopIn);
+                        }
+                    }
+                    break;
+                case ALIEN_DJ_CMD_LOOP_RESIZE:
+                    if (d && d->track && d->loopIn >= 0.0 && d->loopOut > d->loopIn) {
+                        const double length = std::max(minLoopFrames, std::round((d->loopOut - d->loopIn) * (c.value < 1.0 ? 0.5 : 2.0)));
+                        setLoop(*d, d->loopIn, d->loopIn + length, d->loopActive);
+                    }
+                    break;
+                case ALIEN_DJ_CMD_BEAT_JUMP:
+                    if (d && d->track && std::abs(c.value) <= 256.0) d->jumpTo(std::round(d->pos + c.value * d->beatFrames()));
+                    break;
+                case ALIEN_DJ_CMD_EQ_GAIN: if (d) d->strip.setBandDb(c.index, c.value); break;
+                case ALIEN_DJ_CMD_EQ_KILL: if (d) d->strip.setKill(c.index, c.value >= 0.5); break;
+                case ALIEN_DJ_CMD_FILTER: if (d) d->strip.setFilter(c.value); break;
                 case ALIEN_DJ_CMD_KEYLOCK: if (d) d->setKeylock(c.value >= 0.5); break;
                 case ALIEN_DJ_CMD_TRIM_DB:
                     if (d) { d->trimDb = static_cast<float>(std::clamp(c.value, -12.0, 12.0)); d->trim = std::pow(10.0f, d->trimDb / 20.0f); }
@@ -372,6 +447,23 @@ private:
                 default: break;
             }
         }
+    }
+
+    static constexpr double minLoopFrames = 64.0;
+
+    // A position moved to the nearest beat when Quantize is on and the deck has a grid.
+    double snapped(const Deck& deck, double position) const noexcept {
+        if (!quantize || !deck.hasGrid()) return position;
+        const double fpb = deck.framesPerBeat();
+        return std::max(0.0, deck.firstBeat + std::round((position - deck.firstBeat) / fpb) * fpb);
+    }
+    // Sets the loop; it runs at once unless `active` is false.
+    static void setLoop(Deck& deck, double in, double out, bool active = true) noexcept {
+        const double end = static_cast<double>(deck.track->frames);
+        in = std::clamp(in, 0.0, end);
+        out = std::clamp(out, 0.0, end);
+        if (out < in + minLoopFrames) return;
+        deck.loopIn = in; deck.loopOut = out; deck.loopActive = active;
     }
 
     // The fold that brings `ratio` nearest 1 (half, same or double time), so 70 BPM can follow 140.
@@ -432,6 +524,8 @@ private:
             float* l = scratch[0].data();
             float* r = scratch[1].data();
             deck.render(l, r, n);
+            deck.strip.process(l, r, n);
+            if (insertFn) insertFn(insertUser, d, l, r, n);   // the app's effects, in place
             float deckPeak = 0.0f;
             const float target = deck.fader * deck.trim * cfGain[d];
             float& current = smoothed[static_cast<std::size_t>(d)];
@@ -481,6 +575,11 @@ private:
             out.synced = deck.synced; out.key = deck.key; out.hasGrid = deck.hasGrid(); out.phaseLocked = deck.phaseLocked;
             out.bpm = deck.hasGrid() ? deck.bpm : 0.0; out.firstBeatFrames = deck.firstBeat;
             out.beatPhase = deck.beatPhase(); out.phaseError = deck.phaseError;
+            for (std::size_t k = 0; k < ALIEN_DJ_HOT_CUES; ++k) out.hotCueFrames[k] = deck.hotCue[k];
+            out.loopInFrames = deck.loopIn; out.loopOutFrames = deck.loopOut; out.loopActive = deck.loopActive;
+            out.killMask = (deck.strip.killed(0) ? 1 : 0) | (deck.strip.killed(1) ? 2 : 0) | (deck.strip.killed(2) ? 4 : 0);
+            for (int k = 0; k < 3; ++k) out.eqDb[k] = deck.strip.bandDb(k);
+            out.filter = deck.strip.filterAmount();
             out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb;
             if (deck.track) std::memcpy(out.title, deck.track->title, sizeof(out.title));
         }
@@ -500,6 +599,8 @@ private:
     float crossfader{0.5f}, master{1.0f}, cueLevel{1.0f}, peakL{}, peakR{}, peakCue{};
     int curve{1};
     bool quantize{};
+    AlienDjInsertFn insertFn{};
+    void* insertUser{};
     double rate_{};
     int block_{};
 };

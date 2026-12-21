@@ -2,15 +2,15 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 36 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 39 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
 | Area | Finished in code | Partly done | Not started |
 | --- | --- | --- | --- |
-| Tier 1 workstreams (12) | 11 | 1 | 0 |
+| Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 3 | 2 | 0 |
-| Feature checklist (116) | 57 | 28 | 31 |
+| Feature checklist (116) | 58 | 28 | 30 |
 | FL / Ableton parity backlog (43) | 23 | 18 | 2 |
 
 ## Tier 1: DAW foundation
@@ -23,7 +23,7 @@
 | T1-04 Universal tracks and higher limits | Finished in code | supported limits still 16 tracks / 32 scenes until E releases a profile | Audio interface (ASIO), a second machine and hands-on use of a 32-track grid pending; releasing the 32/64 profile is a decision |
 | T1-05 Mixer routing: groups, buses, sidechain, flexible returns | Finished in code | None (direct track outputs and track Cue/PFL are merged (#726, #770, #725); the roadmap text still lists them as pending) | Windows listening checks remain; Windows listening pending |
 | T1-06 Piano Roll V1 completion | Finished in code | a note-off under the pedal (value 64 or more) keeps sounding until it lifts, and a key still held when the pedal lifts is not cut | Windows listening and manual checks pending |
-| T1-07 Recording completion | Partly done | MIDI clip envelopes and independent envelope loop lengths are not built; Session clips and linked automation stamps still open | Windows listening checks pending |
+| T1-07 Recording completion | Finished in code | None (loop-pass recording (#107), take lanes (#121), audio clip envelopes (#837), MIDI volume/pan + envelope loops (#844), Song MIDI velocity and CC1 envelopes (#881, format 124), Session MIDI clip envelopes (#913, format 129) and linked automation stamps (this PR, format 135: a clip pool in the project, a stamp that remembers where it was written, one clip edit rewriting every stamp; CommandEngineTests and SessionProjectTests). The Windows listening checks are the owner's and do not count against the code.) | Windows listening checks pending |
 | T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
 | T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +7 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
 | T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while...; REX still not covered | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending); +1 more in the full status |
@@ -71,7 +71,7 @@
 | PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | #739 and #746 started Edit synth and user presets; #861 adds Use preset on the live/step synth (format 119); #906 adds Use on track (format 125); #911 adds Use on rack (format 127, RackEngineTests playback/allocation; RackProjectTests and CommandEngineTests). Still open: automation, MIDI learn, and remaining editor fields including MPE, layers, additive levels, resonance, modulation matrix and internal FX. |
 | PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #921 Live Stretch (WARP-04, format 128) plays decoded Song audio pitch-preserving in real time, following tempo and marker edits. LiveStretchTests, TimelinePlaybackTests, SessionProjectTests, TimelineTests and CommandEngineTests are covered by passing Windows Debug CI. #918 reconciles its duplicate mode with #921. Still open: long streamed sources and other live algorithms. Windows listening and full-Song device timing pending. |
 | PARITY-17 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | High | High | #750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open |
-| PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | #821 reusable AutomationClips; #837 audio volume/pan; #844 MIDI volume/pan and independent envelope length; #881 Song MIDI velocity and CC1; #913 Session MIDI velocity and CC1 source envelopes and independent loops (format 129, PianoRollSequenceTests, CommandEngineTests, SessionProjectTests and SessionViewTests passed locally). Still open: linked automation stamps, project clip pool and arbitrary CC picker. |
+| PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | #821 reusable AutomationClips; #837 audio volume/pan; #844 MIDI volume/pan and independent envelope length; #881 Song MIDI velocity and CC1; #913 Session MIDI velocity and CC1 source envelopes and independent loops (format 129); T1-07 adds a project clip pool and linked stamps (format 135: stamping a clip keeps the link, editing the clip rewrites every stamp as one Undo step; track and plugin lanes, not macro or MIDI effect lanes). Still open: an arbitrary CC picker for clip envelopes. |
 | PARITY-19 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | High | High | #827 control in; #877 Settings/out/feedback; #892 Sync: OSC clock (tempo/beat/play/stop into ExternalSync); this PR adds custom address maps (OscRemote.xml <Map>, a Settings text box, osc_control::resolve before parse/parseClock) with OscControlTests for the checks, the Settings text, save/load and loopback. Still open: Ableton Link redo, full MTC, feedback on custom addresses; not tried with a real OSC app. |
 | PARITY-20 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | High | High | #758 |
 | PARITY-21 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | High | High | #707, #720, #722, #774, #775: MCU, HUI, FLkey, Launchpad X, learn; Push not confirmed |
@@ -104,7 +104,12 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #975 (2026-12-21) T2-02: a Channel Rack channel plays a loaded SF2 SoundFont (part 2a)
+- #974 (2026-12-21) T1-07: linked automation stamps (project format 135)
+- #973 (2026-12-21) REQ-23: hover-to-map MIDI
+- #972 (2026-12-21) DJ-05: DJ effect slots (stock effects and VST3 on each deck)
 - #971 (2026-12-21) T2-02: SF2 SoundFont reader and polyphonic player (part 1)
+- #970 (2026-12-21) DJ-04: DJ cues, loops, beat jump, EQ and filter
 - #969 (2026-12-20) Parity audit: status of PARITY-29, 33, 34, 35, 36
 - #968 (2026-12-21) PARITY-29: apply a Groove Pool groove to a warped audio clip
 - #967 (2026-12-20) PARITY-34: move one parameter with the macro LFO
@@ -139,19 +144,13 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #938 (2026-12-20) Fix black border around the startup splash on Windows
 - #937 (2026-12-20) REQ-13: list every track and marker note in the Song ruler menu
 - #936 (2026-12-20) MIDI-05: play a groove on a whole track, saved in the project
-- #935 (2026-12-20) INST-09: edit and save a patch's second layer
-- #934 (2026-12-20) INST-05: edit and save a struck patch's material
-- #933 (2026-12-20) LIVE-04: CI job for a 64-track, 128-scene candidate profile
-- #932 (2026-12-19) MIDI-10: fix MIDI 2.0 program change layout; SysEx7 over UMP codec
-- #931 (2026-12-19) INST-08: star favourite instrument presets
 
 ## Open pull requests
 
-- #975 T2-02: a Channel Rack channel plays a loaded SF2 SoundFont (part 2a)
-- #974 T1-07: linked automation stamps (project format 135)
-- #973 REQ-23: hover-to-map MIDI
-- #972 DJ-05: DJ effect slots (stock effects and VST3 on each deck)
-- #970 DJ-04: DJ cues, loops, beat jump, EQ and filter
+- #979 DJ-04: put each deck's EQ and filter sliders inside its own deck view
+- #978 Claude/dj 05 effect slots
+- #977 REQ-28: FL-style piano roll entry (right-drag erase, polyphonic slides)
+- #976 T2-02: choose the preset a rack SoundFont plays (part 2b)
 
 ## AI assistant (AI-01, not scheduled)
 
