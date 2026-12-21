@@ -105,6 +105,16 @@ public:
             }
         };
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
+        addChildComponent(strengthChoice); strengthChoice.setName("Assistant strength");
+        for(std::size_t i=0;i<alien::mastering::strengths.size();++i)
+            strengthChoice.addItem(juce::String("Strength: ")+alien::mastering::strengths[i].name,static_cast<int>(i)+1);
+        strengthChoice.setSelectedId(alien::mastering::defaultStrength+1,juce::dontSendNotification);
+        strengthChoice.setTooltip("How far Analyse and master moves toward the target. Light moves the EQ less and closes half of the loudness gap; Strong moves the EQ more.");
+        addChildComponent(characterChoice); characterChoice.setName("Compressor character");
+        for(std::size_t i=0;i<alien::mastering::chainPresets.size();++i)
+            characterChoice.addItem(juce::String("Compressor: ")+alien::mastering::chainPresets[i].name,static_cast<int>(i)+1);
+        characterChoice.setSelectedId(1,juce::dontSendNotification);
+        characterChoice.setTooltip("How the compressor Analyse and master adds behaves: gentle glue, barely there, or more punch.");
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
         scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
         open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); rename.setButtonText("Rename..."); rename.setName("Rename plug-in"); rename.setTooltip("Give this plugin a name of your own, shown in this rack and in messages about it. Leave it empty to use the plugin's own name."); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
@@ -389,6 +399,12 @@ public:
     juce::Component& masteringChainButton() noexcept { return mastering; }
     juce::Component& masteringAssistantButton() noexcept { return assistant; }
     // The chosen assistant target, an index into alien::mastering::targets.
+    const alien::mastering::Strength& assistantStrength() const {
+        return alien::mastering::strengths[static_cast<std::size_t>(juce::jmax(0,strengthChoice.getSelectedId()-1))];
+    }
+    const alien::mastering::ChainPreset& assistantCharacter() const {
+        return alien::mastering::chainPresets[static_cast<std::size_t>(juce::jmax(0,characterChoice.getSelectedId()-1))];
+    }
     alien::mastering::Target masteringAnalysisTarget() const {
         const int selected = masteringTarget.getSelectedId();
         const int targetId = selected == editMasteringTargetId ? selectedMasteringTargetId : selected;
@@ -675,6 +691,7 @@ public:
         layerKeys.setBounds(up.getBounds());
         r.removeFromTop(4); row = r.removeFromTop(34);
         wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104)); row.removeFromLeft(8); rename.setBounds(row.removeFromLeft(118));
+        row.removeFromLeft(10);strengthChoice.setBounds(row.removeFromLeft(150));row.removeFromLeft(6);characterChoice.setBounds(row.removeFromLeft(170));
         instrumentOutputs.setBounds(wetLabel.getBounds().withWidth(176));
         r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
         {
@@ -895,6 +912,8 @@ private:
         compareMaster.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
         masteringTarget.setVisible(destination()==maxSessionTracks);
+        strengthChoice.setVisible(destination()==maxSessionTracks);
+        characterChoice.setVisible(destination()==maxSessionTracks);
         keepRackHiddenUnderLibrary();
     }
     static constexpr int controlsWidth=780;
@@ -902,7 +921,7 @@ private:
     // with three lines of status (72). The browser grows into everything else.
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+48+macroRowHeight+16+72;
-    juce::ComboBox target,slot,liveInput,masteringTarget;
+    juce::ComboBox target,slot,liveInput,masteringTarget,strengthChoice,characterChoice;
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;

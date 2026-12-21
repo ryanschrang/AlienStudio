@@ -214,6 +214,18 @@ struct Feedback {
 
 inline Feedback playingFeedback(bool playing) { return {"/transport/playing", playing ? 1.0f : 0.0f}; }
 
+// What goes out for one report: the built-in address, then each of the user's addresses that map to what it reports.
+// "playing" has no address of its own to map, so it is mirrored on play (the value) and stop (the opposite).
+inline std::vector<Feedback> feedbackMessages(const AddressMap& map, const Feedback& report) {
+    std::vector<Feedback> out{report};
+    const bool playing = report.address == "/transport/playing";
+    for (const auto& m : map) {
+        if (m.to == (playing ? std::string("/transport/play") : report.address)) out.push_back({m.from, report.value});
+        else if (playing && m.to == "/transport/stop") out.push_back({m.from, 1.0f - report.value});
+    }
+    return out;
+}
+
 inline std::optional<Feedback> tempoFeedback(double bpm) {
     const double rounded = std::round(bpm);
     if (rounded < minTempo || rounded > maxTempo) return std::nullopt;

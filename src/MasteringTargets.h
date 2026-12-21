@@ -42,5 +42,23 @@ inline Target referenceTarget(double lufs, const std::array<double, SpectralBala
     t.measured = balance;
     return t;
 }
+// How hard the assistant pushes (FINISH-02): the share of the distance to the target balance the EQ moves, the most it
+// moves a band, and the share of the loudness gap the limiter closes.
+struct Strength {
+    const char* name;
+    double eqShare, maxEqDb, loudnessShare;
+};
+inline constexpr std::array<Strength, 3> strengths{{{"Light", 0.25, 1.0, 0.5}, {"Normal", 0.5, 2.0, 1.0}, {"Strong", 0.75, 3.0, 1.0}}};
+inline constexpr int defaultStrength = 1;
+// The chain's character: what Add mastering chain offers, and the compressor the assistant sets.
+struct ChainPreset {
+    const char* name;
+    float lowMidGain, highGain, ratio, attackMs, releaseMs;
+};
+inline constexpr std::array<ChainPreset, 3> chainPresets{{
+    {"Gentle", -1.0f, 1.0f, 1.5f, 30.0f, 200.0f},
+    {"Transparent", 0.0f, 0.0f, 1.2f, 40.0f, 250.0f},
+    {"Punch", -0.5f, 0.5f, 1.8f, 45.0f, 120.0f}
+}};
 inline const Target& targetAt(int index) { return targets[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(targets.size()) - 1))]; }
 } // namespace alien::mastering

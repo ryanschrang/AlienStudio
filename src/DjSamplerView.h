@@ -1,6 +1,7 @@
 #pragma once
 // DJ-10: the sampler strip under the decks. Eight pads: click an empty one (or drop a file on it) to load, click
 // to play, right-click to loop, shift-click to empty.
+#include "DjControlMap.h"
 #include "DjDeckView.h"
 
 namespace alien::dj::detail {
@@ -41,6 +42,17 @@ public:
         addAndMakeVisible(level);
         label.setColour(juce::Label::textColourId, ui::colours::textDim);
         addAndMakeVisible(label);
+    }
+    // DJ-06
+    void registerControls(controls::Registry& r) {
+        // An empty pad opens a file window when clicked; a controller or key must not do that mid-set.
+        for (std::size_t k = 0; k < pads.size(); ++k)
+            r.button("sampler" + std::to_string(k + 1), controls::deckNone, pads[k], [this, k] {
+                if ((loaded >> k) & 1u) return true;
+                panel.setStatus("Load a sample on that pad first");
+                return false;
+            });
+        r.slider("samplerlevel", controls::deckNone, level);
     }
     void resized() override {
         auto area = getLocalBounds();

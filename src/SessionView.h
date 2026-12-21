@@ -405,7 +405,7 @@ public:
         menu.addItem(7,"Duplicate clip to free cell",ownerClip && freeScene>=0 && canEdit);
         if (ownerClip && !sourceClip.isAudioClip() && sourceClip.rackClip == 0) {
             menu.addItem(editVelocityEnvelope, "Edit velocity envelope...", canEdit);
-            menu.addItem(editCcEnvelope, "Edit CC1 envelope...", canEdit);
+            menu.addItem(editCcEnvelope, "Edit CC envelope...", canEdit);
         }
         menu.addSeparator();
         menu.addItem(4, linked > 1 ? "Make unique (linked with " + juce::String(linked - 1) + (linked == 2 ? " other cell)" : " other cells)") : juce::String("Make unique"), canEdit && (linked > 1 || d.selectedClip().rackClip != 0));
@@ -807,10 +807,10 @@ public:
             const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
             text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
         }
-        const auto title = velocity ? "Velocity envelope" : "CC1 envelope";
+        const auto title = velocity ? "Velocity envelope" : "CC envelope";
         juce::Component::SafePointer<SessionView> safe(this);
         auto apply = [safe, track, scene, cell, scope = doc.identityScope, original = source.pattern, target, length]
-            (const juce::String& points, const juce::String& repeat) {
+            (const juce::String& points, const juce::String& repeat, const juce::String& controllerText) {
                 if (!safe) return;
                 const auto& current = safe->controller.document();
                 if (current.identityScope != scope || !current.isValidCell(track, scene)
@@ -826,9 +826,16 @@ public:
                 }
                 auto edited = std::make_shared<PianoRollPattern>(*original);
                 const bool velocity = target == timeline::ClipEnvelopeTarget::velocity;
+                if (!velocity) {
+                    const auto number = controllerText.trim();
+                    if (number.isEmpty() || !number.containsOnly("0123456789") || !timeline::validEnvelopeController(number.getIntValue())) {
+                        safe->setImportStatus("Enter a controller number from 0 to 119.", {}); return;
+                    }
+                    edited->ccController = number.getIntValue();
+                }
                 (velocity ? edited->velocityEnvelope : edited->ccEnvelope) = std::move(*envelope);
                 const auto result = command::CommandEngine(safe->controller).batch(
-                    {command::SetClipNotes{track, scene, edited}}, velocity ? "Edit velocity envelope" : "Edit CC1 envelope");
+                    {command::SetClipNotes{track, scene, edited}}, velocity ? "Edit velocity envelope" : "Edit CC envelope");
                 if (!result.ok) safe->setImportStatus(result.error, {});
                 else if (result.changed) {
                     safe->setImportStatus("MIDI clip envelope updated.", {});
@@ -836,27 +843,31 @@ public:
                 }
             };
         if (midiEnvelopePrompt) {
-            midiEnvelopePrompt(title, text, juce::String(existing.repeat), std::move(apply));
+            midiEnvelopePrompt(title, text, juce::String(existing.repeat), velocity ? juce::String{} : juce::String(source.pattern->ccController), std::move(apply));
             return;
         }
         auto* dialog = new juce::AlertWindow(title,
             velocity ? "Scale note velocity from 0 to 2. One is the written velocity."
-                     : "Set modulation wheel position from 0 to 1.",
+                     : "Set the controller's position from 0 to 1.",
             juce::MessageBoxIconType::NoIcon, this);
         dialog->addTextEditor("points", text, "Tick:value pairs, separated by commas (960 ticks/beat)");
         dialog->addTextEditor("repeat", juce::String(existing.repeat), "Repeat in ticks (0 follows clip)");
         dialog->getTextEditor("points")->setInputRestrictions(4096, "0123456789.,: +-eE");
         dialog->getTextEditor("repeat")->setInputRestrictions(8, "0123456789");
+        if (!velocity) {
+            dialog->addTextEditor("controller", juce::String(source.pattern->ccController), "Controller number (1 mod wheel, 11 expression, 74 brightness)");
+            dialog->getTextEditor("controller")->setInputRestrictions(3, "0123456789");
+        }
         dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
         dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         dialog->enterModalState(true, juce::ModalCallbackFunction::create(
             [dialog, apply = std::move(apply)](int choice) {
-                if (choice == 1) apply(dialog->getTextEditorContents("points"), dialog->getTextEditorContents("repeat"));
+                if (choice == 1) apply(dialog->getTextEditorContents("points"), dialog->getTextEditorContents("repeat"), dialog->getTextEditorContents("controller"));
             }), true);
     }
 
-    std::function<void(const juce::String&, const juce::String&, const juce::String&,
-        std::function<void(const juce::String&, const juce::String&)>)> midiEnvelopePrompt;
+    std::function<void(const juce::String&, const juce::String&, const juce::String&, const juce::String&,
+        std::function<void(const juce::String&, const juce::String&, const juce::String&)>)> midiEnvelopePrompt;
     // PITCH-01 part 2: the notes found in an audio clip, each with a slider for how far to move it (semitones).
     struct NotePitchRows : juce::Component {
         NotePitchRows(const std::vector<pitch_notes::Note>& found, double rate) : notes(found) {
