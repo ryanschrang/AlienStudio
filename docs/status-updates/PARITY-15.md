@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: Filter resonance and a filter envelope are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests). Not built: LFOs and mod matrix, internal FX, automation and MIDI learn of synth settings. Windows hand check pending.
+status-evidence: Filter resonance and envelope, two LFOs and a modulation matrix are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests). Not built: internal FX, automation and MIDI learn of synth settings. Windows hand check pending.

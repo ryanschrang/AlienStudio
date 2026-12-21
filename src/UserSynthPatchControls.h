@@ -65,7 +65,14 @@ inline constexpr std::array controls{
     Control{"filterAttack", "Filter attack (s)", &Patch::filterAttack, 0, 10, 0.001, 0.1, ControlScope::common, true},
     Control{"filterDecay", "Filter decay (s)", &Patch::filterDecay, 0, 10, 0.001, 0.3, ControlScope::common, true},
     Control{"filterSustain", "Filter sustain", &Patch::filterSustain, 0, 1, 0.001, 0.5, ControlScope::common, true},
-    Control{"filterRelease", "Filter release (s)", &Patch::filterRelease, 0, 10, 0.001, 0.4, ControlScope::common, true}
+    Control{"filterRelease", "Filter release (s)", &Patch::filterRelease, 0, 10, 0.001, 0.4, ControlScope::common, true},
+    // PARITY-15: the LFO rates and the matrix amounts.
+    Control{"lfo1Rate", "LFO 1 rate (Hz)", &Patch::lfo1Rate, 0.05, 20, 0.01, 4},
+    Control{"lfo2Rate", "LFO 2 rate (Hz)", &Patch::lfo2Rate, 0.05, 20, 0.01, 4},
+    Control{"modAmount1", "Mod 1 amount", &Patch::modAmount1, -1, 1, 0.001, 0},
+    Control{"modAmount2", "Mod 2 amount", &Patch::modAmount2, -1, 1, 0.001, 0},
+    Control{"modAmount3", "Mod 3 amount", &Patch::modAmount3, -1, 1, 0.001, 0},
+    Control{"modAmount4", "Mod 4 amount", &Patch::modAmount4, -1, 1, 0.001, 0}
 };
 // PARITY-15: the filter settings are written only once one of them has been changed, so other patches save as before.
 inline bool usesFilter(const Patch& patch) noexcept {
@@ -73,11 +80,7 @@ inline bool usesFilter(const Patch& patch) noexcept {
     return patch.resonance != plain.resonance || patch.filterEnv != plain.filterEnv || patch.filterAttack != plain.filterAttack
         || patch.filterDecay != plain.filterDecay || patch.filterSustain != plain.filterSustain || patch.filterRelease != plain.filterRelease;
 }
-inline bool written(const Control& control, const Patch& patch) noexcept {
-    const std::string_view key = control.key;
-    const bool filter = key == "resonance" || key.substr(0, 6) == "filter";
-    return !filter || usesFilter(patch);
-}
+
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
 
@@ -93,8 +96,34 @@ struct IntControl {
 };
 inline constexpr std::array intControls{
     IntControl{"material", "Material", &Patch::material, 0, modal::materialCount - 1, ControlScope::modal},
-    IntControl{"layerWave", "Layer wave", &Patch::layerWave, 0, layerwave::count - 1, ControlScope::common}   // INST-09
+    IntControl{"layerWave", "Layer wave", &Patch::layerWave, 0, layerwave::count - 1, ControlScope::common},   // INST-09
+    // PARITY-15: the LFO shapes and each matrix slot's source and target.
+    IntControl{"lfo1Shape", "LFO 1 shape", &Patch::lfo1Shape, 0, lfoshape::count - 1},
+    IntControl{"lfo2Shape", "LFO 2 shape", &Patch::lfo2Shape, 0, lfoshape::count - 1},
+    IntControl{"modSource1", "Mod 1 source", &Patch::modSource1, 0, modsource::count - 1},
+    IntControl{"modSource2", "Mod 2 source", &Patch::modSource2, 0, modsource::count - 1},
+    IntControl{"modSource3", "Mod 3 source", &Patch::modSource3, 0, modsource::count - 1},
+    IntControl{"modSource4", "Mod 4 source", &Patch::modSource4, 0, modsource::count - 1},
+    IntControl{"modTarget1", "Mod 1 target", &Patch::modTarget1, 0, modtarget::count - 1},
+    IntControl{"modTarget2", "Mod 2 target", &Patch::modTarget2, 0, modtarget::count - 1},
+    IntControl{"modTarget3", "Mod 3 target", &Patch::modTarget3, 0, modtarget::count - 1},
+    IntControl{"modTarget4", "Mod 4 target", &Patch::modTarget4, 0, modtarget::count - 1}
 };
+// PARITY-15: the LFO and matrix settings, saved together once any of them has been changed.
+inline bool isModulationKey(std::string_view key) noexcept { return key.substr(0, 3) == "lfo" || key.substr(0, 3) == "mod"; }
+inline bool usesModulation(const Patch& patch) noexcept {
+    const Patch plain{};
+    if (patch.lfo1Rate != plain.lfo1Rate || patch.lfo2Rate != plain.lfo2Rate || patch.lfo1Shape != 0 || patch.lfo2Shape != 0) return true;
+    for (const auto& slot : modSlots(patch))
+        if (slot.source != 0 || slot.target != 0 || slot.amount != 0.0) return true;
+    return false;
+}
+inline bool written(const char* name, const Patch& patch) noexcept {
+    const std::string_view key = name;
+    if (key == "resonance" || key.substr(0, 6) == "filter") return usesFilter(patch);
+    if (isModulationKey(key)) return usesModulation(patch);
+    return true;
+}
 inline bool validInts(const Patch& patch) noexcept {
     for (const auto& control : intControls)
         if (patch.*control.field < control.min || patch.*control.field > control.max) return false;

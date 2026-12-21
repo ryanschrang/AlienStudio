@@ -1,0 +1,2 @@
+checklist-id: INST-03
+checklist: Two LFOs and a four-slot modulation matrix (PARITY-15): Edit synth has LFO 1 and 2 (sine, triangle, saw or square, 0.05 to 20 Hz) and four slots from LFO, filter envelope, velocity or mod wheel to pitch, cutoff, level, wavetable or FM timbre, resonance or pulse width; an unused matrix leaves a patch as before. SynthEngineTests, PresetBrowserTests and ProjectSettingCommandTests cover it; not looked at or listened to in the app.

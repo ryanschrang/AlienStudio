@@ -157,6 +157,25 @@ static void projectSettingCommandChecks() {
             require(c.undo(), "undo the filtered patch");
         }
 
+        {   // PARITY-15: the LFOs and matrix travel in the script form and need project format 146.
+            auto moving = alien::presets[3]; moving.modSource1 = 1; moving.modTarget1 = 2; moving.modAmount1 = -0.25; moving.lfo1Rate = 7.0;
+            const cmd::Command withMatrix{cmd::SetLiveUserPatch{3, moving}};
+            const auto again = cmd::parse(cmd::name(withMatrix), juce::JSON::parse(juce::JSON::toString(cmd::arguments(withMatrix))), error);
+            const auto* back = again ? std::get_if<cmd::SetLiveUserPatch>(&*again) : nullptr;
+            require(back != nullptr && back->patch.modSource1 == 1 && back->patch.modAmount1 == -0.25 && back->patch.lfo1Rate == 7.0,
+                    "SetLiveUserPatch keeps the matrix through JSON");
+            require(commands.execute(withMatrix).changed, "apply the modulated patch");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.modTarget1 == 2, "the project keeps the matrix");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 145);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("146"),
+                    "a matrix before format 146 is refused");
+            require(c.undo(), "undo the modulated patch");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
