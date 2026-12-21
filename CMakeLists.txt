@@ -674,6 +674,11 @@ if(BUILD_TESTING)
     target_compile_features(DjEngineTests PRIVATE cxx_std_20)
     target_link_libraries(DjEngineTests PRIVATE Threads::Threads)
     add_test(NAME DjEngineTests COMMAND DjEngineTests)
+    # DJ-04: the channel strip (EQ, kill, filter), plain C++.
+    add_executable(DjMixerTests tests/DjMixerTests.cpp)
+    target_include_directories(DjMixerTests PRIVATE src)
+    target_compile_features(DjMixerTests PRIVATE cxx_std_20)
+    add_test(NAME DjMixerTests COMMAND DjMixerTests)
     # DJ-03: beat grid and track analysis (needs the sample tempo and key detectors, which use JUCE).
     add_executable(DjBeatGridTests tests/DjBeatGridTests.cpp)
     target_include_directories(DjBeatGridTests PRIVATE src)

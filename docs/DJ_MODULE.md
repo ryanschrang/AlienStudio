@@ -63,9 +63,31 @@ The grid is one constant tempo per track; tracks whose tempo drifts, or whose de
 or beat, need the grid editing, which is not built yet. Key is the detector's best guess and can be the relative
 major or minor.
 
+## What exists (DJ-04)
+
+| Piece | Where |
+| --- | --- |
+| 8 hot cues per deck (empty pad sets, set pad jumps, Shift-click clears), snapped to the beat with Quantize | `src/dj/DjEngine.h` |
+| Loops: auto loop of 0.25 to 32 beats (the same size again leaves it), manual in and out, halve and double, reloop | `src/dj/DjEngine.h` |
+| Beat jump (+/-8 and 4 beats in the window; any size up to 256 through the ABI) | `src/dj/DjEngine.h` |
+| 3-band EQ (-26 to +6 dB, 200 Hz and 2.2 kHz crossovers) with a kill per band, and a one-knob low-pass or high-pass filter | `src/dj/DjMixer.h` |
+| Pads, loop buttons, jump buttons, EQ with kills and the filter in each deck, and cue and loop marks on the waveform | `src/DjModulePanel.h` |
+| Tests | `tests/DjMixerTests.cpp`, `tests/DjEngineTests.cpp` |
+
+ABI version 4: `AlienDjCommand` gained `index` (the pad or band), and the deck state carries the cues, the loop, the
+EQ, the kills and the filter.
+
+In direct mode a loop repeats the source bit for bit. With keylock or a tempo change the stretcher restarts at each
+wrap, so a very short loop (under about a tenth of a second) may sound rough. Without a grid a beat is taken as half
+a second so loops and jumps still work. EQ and filter come after the deck and before its fader, and the headphone cue
+is taken before them (the cue bus is pre-fader and pre-EQ).
+
+Not in DJ-04: a library browser (decks take a file by button or drag and drop for now), saving cues with the track,
+and loop roll and slip mode.
+
 ## Not done yet
 
-Loops, hot cues, EQ and effects (DJ-04, DJ-05), controllers (DJ-06), and the limiter
+Plugin and effect slots (DJ-05), controllers (DJ-06), and the limiter
 (the main bus is clamped at full scale for now).
 
 ## Where the module is looked for
