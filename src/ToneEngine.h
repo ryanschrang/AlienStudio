@@ -912,6 +912,7 @@ private:
     double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};
+    double linkSeekTick{-1.0};   // PARITY-19: audio thread only; a Link phase correction for this block
     int wasMode{};
     bool synchronizedScenePending{};
     std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot
