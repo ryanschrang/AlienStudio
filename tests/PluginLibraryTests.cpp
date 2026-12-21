@@ -212,6 +212,10 @@ static void panel() {
     int stillVisible = 0; for (auto* c : p.getChildren()) stillVisible += c->isVisible();
     require(stillVisible >= 4 && stillVisible < static_cast<int>(before.size()), "the controls it covers are hidden, so Tab cannot reach them");
     p.showLibrary(true);
+    // A refresh while the library is open (a folder added, a scan finishing) must not put rack controls back on top of it.
+    p.refresh({"Track 1"}, PluginRackState{}, juce::KnownPluginList{});
+    int shownAfterRefresh = 0; for (auto* c : p.getChildren()) shownAfterRefresh += c->isVisible();
+    require(shownAfterRefresh == stillVisible, "a refresh while the library is open leaves the covered controls hidden");
     p.showLibrary(false);
     std::vector<juce::Component*> after;
     for (auto* c : p.getChildren()) if (c->isVisible()) after.push_back(c);
