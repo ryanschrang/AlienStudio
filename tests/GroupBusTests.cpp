@@ -37,7 +37,7 @@ public:
         auto it = midi.begin(); const auto end = midi.end();
         for (int i = 0; i < b.getNumSamples(); ++i) {
             while (it != end && (*it).samplePosition <= i) { const auto m = (*it).getMessage(); if (m.isNoteOn()) active = true; else if (m.isNoteOff() || m.isAllNotesOff() || m.isAllSoundOff()) active = false; ++it; }
-            for (int c = 0; c < b.getNumChannels(); ++c) b.setSample(c, i, (synth ? (active ? 0.2f : 0.0f) : b.getSample(c, i)) * factor);
+            for (int c = 0; c < b.getNumChannels(); ++c) b.setSample(c, i, std::min(ceiling, (synth ? (active ? 0.2f : 0.0f) : b.getSample(c, i)) * factor));
             if (delay) { for (int c = 0; c < 2; ++c) { const auto value = b.getSample(c, i); b.setSample(c, i, ring[static_cast<std::size_t>(c * 16 + position)]); ring[static_cast<std::size_t>(c * 16 + position)] = value; } position = (position + 1) % delay; }
         }
     }
@@ -49,7 +49,7 @@ public:
     bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
     int processCalls{};
-    bool synth{}, active{}; float factor; int delay{}, position{}; std::array<float, 32> ring{};
+    bool synth{}, active{}; float ceiling{100.0f}; float factor; int delay{}, position{}; std::array<float, 32> ring{};
 };
 
 // An engine where track 0 holds a note on a test instrument (0.2) and track 1 on another (0.1).
@@ -166,6 +166,27 @@ static void dimSolo() {
     require(approx(rig.settled().first, 0.2f), "with dim off the other track is silent again");
 }
 
+// REQ-27: inserts after the fader. A limiter shows the order: before the fader it clips the full signal,
+// after it the faded one.
+static void postFaderInserts() {
+    Rig rig;
+    rig.track(1).mute.store(true);
+    rig.effect(0, 1.0f);
+    static_cast<TestProcessor*>(rig.engine->plugins->racks[0].effects[0].processor.get())->ceiling = 0.15f;
+    rig.track(0).gain.store(0.5f);
+    require(approx(rig.settled().first, 0.075f), "an ordinary insert is before the fader");
+    rig.engine->plugins->setPostFader(0, 1);
+    require(approx(rig.settled().first, 0.1f), "a post-fader insert hears the faded signal");
+    require(approx(rig.track(0).peak.load(), 0.1f), "and the meter shows what leaves it");
+    rig.effect(0, 2.0f);
+    require(approx(rig.settled().first, 0.15f), "the last insert is the post-fader one; the one before it stays ahead of the fader");
+    rig.engine->plugins->setPostFader(0, 2);
+    require(approx(rig.settled().first, 0.2f), "both after the fader, in their order");
+    rig.track(0).gain.store(1.0f);
+    require(approx(rig.settled().first, 0.3f), "limited, then doubled");
+    rig.track(0).mute.store(true);
+    require(approx(rig.settled().first, 0.0f), "a muted track sends its post-fader inserts silence");
+}
 // REQ-27: Control Room keys on the main monitor. Monitoring only, so the meters and exports do not hear them.
 static void monitorControls() {
     Rig rig;
@@ -966,6 +987,7 @@ int main(int argc, char** argv) {
     silentTrackSkip();
     soloAcrossBuses();
     dimSolo();
+    postFaderInserts();
     monitorControls();
     busDelayCompensation();
     busRoutingLogic();

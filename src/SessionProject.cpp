@@ -2384,6 +2384,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    {   // format 137: FX after the fader, on tracks only
+        const auto post = [](const PluginRackState& rack) { return rack.postFader != 0; };
+        if (formatVersion < 137 && std::any_of(parsed.plugins.begin(), parsed.plugins.end(), post)) { error = "Post-fader effects require format 137."; return false; }
+        if (post(parsed.masterPlugins) || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), post)
+            || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), post)) { error = "Only a track has post-fader effects."; return false; }
+    }
     if (formatVersion < 104) {   // before 104 a macro had no LFO
         const auto hasLfo = [](const PluginRackState& rack) {
             return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.lfo.isDefault(); });
