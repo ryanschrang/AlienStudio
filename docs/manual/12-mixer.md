@@ -89,7 +89,7 @@ When a track uses a plugin, its Mixer strip shows the track's share of the CPU l
 
 ## Mastering
 
-Click **Show FX** and choose **Master FX**. Below the destination you see the tools for finishing a mix.
+Choose **More... › Plugins**, then set the destination to **Master FX**. The panel shows the tools for finishing a mix.
 
 ### Meters
 

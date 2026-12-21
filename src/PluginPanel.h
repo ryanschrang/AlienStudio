@@ -74,7 +74,7 @@ public:
         setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
         addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
-        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. Not saved with the project.");
+        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. The project remembers which file you chose.");
         reference.onClick=[this]{if(onReferenceMenu)onReferenceMenu();};
         addChildComponent(hearReference); hearReference.setButtonText("Hear reference"); hearReference.setName("Hear reference");
         hearReference.setClickingTogglesState(true);
