@@ -2,6 +2,7 @@
 #include "SynthEngine.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 namespace alien::user_synth {
@@ -106,6 +107,12 @@ inline void setControlPosition(const Control& control, Patch& patch, float posit
     const double part = std::pow(std::clamp(static_cast<double>(position), 0.0, 1.0), 1.0 / controlSkew(control));
     patch.*control.field = std::clamp(static_cast<float>(control.min + part * (control.max - control.min)),
                                       static_cast<float>(control.min), static_cast<float>(control.max));
+}
+
+// The patch a track's built-in synth plays, or none for a track that plays something else.
+template <class Settings> std::optional<Patch> synthPatchOf(const Settings& s) {
+    if (s.instrument != 0 || s.preset < 0 || s.preset >= presetCount) return std::nullopt;
+    return s.usesCustomPatch ? s.customPatch : presets[static_cast<std::size_t>(s.preset)];
 }
 
 // Older preset files contain only the first eight controls.
