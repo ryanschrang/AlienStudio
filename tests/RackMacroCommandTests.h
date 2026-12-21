@@ -351,6 +351,23 @@ static void macroFollowerChecks() {
         require(again.size() == 1 && std::holds_alternative<cmd::SetMacroFollower>(again[0]), "choosing the same parameter again only turns the follower on");
         require(c.undo() && alien::sameContent(baseline, c.document()), "one Undo puts the old mapping and knob back");
     }
+    {   // REQ-29: picking the macro that will modulate a parameter never disturbs what the other macros move
+        using alien::macro_modulate::macroFor;
+        std::array<alien::RackMacro, alien::rackMacroCount> macros{};
+        macros[0].targets = {{filter, "cutoff", 0, 1}};
+        macros[1].targets = {{filter, "mix", 0, 1}, {filter, "resonance", 0, 1}};
+        macros[2].lfo.on = true;
+        const auto sole = macroFor(RackStage::track, 0, macros, filter, "cutoff");
+        require(sole.macro == 0 && sole.release.empty(), "a macro that moves only this parameter is reused");
+        const auto shared = macroFor(RackStage::track, 0, macros, filter, "mix");
+        require(shared.macro == 3 && shared.release.size() == 1 && std::get<cmd::UnmapRackMacro>(shared.release[0]).macro == 1,
+                "a shared macro keeps its other targets: the parameter moves to a free macro");
+        const auto fresh = macroFor(RackStage::track, 0, macros, filter, "drive");
+        require(fresh.macro == 3 && fresh.release.empty(), "an unmapped parameter takes the first free macro, not one with a modulator on");
+        for (auto& m : macros) m.lfo.on = true;
+        require(macroFor(RackStage::track, 0, macros, filter, "drive").macro == -1 && macroFor(RackStage::track, 0, macros, filter, "mix").release.empty(),
+                "with no free macro nothing is picked and nothing is unmapped");
+    }
     for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 99, 5, 150, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 0, 150, 0.5, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 9000, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 2, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, std::numeric_limits<double>::quiet_NaN(), 1}},

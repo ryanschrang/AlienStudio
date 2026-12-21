@@ -39,4 +39,25 @@ inline std::vector<command::Command> followerOnParameter(RackStage stage, int ra
     edits.push_back(command::SetMacroFollower{stage, rack, macro, true, source, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold});
     return edits;
 }
+// REQ-29: which macro should modulate a parameter chosen on its own, without disturbing what the others move. A macro
+// that moves only this parameter is reused; otherwise the first macro that moves nothing and has no modulator, after
+// `release` takes the parameter off the macro that shares it. -1: none is free, and nothing is changed.
+struct Picked { int macro{-1}; std::vector<command::Command> release; };
+inline Picked macroFor(RackStage stage, int rack, const std::array<RackMacro, rackMacroCount>& macros,
+                       std::uint64_t instance, const juce::String& parameterId) {
+    Picked picked;
+    int shared = -1, free = -1;
+    for (int m = 0; m < rackMacroCount; ++m) {
+        const auto& macro = macros[static_cast<std::size_t>(m)];
+        for (const auto& t : macro.targets)
+            if (t.instance == instance && t.parameterId == parameterId) {
+                if (macro.targets.size() == 1) return {m, {}};
+                shared = m;
+            }
+        if (free < 0 && macro.targets.empty() && !macro.lfo.on && !macro.follower.on) free = m;
+    }
+    picked.macro = free;
+    if (free >= 0 && shared >= 0) picked.release.push_back(command::UnmapRackMacro{stage, rack, shared, instance, parameterId});
+    return picked;
+}
 } // namespace alien::macro_modulate
