@@ -1147,7 +1147,7 @@ static void snapshots() {
             rig.graph.setField(field);
             const auto image = rig.view.createComponentSnapshot(rig.view.getLocalBounds(), true, 1.0f);
             require(hasDetail(image), "every graph tab draws");
-            if (field == StepField::velocity || field == StepField::probability) writePng(image, directory, "rack-graph-" + juce::String(static_cast<int>(field)) + ".png");
+            if (field != StepField::pan) writePng(image, directory, "rack-graph-" + juce::String(static_cast<int>(field)) + ".png");
         }
         for (int i = 0; i < 12; ++i) rig.grid.addChannelWithSound(builtinSounds[static_cast<std::size_t>(i % 8)].id);
         for (int s = 0; s < 16; s += 3) for (int row = 0; row < 16; row += 5) rig.click(rig.cellCentre(row, s));
@@ -2334,8 +2334,121 @@ static void zoneEditorChecks() {
     std::puts("PASS: the key zone editor");
 }
 
+// ---- step cursor, step drags, ranges, pitch lane (PROD-01) --------------------------
+static void stepEditingChecks() {
+    const juce::ModifierKeys shiftDrag(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+    const juce::ModifierKeys altDrag(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+    const juce::ModifierKeys ctrlDrag(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier);
+    const juce::ModifierKeys shift(juce::ModifierKeys::shiftModifier), ctrl(juce::ModifierKeys::ctrlModifier);
+    Rig rig;
+    auto& g = rig.grid;
+    auto& c = rig.controller;
+    const auto key = [&](int code, juce::ModifierKeys mods = {}) { return g.keyPressed(juce::KeyPress(code, mods, 0)); };
+
+    // Keyboard: arrows move, Enter toggles, Shift+Up/Down changes pitch, Delete erases.
+    g.selectChannel(0);
+    require(key(juce::KeyPress::rightKey) && key(juce::KeyPress::rightKey) && g.cursorStep() == 2, "arrows move the step cursor");
+    require(key(juce::KeyPress::returnKey) && rig.step(0, 2).on && c.undoLabel() == "Add steps", "Enter turns the step on");
+    require(key(juce::KeyPress::upKey, shift) && rig.step(0, 2).pitch == 1, "Shift+Up raises the step");
+    require(key(juce::KeyPress::downKey, shift) && key(juce::KeyPress::downKey, shift) && rig.step(0, 2).pitch == -1, "Shift+Down lowers it");
+    require(c.undo() && rig.step(0, 2).pitch == 0, "each key press is its own undo step");
+    require(key(juce::KeyPress::downKey) && g.selectedChannel() == 1 && key(juce::KeyPress::upKey) && g.selectedChannel() == 0, "Up and Down move between channels");
+    require(key(juce::KeyPress::returnKey) && !rig.step(0, 2).on, "Enter turns it off again");
+    for (int i = 0; i < 40; ++i) key(juce::KeyPress::rightKey);
+    require(g.cursorStep() == 15, "the cursor stops at the last step");
+    require(!key(juce::KeyPress::spaceKey), "other keys pass through");
+
+    // Shift-drag changes pitch and Alt-drag velocity; one undo step per drag.
+    rig.click(rig.cellCentre(0, 4));
+    const auto from = rig.cellCentre(0, 4);
+    const int up = 3 * ChannelRackGrid::pixelsPerSemitone;
+    rig.stroke(from, {from.translated(0, -up / 3), from.translated(0, -up)}, shiftDrag);
+    require(rig.step(0, 4).on && rig.step(0, 4).pitch == 3 && c.undoLabel() == "Change step pitch", "Shift-drag up raises the pitch");
+    require(c.undo() && rig.step(0, 4).pitch == 0 && rig.step(0, 4).on, "one Undo per drag");
+    const int velocity = rig.step(0, 4).velocity;
+    rig.stroke(from, {from.translated(0, 10), from.translated(0, 40)}, altDrag);
+    require(rig.step(0, 4).velocity == velocity - 40, "Alt-drag down lowers the velocity by a step a pixel");
+    require(c.undo() && rig.step(0, 4).velocity == velocity, "one Undo per velocity drag");
+    rig.stroke(rig.cellCentre(0, 7), {rig.cellCentre(0, 7).translated(0, -40)}, shiftDrag);
+    require(!rig.step(0, 7).on, "Shift-drag on an off step draws nothing");
+
+    // Ctrl-drag selects; copy, paste and nudge act on the range.
+    g.selectChannel(1);
+    rig.click(rig.cellCentre(1, 0));
+    rig.click(rig.cellCentre(1, 1));
+    rig.stroke(rig.cellCentre(1, 0), {rig.cellCentre(1, 1)}, ctrlDrag);
+    require(g.hasRange() && g.rangeStart() == 0 && g.rangeEnd() == 1 && rig.step(1, 0).on && rig.step(1, 1).on, "Ctrl-drag selects without painting");
+    require(key('C', ctrl), "copy the range");
+    for (int i = 0; i < 7; ++i) key(juce::KeyPress::rightKey);
+    require(!g.hasRange() && g.cursorStep() == 8, "a plain arrow drops the range");
+    require(key('V', ctrl) && rig.step(1, 8).on && rig.step(1, 9).on && !rig.step(1, 10).on && c.undoLabel() == "Paste steps", "paste at the cursor");
+    require(g.rangeStart() == 8 && g.rangeEnd() == 9, "the pasted steps are selected");
+    require(key(juce::KeyPress::rightKey, ctrl) && !rig.step(1, 8).on && rig.step(1, 9).on && rig.step(1, 10).on && g.rangeStart() == 9, "Ctrl+Right moves the range");
+    require(c.undo() && rig.step(1, 8).on && !rig.step(1, 10).on, "one Undo per move");
+    // A move swaps the step it passes over to the other side of the range.
+    rig.click(rig.cellCentre(1, 4));
+    rig.stroke(rig.cellCentre(1, 5), {rig.cellCentre(1, 5)}, ctrlDrag);
+    require(key(juce::KeyPress::leftKey, ctrl) && !rig.step(1, 4).on && rig.step(1, 5).on, "the step a move passes over swaps to the other side");
+    require(c.undo(), "undo the swap");
+    // Shift+arrows extend from the keyboard; Shift+Up moves every selected step; Delete clears them.
+    key(juce::KeyPress::escapeKey);
+    rig.click(rig.cellCentre(1, 0));
+    rig.click(rig.cellCentre(1, 0));
+    require(rig.step(1, 0).on && key(juce::KeyPress::rightKey, shift) && g.rangeStart() == 0 && g.rangeEnd() == 1, "Shift+Right extends");
+    require(key(juce::KeyPress::upKey, shift) && rig.step(1, 0).pitch == 1 && rig.step(1, 1).pitch == 1, "pitch moves the whole range");
+    require(c.undo() && rig.step(1, 0).pitch == 0 && rig.step(1, 1).pitch == 0, "as one undo step");
+    require(key(juce::KeyPress::deleteKey) && !rig.step(1, 0).on && !rig.step(1, 1).on && rig.step(1, 8).on, "Delete clears the range only");
+    // The row copy still works, and replaces the range on the clipboard.
+    key(juce::KeyPress::escapeKey);
+    require(key('C', ctrl), "copy the row");
+    g.selectChannel(2);
+    require(key('V', ctrl) && rig.step(2, 8).on && rig.step(2, 9).on, "Ctrl+V pastes the copied row");
+
+    // A range over two channels copies and pastes both.
+    g.selectChannel(1);
+    rig.stroke(rig.cellCentre(1, 8), {rig.cellCentre(1, 9), rig.cellCentre(2, 9)}, ctrlDrag);
+    require(g.isChannelSelected(1) && g.isChannelSelected(2) && g.rangeStart() == 8 && g.rangeEnd() == 9, "Ctrl-drag over rows selects them");
+    require(key('C', ctrl), "copy two rows");
+    g.selectChannel(2);
+    require(!rig.step(2, 0).on && !rig.step(3, 0).on, "the targets start empty");
+    key(juce::KeyPress::escapeKey);
+    for (int i = 0; i < 20; ++i) key(juce::KeyPress::leftKey);
+    require(key('V', ctrl) && rig.step(2, 0).on && rig.step(2, 1).on && rig.step(3, 0).on && rig.step(3, 1).on, "they paste from the selected channel down");
+
+    // Scale snap follows the graph editor's Scale button.
+    require(alien::command::setProjectScale(c, 0, ScaleType::major, c.document().identityScope), "define C major");
+    g.setSnapPitchToKey(true);
+    g.selectChannel(0);
+    rig.click(rig.cellCentre(0, 12));
+    require(key(juce::KeyPress::upKey, shift) && rig.step(0, 12).pitch == 2, "Shift+Up goes to the next note of the key");
+}
+
+static void pitchLaneChecks() {
+    Rig rig;
+    auto& graph = rig.graph;
+    const int fitted = graph.getHeight();
+    require(fitted == ChannelRackView::roomyGraph, "with room to spare the graph editor is taller");
+    rig.view.setGraphHeight(400);
+    require(graph.getHeight() > fitted && rig.grid.getBottom() <= graph.getY()
+            && rig.grid.getHeight() >= ChannelRackGrid::rulerHeight + 4 * ChannelRackGrid::minRow, "dragging it taller leaves four rows");
+    rig.view.setGraphHeight(10);
+    require(graph.getHeight() == ChannelRackView::minGraph, "and it cannot be dragged away");
+    rig.view.setGraphHeight(0);
+    require(graph.getHeight() == fitted, "reset fits the window again");
+
+    graph.setField(StepField::pitch);
+    require(ChannelRackGraph::pitchName(0) == "C4" && ChannelRackGraph::pitchName(12) == "C5" && ChannelRackGraph::pitchName(-12) == "C3", "octave names");
+    Step step; step.pitch = 3;
+    require(graph.valueText(step) == "+3 (D#4)", "the readout names the note");
+    for (int i = 0; i < graph.getNumChildComponents(); ++i)
+        require(graph.getChildComponent(i)->getRight() <= graph.plot().getX() - ChannelRackGraph::pitchLabelWidth,
+                "the tabs leave the label column free");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    stepEditingChecks();
+    pitchLaneChecks();
     starterGrooveImport();
     explorerGrooveDrop();
     grooveDrop();

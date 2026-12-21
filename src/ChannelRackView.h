@@ -35,6 +35,8 @@ public:
     static constexpr int defaultHeaderWidth = nameLeft + rack::defaultNameColumn + headerAfterName;   // 308
     // The edge that resizes the name column takes clicks this many pixels either side of it.
     static constexpr int nameEdgeGrab = 3;
+    // How far Shift-drag moves the pointer for one semitone (Alt-drag changes velocity by one a pixel).
+    static constexpr int pixelsPerSemitone = 8;
 
     explicit ChannelRackGrid(ProjectController& projectController) : controller(projectController) {
         setName("Channel rack grid");
@@ -123,7 +125,79 @@ public:
         marked |= bit(selected);
         scrollX = juce::jlimit(0, maxScroll(), scrollX);
         scrollY = juce::jlimit(0, maxScrollY(), scrollY);
+        cursor = juce::jlimit(0, length() - 1, cursor);
+        rangeAnchor = juce::jlimit(0, length() - 1, rangeAnchor);
+        describeCursor();
         repaint();
+    }
+
+    // ---- step cursor and range (PROD-01) ---------------------------------------
+    // The cursor is a step of the selected channel. A range runs from its anchor to the cursor, on every selected channel.
+    int cursorStep() const noexcept { return cursor; }
+    bool hasRange() const noexcept { return ranged; }
+    int rangeStart() const noexcept { return ranged ? juce::jmin(cursor, rangeAnchor) : cursor; }
+    int rangeEnd() const noexcept { return ranged ? juce::jmax(cursor, rangeAnchor) : cursor; }
+    void clearRange() {
+        if (!ranged) return;
+        ranged = false;
+        repaint();
+    }
+    // Pitch drags and keys land on notes of the project key while this is on (the graph editor's Scale button).
+    void setSnapPitchToKey(bool shouldSnap) noexcept { snapPitch = shouldSnap; }
+    void copyRange() {
+        stepClipboard.clear();
+        for (const int row : stepRows()) {
+            const auto& steps = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)];
+            stepClipboard.emplace_back(steps.begin() + rangeStart(), steps.begin() + rangeEnd() + 1);
+        }
+        pasteIsRange = !stepClipboard.empty();
+    }
+    // Pastes at the cursor step. Rows copied from several channels go to as many channels from the selected one down.
+    void pasteRange() {
+        if (stepClipboard.empty() || controller.isBusy()) return;
+        auto rows = stepRows();
+        if (rows.size() == 1 && stepClipboard.size() > 1)
+            for (int row = rows.front() + 1; row < project().channelCount && rows.size() < stepClipboard.size(); ++row)
+                if (!project().isNoteChannel(project().selectedPattern, row)) rows.push_back(row);
+        const int at = rangeStart();
+        int pasted = 0;
+        std::vector<command::Command> commands;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& source = stepClipboard[i % stepClipboard.size()];
+            auto steps = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(rows[i])];
+            const int count = juce::jmin(static_cast<int>(source.size()), rowLength(rows[i]) - at);
+            if (count <= 0) continue;
+            std::copy_n(source.begin(), count, steps.begin() + at);
+            pasted = juce::jmax(pasted, count);
+            addPaste(commands, rows[i], steps);
+        }
+        if (pasted == 0) return;
+        runCommands(commands, "Paste steps");
+        ranged = pasted > 1;
+        rangeAnchor = at;
+        cursor = at + pasted - 1;
+        showCursor();
+    }
+    // Moves the range (or the cursor step) one step left or right. The step it moves over takes its old place,
+    // so nothing is lost. Not the Nudge lane, which shifts when a step plays.
+    void moveRange(int delta) {
+        const int low = rangeStart(), high = rangeEnd();
+        if (controller.isBusy() || low + delta < 0) return;
+        const auto rows = stepRows();
+        if (rows.empty()) return;
+        for (const int row : rows) if (high + delta >= rowLength(row)) return;
+        std::vector<command::Command> commands;
+        for (const int row : rows) {
+            auto steps = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)];
+            const auto first = steps.begin();
+            if (delta > 0) std::rotate(first + low, first + high + 1, first + high + 2);
+            else std::rotate(first + low - 1, first + low, first + high + 1);
+            addPaste(commands, row, steps);
+        }
+        runCommands(commands, "Move steps");
+        cursor += delta;
+        if (ranged) rangeAnchor += delta;
+        showCursor();
     }
     void setPlayhead(int step) {
         if (step == playhead) return;
@@ -273,7 +347,7 @@ public:
     static juce::String plural(const juce::String& label, const std::vector<int>& rows) {
         return rows.size() > 1 ? label + "s" : label;
     }
-    void preview(int row, float velocity = 1.0f) { controller.previewRackChannel(row, velocity); }
+    void preview(int row, float velocity = 1.0f, int pitch = 0) { controller.previewRackChannel(row, velocity, pitch); }
     bool sampleOffline(int row) const { return controller.rackChannelOffline(row); }
 
     // A paint stroke: press on a cell, drag across others. Everything painted in
@@ -292,7 +366,7 @@ public:
         drag = Drag::steps; lastRow = row; lastStep = step;
         focusChannel(row);
         setStep(row, step, paintValue, strokeKey);
-        if (paintValue) preview(row, velocityOf(row, step));
+        if (paintValue) preview(row, velocityOf(row, step), stepOf(row, step).pitch);
         repaintCell(row, step);
     }
     void continueStroke(int row, int step) {
@@ -693,7 +767,7 @@ public:
         if (id == cmdPianoRoll) { selectChannel(row); if (onOpenPianoRoll) onOpenPianoRoll(row); return; }
         const auto rows = targetsOf(row);
         if (id == cmdCopyRow && project().isNoteChannel(project().selectedPattern, row)) return;
-        if (id == cmdCopyRow) { rowClipboard = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)]; return; }
+        if (id == cmdCopyRow) { rowClipboard = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)]; pasteIsRange = false; return; }
         if (id == cmdPasteRow && rowClipboard) {
             runForRows(rows, "Paste steps", [pattern = project().selectedPattern, copied = std::make_shared<const rack::Project::StepRow>(*rowClipboard)](int r) {
                 return command::PasteRackSteps{pattern, r, copied}; });
@@ -1284,6 +1358,23 @@ public:
             g.setFont(ui::font(14.0f));
             g.drawText("This rack has no channels. Use + Channel to add one.", getLocalBounds().withTrimmedTop(rulerHeight), juce::Justification::centred);
         }
+        // The selected range, and the cursor while the keyboard is here.
+        if (rows > 0 && (ranged || hasKeyboardFocus(true))) {
+            juce::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(headerWidth(), rulerHeight, stepAreaWidth(), visibleRowsHeight());
+            if (ranged)
+                for (const int row : selectedChannels()) {
+                    const auto area = cellBounds(row, rangeStart()).getUnion(cellBounds(row, rangeEnd())).toFloat().reduced(1.0f);
+                    g.setColour(col::accent.withAlpha(0.18f));
+                    g.fillRoundedRectangle(area, 4.0f);
+                    g.setColour(col::accent);
+                    g.drawRoundedRectangle(area, 4.0f, 1.0f);
+                }
+            if (hasKeyboardFocus(true)) {
+                g.setColour(col::text);
+                g.drawRoundedRectangle(cellBounds(selected, cursor).toFloat().reduced(1.0f), 4.0f, 1.6f);
+            }
+        }
         // The pattern ends here: gap past the last step is the rack's background.
         g.setColour(col::line);
         g.drawVerticalLine(headerWidth() - 1, static_cast<float>(rulerHeight), static_cast<float>(getHeight()));
@@ -1292,10 +1383,20 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override {
         const auto mods = key.getModifiers();
-        if (!mods.isCommandDown() || mods.isAltDown()) return false;
+        if (mods.isAltDown()) return false;
         const auto code = key.getKeyCode();
-        if (code == 'C' || code == 'c') { runChannelCommand(selected, cmdCopyRow); return true; }
-        if (code == 'V' || code == 'v') { runChannelCommand(selected, cmdPasteRow); return true; }
+        if (!mods.isCommandDown()) return stepKey(code, mods.isShiftDown());
+        if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) { moveRange(code == juce::KeyPress::leftKey ? -1 : 1); return true; }
+        if (code == 'C' || code == 'c') {
+            if (ranged) copyRange();
+            else runChannelCommand(selected, cmdCopyRow);
+            return true;
+        }
+        if (code == 'V' || code == 'v') {
+            if (pasteIsRange) pasteRange();
+            else runChannelCommand(selected, cmdPasteRow);
+            return true;
+        }
         if (code == 'D' || code == 'd') { runChannelCommand(selected, cmdDuplicate); return true; }
         if (code == 'P' || code == 'p') { runChannelCommand(selected, cmdPianoRoll); return true; }
         if (code == 'A' || code == 'a') { selectAllChannels(); return true; }
@@ -1338,10 +1439,51 @@ public:
             return;
         }
         const int step = stepAtX(point.x);
-        if (step >= 0) beginStroke(row, step, e.mods.isPopupMenu());
+        if (step < 0) return;
+        const bool noteRow = project().isNoteChannel(project().selectedPattern, row);
+        const bool modified = e.mods.isCommandDown() || e.mods.isShiftDown() || e.mods.isAltDown();
+        if (modified && !noteRow && !e.mods.isPopupMenu()) {
+            if (e.mods.isCommandDown()) {   // Ctrl-drag selects a range of steps
+                focusChannel(row);
+                cursor = rangeAnchor = step;
+                ranged = true;
+                drag = Drag::range; lastRow = rangeRow = row;
+            } else {   // Shift-drag changes pitch, Alt-drag velocity, of a step that is on
+                if (step >= rowLength(row) || !stepOf(row, step).on) return;
+                focusChannel(row);
+                clearRange();
+                cursor = step;
+                drag = e.mods.isShiftDown() ? Drag::pitch : Drag::velocity;
+                strokeKey = "rack-stroke-" + juce::String(++strokeCounter);
+                lastRow = row; lastStep = step; dragStartY = point.y;
+                const auto& value = stepOf(row, step);
+                dragStartValue = drag == Drag::pitch ? value.pitch : value.velocity;
+                if (drag == Drag::pitch) preview(row, value.velocity / 127.0f, value.pitch);
+            }
+            describeCursor();
+            repaint();
+            return;
+        }
+        clearRange();
+        cursor = step;
+        beginStroke(row, step, e.mods.isPopupMenu());
+        describeCursor();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if (drag == Drag::steps) {
+        if (drag == Drag::range) {
+            const auto point = e.getPosition();
+            cursor = juce::jlimit(0, length() - 1, (juce::jmax(headerWidth(), point.x) - headerWidth() + scrollX) / cellWidth());
+            const int row = clampRow(point.y < rulerHeight ? 0 : (point.y - rulerHeight + scrollY) / rowHeight());
+            if (row != lastRow) {
+                lastRow = row;
+                anchor = rangeRow;
+                extendSelection(row);
+            }
+            describeCursor();
+            repaint();
+        } else if (drag == Drag::pitch || drag == Drag::velocity) {
+            dragStepValue(e.getPosition().y);
+        } else if (drag == Drag::steps) {
             const auto point = e.getPosition();
             const int row = point.y < rulerHeight ? 0 : (point.y - rulerHeight + scrollY) / rowHeight();
             int step = (point.x - headerWidth() + scrollX) / cellWidth();
@@ -1355,6 +1497,10 @@ public:
     }
     void mouseUp(const juce::MouseEvent&) override {
         if (drag == Drag::knob) repaint();
+        if (drag == Drag::velocity) {   // heard once, at the level it was left at
+            const auto& value = stepOf(lastRow, lastStep);
+            preview(lastRow, value.velocity / 127.0f, value.pitch);
+        }
         drag = Drag::none;
     }
     void mouseMove(const juce::MouseEvent& e) override {
@@ -1391,8 +1537,8 @@ public:
             return s.on ? "Step " + juce::String(step + 1) + ": velocity " + juce::String(s.velocity) + ", pan " + panText(s.pan)
                           + ", pitch " + juce::String(s.pitch) + ", chance " + juce::String(s.probability) + "%"
                           + (s.condition != 0 ? ", plays " + juce::String(rack::conditionNames[static_cast<std::size_t>(std::min<int>(s.condition, rack::conditionCount - 1))])
-                                              : juce::String()) + ". Right-drag to erase."
-                        : "Click or drag to paint steps; right-drag to erase";
+                                              : juce::String()) + ". Shift-drag for pitch, Alt-drag for velocity, Ctrl-drag to select, right-drag to erase."
+                        : "Click or drag to paint steps, right-drag to erase, Ctrl-drag to select";
         }
         if (muteRect(row).expanded(4).contains(hover)) return "Mute (left click) or solo (right click) this channel";
         if (soloRect(row).contains(hover)) return "Solo this channel";
@@ -1406,7 +1552,124 @@ public:
     }
 
 private:
-    enum class Drag { none, steps, knob, nameColumn };
+    enum class Drag { none, steps, knob, nameColumn, range, pitch, velocity };
+
+    const rack::Step& stepOf(int row, int step) const {
+        return project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)][static_cast<std::size_t>(step)];
+    }
+    // The selected channels that have steps to edit (not piano-roll rows).
+    std::vector<int> stepRows() const {
+        std::vector<int> rows;
+        for (const int row : selectedChannels())
+            if (!project().isNoteChannel(project().selectedPattern, row)) rows.push_back(row);
+        return rows;
+    }
+    void addPaste(std::vector<command::Command>& commands, int row, const rack::Project::StepRow& steps) const {
+        if (steps != project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)])
+            commands.push_back(command::PasteRackSteps{project().selectedPattern, row, std::make_shared<const rack::Project::StepRow>(steps)});
+    }
+    // `value` moved onto the project key while snapping is on; `direction` is the way it was being moved.
+    int snappedPitch(int value, int direction) const {
+        value = juce::jlimit(rack::fieldMinimum(rack::StepField::pitch), rack::fieldMaximum(rack::StepField::pitch), value);
+        const auto& key = controller.document().musicalScale;
+        if (!snapPitch || !key.defined) return value;
+        const ScaleSettings scale{key.rootPitchClass, key.type, false, true};
+        return rack::snapStepPitchToScale(snapPitchToScale(rack::stepPitchBaseNote + value, scale, direction) - rack::stepPitchBaseNote, key);
+    }
+    command::Command setValue(int row, int step, rack::StepField field, int value) const {
+        return command::SetRackStepValue{project().selectedPattern, row, step, rack_pattern::fieldName(field), value};
+    }
+    void dragStepValue(int y) {
+        if (!project().validStep(project().selectedPattern, lastRow, lastStep) || !stepOf(lastRow, lastStep).on) return;
+        const bool pitch = drag == Drag::pitch;
+        const auto field = pitch ? rack::StepField::pitch : rack::StepField::velocity;
+        const int moved = pitch ? juce::roundToInt(static_cast<double>(dragStartY - y) / pixelsPerSemitone) : dragStartY - y;
+        const int value = pitch ? snappedPitch(dragStartValue + moved, moved > 0 ? 1 : moved < 0 ? -1 : 0)
+                                : juce::jlimit(1, 127, dragStartValue + moved);
+        if (value == rack::getField(stepOf(lastRow, lastStep), field)) return;
+        if (!runCommands({setValue(lastRow, lastStep, field, value)}, pitch ? "Change step pitch" : "Change step velocity", strokeKey)) return;
+        if (pitch) preview(lastRow, stepOf(lastRow, lastStep).velocity / 127.0f, value);
+        describeCursor();
+        repaintCell(lastRow, lastStep);
+    }
+
+    // Arrows move the cursor (Shift+Left/Right selects), Enter toggles, Shift+Up/Down changes pitch.
+    bool stepKey(int code, bool shift) {
+        if (project().channelCount == 0) return false;
+        const bool left = code == juce::KeyPress::leftKey, up = code == juce::KeyPress::upKey;
+        if (left || code == juce::KeyPress::rightKey) {
+            if (shift && !ranged) { rangeAnchor = cursor; ranged = true; }
+            else if (!shift) ranged = false;
+            cursor = juce::jlimit(0, length() - 1, cursor + (left ? -1 : 1));
+        } else if (up || code == juce::KeyPress::downKey) {
+            if (shift) shiftPitch(up ? 1 : -1);
+            else { ranged = false; selectChannel(selected + (up ? -1 : 1)); }
+        } else if (code == juce::KeyPress::returnKey) {
+            toggleCursorStep();
+        } else if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
+            eraseRange();
+        } else if (code == juce::KeyPress::escapeKey && ranged) {
+            ranged = false;
+        } else {
+            return false;
+        }
+        showCursor();
+        return true;
+    }
+    void shiftPitch(int direction) {
+        std::vector<command::Command> commands;
+        int heard = -1, heardPitch = 0;
+        for (const int row : ranged ? stepRows() : std::vector<int>{selected}) {
+            if (project().isNoteChannel(project().selectedPattern, row)) continue;
+            for (int s = rangeStart(); s <= juce::jmin(rangeEnd(), rowLength(row) - 1); ++s) {
+                const auto& step = stepOf(row, s);
+                if (!step.on) continue;
+                const int pitch = snappedPitch(step.pitch + direction, direction);
+                if (pitch == step.pitch) continue;
+                commands.push_back(setValue(row, s, rack::StepField::pitch, pitch));
+                if (heard < 0 || row == selected) { heard = row; heardPitch = pitch; }
+            }
+        }
+        if (runCommands(commands, "Change step pitch") && heard >= 0) preview(heard, 1.0f, heardPitch);
+    }
+    void toggleCursorStep() {
+        if (project().isNoteChannel(project().selectedPattern, selected)) {
+            if (onOpenPianoRoll) onOpenPianoRoll(selected);
+            return;
+        }
+        if (cursor >= rowLength(selected)) return;
+        ranged = false;
+        const bool on = !stepOf(selected, cursor).on;
+        if (runCommands({command::SetRackStep{project().selectedPattern, selected, cursor, on}}, on ? "Add steps" : "Remove steps") && on)
+            preview(selected, velocityOf(selected, cursor), stepOf(selected, cursor).pitch);
+    }
+    void eraseRange() {
+        std::vector<command::Command> commands;
+        for (const int row : ranged ? stepRows() : std::vector<int>{selected}) {
+            if (project().isNoteChannel(project().selectedPattern, row)) continue;
+            for (int s = rangeStart(); s <= juce::jmin(rangeEnd(), rowLength(row) - 1); ++s)
+                if (stepOf(row, s).on) commands.push_back(command::SetRackStep{project().selectedPattern, row, s, false});
+        }
+        runCommands(commands, "Remove steps");
+    }
+    void showCursor() {
+        scrollRowIntoView(selected);
+        const int left = cursor * cellWidth();
+        if (left < scrollX) setScrollPosition(left);
+        else if (left + cellWidth() > scrollX + stepAreaWidth()) setScrollPosition(left + cellWidth() - stepAreaWidth());
+        describeCursor();
+        repaint();
+    }
+    void describeCursor() {
+        if (!project().validChannel(selected) || cursor >= length()) { setDescription({}); return; }
+        const auto& step = stepOf(selected, cursor);
+        setDescription(juce::String::fromUTF8(project().info[static_cast<std::size_t>(selected)].name.c_str()) + ", step " + juce::String(cursor + 1)
+                       + (ranged ? ", steps " + juce::String(rangeStart() + 1) + " to " + juce::String(rangeEnd() + 1) + " selected" : juce::String())
+                       + ". " + (step.on ? "On, velocity " + juce::String(step.velocity) + ", pitch " + juce::String(step.pitch) : juce::String("Off"))
+                       + ". Arrows move, Enter toggles, Shift with Up or Down changes pitch.");
+    }
+    void focusGained(FocusChangeType) override { repaint(); }
+    void focusLost(FocusChangeType) override { repaint(); }
 
     // Shows `menu` next to `area` and runs the chosen command on `row`.
     void launchMenu(juce::PopupMenu menu, juce::Rectangle<int> area, int row) {
@@ -1649,6 +1912,9 @@ private:
     int clampRow(int row) const noexcept { return project().channelCount > 0 ? juce::jlimit(0, project().channelCount - 1, row) : 0; }
 
     std::optional<rack::Project::StepRow> rowClipboard;
+    std::vector<std::vector<rack::Step>> stepClipboard;   // the copied range, one list per channel
+    int cursor{}, rangeAnchor{}, rangeRow{}, dragStartY{}, dragStartValue{};
+    bool ranged{}, snapPitch{}, pasteIsRange{};
     ProjectController& controller;
     int selected{}, anchor{}, playhead{-1}, scrollX{}, scrollY{};
     std::uint64_t marked{1};   // the selected channels, one bit per row; always includes `selected`
@@ -1691,8 +1957,11 @@ public:
         scaleSnap.setName("Follow project scale in rack pitch graph"); scaleSnap.setClickingTogglesState(true);
         scaleSnap.setTooltip("Snap newly drawn pitch values to the project scale set in Piano Roll > Scale. Undefined key means chromatic. Right-click still resets to zero.");
         scaleSnap.setColour(juce::TextButton::buttonOnColourId, ui::colours::accent);
-        scaleSnap.setEnabled(false); scaleSnap.onClick = [this] { cancelGesture(); repaint(); };
+        scaleSnap.setEnabled(false);
+        scaleSnap.onClick = [this] { cancelGesture(); grid.setSnapPitchToKey(scaleSnap.getToggleState()); repaint(); };
     }
+    // The column left of the plot where the Pitch lane names its octave lines.
+    static constexpr int pitchLabelWidth = 40;
 
     rack::StepField field() const noexcept { return currentField; }
     void setField(rack::StepField f) {
@@ -1735,7 +2004,7 @@ public:
     }
 
     void resized() override {
-        const int w = grid.headerWidth() - 20;
+        const int w = grid.headerWidth() - 20 - pitchLabelWidth;
         const int bw = (w - 3 * 4) / 4;
         for (int i = 0; i < rack::stepFieldCount; ++i)
             fieldButtons[static_cast<std::size_t>(i)].setBounds(10 + (i % 4) * (bw + 4), 32 + (i / 4) * 28, bw, 24);
@@ -1751,8 +2020,13 @@ public:
         case rack::StepField::nudge: return v == 0 ? juce::String("on the grid") : juce::String(v) + "% of a step late";
         case rack::StepField::ratchet: return v == 1 ? juce::String("1 hit") : juce::String(v) + " hits";
         case rack::StepField::condition: return juce::String(rack::conditionNames[static_cast<std::size_t>(std::clamp(v, 0, rack::conditionCount - 1))]);
+        case rack::StepField::pitch: return juce::String(v > 0 ? "+" : "") + juce::String(v) + " (" + pitchName(v) + ")";
         default: return juce::String(v);
         }
+    }
+    // The note a step pitch plays, taking the channel's own sound as C4.
+    static juce::String pitchName(int offset) {
+        return juce::MidiMessage::getMidiNoteName(rack::stepPitchBaseNote + offset, true, true, 4);
     }
 
     void paint(juce::Graphics& g) override {
@@ -1765,7 +2039,7 @@ public:
             g.setColour(col::textDim);
             g.setFont(ui::font(12.0f));
             const auto& info = p.info[static_cast<std::size_t>(channel)];
-            const int buttonWidth = (grid.headerWidth() - 20 - 3 * 4) / 4;   // stops short of the Scale button (see resized)
+            const int buttonWidth = (grid.headerWidth() - 20 - pitchLabelWidth - 3 * 4) / 4;   // stops short of the Scale button (see resized)
             g.drawText(juce::String::fromUTF8(info.name.c_str(), static_cast<int>(info.name.size())),
                        juce::Rectangle<int>(110, 8, juce::jmax(0, 3 * (buttonWidth + 4) - 106), 18), juce::Justification::centredRight, true);
         }
@@ -1774,7 +2048,7 @@ public:
         g.drawFittedText(currentField == rack::StepField::pitch && scaleSnap.getToggleState()
             ? (controller.document().musicalScale.defined ? "New pitches follow project scale. Right-click resets to zero."
                                                        : "No project scale defined: pitch drawing is chromatic.")
-            : "Drag across a row of bars to draw. Right-click a bar to reset it.", juce::Rectangle<int>(10, 90, grid.headerWidth() - 20, 40), juce::Justification::topLeft, 3);
+            : "Drag across a row of bars to draw. Right-click a bar to reset it.", juce::Rectangle<int>(10, 90, grid.headerWidth() - 20 - pitchLabelWidth, 40), juce::Justification::topLeft, 3);
         const auto area = plot();
         g.setColour(col::surface);
         g.fillRect(area);
@@ -1786,12 +2060,28 @@ public:
             return;
         }
         const int len = pattern.length, cell = grid.cellWidth();
+        if (currentField == rack::StepField::pitch) {   // the octave lines' notes, left of the plot
+            g.setColour(col::textDim);
+            g.setFont(ui::monoFont(9.5f));
+            for (int v = -24; v <= 24; v += 12)
+                g.drawText(pitchName(v), juce::Rectangle<int>(area.getX() - pitchLabelWidth, yForValue(v) - 6, pitchLabelWidth - 4, 12),
+                           juce::Justification::centredRight, false);
+        }
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(area);
         const bool bipolar = currentField == rack::StepField::pan || currentField == rack::StepField::pitch;
         const int zeroY = yForValue(bipolar ? 0 : rack::fieldMinimum(currentField));
         g.setColour(col::line);
         g.drawHorizontalLine(zeroY, static_cast<float>(area.getX()), static_cast<float>(area.getRight()));
+        if (currentField == rack::StepField::pitch) {
+            // A line each octave, and each semitone once the editor is tall enough to tell them apart.
+            const bool semitones = area.getHeight() >= 48 * 3;
+            for (int v = -24; v <= 24; ++v) {
+                if (v % 12 != 0 && !semitones) continue;
+                g.setColour(v % 12 == 0 ? col::lineStrong : col::line.withAlpha(0.45f));
+                g.drawHorizontalLine(yForValue(v), static_cast<float>(area.getX()), static_cast<float>(area.getRight()));
+            }
+        }
         for (int s = 0; s < len; ++s) {
             const int x = grid.stepLeft(s);
             if (x + cell < area.getX() || x > area.getRight()) continue;
@@ -1906,10 +2196,39 @@ private:
     juce::String stroke;
 };
 
+// The strip above the graph editor that is dragged to make it taller or shorter.
+class ChannelRackGraphResizer final : public juce::Component, public juce::SettableTooltipClient {
+public:
+    ChannelRackGraphResizer() {
+        setName("Graph editor height");
+        setTooltip("Drag to make the graph editor taller or shorter; double-click to reset");
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+    }
+    std::function<void()> onStart, onReset;
+    std::function<void(int up)> onDrag;   // how far the pointer has moved up since it was pressed
+    void paint(juce::Graphics& g) override {
+        g.setColour(isMouseOverOrDragging() ? ui::colours::accent : ui::colours::lineStrong);
+        g.fillRoundedRectangle(getLocalBounds().toFloat().withSizeKeepingCentre(48.0f, 2.0f), 1.0f);
+    }
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void mouseDown(const juce::MouseEvent& e) override {
+        startY = e.getScreenY();
+        if (e.getNumberOfClicks() >= 2) { if (onReset) onReset(); }
+        else if (onStart) onStart();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override { if (onDrag) onDrag(startY - e.getScreenY()); }
+
+private:
+    int startY{};
+};
+
 // The whole screen: pattern and swing controls on top, the rack, then the graph.
 class ChannelRackView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener {
 public:
-    static constexpr int toolbarHeight = 52, scrollBarHeight = 12, verticalBarWidth = 12;
+    static constexpr int toolbarHeight = 52, scrollBarHeight = 12, verticalBarWidth = 12, resizerHeight = 6;
+    // The graph editor's height: its range, what it takes on its own when there is room, and how far it can be dragged.
+    static constexpr int minGraph = 90, roomyGraph = 220, maxGraph = 420;
 
     explicit ChannelRackView(ProjectController& projectController)
         : controller(projectController), grid(projectController), graph(projectController, grid), scrollBar(false), verticalBar(true) {
@@ -1918,6 +2237,10 @@ public:
         addAndMakeVisible(grid); addAndMakeVisible(graph); addAndMakeVisible(scrollBar); addChildComponent(verticalBar);
         scrollBar.addListener(this); verticalBar.addListener(this);
         grid.onLayoutChanged = [this] { resized(); };
+        addAndMakeVisible(graphResizer);
+        graphResizer.onStart = [this] { resizeStart = graph.getHeight(); };
+        graphResizer.onDrag = [this](int up) { setGraphHeight(resizeStart + up); };
+        graphResizer.onReset = [this] { setGraphHeight(0); };
         scrollBar.setAutoHide(true);
         verticalBar.setAutoHide(false);
         for (auto* label : {&patternLabel, &lengthLabel, &swingLabel}) {
@@ -1969,7 +2292,7 @@ public:
             if (onTitleChanged) onTitleChanged();
         };
         addAndMakeVisible(hint);
-        hint.setText("Click or drag to paint steps, right-drag to erase. Click a name to hear it, double-click to rename, right-click for more.",
+        hint.setText("Drag to paint, right-drag to erase. Shift-drag a step for pitch, Alt-drag for velocity, Ctrl-drag to select. Arrows and Enter edit from the keyboard.",
                      juce::dontSendNotification);
         hint.setFont(ui::font(12.0f));
         hint.setColour(juce::Label::textColourId, col::textFaint);
@@ -2029,6 +2352,11 @@ public:
 
     ChannelRackGrid& rackGrid() noexcept { return grid; }
     ChannelRackGraph& graphEditor() noexcept { return graph; }
+    // Makes the graph editor `height` pixels tall as far as the window allows; 0 goes back to fitting the window.
+    void setGraphHeight(int height) {
+        userGraphHeight = height <= 0 ? 0 : juce::jlimit(minGraph, maxGraph, height);
+        resized();
+    }
 
     juce::String subtitle() const {
         const auto& p = controller.channelRack();
@@ -2184,8 +2512,13 @@ public:
         laidOutNameWidth = controller.channelRack().nameColumnWidth;
         const int rows = juce::jmax(4, laidOutChannels);
         const int wanted = ChannelRackGrid::rulerHeight + rows * ChannelRackGrid::minRow;
-        const int graphHeight = juce::jlimit(90, 150, r.getHeight() - wanted - scrollBarHeight);
+        // Dragged taller, the editor takes room from the rows (they scroll), but leaves four of them.
+        const int room = r.getHeight() - scrollBarHeight - resizerHeight;
+        const int most = juce::jlimit(minGraph, maxGraph, room - (ChannelRackGrid::rulerHeight + 4 * ChannelRackGrid::minRow));
+        const int graphHeight = userGraphHeight > 0 ? juce::jmin(userGraphHeight, most)
+                                                    : juce::jlimit(minGraph, roomyGraph, room - wanted);
         graph.setBounds(r.removeFromBottom(graphHeight));
+        graphResizer.setBounds(r.removeFromBottom(resizerHeight));
         auto bar2 = r.removeFromBottom(scrollBarHeight);
         // More channels than the window has room for: the rows scroll.
         const bool scrolls = ChannelRackGrid::rulerHeight + laidOutChannels * ChannelRackGrid::minRow > r.getHeight();
@@ -2261,6 +2594,8 @@ private:
     ChannelRackGrid grid;
     ChannelRackGraph graph;
     juce::ScrollBar scrollBar, verticalBar;
+    ChannelRackGraphResizer graphResizer;
+    int userGraphHeight{}, resizeStart{};
     int laidOutChannels{-1}, laidOutNameWidth{-1};
     juce::Label patternLabel, lengthLabel, swingLabel, hint;
     mutable std::vector<starterPack::MidiClip> starterGrooves;   // what the last Starter Pack groove menu offered
