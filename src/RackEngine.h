@@ -207,6 +207,8 @@ private:
         NoteExpression expression{};
         std::int64_t expressionAge{}, expressionLength{1};
         int colourChannel{}, glideSamples{};
+        int slidPitch{-1};          // REQ-28: the note a slide took this voice to; -1: still its own note
+        bool slideClaimed{};        // a slide took it since the last rendered sample
         float glideGain{1}, glideTarget{1}, glideStep{};
         int midiChannel{1};          // MIDI-08 part 7: a plug-in note's MIDI channel, and the expression it last sent
         MidiExpression sent{};

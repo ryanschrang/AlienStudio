@@ -1267,6 +1267,39 @@ int main() {
         (void)energy(gliding, 256);
         require(gliding.activeVoices() == 0, "slide retains the original key for note-off");
     }
+    {   // REQ-28: over a chord each slide note moves one voice, the nearest not already taken by a slide at that instant.
+        constexpr int rate = 48000;
+        const Patch sine{Waveform::sine, 0, 0, 1, 0.001, 10000};
+        const auto crossings = [](SynthEngine& engine) {
+            int rising = 0;
+            float previous = engine.nextSample();
+            for (int i = 0; i < rate / 2; ++i) {
+                const auto sample = engine.nextSample();
+                if (previous <= 0 && sample > 0) ++rising;
+                previous = sample;
+            }
+            return rising;
+        };
+        const auto left = [&](std::initializer_list<int> slides, int released) {
+            SynthEngine engine; engine.prepare(rate); engine.setPatch(sine);
+            engine.noteOn(57, 1, -1); engine.noteOn(69, 1, -1);
+            for (const int target : slides) engine.slideTo(target, -1, 1, rate / 20);
+            for (int i = 0; i < rate / 20; ++i) engine.nextSample();
+            engine.noteOff(released, -1);
+            (void)energy(engine, rate / 10);
+            require(engine.activeVoices() == 1, "one chord voice is left after releasing the other");
+            return crossings(engine);
+        };
+        const auto pitch = [&](int note) {
+            SynthEngine engine; engine.prepare(rate); engine.setPatch(sine); engine.noteOn(note, 1, -1);
+            (void)energy(engine, rate / 10);
+            return crossings(engine);
+        };
+        require(std::abs(left({71}, 69) - pitch(57)) <= 1, "one slide leaves the further chord voice where it was");
+        require(std::abs(left({71}, 57) - pitch(71)) <= 1, "one slide moves the nearest chord voice");
+        require(std::abs(left({71, 59}, 57) - pitch(71)) <= 1, "a second slide at the same instant does not steal the first's voice");
+        require(std::abs(left({71, 59}, 69) - pitch(59)) <= 1, "a second slide takes the other chord voice");
+    }
     {
         FactoryPresetPreview preview, reference;
         preview.prepare(48000); reference.prepare(48000);

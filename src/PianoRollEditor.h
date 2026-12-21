@@ -44,7 +44,7 @@ public:
         setName("Piano roll note editor");
         setTitle("Piano roll");
         setDescription("Four bar MIDI note grid with a piano keyboard and a lane for velocity or MPE pressure, bend and slide");
-        setHelpText("Left-click empty space to draw a note; right-click a note to erase it. "
+        setHelpText("Left-click empty space to draw a note; right-click or right-drag over notes to erase them. "
                     "New notes reuse the last edited note length and velocity. Drag to move; drag its right edge to resize. "
                     "Ctrl-click toggles note selection; Shift-drag empty space to select a group. "
                     "Delete erases selected notes. Arrow keys move selected notes; "
@@ -1301,7 +1301,7 @@ public:
                    juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff686d75));
         if (!compactPanel())
-            g.drawText("Click: add  |  Right-click: erase  |  Shift-drag: select  |  Ctrl C / V / D: clipboard  |  Alt S/U/R/Q/C/L/I/V/A: tools",
+            g.drawText("Click: add  |  Right-click or right-drag: erase  |  Shift-drag: select  |  Ctrl C / V / D: clipboard  |  Alt S/U/R/Q/C/L/I/V/A: tools",
                        12, a.lanes.getBottom() + 21, getWidth() - 24, 17, juce::Justification::centredLeft);
     }
 
@@ -1368,10 +1368,17 @@ public:
         }
         if (!a.grid.contains(e.getPosition())) return;
         const auto hit = hitNote(e.position, a);
-        if (e.mods.isPopupMenu()) {
-            if (hit == 0) return;
-            if (!selection.contains(hit)) selectOnly(hit);
-            eraseSelected();
+        if (e.mods.isPopupMenu()) {   // REQ-28: erase what is under the pointer, and keep erasing while it is held
+            beginEdit();
+            if (hit != 0) {
+                if (!selection.contains(hit)) selectOnly(hit);
+                for (std::size_t i = 0; i < selection.count; ++i) pattern.erase(selection.ids[i]);
+                selection.clear();
+                activeId = 0;
+                changed();
+            }
+            drag = Drag::erase;
+            dragOrigin = e.position;
             return;
         }
         dragOrigin = e.position;
@@ -1438,6 +1445,23 @@ public:
                 if (noteBounds(pattern.notes[i], a).intersects(marquee)) selection.add(pattern.notes[i].id);
             activeId = selection.count != 0 ? selection.ids[0] : 0;
             updateSelection();
+            return;
+        }
+        if (drag == Drag::erase) {
+            // Walk the line from the last position, so a fast drag does not jump over notes.
+            const int samples = 1 + static_cast<int>(dragOrigin.getDistanceFrom(e.position) / 2.0f);
+            bool erased = false;
+            for (int i = 1; i <= samples; ++i) {
+                const auto p = dragOrigin + (e.position - dragOrigin) * (static_cast<float>(i) / static_cast<float>(samples));
+                if (!a.grid.contains(p.roundToInt())) continue;
+                if (const auto hit = hitNote(p, a); hit != 0) erased = pattern.erase(hit) || erased;
+            }
+            dragOrigin = e.position;
+            if (erased) {
+                selection.retain(pattern);
+                if (pattern.find(activeId) == nullptr) activeId = selection.count != 0 ? selection.ids[0] : 0;
+                changed();
+            }
             return;
         }
         if (drag == Drag::velocity) { changeVelocity(e.position.y, a); return; }
@@ -1589,7 +1613,7 @@ public:
 
 private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity, lanes; };
-    enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression };
+    enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression, erase };
     int deviationDragStart{};
     static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
     int visiblePitches { defaultVisiblePitches };

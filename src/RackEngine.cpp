@@ -384,14 +384,23 @@ void RackPlayer::play(const Snapshot& snap, const SampleTable& clips, int c, flo
     }
     if (performance.portamento) {
         const int samples = static_cast<int>(std::clamp<std::int64_t>(gate - 1, 1, 2147483647));
+        // REQ-28: one slide glides one voice, the nearest in pitch that no other slide took at this instant.
+        const int target = stepPitchBaseNote + pitch;
+        const auto distance = [target](const Voice& v) { return std::abs((v.slidPitch >= 0 ? v.slidPitch : v.note) - target); };
+        Voice* nearest = nullptr;
         for (auto& v : voices) {
-            if (!v.active || v.preview || v.releasing || v.gateLeft <= 0 || v.synthPreset < 0 || v.plugin
+            if (!v.active || v.preview || v.releasing || v.gateLeft <= 0 || v.synthPreset < 0 || v.plugin || v.slideClaimed
                 || v.instance != instance || v.colourChannel != performance.channel || v.channel != c) continue;
-            synthFor(v).slideTo(stepPitchBaseNote + pitch, v.expressive ? SynthEngine::expressionChannel : 0, 1.0f, samples);
-            v.glideSamples = samples;
-            v.glideTarget = velocity / std::max(v.velocity, 1.0f / 127.0f);
-            v.glideStep = (v.glideTarget - v.glideGain) / samples;
+            if (nearest == nullptr || distance(v) < distance(*nearest)) nearest = &v;
         }
+        if (nearest == nullptr) return;
+        auto& v = *nearest;
+        v.slideClaimed = true;
+        v.slidPitch = target;
+        synthFor(v).slideTo(target, v.expressive ? SynthEngine::expressionChannel : 0, 1.0f, samples);
+        v.glideSamples = samples;
+        v.glideTarget = velocity / std::max(v.velocity, 1.0f / 127.0f);
+        v.glideStep = (v.glideTarget - v.glideGain) / samples;
         return;
     }
     const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
@@ -602,6 +611,7 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             if (v.gateLeft > 0 && --v.gateLeft == 0) releaseVoice(v);
             continue;
         }
+        v.slideClaimed = false;
         if (v.gateLeft > 0 && --v.gateLeft == 0) {
             if (v.synthPreset >= 0) synthFor(v).noteOff(v.note, v.expressive ? SynthEngine::expressionChannel : 0);
             else v.releasing = true;

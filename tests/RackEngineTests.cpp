@@ -1134,6 +1134,29 @@ static void customSynthPatches() {
     check(!custom.project.channels[0].customPatch.value, "factory patch selection removes custom state");
 }
 
+// REQ-28: a slide note over a chord glides one voice; the others hold their pitch.
+static void polyphonicSlide() {
+    Rig rig;
+    rig.project.setInstrumentPreset(0, 9); // Organ: sustaining, so the chord still sounds after the glide.
+    PianoRollPattern notes; notes.loopSteps = 16;
+    const auto low = notes.add(57, 0, 12, 1), high = notes.add(69, 0, 12, 1), slide = notes.add(71, 4, 2, 1);
+    notes.find(low)->performance = {1, 0, false}; notes.find(high)->performance = {1, 0, false};
+    notes.find(slide)->performance = {1, 0, true};
+    check(rig.project.setChannelNotes(0, 0, notes), "a chord and a slide in one colour group are accepted");
+    rig.publish(); rig.run(48000, true);
+    const auto level = [&](double hz) {
+        double real = 0, imaginary = 0;
+        for (int i = 38000; i < 46000; ++i) {
+            const double phase = 2.0 * 3.14159265358979323846 * hz * i / 48000.0;
+            real += rig.master()[static_cast<std::size_t>(i)] * std::cos(phase);
+            imaginary += rig.master()[static_cast<std::size_t>(i)] * std::sin(phase);
+        }
+        return std::hypot(real, imaginary) / 8000.0;
+    };
+    check(level(220.0) > 10.0 * level(350.0), "the lower chord note holds its pitch under a slide");
+    check(level(493.88) > 10.0 * level(350.0), "the nearest chord note glides to the slide pitch");
+}
+
 static void synthChannels() {
     const auto setup = [](Rig& rig) {
         rig.project.setInstrumentPreset(0, 9); // Organ: sustaining, with a 60 ms release.
@@ -1687,6 +1710,7 @@ static void pluginExpressionNotes() {
 }
 
 int main() {
+    polyphonicSlide();
     sampleTuning();
     triggerConditionPlayback();
     rowRatePlayback();
