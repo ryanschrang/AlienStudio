@@ -5,9 +5,10 @@ not, and is distributed under its own terms.
 
 ## Starter Pack (`content/Starter Pack`)
 
-Drum samples and MIDI clips copied next to the executable as `Starter Pack`. Every file is
+Samples and MIDI clips copied next to the executable as `Starter Pack`. Every file is
 listed with its source, license and original in `content/Starter Pack/manifest.csv`, and
-the full license texts are in `content/Starter Pack/LICENSES`.
+the full license texts are in `content/Starter Pack/LICENSES`. The EDM and pop samples and
+clips (source `alien` in the manifest) are the project's own, released as CC0 1.0.
 
 | Source | Used for | License |
 | --- | --- | --- |

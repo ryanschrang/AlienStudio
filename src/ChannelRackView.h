@@ -1126,7 +1126,7 @@ public:
             chooseSample(selected);
         }
     }
-    // Sound > Starter Pack: the drum one-shots that ship with Alien Studio, one submenu per category.
+    // Sound > Starter Pack: the samples that ship with Alien Studio, one submenu per category.
     // The list is read when the menu is built, so a pack added or removed while running is noticed.
     juce::PopupMenu starterMenu(const rack::ChannelInfo& info) const {
         starterSamples = starterPack::drumSamples(starterFolder);
