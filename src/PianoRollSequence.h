@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -443,6 +444,95 @@ private:
     static float boundedProbability(float value) noexcept { return std::clamp(value, 0.0f, 1.0f); }
     std::uint32_t nextId{};
 };
+
+// PARITY-06: the notes a controller lane point at `tick` belongs to: those it plays under, or, between notes, those
+// that ended last before it (so a reset on a note's end goes with that note). Indexes into `notes`.
+inline void controllerOwners(const std::vector<PianoRollNote>& notes, int tick, std::vector<std::size_t>& owners) {
+    owners.clear();
+    int latestEnd = -1;
+    bool under = false;
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        const int start = PianoRollPattern::toTicks(notes[i].startStep);
+        const int end = start + PianoRollPattern::toTicks(notes[i].lengthSteps);
+        if (start <= tick && tick < end) {
+            if (!under) owners.clear();
+            under = true;
+            owners.push_back(i);
+        } else if (!under && end <= tick && end >= latestEnd) {
+            if (end > latestEnd) owners.clear();
+            latestEnd = end;
+            owners.push_back(i);
+        }
+    }
+}
+
+// PARITY-06: moves `after`'s controller points along with the notes whose start differs from `before` (`after` holds
+// the same points as `before`). Only points within the time span of those notes move, and a point that also belongs
+// to a note that stays is left alone. At the destination, a moving lane replaces the points inside the note's new
+// span that no staying note covers; a point from a note's end never overwrites a value already there. With
+// `scaleTimes` (Stretch, Time warp) a point's distance from its note's start scales with the note's length.
+// Allocates: message thread only.
+inline void followNotes(const PianoRollPattern& before, PianoRollPattern& after, bool scaleTimes = false) {
+    if (before.controllers.empty()) return;
+    struct Move { int start{}, length{}, newStart{}, newLength{}; bool moving{}; };
+    std::vector<Move> moves(before.notes.size());
+    PianoRollPattern staying;   // the notes that stay, where they are now
+    staying.loopSteps = after.loopSteps;
+    int first = std::numeric_limits<int>::max(), last = -1;
+    for (std::size_t i = 0; i < before.notes.size(); ++i) {
+        const auto& note = before.notes[i];
+        auto& move = moves[i];
+        move.start = PianoRollPattern::toTicks(note.startStep);
+        move.length = PianoRollPattern::toTicks(note.lengthSteps);
+        const auto* now = after.find(note.id);
+        if (now == nullptr) continue;
+        move.newStart = PianoRollPattern::toTicks(now->startStep);
+        move.newLength = PianoRollPattern::toTicks(now->lengthSteps);
+        move.moving = move.newStart != move.start || (scaleTimes && move.newLength != move.length);
+        if (!move.moving) { staying.notes.push_back(*now); continue; }
+        first = std::min(first, move.start);
+        last = std::max(last, move.start + move.length);
+    }
+    if (last < 0) return;
+
+    struct Arrival { MidiControllerPoint from, to; int low{}, high{}; bool onEnd{}; };
+    std::vector<Arrival> arrivals;
+    std::vector<std::size_t> owners;
+    const int end = after.loopSteps * PianoRollPattern::ticksPerStep;
+    for (const auto& point : before.controllers) {
+        if (point.tick < first || point.tick > last) continue;
+        controllerOwners(before.notes, point.tick, owners);
+        if (owners.empty() || std::any_of(owners.begin(), owners.end(), [&](auto i) { return !moves[i].moving; })) continue;
+        const auto owner = *std::min_element(owners.begin(), owners.end(), [&](auto a, auto b) {
+            return moves[a].start != moves[b].start ? moves[a].start > moves[b].start : moves[a].newStart < moves[b].newStart;
+        });
+        const auto& move = moves[owner];
+        const int offset = point.tick - move.start;
+        const int moved = scaleTimes ? static_cast<int>(std::llround(static_cast<double>(offset) * move.newLength / move.length)) : offset;
+        auto to = point;
+        to.tick = std::clamp(move.newStart + moved, 0, end - 1);
+        arrivals.push_back({point, to, move.newStart, move.newStart + move.newLength, offset >= move.length});
+    }
+    if (arrivals.empty()) return;
+
+    for (const auto& arrival : arrivals) after.eraseControllerPoint(arrival.from);
+    std::erase_if(after.controllers, [&](const MidiControllerPoint& point) {
+        const bool replaced = std::any_of(arrivals.begin(), arrivals.end(), [&](const Arrival& a) {
+            return a.from.controller == point.controller && a.low < point.tick && point.tick < a.high;
+        });
+        if (!replaced) return false;
+        for (const auto& note : staying.notes) {
+            const int start = PianoRollPattern::toTicks(note.startStep);
+            if (start <= point.tick && point.tick < start + PianoRollPattern::toTicks(note.lengthSteps)) return false;
+        }
+        return true;
+    });
+    for (const auto& arrival : arrivals) {
+        if (arrival.onEnd && std::any_of(after.controllers.begin(), after.controllers.end(),
+                [&](const MidiControllerPoint& point) { return point.key() == arrival.to.key(); })) continue;
+        after.setControllerPoint(arrival.to);
+    }
+}
 
 // The empty clip. A namespace-scope object, built before main() (an empty vector
 // holds no notes; MSVC's debug vector still allocates, so it can't be constinit),

@@ -231,7 +231,119 @@ static void expressionClipboardTests() {
     require(source.find(pasted.selection.ids[0])->expression == e, "the pasted note keeps the shape");
 }
 
+// PARITY-06: controller lane points travel with the notes they belong to.
+using Points = std::vector<MidiControllerPoint>;
+static constexpr int bend = MidiControllerPoint::pitchBend;
+static int ticks(double steps) { return PianoRollPattern::toTicks(steps); }
+
+static void controllerClipboardTests() {
+    PianoRollPattern source;
+    const auto a = source.add(60, 0, 2);
+    const auto b = source.add(64, 4, 2);
+    source.add(67, 8, 2);
+    // Under a, in the gap after it, on a's end, under b, on b's end and under the unselected note.
+    for (const auto point : Points{{0, 1, 10}, {ticks(2), bend, 8192}, {ticks(3), 1, 30}, {ticks(5), 129, 50},
+                                   {ticks(6), 130, 4}, {ticks(9), 1, 90}})
+        require(source.setControllerPoint(point), "the fixture point is accepted");
+    PianoRollSelection selected; selected.add(a); selected.add(b);
+    PianoRollClipboard clipboard;
+    clipboard.copy(source, selected);
+    PianoRollPattern target;
+    require(clipboard.paste(target, 16).changed() && target.valid(), "notes and points paste");
+    require(target.controllers == Points{{ticks(16), 1, 10}, {ticks(18), bend, 8192}, {ticks(19), 1, 30},
+                                         {ticks(21), 129, 50}, {ticks(22), 130, 4}},
+            "the copied block keeps its own points, the last one on its end, and not an unselected note's");
+
+    PianoRollPattern without;
+    require(clipboard.paste(without, 16, false).changed() && without.controllers.empty(),
+            "an editor without controller lanes pastes notes only");
+    clipboard.clear();
+    require(clipboard.copy(without, {}).status == ClipboardStatus::emptySelection, "nothing to copy");
+
+    // A point under both a selected and an unselected note is copied: copying takes nothing away.
+    PianoRollPattern chord;
+    const auto low = chord.add(48, 0, 4);
+    chord.add(60, 0, 4);
+    chord.setControllerPoint({ticks(1), 1, 55});
+    PianoRollSelection one; one.add(low);
+    clipboard.copy(chord, one);
+    clipboard.paste(chord, 8);
+    require(chord.controllers == Points{{ticks(1), 1, 55}, {ticks(9), 1, 55}}, "a shared point is copied");
+
+    // Between two chosen notes, an unselected note's points and the gap after it stay behind.
+    PianoRollPattern sparse;
+    const auto first = sparse.add(60, 0, 1);
+    sparse.add(62, 2, 1);
+    const auto third = sparse.add(64, 6, 1);
+    sparse.setControllerPoint({ticks(2), 1, 20});
+    sparse.setControllerPoint({ticks(4), 1, 21});
+    PianoRollSelection ends; ends.add(first); ends.add(third);
+    clipboard.copy(sparse, ends);
+    PianoRollPattern empty;
+    clipboard.paste(empty, 0);
+    require(empty.controllers.empty(), "points that belong to an unselected note do not travel");
+}
+
+static void controllerOverwriteTests() {
+    PianoRollPattern pattern;
+    const auto note = pattern.add(60, 0, 4);
+    pattern.add(72, 12, 2);   // a note already at the destination keeps its points
+    for (const auto point : Points{{0, 1, 100}, {ticks(2), 1, 110}, {ticks(9), 1, 5}, {ticks(10), 7, 70}, {ticks(11), 1, 42},
+                                   {ticks(13), 1, 6}, {ticks(14), 1, 7}})
+        pattern.setControllerPoint(point);
+    PianoRollSelection selected; selected.add(note);
+    PianoRollClipboard clipboard; clipboard.copy(pattern, selected);
+    require(clipboard.paste(pattern, 10).changed() && pattern.valid(), "paste over existing points");
+    require(pattern.controllers == Points{{0, 1, 100}, {ticks(2), 1, 110}, {ticks(9), 1, 5}, {ticks(10), 1, 100},
+                                          {ticks(10), 7, 70}, {ticks(12), 1, 110}, {ticks(13), 1, 6}, {ticks(14), 1, 7}},
+            "arriving lanes replace the destination's points, not other lanes or a resident note's points");
+
+    // The point on a block's end never overwrites what already starts there.
+    PianoRollPattern edge;
+    const auto held = edge.add(60, 0, 4);
+    edge.setControllerPoint({ticks(4), 1, 0});
+    edge.setControllerPoint({ticks(12), 1, 88});
+    PianoRollSelection only; only.add(held);
+    clipboard.copy(edge, only);
+    clipboard.paste(edge, 8);
+    require(edge.controllers == Points{{ticks(4), 1, 0}, {ticks(12), 1, 88}}, "an end point yields to a value already there");
+
+    // Pasted against the end of the clip, the end point lands on the last tick.
+    PianoRollPattern last;
+    const auto tail = last.add(60, 0, 4);
+    last.setControllerPoint({ticks(4), bend, 8192});
+    PianoRollSelection tailOnly; tailOnly.add(tail);
+    clipboard.copy(last, tailOnly);
+    require(clipboard.paste(last, last.loopSteps - 4).changed() && last.valid()
+        && last.controllers.back() == MidiControllerPoint{ticks(last.loopSteps) - 1, bend, 8192},
+        "a point on the block end stays inside the clip");
+
+    // Duplicate: the block and its points repeat; the next block's start replaces the first one's reset.
+    PianoRollPattern loop;
+    const auto bar = loop.add(60, 0, 4);
+    loop.setControllerPoint({0, bend, 12000});
+    loop.setControllerPoint({ticks(4), bend, 8192});
+    PianoRollSelection barOnly; barOnly.add(bar);
+    require(duplicatePianoRollSelection(loop, barOnly).changed(), "duplicate");
+    require(loop.controllers == Points{{0, bend, 12000}, {ticks(4), bend, 12000}, {ticks(8), bend, 8192}},
+            "duplicate repeats the points");
+}
+
+static void controllerLimitTests() {
+    PianoRollPattern pattern;
+    const auto note = pattern.add(60, 0, 1);
+    for (int i = 0; i < 100; ++i) pattern.setControllerPoint({i, 1, i});
+    PianoRollSelection selected; selected.add(note);
+    PianoRollClipboard clipboard; clipboard.copy(pattern, selected);
+    for (std::size_t i = 0; pattern.controllers.size() < PianoRollPattern::maxControllerPoints - 50; ++i)
+        pattern.setControllerPoint({ticks(16) + static_cast<int>(i), 7, 1});
+    const auto before = pattern;
+    require(clipboard.paste(pattern, 8).status == ClipboardStatus::tooManyPoints
+        && samePianoRollPattern(pattern, before), "a paste past the point limit changes nothing");
+}
+
 int main() {
+    controllerClipboardTests(); controllerOverwriteTests(); controllerLimitTests();
     expressionClipboardTests();
     copyPasteTests(); exactTickAndVelocityTests(); failureTests(); duplicateTests(); duplicateFailureTests();
     std::cout << "Piano-roll clipboard tests passed\n";
