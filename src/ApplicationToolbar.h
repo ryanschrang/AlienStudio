@@ -32,6 +32,7 @@ public:
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
+        savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
         openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
@@ -122,6 +123,7 @@ public:
             case exportSong: return idle && s.hasSong;
             case exportLoop: return idle && s.hasSong && s.hasLoop;
             case exportMidi: return idle && s.hasSong;
+            case savePreview: return idle && s.hasSong;
             case undo: return idle && s.undoLabel.isNotEmpty();
             case redo: return idle && s.redoLabel.isNotEmpty();
             case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: return idle;
@@ -229,6 +231,7 @@ public:
                 item(exportSong, locale::tr(locale::Id::exportSong));
                 item(exportLoop, locale::tr(locale::Id::exportLoop));
                 item(exportMidi, locale::tr(locale::Id::exportMidi));
+                item(savePreview, "Save preview for the Open dialog");
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 item(separateAudioStems, locale::tr(locale::Id::separateAudioStems));
 #endif
