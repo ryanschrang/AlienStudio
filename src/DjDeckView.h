@@ -41,6 +41,18 @@ public:
 
 namespace detail {
 
+// A button that reports being held down and let go.
+class HoldButton final : public juce::TextButton {
+public:
+    using juce::TextButton::TextButton;
+    std::function<void(bool)> onHold;
+private:
+    void buttonStateChanged() override {
+        if (const bool down = isDown(); down != held) { held = down; if (onHold) onHold(down); }
+    }
+    bool held{};
+};
+
 static juce::Colour padColour(int k) { return juce::Colour::fromHSV(static_cast<float>(k) / 8.0f, 0.55f, 0.95f, 1.0f); }
 
 class Overview final : public juce::Component {
@@ -153,6 +165,8 @@ public:
                 const bool clear = juce::ModifierKeys::getCurrentModifiers().isShiftDown();
                 panel.send(clear ? ALIEN_DJ_CMD_HOT_CUE_CLEAR : ALIEN_DJ_CMD_HOT_CUE, deck, 0.0, k);
             };
+            pad.setTriggeredOnMouseDown(true);   // a hot cue fires as it is pressed
+            pad.onHold = [this, k](bool down) { if (!down) panel.send(ALIEN_DJ_CMD_HOT_CUE_RELEASE, deck, 0.0, k); };
             addAndMakeVisible(pad);
         }
         for (std::size_t k = 0; k < loopSizes.size(); ++k) {
@@ -179,6 +193,24 @@ public:
         addAndMakeVisible(rangeButton);
         loopLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
         addAndMakeVisible(loopLabel);
+        const auto hold = [this](HoldButton& b, int type, double value, const juce::String& tip) {
+            b.onHold = [this, type, value](bool down) { panel.send(type, deck, down ? value : 0.0); };
+            b.setTooltip(tip);
+            addAndMakeVisible(b);
+        };
+        hold(bendDown, ALIEN_DJ_CMD_BEND, -1.0, "Hold to drag the deck back (4 percent slower)");
+        hold(bendUp, ALIEN_DJ_CMD_BEND, 1.0, "Hold to push the deck on (4 percent faster)");
+        hold(brakeButton, ALIEN_DJ_CMD_BRAKE, 1.0, "Slows to a stop. With Slip on, hold and let go to carry on.");
+        hold(reverseButton, ALIEN_DJ_CMD_REVERSE, 1.0, "Hold to play backwards");
+        slipButton.setClickingTogglesState(true);
+        slipButton.setTooltip("Slip: the track keeps time under loops, hot cues, brake and reverse, and letting go returns to it");
+        slipButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_SLIP, deck, slipButton.getToggleState()); };
+        addAndMakeVisible(slipButton);
+        for (std::size_t k = 0; k < rollSizes.size(); ++k)
+            hold(roll[k], ALIEN_DJ_CMD_ROLL, rollSizes[k].second, "Hold for a loop roll of " + juce::String(rollSizes[k].first) + " beat");
+        for (std::size_t k = 0; k < rollSizes.size(); ++k) roll[k].setButtonText(rollSizes[k].first);
+        rollLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
+        addAndMakeVisible(rollLabel);
         loopInButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_IN, deck, 0.0); };
         loopOutButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_OUT, deck, 0.0); };
         reloop.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_TOGGLE, deck, 0.0); };
@@ -290,6 +322,17 @@ public:
         const int lw = loopRow.getWidth() / 5;
         for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf}) b->setBounds(loopRow.removeFromLeft(lw).reduced(2));
         loopDouble.setBounds(loopRow.reduced(2));
+        area.removeFromTop(4);
+        auto rollRow = area.removeFromTop(30);
+        rollLabel.setBounds(rollRow.removeFromLeft(rollRow.getWidth() / 6));
+        const int rw = rollRow.getWidth() / static_cast<int>(rollSizes.size());
+        for (auto& b : roll) b.setBounds(rollRow.removeFromLeft(rw).reduced(2));
+        area.removeFromTop(4);
+        auto performRow = area.removeFromTop(30);
+        const int performWidth = performRow.getWidth() / 5;
+        for (juce::Button* b : {static_cast<juce::Button*>(&bendDown), static_cast<juce::Button*>(&bendUp), static_cast<juce::Button*>(&slipButton),
+                                static_cast<juce::Button*>(&brakeButton), static_cast<juce::Button*>(&reverseButton)})
+            b->setBounds(performRow.removeFromLeft(performWidth).reduced(2));
         area.removeFromTop(4);
         auto jumpRow = area.removeFromTop(28);
         jumpLabel.setBounds(jumpRow.removeFromLeft(jumpRow.getWidth() / 3));
@@ -444,6 +487,10 @@ public:
         reloop.setButtonText(d.loopActive ? "Exit" : "Reloop");
         reloop.setColour(juce::TextButton::buttonColourId, d.loopActive ? ui::colours::accent : ui::colours::control);
         for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8, &keyDown, &keyUp}) b->setEnabled(loaded);
+        slipButton.setToggleState(d.slip != 0, juce::dontSendNotification);
+        for (juce::Button* b : {static_cast<juce::Button*>(&bendDown), static_cast<juce::Button*>(&bendUp),
+                                static_cast<juce::Button*>(&brakeButton), static_cast<juce::Button*>(&reverseButton)}) b->setEnabled(loaded);
+        for (auto& b : roll) b.setEnabled(loaded);
         keyMatch.setEnabled(loaded && d.key >= 0);
         const double beat = d.hasGrid && d.bpm > 0.0 ? rate * 60.0 / d.bpm : rate * 0.5;
         for (std::size_t k = 0; k < loopSizes.size(); ++k) {
@@ -533,10 +580,15 @@ private:
     Overview overview;
     juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
     juce::TextButton keylock{"Keylock"}, headphone{"Headphones"}, sync{"Sync"};
-    std::array<juce::TextButton, ALIEN_DJ_HOT_CUES> pads;
+    std::array<HoldButton, ALIEN_DJ_HOT_CUES> pads;
     static constexpr std::array<int, 5> loopSizes{1, 2, 4, 8, 16};
     std::array<juce::TextButton, 5> loopSize;
     juce::Label loopLabel{{}, "Loop beats"};
+    HoldButton bendDown{"Bend -"}, bendUp{"Bend +"}, brakeButton{"Brake"}, reverseButton{"Reverse"};
+    juce::TextButton slipButton{"Slip"};
+    static constexpr std::array<std::pair<const char*, double>, 5> rollSizes{{{"1/8", 0.125}, {"1/4", 0.25}, {"1/2", 0.5}, {"1", 1.0}, {"2", 2.0}}};
+    std::array<HoldButton, 5> roll;
+    juce::Label rollLabel{{}, "Roll"};
     juce::TextButton keyDown{"Key -"}, keyUp{"Key +"}, keyMatch{"Match"}, rangeButton;
     juce::TextButton loopInButton{"In"}, loopOutButton{"Out"}, reloop{"Reloop"}, loopHalf{"1/2"}, loopDouble{"x2"};
     juce::TextButton jumpBack8{"-8"}, jumpBack4{"-4"}, jumpFwd4{"+4"}, jumpFwd8{"+8"};

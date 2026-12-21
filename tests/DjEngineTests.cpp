@@ -543,6 +543,72 @@ int main() {
         check(matchShift(2, 0, shift) && std::abs(shift) <= 2 && compatibleKeys(transposeKey(2, shift), 0), "smallest shift");
         check(!matchShift(-1, 0, shift) && !matchShift(0, -1, shift), "unknown keys");
     }
+    {   // DJ-09: bend, slip, roll, brake and reverse. A ramp shows where the deck is reading.
+        Engine e; e.prepare(rate, 512);
+        load(e, 0, ramp(static_cast<std::int64_t>(rate) * 8));
+        cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        const auto pos = [&] { return e.state().deck[0].positionFrames; };
+        pump(e, 4800);
+        cmd(e, ALIEN_DJ_CMD_BEND, 0, 1.0);
+        pump(e, 4800);
+        check(near(pos(), 4800 + 4800 * 1.04, 1.0) && e.state().deck[0].tempo == 0.0, "bend speeds up without moving the tempo");
+        cmd(e, ALIEN_DJ_CMD_BEND, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.25);
+        pump(e, 480);
+        double before = pos();
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 1.0);
+        const auto back = pump(e, 4800);
+        check(near(pos(), before - 4800, 1.0) && back.mL[4000] < back.mL[100], "reverse reads backwards");
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before - 4800 + 480, 1.0), "without slip it carries on from there");
+
+        cmd(e, ALIEN_DJ_CMD_SLIP, 0, 1.0);
+        pump(e, 480);
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 1.0);
+        pump(e, 4800);
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 5280, 2.0) && e.state().deck[0].slip == 1, "slip returns to where the track would be");
+
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_ROLL, 0, 0.25);   // no grid: a quarter of half a second
+        pump(e, 24000);
+        check(pos() >= before && pos() <= before + 6000 && e.state().deck[0].loopActive == 1, "roll stays in its loop");
+        cmd(e, ALIEN_DJ_CMD_ROLL, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 24480, 2.0) && e.state().deck[0].loopActive == 0, "letting go of a roll returns, and no loop is left");
+
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.1);
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE_SET, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.5);
+        pump(e, 480);
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE, 0, 0.0);
+        pump(e, 4800);
+        check(pos() < before, "at the hot cue");
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE_RELEASE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 5280, 2.0), "slipped hot cue returns");
+
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 1.0);
+        pump(e, static_cast<int>(rate * 1.5));
+        const auto held = pump(e, 480);
+        check(held.mL[100] == 0.0f && e.state().deck[0].playing == 1, "slip brake holds silent");
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + rate * 1.5 + 960, 3.0), "and carries on in time");
+
+        cmd(e, ALIEN_DJ_CMD_SLIP, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 1.0);
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 0.0);
+        before = pos();
+        pump(e, static_cast<int>(rate * 1.5));
+        check(e.state().deck[0].playing == 0 && near(pos() - before, rate * 0.5, rate * 0.02), "brake ends paused after about half a second of travel");
+    }
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "DjEngineTests passed\n";
     return 0;
