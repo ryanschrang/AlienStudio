@@ -4541,15 +4541,56 @@ private:
         menu.addSeparator();
         menu.addItem(2, "Randomize the macros that move something", anyMapped);
         const int where = pluginTarget();
+        // REQ-29: modulate the parameter last moved in a plug-in's window, on a macro picked for it.
+        auto touched = pluginHost.lastTouchedParameter();
+        if (touched) {
+            const auto choices = pluginHost.parameterChoices(where, touched->first.instance);
+            if (std::none_of(choices.begin(), choices.end(), [&](const auto& c) { return c.target.parameterId == touched->first.parameterId; })) touched.reset();
+        }
+        if (touched) {
+            juce::PopupMenu modulate, follow;
+            modulate.addItem(600, "With an LFO");
+            const auto& document = controller.document();
+            for (int t = 0; t < document.trackCount(); ++t) follow.addItem(700 + t, document.tracks[static_cast<std::size_t>(t)].name);
+            for (int r = 0; r < alien::maxReturns; ++r) follow.addItem(700 + alien::maxSessionTracks + r, "Return " + juce::String(r + 1));
+            follow.addItem(700 + alien::maxSessionTracks + alien::maxReturns, "Master");
+            modulate.addSubMenu("With a follower of", follow);
+            menu.addSubMenu("Modulate " + touched->second + " (last touched)", modulate);
+        } else
+            menu.addItem(3, "Modulate a parameter (move one in a plug-in window first)", false);
         const auto role = stage == alien::RackStage::track ? alien::TrackRole::session
             : stage == alien::RackStage::bus ? alien::TrackRole::bus
             : stage == alien::RackStage::returnTrack ? alien::TrackRole::returnTrack : alien::TrackRole::master;
         const auto owner = controller.document().trackId(role, rack);
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroVariationsButton()),
-            [safe, stage, rack, where, role, owner, scope = controller.document().identityScope, variations](int id) {
+            [safe, stage, rack, where, role, owner, scope = controller.document().identityScope, variations, touched](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= 600 && touched) {
+                const auto* macros = alien::sidechain_edit::rackOf(safe->controller.document(), stage, rack);
+                if (macros == nullptr) return;
+                const auto instance = touched->first.instance;
+                const auto parameter = juce::String(touched->first.parameterId);
+                auto picked = alien::macro_modulate::macroFor(stage, rack, macros->macros.view(), instance, parameter);
+                if (picked.macro < 0) {
+                    juce::NativeMessageBox::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "No free macro",
+                        "All eight macros of this rack already move something. Stop one from moving first.");
+                    return;
+                }
+                const auto& macro = macros->macros.view()[static_cast<std::size_t>(picked.macro)];
+                const float now = safe->pluginHost.parameterValue(where, instance, parameter);
+                const int slot = id - 700;
+                const auto rest = id == 600
+                    ? alien::macro_modulate::lfoOnParameter(stage, rack, picked.macro, macro.targets, macro.lfo, instance, parameter, now)
+                    : alien::macro_modulate::followerOnParameter(stage, rack, picked.macro, macro.targets, macro.follower,
+                          slot < alien::maxSessionTracks ? slot
+                              : slot < alien::maxSessionTracks + alien::maxReturns ? alien::returnFollowBase + slot - alien::maxSessionTracks : alien::masterFollow,
+                          instance, parameter, now);
+                picked.release.insert(picked.release.end(), rest.begin(), rest.end());
+                safe->runMacroCommands(picked.release, "Modulate a parameter");
+                return;
+            }
             if (id == 1) {
                 auto* window = new juce::AlertWindow("Keep macro variation", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
                 window->addTextEditor("name", "Variation " + juce::String(static_cast<int>(variations.size()) + 1));

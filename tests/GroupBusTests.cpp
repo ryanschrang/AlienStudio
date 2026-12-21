@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
+#include <tuple>
 #include <iostream>
 #include <memory>
 
@@ -163,6 +164,28 @@ static void dimSolo() {
     require(approx(rig.settled().first, 0.2f), "mute still silences a dimmed track");
     rig.track(1).mute.store(false); rig.engine->cueOutput.soloDim.store(0.0f);
     require(approx(rig.settled().first, 0.2f), "with dim off the other track is silent again");
+}
+
+// REQ-27: Control Room keys on the main monitor. Monitoring only, so the meters and exports do not hear them.
+static void monitorControls() {
+    Rig rig;
+    rig.track(0).pan.store(-1.0f);
+    auto [l, r] = rig.settled();
+    require(approx(l, 0.3f) && approx(r, 0.1f), "a stereo difference to fold down");
+    rig.engine->cueOutput.monitorMono.store(true);
+    std::tie(l, r) = rig.settled();
+    require(approx(l, 0.2f) && approx(r, 0.2f), "Mono sends the same mix to both speakers");
+    rig.engine->cueOutput.monitorDim.store(true);
+    std::tie(l, r) = rig.settled();
+    require(approx(l, 0.02f) && approx(r, 0.02f), "Dim turns the monitor down 20 dB");
+    rig.engine->cueOutput.monitorMute.store(true);
+    std::tie(l, r) = rig.settled();
+    require(l == 0.0f && r == 0.0f, "Mute silences the monitor");
+    require(approx(rig.engine->masterControls.peak.load(), 0.3f), "and the master meter still shows the mix");
+    rig.engine->cueOutput.monitorMute.store(false); rig.engine->cueOutput.monitorDim.store(false);
+    rig.engine->cueOutput.monitorMono.store(false);
+    std::tie(l, r) = rig.settled();
+    require(approx(l, 0.3f) && approx(r, 0.1f), "with all three off the mix is back as it was");
 }
 
 static void soloAcrossBuses() {
@@ -943,6 +966,7 @@ int main(int argc, char** argv) {
     silentTrackSkip();
     soloAcrossBuses();
     dimSolo();
+    monitorControls();
     busDelayCompensation();
     busRoutingLogic();
     busToBusAudio();
