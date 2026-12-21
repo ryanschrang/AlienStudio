@@ -151,3 +151,10 @@ The DJ window uses the app theme and a normal title bar: it can be moved to anot
 - **Crossfader side** per deck: A, B or through.
 - **Cue / Master mix** in the headphones: the cued decks, the main mix (before the master level), or a blend.
 - **Record** writes the DJ output (not the rest of Alien Studio) to a 24-bit stereo WAV while you play. Closing the DJ window does not stop it. An unfinished take is kept by the same recovery used for Alien Studio recordings. A change of sample rate ends the take.
+
+## What exists (DJ-08)
+
+- **Tempo range** per deck: 8, 16 or 50 percent either way.
+- **Loop sizes** 1, 2, 4, 8 and 16 beats.
+- **Key shift** of up to 6 semitones at the same speed, and **Match**, which picks the smallest shift that mixes with the other deck (same key, relative major or minor, or a fifth).
+- **Time remaining** beside the position; the waveform border flashes in the last 30 seconds.

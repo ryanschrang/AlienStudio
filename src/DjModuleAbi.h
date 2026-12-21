@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 6u
+#define ALIEN_DJ_ABI_VERSION 7u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -86,7 +86,10 @@ enum {
     ALIEN_DJ_CMD_FILTER,            // deck: -1 low-pass at its lowest, 0 off, +1 high-pass at its highest
     // Version 6.
     ALIEN_DJ_CMD_HEADPHONE_MIX,     // headphones: 0 the cued decks only, 1 the main mix only
-    ALIEN_DJ_CMD_XF_ASSIGN          // deck: 0 crossfader A side, 1 B side, 2 through (the crossfader has no effect)
+    ALIEN_DJ_CMD_XF_ASSIGN,         // deck: 0 crossfader A side, 1 B side, 2 through (the crossfader has no effect)
+    // Version 7.
+    ALIEN_DJ_CMD_TEMPO_RANGE,       // deck: how far the tempo may move either way, 0.08 to 0.5 (0.16 to start)
+    ALIEN_DJ_CMD_KEY_SHIFT          // deck: semitones, -6 to 6, without changing the speed
 };
 
 struct AlienDjCommand {
@@ -108,6 +111,8 @@ struct AlienDjDeckState {
     float eqDb[3], filter;
     float peak, fader, trimDb;            // peak: after EQ, effects and trim, before the fader
     std::int32_t assign;                  // version 6: see ALIEN_DJ_CMD_XF_ASSIGN
+    std::int32_t keyShift;                // version 7: semitones; `key` stays the track's own
+    float tempoRange;                     // version 7
     char title[96];
 };
 

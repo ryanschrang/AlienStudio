@@ -51,10 +51,17 @@ public:
         stretch->outputSeek(pointers, stretch->outputSeekLength(1.0f));
         for (int i = 0; i < 4; ++i) stretch->process(pointers, chunk, outPointers, chunk);
         stretch->reset();
+        shift = 0.0f;
         ready = true; reset();
     }
     void release() noexcept { ready = false; stretch.reset(); }
     bool prepared() const noexcept { return ready; }
+    // Pitch shift in semitones, on top of the stretch (0 keeps the source pitch). Allocates nothing.
+    void setSemitones(float semitones) noexcept {
+        if (!ready || semitones == shift) return;
+        shift = semitones;
+        stretch->setTransposeSemitones(semitones);
+    }
     // Forget the position: the next pull() restarts at its own tick. Call when a lane starts or its source changes.
     void reset() noexcept { active = false; fill = chunk; lastDelta = 0.0; }
 
@@ -125,6 +132,7 @@ private:
     std::int64_t cursor{};
     double lastTick{}, lastDelta{};
     int capacity{}, leadFrames{}, fill{chunk};
+    float shift{};
     bool ready{}, active{};
 };
 

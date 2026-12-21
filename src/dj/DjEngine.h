@@ -118,12 +118,15 @@ public:
         pos = 0; cuePoint = 0; playing = false; mode = Mode::none;
         bpm = 0; firstBeat = 0; key = -1; synced = false; rateScale = 1.0; tempo = 0; phaseError = 0; phaseLocked = false;
         hotCue.fill(-1.0); loopIn = loopOut = -1.0; loopActive = false;
+        keyShift = 0;
         stretch.reset();
         return old;
     }
     Track* track{};
     bool playing{}, keylock{true}, cueSend{};
     int assign{};   // crossfader side: 0 A, 1 B, 2 through
+    double range{0.16};
+    int keyShift{};
     double pos{}, cuePoint{}, tempo{};
     // Analysis, given by the app. bpm 0 means no grid.
     double bpm{}, firstBeat{}, rateScale{1.0}, phaseError{};
@@ -173,7 +176,9 @@ public:
         pos = std::clamp(fraction, 0.0, 1.0) * static_cast<double>(track->frames);
         mode = Mode::none;
     }
-    void setTempo(double value) noexcept { tempo = std::clamp(value, -0.16, 0.16); }
+    void setTempo(double value) noexcept { tempo = std::clamp(value, -range, range); }
+    void setRange(double value) noexcept { range = std::clamp(value, 0.08, 0.5); setTempo(tempo); }
+    void setKeyShift(int semitones) noexcept { keyShift = std::clamp(semitones, -6, 6); }
     void setKeylock(bool on) noexcept { keylock = on; mode = Mode::none; }
 
     // Writes n frames of this deck, before any gain. Silence when stopped or empty.
@@ -187,8 +192,11 @@ public:
         const float* sr = track->right.data();
         const auto frames = track->frames;
         const double rate = (1.0 + tempo) * rateScale;
-        const bool direct = std::abs(tempo) < 1e-9 && rateScale == 1.0 && pos == std::floor(pos);
-        const Mode wanted = direct ? Mode::direct : keylock ? Mode::stretched : Mode::resampled;
+        const bool direct = keyShift == 0 && std::abs(tempo) < 1e-9 && rateScale == 1.0 && pos == std::floor(pos);
+        // A shifted deck always goes through the stretcher; with keylock off the pitch still follows the tempo.
+        const Mode wanted = direct ? Mode::direct : keylock || keyShift != 0 ? Mode::stretched : Mode::resampled;
+        if (wanted == Mode::stretched)
+            stretch.setSemitones(static_cast<float>(keyShift + (keylock || rate <= 0.0 ? 0.0 : 12.0 * std::log2(rate))));
         if (wanted != mode) {
             mode = wanted;
             anchorPos = pos; anchorTick = tick;
@@ -297,7 +305,7 @@ public:
 
     // Message thread only (single producer).
     bool post(const AlienDjCommand& command) noexcept {
-        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_XF_ASSIGN) return false;
+        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_KEY_SHIFT) return false;
         Cmd cmd{};
         cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value; cmd.index = command.index;
         return commands.push(cmd);
@@ -445,6 +453,8 @@ private:
                 case ALIEN_DJ_CMD_CUE_LEVEL: cueLevel = static_cast<float>(std::clamp(c.value, 0.0, 1.5)); break;
                 case ALIEN_DJ_CMD_HEADPHONE_MIX: headphoneMix = static_cast<float>(std::clamp(c.value, 0.0, 1.0)); break;
                 case ALIEN_DJ_CMD_XF_ASSIGN: if (d && c.value >= 0.0 && c.value < 3.0) d->assign = static_cast<int>(c.value); break;
+                case ALIEN_DJ_CMD_TEMPO_RANGE: if (d) d->setRange(c.value); break;
+                case ALIEN_DJ_CMD_KEY_SHIFT: if (d && std::abs(c.value) <= 6.0) d->setKeyShift(static_cast<int>(std::lround(c.value))); break;
                 case ALIEN_DJ_CMD_UNLOAD:
                     if (d) { Track* old = d->install(nullptr); if (old) retired.push(old); }
                     break;
@@ -507,8 +517,8 @@ private:
             if (!deck.hasGrid() || !lead || !deck.playing) { deck.rateScale = 1.0; deck.phaseLocked = false; continue; }
             bool folded = false;
             const double ratio = foldOctave(lead->effectiveBpm() / deck.bpm, folded);
-            deck.tempo = std::clamp(ratio - 1.0, -0.16, 0.16);
-            const bool reachable = std::abs(ratio - 1.0) <= 0.16;
+            deck.tempo = std::clamp(ratio - 1.0, -deck.range, deck.range);
+            const bool reachable = std::abs(ratio - 1.0) <= deck.range;
             if (folded || !reachable) { deck.rateScale = 1.0; deck.phaseError = 0.0; deck.phaseLocked = false; continue; }
             const double err = wrapBeats(lead->beatPhase() - deck.beatPhase());
             deck.phaseError = err;
@@ -588,7 +598,7 @@ private:
             out.killMask = (deck.strip.killed(0) ? 1 : 0) | (deck.strip.killed(1) ? 2 : 0) | (deck.strip.killed(2) ? 4 : 0);
             for (int k = 0; k < 3; ++k) out.eqDb[k] = deck.strip.bandDb(k);
             out.filter = deck.strip.filterAmount();
-            out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb; out.assign = deck.assign;
+            out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb; out.assign = deck.assign; out.keyShift = deck.keyShift; out.tempoRange = static_cast<float>(deck.range);
             if (deck.track) std::memcpy(out.title, deck.track->title, sizeof(out.title));
         }
         s.crossfader = crossfader; s.master = master; s.cueLevel = cueLevel;
