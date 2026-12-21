@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: PARITY-29 so far: Extract/Commit from MIDI, live ClipGroove, .agr files, and now extract from Session/Song audio into the Groove Pool (AudioGrooveExtract.h; onset timing + velocity accents; Commit/live reuse the MIDI Template; AudioGrooveExtractTests with fixture WAV; one-shots/no-pulse refused). Not done: grooves on audio regions (warp markers), full audio humanize; not heard on Windows.
+status-evidence: groove pool from MIDI, .agr and audio, live clip groove and groove on warped audio clips (#968); AudioGrooveExtractTests, CommandEngineTests. Strength and humanize controls for audio are not built.
