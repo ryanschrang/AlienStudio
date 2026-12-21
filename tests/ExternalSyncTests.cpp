@@ -62,16 +62,16 @@ static void mtcOutputTests() {
     MtcSync in;
     SyncCommand last{};
     int quarters = 0, fulls = 0, reads = 0;
-    double at = 0.0, worst = 0.0;
+    double at = 0.0, worst = 0.0, clockMs = 0.0;   // the receiver's arrival clock never goes back
     const auto send = [&](const std::uint8_t* bytes, std::size_t size) {
         if (size == 2) ++quarters; else ++fulls;
-        in.process({bytes, size}, at * 1000.0, 1, 1, [&](const SyncCommand& command) {
+        in.process({bytes, size}, clockMs, 1, 1, [&](const SyncCommand& command) {
             last = command; ++reads;
             worst = std::max(worst, std::abs(command.position - at));
         });
     };
     const auto play = [&](double from, double seconds) {
-        for (int i = 0; i < static_cast<int>(seconds * 48000.0); ++i) { at = from + i / 48000.0; out.process(at, send); }
+        for (int i = 0; i < static_cast<int>(seconds * 48000.0); ++i) { at = from + i / 48000.0; clockMs += 1000.0 / 48000.0; out.process(at, send); }
     };
     play(3661.5, 1.0);   // 01:01:01:15
     require(fulls == 1 && quarters >= 112 && quarters <= 121, "playing sends one locate then 120 quarter frames a second");
