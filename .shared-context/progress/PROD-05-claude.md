@@ -3,7 +3,7 @@ title: Multi-clip editing keeps each clip's lanes, envelopes and groove
 agent: claude
 branch: claude/multiclip-keep-lanes
 status: in-review
-pr: 
+pr: https://github.com/ryanschrang/AlienStudio/pull/1015
 cloud-agent: 
 files: src/PianoRollMultiClip.h, tests/PianoRollMultiClipTests.cpp, CMakeLists.txt
 format-bump: none
