@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, MIDI learn and automation of synth settings are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests). Automation covers cutoff, resonance, filter envelope, drive, bit crush and chorus. Windows hand check pending.
+status-state: done
+status-evidence: Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, MIDI learn and automation of synth settings (cutoff, resonance, filter envelope, drive, bit crush, chorus) are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests, AutomationWriterTests, TimelineViewTests). Not heard in the app or tried with hardware; Windows hand check pending.
