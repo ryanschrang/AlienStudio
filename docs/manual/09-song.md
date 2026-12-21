@@ -62,6 +62,8 @@ The tempo track stores tempo changes over the course of the song. To add a singl
 3. Choose **Ramp tempo from the cursor to here**, then select a curve: **Straight**, **Ease in**, **Ease out** or **S-curve**.
 4. Enter the tempo at the end of the ramp.
 
+You can also draw a ramp on the ruler. Hold **Ctrl** (**Cmd** on macOS) and drag from where the tempo change should start to where it should end. Drag up to finish faster or down to finish slower, one BPM for each pixel. The ruler shows the start and end tempo while you drag. Hold **Alt** to draw without snapping, and press **Esc** to give up the drag. A drawn ramp is straight; for a curve, use the menu.
+
 Each ramp is a single edit that you can undo.
 
 ## Automation
