@@ -421,6 +421,7 @@ public:
             }
             // Parallel chains (ROADMAP 6.3): the slots keep their places, each tagged with its chain; the chains wait for the slowest.
             rack.parallel=state.parallel;
+            if (t < maxSessionTracks) runtime.setPostFader(static_cast<std::size_t>(t), state.postFader);
             for (int i=0;i<rack.effectCount;++i) rack.effectChain[static_cast<std::size_t>(i)]=static_cast<std::uint8_t>(state.effects[static_cast<std::size_t>(i)].chain);
             {
                 std::array<int,maxParallelChains> path{};

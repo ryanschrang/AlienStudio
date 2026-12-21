@@ -545,7 +545,7 @@ private:
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
         ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
         ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and a controller (format 124)
-        int ccController{1};           // the controller `cc` drives (format 137)
+        int ccController{1};           // the controller `cc` drives (format 139)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start

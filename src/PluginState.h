@@ -270,6 +270,7 @@ struct PluginRackState {
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
+    int postFader{};   // REQ-27, format 137: how many of the last FX run after the fader; tracks only, serial racks only
     std::vector<PadPluginSlot> padInserts; // Session tracks only
     // REQ-02: at most one third-party MIDI effect ahead of the track's plugin instrument (empty or one; tracks only).
     std::vector<PluginState> midiEffect;
@@ -302,6 +303,7 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        if (postFader < 0 || postFader > static_cast<int>(effects.size()) || (postFader != 0 && parallel.active())) return false;
         if (midiEffect.size() > 1) return false;
         for (const auto& midi : midiEffect)
             if (midi.descriptionXml.isEmpty() || !midi.valid() || midi.sidechain != -1 || midi.chain != 0) return false;
@@ -401,6 +403,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
         }
         o->setProperty("layers", layers);
     }
+    if (rack.postFader != 0) o->setProperty("postFader", rack.postFader);   // format 137
     // Format 81: written only when the rack has parallel chains.
     if (!rack.parallel.isDefault()) {
         auto par = juce::var(new juce::DynamicObject()); auto* po = par.getDynamicObject();
@@ -506,6 +509,11 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
 }
 inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
     const auto* o = value.getDynamicObject(); if (!o || !pluginFromVar(o->getProperty("instrument"), rack.instrument)) return false;
+    rack.postFader = 0;
+    if (o->hasProperty("postFader")) {   // the rack's valid() checks the range once its FX are read
+        if (!o->getProperty("postFader").isInt()) return false;
+        rack.postFader = static_cast<int>(o->getProperty("postFader"));
+    }
     rack.padInserts.clear();
     if (o->hasProperty("padInserts")) {
         const auto* pads = o->getProperty("padInserts").getArray();

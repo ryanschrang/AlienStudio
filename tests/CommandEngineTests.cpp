@@ -980,7 +980,7 @@ static void clipEnvelopeCommandChecks() {
         require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 123 cannot hold velocity/CC envelopes");
         (void)json;
     }
-    // PARITY-18: the cc envelope drives a controller of the user's choice (format 137).
+    // PARITY-18: the cc envelope drives a controller of the user's choice (format 139).
     {
         const cmd::SetSongClipEnvelope quiet{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.25f}}, std::nullopt, 11};
         require(commands.execute(quiet).changed && song.regions[0].ccController == 11, "a cc envelope on CC11");
@@ -1001,8 +1001,8 @@ static void clipEnvelopeCommandChecks() {
         const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
         alien::SessionProjectData loaded;
         require(alien::parseSessionProject(saved, loaded, why) && loaded.timeline.regions[0].ccController == 11
-                    && static_cast<int>(juce::JSON::parse(saved).getProperty("version", 0)) >= 137,
-                "the controller saves in format 137");
+                    && static_cast<int>(juce::JSON::parse(saved).getProperty("version", 0)) >= 139,
+                "the controller saves in format 139");
         auto old = juce::JSON::parse(saved);
         old.getDynamicObject()->setProperty("version", 136);
         require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 136 cannot hold another controller");

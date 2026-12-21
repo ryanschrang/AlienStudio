@@ -336,7 +336,7 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         encoded.getDynamicObject()->setProperty("points", points);
         if (envelope->repeat != 0) encoded.getDynamicObject()->setProperty("repeat", static_cast<int>(envelope->repeat));
         if (envelope == &pattern.ccEnvelope && pattern.ccController != 1)
-            encoded.getDynamicObject()->setProperty("controller", pattern.ccController);   // format 137
+            encoded.getDynamicObject()->setProperty("controller", pattern.ccController);   // format 139
         clipObject->setProperty(name, encoded);
     }
     if (!pattern.controllers.empty()) {
@@ -955,7 +955,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.panLoop > 0) object->setProperty("panLoop", static_cast<int>(r.panLoop));
             if (r.velocityLoop > 0) object->setProperty("velocityLoop", static_cast<int>(r.velocityLoop));   // format 124
             if (r.ccLoop > 0) object->setProperty("ccLoop", static_cast<int>(r.ccLoop));
-            if (r.ccController != 1 && !r.ccEnvelope.empty()) object->setProperty("ccController", r.ccController);   // format 137
+            if (r.ccController != 1 && !r.ccEnvelope.empty()) object->setProperty("ccController", r.ccController);   // format 139
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
             if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
                 const auto& all = project.timeline.versions;
@@ -2276,7 +2276,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& clip = parsed.clips[static_cast<std::size_t>(sceneIndex)][static_cast<std::size_t>(trackIndex)];
             if (!parseProjectClip((*tracks)[trackIndex].getDynamicObject(), clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
-            if (formatVersion < 137 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 137."; return false; }
+            if (formatVersion < 139 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
         }
     }
     if (const auto placementsValue = rootObject->getProperty("placementClips"); !placementsValue.isVoid()) {
@@ -2290,7 +2290,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             std::uint64_t id{};
             if (!parseProjectClip(object, clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
-            if (formatVersion < 137 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 137."; return false; }
+            if (formatVersion < 139 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
             if (!parseInstanceId(object->getProperty("id"), id) || id == 0 || parsed.placementClips.count(id) != 0
                 || !object->getProperty("name").isString() || clip.audioFilePath.isNotEmpty() || clip.link != 0) {
                 error = "A Song clip is invalid."; return false;
@@ -2326,10 +2326,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (!region.velocityEnvelope.empty() || !region.ccEnvelope.empty() || region.velocityLoop != 0 || region.ccLoop != 0) {
                         error = "MIDI velocity and CC clip envelopes require format 124."; return false;
                     }
-        if (formatVersion < 137)
+        if (formatVersion < 139)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
-                    if (region.ccController != 1) { error = "A CC envelope on another controller requires format 137."; return false; }
+                    if (region.ccController != 1) { error = "A CC envelope on another controller requires format 139."; return false; }
         if (formatVersion < 27)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
@@ -2404,6 +2404,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "More than eight FX in a rack require format 103.";
             return false;
         }
+    }
+    {   // format 137: FX after the fader, on tracks only
+        const auto post = [](const PluginRackState& rack) { return rack.postFader != 0; };
+        if (formatVersion < 137 && std::any_of(parsed.plugins.begin(), parsed.plugins.end(), post)) { error = "Post-fader effects require format 137."; return false; }
+        if (post(parsed.masterPlugins) || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), post)
+            || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), post)) { error = "Only a track has post-fader effects."; return false; }
     }
     if (formatVersion < 104) {   // before 104 a macro had no LFO
         const auto hasLfo = [](const PluginRackState& rack) {

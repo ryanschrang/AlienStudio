@@ -15,7 +15,7 @@ inline constexpr int maxEffects = maxEffectSlots;
 // addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
 // setChains, setChainMix and setChain edit the rack's parallel chains (ROADMAP 6.3): setChains turns the chains on (2 to 4) or off
 // (0) and sets the selector; setChainMix sets one chain's level, pan and mute; setChain moves an FX slot to a chain.
-enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain, label };   // label (REQ-16): give a device a name of the user's
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain, label, setPostFader };   // label (REQ-16): give a device a name of the user's
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
@@ -68,6 +68,11 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before editing its instrument or effects.";
+    if (e.kind == Kind::setPostFader) {
+        if (e.stage != RackStage::track) return "Only a track has post-fader effects.";
+        if (rack->parallel.active() && e.to != 0) return "Turn off parallel chains first.";
+        return e.to >= 0 && e.to <= static_cast<int>(rack->effects.size()) ? juce::String{} : "This track has " + juce::String(static_cast<int>(rack->effects.size())) + " FX.";
+    }
     if (chainKind(e.kind)) {
         if (e.kind == Kind::setChains) {
             if (e.chains != 0 && (e.chains < 2 || e.chains > maxParallelChains)) return "A rack has 0 (no parallel chains) or 2 to " + juce::String(maxParallelChains) + " chains.";
@@ -149,12 +154,19 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::insert:
         if (e.slot == midiEffectSlot) rack.midiEffect = {e.device};
         else if (e.slot == instrumentSlot) rack.instrument = e.device;
-        else rack.effects.insert(at(e.slot), e.device);
+        else {
+            // An FX put among the post-fader ones, or after them, runs after the fader too.
+            if (rack.postFader > 0 && e.slot > static_cast<int>(rack.effects.size()) - rack.postFader) ++rack.postFader;
+            rack.effects.insert(at(e.slot), e.device);
+        }
         break;
     case Kind::remove:
         if (e.slot == midiEffectSlot) rack.midiEffect.clear();
         else if (e.slot == instrumentSlot) rack.instrument = {};
-        else rack.effects.erase(at(e.slot));
+        else {
+            if (e.slot >= static_cast<int>(rack.effects.size()) - rack.postFader) --rack.postFader;
+            rack.effects.erase(at(e.slot));
+        }
         break;
     case Kind::move: {
         auto moving = rack.effects[static_cast<std::size_t>(e.slot)];
@@ -186,9 +198,11 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         par.selectorOn = e.chains >= 2 && e.selectorOn; par.selector = par.selectorOn ? e.selector : 0.0f;
         for (auto& fx : rack.effects) fx.chain = e.chains == 0 ? 0 : std::min(fx.chain, e.chains - 1);
         (void) before;
+        if (e.chains != 0) rack.postFader = 0;
         break;
     }
     case Kind::setChainMix: rack.parallel.mix[static_cast<std::size_t>(e.chain)] = {e.gain, e.pan, e.mute}; break;
+    case Kind::setPostFader: rack.postFader = e.to; break;
     case Kind::setChain: rack.effects[static_cast<std::size_t>(e.slot)].chain = e.chain; break;
     case Kind::removeLayer: rack.layers.erase(rack.layers.begin() + e.slot); break;
     case Kind::setLayer: {
