@@ -1,4 +1,5 @@
 #include "ExternalSyncEngine.h"
+#include "LinkTransport.h"
 #include "MtcSync.h"
 #include <array>
 #include <cmath>
@@ -8,6 +9,37 @@
 
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << message << '\n'; std::exit(1); }
+}
+
+static void linkTransportTests() {
+    using namespace alien;
+    LinkTransport link;
+    // Alone in a new session: the project keeps its tempo instead of taking Link's default.
+    auto s = link.step({128.0, false}, 0.0, {120.0, false}, 0, false);
+    require(s.commitTempo && s.tempo == 128.0 && !s.commitPlaying && !s.playing, "Link alone keeps the project tempo");
+    // A local Play is sent to the session, not overwritten by it.
+    s = link.step({128.0, true}, 0.0, {128.0, false}, 1, false);
+    require(s.commitPlaying && s.playing && !s.commitTempo, "local play is committed to Link");
+    // A peer's stop and tempo are followed.
+    s = link.step({128.0, true}, 0.0, {90.0, false}, 1, false);
+    require(!s.commitPlaying && !s.commitTempo && !s.playing && s.tempo == 90.0, "peer stop and tempo are followed");
+    // A tempo the user asks for is committed; an engine tempo restored from the document is not.
+    s = link.step({128.0, false}, 0.0, {90.0, false}, 1, false);
+    require(!s.commitTempo && s.tempo == 90.0, "a restored document tempo does not override the session");
+    s = link.step({90.0, false}, 140.0, {90.0, false}, 1, false);
+    require(s.commitTempo && s.tempo == 140.0, "a requested tempo is committed");
+    s = link.step({140.0, false}, 500.0, {140.0, false}, 1, false);
+    require(s.tempo == 300.0, "a requested tempo is kept in range");
+    // While the engine holds playback (background rendering), its forced stop is not sent to the peers.
+    link.step({300.0, false}, 0.0, {120.0, true}, 1, false);
+    s = link.step({120.0, false}, 0.0, {120.0, true}, 1, true);
+    require(!s.commitPlaying && !s.playing, "a held stop is not committed");
+    s = link.step({120.0, false}, 0.0, {120.0, true}, 1, false);
+    require(!s.commitPlaying && s.playing, "playback rejoins the session after the hold");
+    // Joining a session with peers adopts it.
+    link.reset();
+    s = link.step({128.0, false}, 0.0, {100.0, true}, 2, false);
+    require(!s.commitTempo && !s.commitPlaying && s.tempo == 100.0 && s.playing, "joining adopts the session");
 }
 
 static void mtcTests() {
@@ -83,6 +115,7 @@ static void mtcTests() {
 }
 
 int main() {
+    linkTransportTests();
     mtcTests();
     using namespace alien;
     ExternalSyncMailbox<4> mailbox;

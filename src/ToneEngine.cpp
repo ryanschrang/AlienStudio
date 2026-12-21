@@ -2230,16 +2230,26 @@ void ToneEngine::consumeExternalSync(double nowMs) noexcept {
 }
 
 void ToneEngine::followLinkSession() noexcept {
-    if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::abletonLink || !linkSession->isEnabled()) return;
+    const double requested = linkTempoRequest.exchange(0.0, std::memory_order_relaxed);
+    if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::abletonLink || !linkSession->isEnabled()) {
+        linkTransport.reset();
+        return;
+    }
     const auto now = linkSession->clock().micros();
-    const auto state = linkSession->captureAudioSessionState();
-    bpm.store(std::clamp(state.tempo(), 30.0, 300.0), std::memory_order_relaxed);
+    auto state = linkSession->captureAudioSessionState();
+    const auto step = linkTransport.step({bpm.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed)},
+        requested, {state.tempo(), state.isPlaying()}, linkSession->numPeers(),
+        arrangementPreparing.load(std::memory_order_acquire));
+    if (step.commitTempo) state.setTempo(step.tempo, now);
+    if (step.commitPlaying) state.setIsPlaying(step.playing, now);
+    if (step.commitTempo || step.commitPlaying) linkSession->commitAudioSessionState(state);
+    bpm.store(step.tempo, std::memory_order_relaxed);
     const double beat = std::max(0.0, state.beatAtTime(now, 4.0));
     if (patternMode.load(std::memory_order_relaxed) == 2)
         timelineSeek.store(static_cast<std::int64_t>(std::llround(beat * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
     else
         transportBeat = beat;
-    playing.store(state.isPlaying(), std::memory_order_relaxed);
+    playing.store(step.playing, std::memory_order_relaxed);
 }
 
 void ToneEngine::handleRecording() noexcept {
