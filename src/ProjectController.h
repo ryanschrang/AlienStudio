@@ -165,6 +165,11 @@ public:
     bool canRedo() const noexcept { return history.canRedo(); }
     juce::String undoLabel() const { return history.undoLabel(); }
     juce::String redoLabel() const { return history.redoLabel(); }
+    // REQ-26: every state of the history, going to one, and naming the current one.
+    std::vector<DocumentHistory::Row> historyRows() const { return history.rows(); }
+    bool jumpToHistory(std::uint64_t node);
+    bool nameHistoryState(const juce::String& name) { return history.nameCurrent(name); }
+    void dropHistoryBranches() { history.dropSideBranches(); }
     bool isDirty() const noexcept { return runtimeDirty || history.currentId() != savedId; }
 
     bool undo();

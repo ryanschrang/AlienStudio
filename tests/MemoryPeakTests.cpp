@@ -454,7 +454,9 @@ static void unreachableAudioTests() {
     require(sweep() == 0 && !imported.expired(), "audio a redo can bring back was freed");
     require(c->redo() && c->document().clip(0, 0).audio.get() == imported.lock().get(), "redo brings the import back");
     require(c->undo(), "undo the import again");
-    alien::test::setNotes(*c, 1, 0, clipNotes(1, 0), "Edit");   // the redo step is gone
+    alien::test::setNotes(*c, 1, 0, clipNotes(1, 0), "Edit");   // a new branch: the import stays on the old one
+    require(sweep() == 0 && !imported.expired(), "audio an old undo branch can bring back was freed");
+    c->dropHistoryBranches();                                     // REQ-26: what low audio memory does
     // Not while playing: no sweep starts, and a sweep in progress waits for the stop.
     engine->playing.store(true);
     now += 1500;
