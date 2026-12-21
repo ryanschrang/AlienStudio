@@ -659,14 +659,22 @@ public:
         const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
         if (!(hz > 0.0) || samples < 1) return;
         const double target = std::min(0.45, hz / sampleRate);
+        // REQ-28: one slide moves one voice, the nearest in pitch that no other slide took at this instant.
+        Voice* nearest = nullptr;
+        double distance = 0;
         for (auto& v : voices) {
-            if (!v.active() || v.channel != channel || v.envelope.state() == Envelope::Stage::release) continue;
-            v.portamentoSamples = samples;
-            v.portamentoTarget = target;
-            v.portamentoMultiplier = std::pow(target / v.increment, 1.0 / samples);
-            v.portamentoVelocity = std::clamp(velocity, 0.0f, 1.0f);
-            v.portamentoVelocityStep = (v.portamentoVelocity - v.velocity) / samples;
+            if (!v.active() || v.slideClaimed || v.channel != channel || v.envelope.state() == Envelope::Stage::release) continue;
+            const double from = std::abs(std::log(target / (v.portamentoSamples > 0 ? v.portamentoTarget : v.increment)));
+            if (nearest == nullptr || from < distance) { nearest = &v; distance = from; }
         }
+        if (nearest == nullptr) return;
+        auto& v = *nearest;
+        v.slideClaimed = true;
+        v.portamentoSamples = samples;
+        v.portamentoTarget = target;
+        v.portamentoMultiplier = std::pow(target / v.increment, 1.0 / samples);
+        v.portamentoVelocity = std::clamp(velocity, 0.0f, 1.0f);
+        v.portamentoVelocityStep = (v.portamentoVelocity - v.velocity) / samples;
     }
     // PARITY-06: with the channel's sustain pedal down (CC 64 at 64 or more) a note-off only marks the voice; it sounds
     // on until the pedal lifts. A voice already releasing is left alone.
@@ -759,6 +767,7 @@ public:
         for (std::size_t slot = 0; slot < span; ++slot) {
             auto& v = voices[slot];
             if (!v.active()) continue;
+            v.slideClaimed = false;
             const auto index=static_cast<std::size_t>(std::clamp(v.channel,0,
                 static_cast<int>(pitchSemitones.size())-1));
             // T1-04 D25: with the wheel centred and no modulation the factor below is exactly 1, so the
@@ -1047,6 +1056,7 @@ private:
         double phase{}, increment{}, filtered{}, filterCoefficient{};
         double portamentoTarget{}, portamentoMultiplier{1};
         int portamentoSamples{};
+        bool slideClaimed{};
         float portamentoVelocity{}, portamentoVelocityStep{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
         double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03

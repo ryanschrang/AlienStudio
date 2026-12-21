@@ -155,10 +155,36 @@ static void editorTests() {
     require(editor.getGhostClips().empty(), "an owner cannot show ghosts while the toggle is off");
 }
 
+// REQ-28: holding the right button and dragging erases every note the pointer crosses, as one Undo step.
+static void rightDragErase() {
+    PianoRollEditor editor;
+    editor.setSize(1000, 500);
+    PianoRollPattern own;
+    own.add(64, 8, 4); own.add(64, 24, 4); own.add(64, 40, 4); own.add(52, 24, 4);
+    editor.setPattern(own);
+    int commits = 0;
+    editor.onEditCommitted = [&] { ++commits; };
+    const float step = 910.0f / 64.0f, row = 306.0f / 24.0f;
+    const auto at = [&](double s, int pitch) { return juce::Point<float>(64.0f + static_cast<float>(s) * step, 68.0f + (71 - pitch) * row + row / 2); };
+    const juce::ModifierKeys right(juce::ModifierKeys::rightButtonModifier);
+    editor.mouseDown(mouse(editor, at(2, 64), right));
+    editor.mouseDrag(mouse(editor, at(60, 64), right)); // one fast move across the whole row
+    editor.mouseUp(mouse(editor, at(60, 64), right));
+    require(editor.getPattern().notes.size() == 1 && editor.getPattern().notes[0].pitch == 52 && commits == 1,
+            "a right-drag from empty grid erases only the notes it crosses");
+    editor.undo();
+    require(editor.getPattern().notes.size() == 4, "one Undo brings every note of the stroke back");
+    editor.mouseDown(mouse(editor, at(9, 64), right));   // starting on a note erases it and keeps erasing
+    editor.mouseDrag(mouse(editor, at(26, 64), right));
+    editor.mouseUp(mouse(editor, at(26, 64), right));
+    require(editor.getPattern().notes.size() == 2, "a right-drag that starts on a note erases the next one too");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     placementTests();
     sourceTests();
     editorTests();
+    rightDragErase();
     std::cout << "Piano-roll ghost note tests passed\n";
 }
