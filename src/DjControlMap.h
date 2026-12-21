@@ -84,8 +84,9 @@ private:
 inline Map mpkMiniIv() {
     Map map;
     const char* const bankA[8] = {"hotcue1", "hotcue2", "hotcue3", "hotcue4", "play", "cue", "sync", "deckswitch"};
-    for (int k = 0; k < 8; ++k) map.bind({true, -1, 36 + k}, bankA[k], k == 7 ? deckNone : deckFocused);
-    for (int k = 0; k < 8; ++k) map.bind({true, -1, 44 + k}, "sampler" + std::to_string(k + 1), deckNone);
+    // Pads are on channel 10 (9 here); the keys send the same note numbers on channel 1.
+    for (int k = 0; k < 8; ++k) map.bind({true, 9, 36 + k}, bankA[k], k == 7 ? deckNone : deckFocused);
+    for (int k = 0; k < 8; ++k) map.bind({true, 9, 44 + k}, "sampler" + std::to_string(k + 1), deckNone);
     const char* const knobs[8] = {"eqlow", "eqmid", "eqhigh", "filter", "gain", "volume", "tempo", "crossfader"};
     for (int k = 0; k < 8; ++k) map.bind({false, -1, 24 + k}, knobs[k], k == 7 ? deckNone : deckFocused);
     return map;

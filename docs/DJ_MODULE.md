@@ -187,7 +187,8 @@ While the DJ window is open, mapped knobs and pads work the decks and are not pa
 | Knobs | EQ low | EQ mid | EQ high | Filter | Gain | Volume | Tempo | Crossfader |
 
 Bank A and knobs 1 to 7 work the deck shown on the **Controls: Deck** button. If your device sends other numbers,
-use Learn. Mappings are saved in `%APPDATA%\Alien Studio\dj-controls.json`, not in the project.
+use Learn (the layout expects the pads on MIDI channel 10, so the keys stay playable). An empty sample pad is loaded with the
+mouse. Mappings are saved in `%APPDATA%\Alien Studio\dj-controls.json`, not in the project.
 
 **Keyboard**, while the DJ window is in front:
 

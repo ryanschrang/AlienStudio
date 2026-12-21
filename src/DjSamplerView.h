@@ -45,7 +45,13 @@ public:
     }
     // DJ-06
     void registerControls(controls::Registry& r) {
-        for (std::size_t k = 0; k < pads.size(); ++k) r.button("sampler" + std::to_string(k + 1), controls::deckNone, pads[k]);
+        // An empty pad opens a file window when clicked; a controller or key must not do that mid-set.
+        for (std::size_t k = 0; k < pads.size(); ++k)
+            r.button("sampler" + std::to_string(k + 1), controls::deckNone, pads[k], [this, k] {
+                if ((loaded >> k) & 1u) return true;
+                panel.setStatus("Load a sample on that pad first");
+                return false;
+            });
         r.slider("samplerlevel", controls::deckNone, level);
     }
     void resized() override {

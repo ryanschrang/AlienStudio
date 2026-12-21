@@ -96,6 +96,14 @@ static void checkControls(alien::dj::DjModulePanel& panel, alien::dj::ModuleLoad
     panel.apply({false, 0, 0, 0, false, true});   // the input was reset with the pad still down
     check(run() > bent + 200.0, "and released by a reset");
 
+    map.bind({true, -1, 44}, "sampler1", controls::deckNone);
+    pad(44, true); pad(44, false);
+    panel.refreshNow();
+    bool told = false;
+    for (auto* child : panel.getChildren())
+        if (auto* label = dynamic_cast<juce::Label*>(child)) told = told || label->getText().contains("Load a sample");
+    check(told, "an empty sampler pad hit from a controller does not open a file window");
+
     panel.keyPressed(juce::KeyPress('Z'));
     check(run() < 10100.0, "Z bends deck A");
     panel.focusOfChildComponentChanged(juce::Component::focusChangedDirectly);

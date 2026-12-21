@@ -45,10 +45,11 @@ static void testPickup() {
 static void testLayout() {
     const auto map = mpkMiniIv();
     check(map.find(true, 9, 36) != nullptr && map.find(true, 9, 36)->id == "hotcue1" && map.find(true, 9, 36)->deck == deckFocused, "pad 1");
-    check(map.find(true, 0, 43) != nullptr && map.find(true, 0, 43)->id == "deckswitch", "deck switch pad");
-    check(map.find(true, 0, 51) != nullptr && map.find(true, 0, 51)->id == "sampler8" && map.find(true, 0, 51)->deck == deckNone, "bank B pad 8");
+    check(map.find(true, 9, 43) != nullptr && map.find(true, 9, 43)->id == "deckswitch", "deck switch pad");
+    check(map.find(true, 9, 51) != nullptr && map.find(true, 9, 51)->id == "sampler8" && map.find(true, 9, 51)->deck == deckNone, "bank B pad 8");
     check(map.find(false, 0, 31) != nullptr && map.find(false, 0, 31)->id == "crossfader", "knob 8");
     check(map.all().size() == 24, "16 pads and 8 knobs");
+    check(map.find(true, 0, 48) == nullptr, "the keyboard's own notes are not pads");
 }
 
 static void testTap() {
@@ -88,11 +89,32 @@ static void testTap() {
     check(!tap->takeNote(9, 36, false), "and forgets held pads");
 }
 
+// The studio's Pad Bank sits before the pipe; pads the DJ window wants must get past it, press and release alike.
+static void testClaim() {
+    using alien::dj::MidiTap;
+    auto tap = std::make_unique<MidiTap>();
+    Map map;
+    map.bind({true, 9, 36}, "hotcue1", 0);
+    tap->publish(map);
+    alien::dj::PadClaim claim;
+    check(!claim.claim(tap.get(), 9, 36, true) && !claim.claim(tap.get(), 9, 36, false), "closed: the Pad Bank keeps it");
+    check(!claim.claim(nullptr, 9, 36, true), "no DJ module");
+    tap->setOpen(true);
+    check(claim.claim(tap.get(), 9, 36, true), "a mapped pad is claimed");
+    tap->setOpen(false);
+    check(claim.claim(tap.get(), 9, 36, false), "and so is its release");
+    tap->setOpen(true);
+    check(!claim.claim(tap.get(), 0, 60, true), "an unmapped note is not");
+    tap->beginLearn();
+    check(claim.claim(tap.get(), 0, 60, true), "while learning, any pad is");
+}
+
 int main() {
     testMap();
     testPickup();
     testLayout();
     testTap();
+    testClaim();
     for (const auto& a : keys)
         for (const auto& b : keys) check(&a == &b || a.code != b.code, "a key does one thing");
     check(std::size(keys) == 28, "14 keys for each deck");

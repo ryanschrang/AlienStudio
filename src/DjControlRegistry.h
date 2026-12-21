@@ -26,10 +26,10 @@ public:
     }
     const std::vector<Target>& all() const noexcept { return targets; }
 
-    // A click button. A disabled one does nothing.
-    void button(std::string id, int deck, juce::Button& b) {
-        targets.push_back({std::move(id), deck, &b, [&b](bool down) {
-            if (!down || !b.isEnabled()) return;
+    // A click button. A disabled one does nothing; nor does one `ready` turns down.
+    void button(std::string id, int deck, juce::Button& b, std::function<bool()> ready = {}) {
+        targets.push_back({std::move(id), deck, &b, [&b, ready](bool down) {
+            if (!down || !b.isEnabled() || (ready && !ready())) return;
             if (b.getClickingTogglesState()) b.setToggleState(!b.getToggleState(), juce::sendNotificationSync);
             else if (b.onClick) b.onClick();
         }, {}, {}});

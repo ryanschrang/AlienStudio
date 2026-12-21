@@ -32,6 +32,11 @@ public:
         else learning.store(false, std::memory_order_release);
         open.store(on, std::memory_order_release);
     }
+    // Any thread: whether a pad hit would be taken. The studio's Pad Bank asks before it acts on one.
+    bool wants(int channel, int note) const noexcept {
+        return channel >= 0 && channel <= 15 && note >= 0 && note <= 127 && open.load(std::memory_order_acquire)
+            && (learning.load(std::memory_order_acquire) || mapped[code(true, channel, note)].load(std::memory_order_acquire));
+    }
     void beginLearn() noexcept { learning.store(true, std::memory_order_release); }
     void cancelLearn() noexcept { learning.store(false, std::memory_order_release); }
     bool pop(Event& event) noexcept {
@@ -98,6 +103,19 @@ private:
     std::array<bool, 16 * 128> held{};   // audio thread
     std::array<Event, 256> ring{};
     std::atomic<std::size_t> read{}, write{};
+};
+
+// One per input port (its MIDI thread): a release follows the route its press took.
+struct PadClaim {
+    bool claim(const MidiTap* tap, int channel, int note, bool on) noexcept {
+        if (channel < 0 || channel > 15 || note < 0 || note > 127) return false;
+        auto& held = down[static_cast<std::size_t>(channel * 128 + note)];
+        if (on) held = tap != nullptr && tap->wants(channel, note);
+        const bool mine = held;
+        if (!on) held = false;
+        return mine;
+    }
+    std::array<bool, 16 * 128> down{};
 };
 
 }  // namespace alien::dj

@@ -2927,6 +2927,7 @@ private:
         services.fx = &djFx;
         services.recorder = &djRecorder;
         services.midi = &engine.djMidi;   // DJ-06
+        devicesView.midi().setDjTap(&engine.djMidi);
         services.controlsFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio/dj-controls.json");
         services.midiInputs = [this] { return devicesView.midi().connectedInputs(); };
         services.hostedEffects = [this] {
