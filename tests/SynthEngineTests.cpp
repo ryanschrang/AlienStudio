@@ -982,6 +982,37 @@ static void pwmUnisonTests() {
 }
 
 // PARITY-06: CC 7 (volume), CC 11 (expression) and CC 64 (sustain pedal) on the built-in synth.
+// PARITY-06: a CC 7 or CC 11 change on a sounding note is ramped over a few milliseconds, not stepped.
+static void controllerSmoothingTests() {
+    using namespace alien;
+    const Patch patch{Waveform::sine, 0.001, 0.01, 1.0, 0.02, 20000.0};
+    for (const bool expression : {false, true}) {
+        SynthEngine changed, reference;
+        for (auto* synth : {&changed, &reference}) {
+            synth->prepare(48000); synth->setPatch(patch); synth->noteOn(57, 1.0f, 2);
+            (void)energy(*synth, 4800);
+        }
+        const auto set = [&](int value) {
+            if (expression) changed.setExpressionLevel(2, value); else changed.setVolume(2, value);
+        };
+        double gain = 1.0, largestStep = 0.0;
+        const auto run = [&](int samples) {
+            for (int i = 0; i < samples; ++i) {
+                const float a = changed.nextSample(), b = reference.nextSample();
+                if (std::abs(b) < 0.02f) continue;   // near a zero crossing the ratio says nothing
+                largestStep = std::max(largestStep, std::abs(a / b - gain));
+                gain = a / b;
+            }
+        };
+        set(0); run(4800);
+        require(largestStep < 0.05 && gain < 0.001, "a drop to 0 ramps down");
+        largestStep = 0.0;
+        set(64); run(4800);
+        require(largestStep < 0.05 && std::abs(gain - 64.0 / 127.0) < 0.001, "a rise ramps up and settles on the value");
+    }
+    std::cout << "Built-in synth CC 7 and CC 11 smoothing passed\n";
+}
+
 static void channelControllerTests() {
     using namespace alien;
     const Patch patch{Waveform::sine, 0.001, 0.01, 1.0, 0.02, 20000.0};
@@ -1042,6 +1073,7 @@ static void channelControllerTests() {
 
 int main() {
     using namespace alien;
+    controllerSmoothingTests();
     mpeInstrumentTests();
     slideTargetTests();
     channelControllerTests();
