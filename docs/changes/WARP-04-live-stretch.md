@@ -1,4 +1,0 @@
-roadmap-id: T1-08
-roadmap: Live Stretch (WARP-04): a Song audio clip can be stretched in real time by Signalsmith Stretch in the audio callback, keeping its pitch and following tempo changes and marker edits as they happen, with no cache to prepare. Project format 127 stores the mode. Longer streamed sources, extra live algorithms, edge-drag stretching and Windows listening checks stay open.
-checklist-id: WARP-04
-checklist: Partly done. Live Re-Pitch (resampling) and now Live Stretch (pitch-preserving, real time, decoded clips, forward and untransposed; a reversed or transposed clip falls back to the cached warp). A track plays at most one stretch region at a time and holds one stretcher for its lane and one for its crossfade tail. How it sounds, CPU headroom on a full Song, long streamed sources and edge-drag stretching are still to do.
