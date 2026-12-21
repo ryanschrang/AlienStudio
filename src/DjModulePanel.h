@@ -95,9 +95,17 @@ public:
         };
         auto row = meters.reduced(6, 4);
         const int h = row.getHeight() / 3 - 2;
-        bar(row.removeFromTop(h), last.mainPeakL); row.removeFromTop(3);
-        bar(row.removeFromTop(h), last.mainPeakR); row.removeFromTop(3);
-        bar(row.removeFromTop(h), last.cuePeak);
+        const auto meter = [&](const char* name, float v) {
+            auto r = row.removeFromTop(h);
+            g.setColour(ui::colours::textDim);
+            g.setFont(13.0f);
+            g.drawText(name, r.removeFromLeft(56), juce::Justification::centredLeft);
+            bar(r, v);
+            row.removeFromTop(3);
+        };
+        meter("Main L", last.mainPeakL);
+        meter("Main R", last.mainPeakR);
+        meter("Phones", last.cuePeak);
     }
 
     void resized() override {
@@ -249,6 +257,7 @@ private:
             for (int k = 0; k < 3; ++k) {
                 auto& slider = eq[static_cast<std::size_t>(k)];
                 panel.setupSlider(slider, juce::Slider::LinearVertical, -26.0, 6.0, 0.0);
+                addAndMakeVisible(slider);   // setupSlider parents to the panel; this deck's layout needs it here
                 slider.onValueChange = [this, k] { panel.send(ALIEN_DJ_CMD_EQ_GAIN, deck, eq[static_cast<std::size_t>(k)].getValue(), k); };
                 auto& button = kill[static_cast<std::size_t>(k)];
                 button.setButtonText("Kill");
@@ -262,6 +271,7 @@ private:
                 addAndMakeVisible(button); addAndMakeVisible(label);
             }
             panel.setupSlider(filter, juce::Slider::LinearHorizontal, -1.0, 1.0, 0.0);
+            addAndMakeVisible(filter);
             filter.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FILTER, deck, filter.getValue()); };
             if (panel.svc.fx) {
                 for (int s = 0; s < DjFxChain::slots; ++s) {
@@ -286,6 +296,9 @@ private:
                 fxLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
                 addAndMakeVisible(fxLabel);
             }
+            for (auto* label : {&tempoLabel, &faderLabel, &wetLabel}) label->setJustificationType(juce::Justification::centred);
+            for (auto* label : {&tempoLabel, &faderLabel}) { label->setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(*label); }
+            if (panel.svc.fx) { wetLabel.setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(wetLabel); }
             for (auto* label : {&jumpLabel, &filterLabel}) { label->setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(*label); }
         }
         void resized() override {
@@ -301,8 +314,10 @@ private:
             area.removeFromTop(4);
             auto faders = area.removeFromRight(120);
             auto tempoColumn = faders.removeFromLeft(60);
+            tempoLabel.setBounds(tempoColumn.removeFromTop(18));
             tempoText.setBounds(tempoColumn.removeFromBottom(20));
             tempo.setBounds(tempoColumn);
+            faderLabel.setBounds(faders.removeFromTop(18));
             fader.setBounds(faders.reduced(14, 0));
             area.removeFromRight(8);
             auto row1 = area.removeFromTop(34);
@@ -333,7 +348,10 @@ private:
             area.removeFromTop(6);
             if (panel.svc.fx) {
                 auto fxArea = area.removeFromBottom(22 + DjFxChain::slots * 28);
-                fxLabel.setBounds(fxArea.removeFromTop(22));
+                auto fxHead = fxArea.removeFromTop(22);
+                fxHead.removeFromRight(46);   // above the Edit buttons
+                wetLabel.setBounds(fxHead.removeFromRight(110));
+                fxLabel.setBounds(fxHead);
                 for (int s = 0; s < DjFxChain::slots; ++s) {
                     const auto i = static_cast<std::size_t>(s);
                     auto row = fxArea.removeFromTop(28).reduced(0, 1);
@@ -356,7 +374,7 @@ private:
             }
         }
         void paint(juce::Graphics& g) override {
-            g.setColour(ui::colours::raised);
+            g.setColour(ui::colours::surface);
             g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
             if (phase >= 0.0) {   // where the playhead is in its beat (the marker), and where the other deck's beat is (the line)
                 g.setColour(ui::colours::inset);
@@ -530,6 +548,7 @@ private:
         juce::TextButton loopAuto{"Loop 4"}, loopInButton{"In"}, loopOutButton{"Out"}, reloop{"Reloop"}, loopHalf{"1/2"}, loopDouble{"x2"};
         juce::TextButton jumpBack8{"-8"}, jumpBack4{"-4"}, jumpFwd4{"+4"}, jumpFwd8{"+8"};
         juce::Label jumpLabel{{}, "Beat jump"}, filterLabel{{}, "Filter"};
+        juce::Label tempoLabel{{}, "Tempo"}, faderLabel{{}, "Volume"}, wetLabel{{}, "Dry/wet"};
         std::array<juce::Slider, 3> eq;
         std::array<juce::TextButton, 3> kill;
         std::array<juce::Label, 3> eqLabel;
@@ -568,9 +587,6 @@ private:
         slider.setValue(initial, juce::dontSendNotification);
         slider.setDoubleClickReturnValue(true, initial);
         slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        slider.setColour(juce::Slider::thumbColourId, ui::colours::accent);
-        slider.setColour(juce::Slider::trackColourId, ui::colours::control);
-        slider.setColour(juce::Slider::backgroundColourId, ui::colours::inset);
         addAndMakeVisible(slider);
     }
     void timerCallback() override {
