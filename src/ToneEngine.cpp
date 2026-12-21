@@ -971,10 +971,52 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // out of the per-sample mix; its post-fader key is silence, as the loop would have written.
     std::array<std::size_t, sessionTracks> mixedTracks{};
     std::size_t mixedCount = 0;
+    // REQ-27: a track with inserts after its fader is faded as a whole block first, then those inserts run, and
+    // the mix below takes what leaves them. It is never left out: the inserts may still ring.
+    std::array<bool, sessionTracks> postInserts{};
     for (std::size_t t = 0; t < blockTracks; ++t) {
-        if (!stemCapture && !laneAutomated[t] && !sending[t] && trackMixers[t].settled()
+        postInserts[t] = alien::PluginRuntime::postFaderCount(plugins->racks[t]) > 0 && plugins->preFader[t].getNumSamples() >= samples;
+        if (!postInserts[t] && !stemCapture && !laneAutomated[t] && !sending[t] && trackMixers[t].settled()
             && silentBlock(plugins->tracks[t], samples)) plugins->silentPostFaderKey(t, samples);
         else mixedTracks[mixedCount++] = t;
+    }
+    // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
+    const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
+                                std::array<bool, alien::maxReturns>& automatedSends) -> const alien::TrackSettings& {
+        const double automationTick = automationTicks[static_cast<std::size_t>(i)];
+        if (modeNow != 2 || automationTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        automatedSettings = blockSettings[t];
+        auto& settings = automatedSettings;
+        const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
+        for (const auto& lane : song->timeline.automationLanes) {
+            if (lane.track != static_cast<int>(t) || !lane.enabled || lane.points.empty()) continue;
+            if ((writing >> static_cast<unsigned>(lane.parameter)) & 1u) continue;   // being written: play the control
+            const int send = alien::automation::sendIndex(lane.parameter);
+            if (send >= 0) {
+                settings.send[static_cast<std::size_t>(send)] = lane.valueAt(automationTick, settings.send[static_cast<std::size_t>(send)]);
+                automatedSends[static_cast<std::size_t>(send)] = true;
+            } else if (lane.parameter == alien::automation::Parameter::volume) {
+                automated = true; settings.gain = lane.valueAt(automationTick, settings.gain) * trackDim[t];
+            } else if (lane.parameter == alien::automation::Parameter::pan) {
+                automated = true; settings.pan = lane.valueAt(automationTick, settings.pan);
+            }
+        }
+        return settings;
+    };
+    for (std::size_t t = 0; t < blockTracks; ++t) {
+        if (!postInserts[t]) continue;
+        for (int c = 0; c < 2; ++c) plugins->preFader[t].copyFrom(c, 0, plugins->tracks[t], c, 0, samples);
+        for (int i = 0; i < samples; ++i) {
+            float l = plugins->tracks[t].getSample(0,i), r = plugins->tracks[t].getSample(1,i);
+            alien::TrackSettings automatedSettings;
+            bool automated = false;
+            std::array<bool, alien::maxReturns> automatedSends{};
+            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends);
+            if (automated) trackMixers[t].processAutomated(l, r, settings, anySolo);
+            else trackMixers[t].process(l,r);
+            plugins->tracks[t].setSample(0,i,l); plugins->tracks[t].setSample(1,i,r);
+        }
+        plugins->runPostFader(t, samples);
     }
     for (int i = 0; i < samples; ++i) {
         float left = plugins->live.getSample(0,i), right = plugins->live.getSample(1,i);
@@ -985,34 +1027,16 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         for (std::size_t m = 0; m < mixedCount; ++m) {
             const std::size_t t = mixedTracks[m];
             float l = plugins->tracks[t].getSample(0,i), r = plugins->tracks[t].getSample(1,i);
-            const float preLeft = l, preRight = r;
-            const alien::TrackSettings* current = &blockSettings[t];
+            const bool faded = postInserts[t];   // its fader and post-fader inserts ran above
+            const float preLeft = faded ? plugins->preFader[t].getSample(0,i) : l, preRight = faded ? plugins->preFader[t].getSample(1,i) : r;
             alien::TrackSettings automatedSettings;
             bool automated = false;
             std::array<bool, alien::maxReturns> automatedSends{};
-            const double automationTick = automationTicks[static_cast<std::size_t>(i)];
-            if (modeNow == 2 && automationTick >= 0.0 && laneAutomated[t]) {
-                automatedSettings = blockSettings[t];
-                current = &automatedSettings;
-                auto& settings = automatedSettings;
-                const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
-                for (const auto& lane : song->timeline.automationLanes) {
-                    if (lane.track != static_cast<int>(t) || !lane.enabled || lane.points.empty()) continue;
-                    if ((writing >> static_cast<unsigned>(lane.parameter)) & 1u) continue;   // being written: play the control
-                    const int send = alien::automation::sendIndex(lane.parameter);
-                    if (send >= 0) {
-                        settings.send[static_cast<std::size_t>(send)] = lane.valueAt(automationTick, settings.send[static_cast<std::size_t>(send)]);
-                        automatedSends[static_cast<std::size_t>(send)] = true;
-                    } else if (lane.parameter == alien::automation::Parameter::volume) {
-                        automated = true; settings.gain = lane.valueAt(automationTick, settings.gain) * trackDim[t];
-                    } else if (lane.parameter == alien::automation::Parameter::pan) {
-                        automated = true; settings.pan = lane.valueAt(automationTick, settings.pan);
-                    }
-                }
+            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends);
+            if (!faded) {
+                if (automated) trackMixers[t].processAutomated(l, r, settings, anySolo);
+                else trackMixers[t].process(l,r);
             }
-            const auto& settings = *current;
-            if (automated) trackMixers[t].processAutomated(l, r, settings, anySolo);
-            else trackMixers[t].process(l,r);
             plugins->keyPostFader(t, i, l, r);   // a sidechain key for the buses', returns' and master's FX
             if (stemCapture) { stemCapture->buses[t].setSample(0,i,stemCapture->freezeTrack==static_cast<int>(t)?preLeft:l); stemCapture->buses[t].setSample(1,i,stemCapture->freezeTrack==static_cast<int>(t)?preRight:r); }
             peaks[t] = std::max(peaks[t], std::max(std::abs(l), std::abs(r)));

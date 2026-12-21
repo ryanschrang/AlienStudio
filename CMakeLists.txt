@@ -536,6 +536,8 @@ if(BUILD_TESTING)
     add_test(NAME BrandingAssets
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_branding.py"
             ${ALIEN_STUDIO_BRANDING_TEST_ARGS})
+    add_test(NAME DjInstallerScript
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dj_installer.py")
 endif()
 
 if(BUILD_TESTING)

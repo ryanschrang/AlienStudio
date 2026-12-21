@@ -120,6 +120,7 @@ public:
         bool instrumentAssigned{}, frozen{};
         std::array<Slot,maxEffectSlots> effects;
         int effectCount{};
+        int postFader{};   // REQ-27: how many of the last FX run after the fader (tracks only, not with parallel chains)
         Slot midiEffect;   // REQ-02: runs over the track's MIDI before the instrument and layers hear it
         std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
         std::array<LayerSettings,maxInstrumentLayers> layerSettings;
@@ -229,6 +230,26 @@ public:
     std::array<juce::AudioBuffer<float>, maxReturns> returns;   // what the tracks send to each return, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> buses;       // the tracks routed to each group bus, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> busFeed;     // what other buses send into each bus, lined up behind the slowest of them (ROADMAP 7.2)
+    // REQ-27: a track with post-fader inserts keeps its block from before the fader here, for pre-fader sends and
+    // freezing. Only such tracks hold one (setPostFader).
+    std::array<juce::AudioBuffer<float>, maxSessionTracks> preFader;
+    // Control thread, with the callback detached: how many of the track's last FX run after its fader.
+    void setPostFader(std::size_t track, int count) {
+        racks[track].postFader = count;
+        preFader[track].setSize(count > 0 ? 2 : 0, count > 0 ? blockSize : 0);
+    }
+    // The count that applies now: never more than the rack holds, and none with parallel chains.
+    static int postFaderCount(const Rack& rack) noexcept {
+        return rack.parallel.active() ? 0 : std::clamp(rack.postFader, 0, rack.effectCount);
+    }
+    // Audio thread: the FX after the fader, on the track's faded block. They run on a frozen track too, whose
+    // audio was captured before the fader.
+    void runPostFader(std::size_t t, int samples) {
+        auto& rack = racks[t];
+        for (int i = rack.effectCount - postFaderCount(rack); i < rack.effectCount; ++i) {
+            emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], static_cast<int>(t), fxSlot(i), tracks[t], emptyMidi, std::min(samples, blockSize));
+        }
+    }
     std::array<juce::MidiBuffer, maxSessionTracks> midi;
     int sampleOffset{};
     // T1-04 D11: the most MIDI events (notes, controllers, pitch bend) a track's instrument is given in one block.
@@ -644,7 +665,7 @@ public:
     void runEffects(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
         if (rack.frozen) return;
         if (!rack.parallel.active()) {
-            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), buffer, emptyMidi, samples); }
+            for (int i = 0; i < rack.effectCount - postFaderCount(rack); ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), buffer, emptyMidi, samples); }
             return;
         }
         samples = std::min(samples, blockSize);
@@ -866,7 +887,11 @@ public:
     }
     int trackLatency(std::size_t track) const noexcept {
         const auto& rack = racks[track];
-        if (rack.frozen) return 0;
+        if (rack.frozen) {   // only its post-fader FX still run
+            int latency = 0;
+            for (int i = rack.effectCount - postFaderCount(rack); i < rack.effectCount; ++i) latency += slotLatency(rack.effects[static_cast<std::size_t>(i)]);
+            return std::clamp(latency, 0, maxDelay);
+        }
         const int source = auxSource[track].track;
         if (source < 0) return rackLatency(rack);
         const auto& sender = racks[static_cast<std::size_t>(source)];
