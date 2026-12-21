@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 5u
+#define ALIEN_DJ_ABI_VERSION 6u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -83,7 +83,10 @@ enum {
     ALIEN_DJ_CMD_BEAT_JUMP,         // deck: move the playhead by this many beats (negative goes back)
     ALIEN_DJ_CMD_EQ_GAIN,           // deck, index 0 low 1 mid 2 high: gain in dB, -26 to +6
     ALIEN_DJ_CMD_EQ_KILL,           // deck, index 0-2: 1 silences the band
-    ALIEN_DJ_CMD_FILTER             // deck: -1 low-pass at its lowest, 0 off, +1 high-pass at its highest
+    ALIEN_DJ_CMD_FILTER,            // deck: -1 low-pass at its lowest, 0 off, +1 high-pass at its highest
+    // Version 6.
+    ALIEN_DJ_CMD_HEADPHONE_MIX,     // headphones: 0 the cued decks only, 1 the main mix only
+    ALIEN_DJ_CMD_XF_ASSIGN          // deck: 0 crossfader A side, 1 B side, 2 through (the crossfader has no effect)
 };
 
 struct AlienDjCommand {
@@ -103,7 +106,8 @@ struct AlienDjDeckState {
     double loopInFrames, loopOutFrames;                    // -1 where not marked
     std::int32_t loopActive, killMask;                     // killMask bit 0 low, 1 mid, 2 high
     float eqDb[3], filter;
-    float peak, fader, trimDb, reserved;
+    float peak, fader, trimDb;            // peak: after EQ, effects and trim, before the fader
+    std::int32_t assign;                  // version 6: see ALIEN_DJ_CMD_XF_ASSIGN
     char title[96];
 };
 
@@ -112,6 +116,7 @@ struct AlienDjState {
     AlienDjDeckState deck[ALIEN_DJ_DECKS];
     float crossfader, master, cueLevel, mainPeakL, mainPeakR, cuePeak;
     std::int32_t curve, quantize;
+    float headphoneMix, reserved2;        // version 6
 };
 
 using AlienDjAbiVersionFn = std::uint32_t (*)();

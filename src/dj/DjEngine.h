@@ -123,6 +123,7 @@ public:
     }
     Track* track{};
     bool playing{}, keylock{true}, cueSend{};
+    int assign{};   // crossfader side: 0 A, 1 B, 2 through
     double pos{}, cuePoint{}, tempo{};
     // Analysis, given by the app. bpm 0 means no grid.
     double bpm{}, firstBeat{}, rateScale{1.0}, phaseError{};
@@ -244,6 +245,7 @@ class Engine {
 public:
     static constexpr double maxTrackSeconds = 15.0 * 60.0;
 
+    Engine() { decks[1].assign = 1; }
     ~Engine() {
         for (auto& deck : decks) delete deck.track;
         Cmd pending;
@@ -295,7 +297,7 @@ public:
 
     // Message thread only (single producer).
     bool post(const AlienDjCommand& command) noexcept {
-        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_FILTER) return false;
+        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_XF_ASSIGN) return false;
         Cmd cmd{};
         cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value; cmd.index = command.index;
         return commands.push(cmd);
@@ -441,6 +443,8 @@ private:
                 case ALIEN_DJ_CMD_CROSSFADER_CURVE: curve = c.value >= 0.5 ? 1 : 0; break;
                 case ALIEN_DJ_CMD_MASTER: master = static_cast<float>(std::clamp(c.value, 0.0, 1.5)); break;
                 case ALIEN_DJ_CMD_CUE_LEVEL: cueLevel = static_cast<float>(std::clamp(c.value, 0.0, 1.5)); break;
+                case ALIEN_DJ_CMD_HEADPHONE_MIX: headphoneMix = static_cast<float>(std::clamp(c.value, 0.0, 1.0)); break;
+                case ALIEN_DJ_CMD_XF_ASSIGN: if (d && c.value >= 0.0 && c.value < 3.0) d->assign = static_cast<int>(c.value); break;
                 case ALIEN_DJ_CMD_UNLOAD:
                     if (d) { Track* old = d->install(nullptr); if (old) retired.push(old); }
                     break;
@@ -527,7 +531,7 @@ private:
             deck.strip.process(l, r, n);
             if (insertFn) insertFn(insertUser, d, l, r, n);   // the app's effects, in place
             float deckPeak = 0.0f;
-            const float target = deck.fader * deck.trim * cfGain[d];
+            const float target = deck.fader * deck.trim * (deck.assign == 2 ? 1.0f : cfGain[deck.assign]);
             float& current = smoothed[static_cast<std::size_t>(d)];
             bool& valid = smoothValid[static_cast<std::size_t>(d)];
             if (!valid) current = target;   // a deck that starts plays at its level at once; only changes ramp
@@ -536,7 +540,7 @@ private:
                 current += step;
                 mainL[i] += l[i] * current;
                 mainR[i] += r[i] * current;
-                deckPeak = std::max({deckPeak, std::abs(l[i]), std::abs(r[i])});
+                deckPeak = std::max({deckPeak, std::abs(l[i] * deck.trim), std::abs(r[i] * deck.trim)});
                 if (deck.cueSend && cueL && cueR) { cueL[i] += l[i] * deck.trim; cueR[i] += r[i] * deck.trim; }
             }
             current = target;
@@ -545,6 +549,10 @@ private:
         }
         float pl = 0.0f, pr = 0.0f, pc = 0.0f;
         for (int i = 0; i < n; ++i) {
+            if (cueL && cueR) {   // the headphone blend takes the mix before the master level
+                cueL[i] += (mainL[i] - cueL[i]) * headphoneMix;
+                cueR[i] += (mainR[i] - cueR[i]) * headphoneMix;
+            }
             mainL[i] = std::clamp(mainL[i] * master, -1.0f, 1.0f);
             mainR[i] = std::clamp(mainR[i] * master, -1.0f, 1.0f);
             pl = std::max(pl, std::abs(mainL[i])); pr = std::max(pr, std::abs(mainR[i]));
@@ -580,11 +588,11 @@ private:
             out.killMask = (deck.strip.killed(0) ? 1 : 0) | (deck.strip.killed(1) ? 2 : 0) | (deck.strip.killed(2) ? 4 : 0);
             for (int k = 0; k < 3; ++k) out.eqDb[k] = deck.strip.bandDb(k);
             out.filter = deck.strip.filterAmount();
-            out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb;
+            out.peak = deck.peak; out.fader = deck.fader; out.trimDb = deck.trimDb; out.assign = deck.assign;
             if (deck.track) std::memcpy(out.title, deck.track->title, sizeof(out.title));
         }
         s.crossfader = crossfader; s.master = master; s.cueLevel = cueLevel;
-        s.mainPeakL = peakL; s.mainPeakR = peakR; s.cuePeak = peakCue; s.curve = curve; s.quantize = quantize;
+        s.mainPeakL = peakL; s.mainPeakR = peakR; s.cuePeak = peakCue; s.curve = curve; s.quantize = quantize; s.headphoneMix = headphoneMix;
         published.write(s);
     }
 
@@ -596,7 +604,7 @@ private:
     Seqlock<AlienDjState> published;
     std::array<float, ALIEN_DJ_DECKS> smoothed{0.0f, 0.0f};
     std::array<bool, ALIEN_DJ_DECKS> smoothValid{false, false};
-    float crossfader{0.5f}, master{1.0f}, cueLevel{1.0f}, peakL{}, peakR{}, peakCue{};
+    float crossfader{0.5f}, master{1.0f}, cueLevel{1.0f}, headphoneMix{}, peakL{}, peakR{}, peakCue{};
     int curve{1};
     bool quantize{};
     AlienDjInsertFn insertFn{};

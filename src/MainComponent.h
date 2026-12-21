@@ -2917,7 +2917,7 @@ private:
             // DJ-02: the module's audio joins the device next to the engine; JUCE sums every registered callback.
             // DJ-05: the deck effects run inside the module's render through this hook, set before audio starts.
             if (djModule.api().setInsert) djModule.api().setInsert(djModule.instance(), &alien::dj::DjFxChain::insert, &djFx);
-            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput, &djFx);
+            djAudio = std::make_unique<alien::dj::DjHostAudio>(djModule.api(), djModule.instance(), engine.cueOutput, &djFx, &djRecorder);
             audio.addAudioCallback(djAudio.get());
         }
     }
@@ -2925,6 +2925,7 @@ private:
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
         alien::dj::DjPanelServices services{&djModule, djAudio.get(), &djDecoder};
         services.fx = &djFx;
+        services.recorder = &djRecorder;
         services.hostedEffects = [this] {
             std::vector<juce::PluginDescription> found;
             for (const auto& d : knownPlugins.getTypes())
@@ -5720,6 +5721,7 @@ private:
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
     alien::dj::DjFxChain djFx;   // declared before djAudio: it is destroyed after the audio callback is gone
+    alien::dj::DjRecorder djRecorder;   // before djAudio, which feeds it
     std::unique_ptr<alien::dj::DjHostAudio> djAudio;
     alien::dj::DjTrackDecoder djDecoder;
     alien::prefs::Appearance appearance;

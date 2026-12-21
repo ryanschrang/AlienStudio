@@ -690,6 +690,23 @@ if(BUILD_TESTING)
     target_include_directories(DjMixerTests PRIVATE src)
     target_compile_features(DjMixerTests PRIVATE cxx_std_20)
     add_test(NAME DjMixerTests COMMAND DjMixerTests)
+    # DJ-07: recording the DJ output to a WAV.
+    add_executable(DjRecorderTests tests/DjRecorderTests.cpp)
+    target_include_directories(DjRecorderTests PRIVATE src)
+    target_compile_definitions(DjRecorderTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(DjRecorderTests PRIVATE juce::juce_audio_formats Threads::Threads)
+    add_test(NAME DjRecorderTests COMMAND DjRecorderTests)
+    set_tests_properties(DjRecorderTests PROPERTIES TIMEOUT 60)
+    # DJ-07: the window's layout, with the real module.
+    add_executable(DjPanelLayoutTests tests/DjPanelLayoutTests.cpp)
+    target_include_directories(DjPanelLayoutTests PRIVATE src)
+    target_compile_features(DjPanelLayoutTests PRIVATE cxx_std_20)
+    target_compile_definitions(DjPanelLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(DjPanelLayoutTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
+        juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+    add_dependencies(DjPanelLayoutTests AlienDJ)
+    add_test(NAME DjPanelLayoutTests COMMAND DjPanelLayoutTests $<TARGET_FILE:AlienDJ>)
+    set_tests_properties(DjPanelLayoutTests PROPERTIES TIMEOUT 120)
     # DJ-03: beat grid and track analysis (needs the sample tempo and key detectors, which use JUCE).
     add_executable(DjBeatGridTests tests/DjBeatGridTests.cpp)
     target_include_directories(DjBeatGridTests PRIVATE src)
