@@ -1,6 +1,5 @@
 #pragma once
 #include "PianoRollProcessing.h"
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -20,17 +19,30 @@ struct ClipboardResult {
     bool changed() const noexcept { return status == ClipboardStatus::pasted; }
 };
 
+class PianoRollClipboard;
+
+// What an edit did beyond the notes themselves, for an owner that keeps controller lanes the editor does not hold
+// (multi-clip editing).
+struct PianoRollEditDetails {
+    bool scaleTimes{};                          // Stretch and Time warp: points scale with their notes
+    const PianoRollClipboard* pasted{};         // Paste and Duplicate: the block that went in...
+    double pasteStep{};                         // ...and where
+};
+
 // An editor-owned, session-only clipboard. This fixed snapshot is independent
 // of the source notes and the operating-system clipboard. Copying never edits
 // the clip; empty/stale selections leave the previous snapshot available.
 class PianoRollClipboard {
 public:
-    bool empty() const noexcept { return count == 0; }
-    std::size_t size() const noexcept { return count; }
+    bool empty() const noexcept { return notes.empty(); }
+    std::size_t size() const noexcept { return notes.size(); }
     double lengthSteps() const noexcept { return PianoRollPattern::fromTicks(extentTicks); }
-    void clear() noexcept { notes = {}; controls.clear(); count = 0; extentTicks = 0; }
+    void clear() noexcept { notes.clear(); controls.clear(); extentTicks = 0; }
 
-    ClipboardResult copy(const PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
+    // `points` are the selected notes' controller points, for an owner that keeps the lanes outside `pattern`
+    // (multi-clip editing); without it they are taken from the pattern's own lanes.
+    ClipboardResult copy(const PianoRollPattern& pattern, const PianoRollSelection& selection,
+                         const std::vector<MidiControllerPoint>* points = nullptr) noexcept {
         if (!pattern.valid() || !selection.valid()) return {ClipboardStatus::invalidInput};
         PianoRollSelection retained = selection;
         retained.retain(pattern);
@@ -45,19 +57,20 @@ public:
             const auto& note = pattern.notes[i];
             const int offset = pattern.toTicks(note.startStep) - first;
             const int length = pattern.toTicks(note.lengthSteps);
-            replacement.notes[replacement.count++] = {note.pitch, offset, length, note.velocity, note.probability, note.expression, note.performance};
+            replacement.notes.push_back({note.pitch, offset, length, note.velocity, note.probability, note.expression, note.performance});
             replacement.extentTicks = std::max(replacement.extentTicks, offset + length);
         }
         // PARITY-06: the block's controller points, its end included. A point only an unselected note owns stays.
         std::vector<std::size_t> owners;
-        for (const auto& point : pattern.controllers) {
+        for (const auto& point : points != nullptr ? *points : pattern.controllers) {
             const int offset = point.tick - first;
             if (offset < 0 || offset > replacement.extentTicks) continue;
-            controllerOwners(pattern.notes, point.tick, owners);
-            if (std::any_of(owners.begin(), owners.end(), [&](auto i) { return retained.contains(pattern.notes[i].id); }))
+            if (points == nullptr) controllerOwners(pattern.notes, point.tick, owners);
+            if (points != nullptr
+                || std::any_of(owners.begin(), owners.end(), [&](auto i) { return retained.contains(pattern.notes[i].id); }))
                 replacement.controls.push_back({offset, point.controller, point.value});
         }
-        *this = replacement;
+        *this = std::move(replacement);
         return {ClipboardStatus::copied, retained, pattern.fromTicks(first),
                 pattern.fromTicks(first + extentTicks)};
     }
@@ -74,14 +87,13 @@ public:
         if (std::abs(insertionStep * pattern.ticksPerStep - insertion) > 1e-7)
             return {ClipboardStatus::invalidInput};
         if (empty()) return {ClipboardStatus::emptyClipboard};
-        if (count > pattern.maxNotes - pattern.notes.size()) return {ClipboardStatus::capacityExceeded};
+        if (notes.size() > pattern.maxNotes - pattern.notes.size()) return {ClipboardStatus::capacityExceeded};
         if (extentTicks > pattern.loopSteps * pattern.ticksPerStep - insertion)
             return {ClipboardStatus::outOfBounds};
 
         auto edited = pattern;
         PianoRollSelection pasted;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto& note = notes[i];
+        for (const auto& note : notes) {
             const auto id = edited.add(note.pitch, pattern.fromTicks(insertion + note.offsetTicks),
                                        pattern.fromTicks(note.lengthTicks), note.velocity, note.probability);
             if (id == 0 || !pasted.add(id)) return {ClipboardStatus::invalidInput};
@@ -100,9 +112,8 @@ public:
                 pattern.fromTicks(insertion + extentTicks)};
     }
 
-private:
-    struct Note { int pitch{}, offsetTicks{}, lengthTicks{}; float velocity{}, probability{1.0f}; NoteExpression expression{}; NotePerformance performance{}; };
-    struct Control { int offsetTicks{}, controller{}, value{}; };
+    // The controller half of a paste, at `insertion` ticks. `existing` is the pattern before the paste: points its
+    // notes cover are kept. False when the points do not fit.
     bool pasteControllers(PianoRollPattern& edited, const PianoRollPattern& existing, int insertion) const noexcept {
         std::erase_if(edited.controllers, [&](const MidiControllerPoint& point) {
             if (point.tick <= insertion || point.tick >= insertion + extentTicks
@@ -126,9 +137,12 @@ private:
         }
         return true;
     }
-    std::array<Note, PianoRollPattern::maxNotes> notes{};
+private:
+    struct Note { int pitch{}, offsetTicks{}, lengthTicks{}; float velocity{}, probability{1.0f}; NoteExpression expression{}; NotePerformance performance{}; };
+    struct Control { int offsetTicks{}, controller{}, value{}; };
+    // On the heap: up to maxNotes of these is about half a megabyte, and Duplicate holds two clipboards.
+    std::vector<Note> notes;
     std::vector<Control> controls;
-    std::size_t count{};
     int extentTicks{};
 };
 
@@ -137,17 +151,20 @@ private:
 // timing. A temporary clipboard leaves the editor's copied material intact.
 inline ClipboardResult duplicatePianoRollSelection(PianoRollPattern& pattern,
                                                    const PianoRollSelection& selection,
-                                                   double gridSteps = 1.0, bool withControllers = true) noexcept {
+                                                   double gridSteps = 1.0, bool withControllers = true,
+                                                   const std::vector<MidiControllerPoint>* points = nullptr,
+                                                   PianoRollClipboard* used = nullptr) noexcept {
     if (!std::isfinite(gridSteps) || gridSteps < pattern.timeQuantum || gridSteps > pattern.maxLoopSteps)
         return {ClipboardStatus::invalidInput};
     const int grid = pattern.toTicks(gridSteps);
     if (std::abs(gridSteps * pattern.ticksPerStep - grid) > 1e-7)
         return {ClipboardStatus::invalidInput};
     PianoRollClipboard temporary;
-    const auto copied = temporary.copy(pattern, selection);
+    const auto copied = temporary.copy(pattern, selection, points);
     if (copied.status != ClipboardStatus::copied) return copied;
     const int end = pattern.toTicks(copied.endStep);
     const int insertion = ((end + grid - 1) / grid) * grid;
+    if (used != nullptr) *used = temporary;   // the block that goes in, for an owner that keeps the lanes
     return temporary.paste(pattern, pattern.fromTicks(insertion), withControllers);
 }
 }
