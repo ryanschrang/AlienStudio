@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 8u
+#define ALIEN_DJ_ABI_VERSION 9u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -49,6 +49,8 @@ struct AlienDjInfo {
 #define ALIEN_DJ_DECKS 2
 #define ALIEN_DJ_OVERVIEW_BINS 1024
 #define ALIEN_DJ_HOT_CUES 8
+#define ALIEN_DJ_SAMPLE_PADS 8
+#define ALIEN_DJ_SAMPLE_NAME 24
 
 // What a command's `value` means. Decks are 0 and 1; commands that are not about a deck ignore `deck`.
 enum {
@@ -97,7 +99,12 @@ enum {
     ALIEN_DJ_CMD_ROLL,              // deck: hold a loop of `value` beats (0.125 to 2); 0 lets go, always slipped
     ALIEN_DJ_CMD_BRAKE,             // deck: 1 slows to a stop in about a second; 0 lets go (resumes with slip)
     ALIEN_DJ_CMD_REVERSE,           // deck: 1 plays backwards while held, 0 lets go
-    ALIEN_DJ_CMD_HOT_CUE_RELEASE    // deck: the hot cue pad was let go (returns, with slip)
+    ALIEN_DJ_CMD_HOT_CUE_RELEASE,   // deck: the hot cue pad was let go (returns, with slip)
+    // Version 9. The sampler: `index` is the pad, 0-7.
+    ALIEN_DJ_CMD_SAMPLE_TRIGGER,    // value 1 plays from the start (a looping pad that is playing stops), 0 stops
+    ALIEN_DJ_CMD_SAMPLE_LOOP,       // 1 the pad loops, 0 it plays once
+    ALIEN_DJ_CMD_SAMPLE_CLEAR,      // empty the pad
+    ALIEN_DJ_CMD_SAMPLER_LEVEL      // all pads, 0 to 1.5, mixed in before the master level
 };
 
 struct AlienDjCommand {
@@ -131,6 +138,9 @@ struct AlienDjState {
     float crossfader, master, cueLevel, mainPeakL, mainPeakR, cuePeak;
     std::int32_t curve, quantize;
     float headphoneMix, reserved2;        // version 6
+    float samplerLevel;                                          // version 9
+    std::uint32_t sampleLoaded, samplePlaying, sampleLoop;       // bit per pad
+    char sampleName[ALIEN_DJ_SAMPLE_PADS][ALIEN_DJ_SAMPLE_NAME];
 };
 
 using AlienDjAbiVersionFn = std::uint32_t (*)();
@@ -149,6 +159,9 @@ using AlienDjOverviewFn = int (*)(void*, int deck, float* peaks, int bins); // P
 using AlienDjInsertFn = void (*)(void* user, int deck, float* left, float* right, int frames);
 // Message thread, with the audio callback not running (before audio starts, or after it stops). Null clears it.
 using AlienDjSetInsertFn = int (*)(void*, AlienDjInsertFn, void* user);
+// Version 9. Like load_track, into a sampler pad: up to a minute, at the prepared rate.
+using AlienDjLoadSampleFn = int (*)(void*, int pad, const float* left, const float* right, std::int64_t frames,
+                                    double sampleRate, const char* nameUtf8);
 using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, float* cueL, float* cueR);   // Overwrites the four buffers.
 
 }
@@ -164,3 +177,4 @@ using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, 
 #define ALIEN_DJ_FN_OVERVIEW "alien_dj_overview"
 #define ALIEN_DJ_FN_SET_INSERT "alien_dj_set_insert"
 #define ALIEN_DJ_FN_RENDER "alien_dj_render"
+#define ALIEN_DJ_FN_LOAD_SAMPLE "alien_dj_load_sample"

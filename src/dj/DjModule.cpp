@@ -67,6 +67,11 @@ ALIEN_DJ_EXPORT int alien_dj_load_track(void* instance, int deck, const float* l
     return instance && self(instance)->engine.loadTrack(deck, left, right, frames, sampleRate, titleUtf8) ? 1 : 0;
 }
 
+ALIEN_DJ_EXPORT int alien_dj_load_sample(void* instance, int pad, const float* left, const float* right, std::int64_t frames,
+                                         double sampleRate, const char* nameUtf8) {
+    return instance && self(instance)->engine.loadSample(pad, left, right, frames, sampleRate, nameUtf8) ? 1 : 0;
+}
+
 ALIEN_DJ_EXPORT int alien_dj_command(void* instance, const AlienDjCommand* command) {
     return instance && command && self(instance)->engine.post(*command) ? 1 : 0;
 }

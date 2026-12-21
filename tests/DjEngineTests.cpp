@@ -609,6 +609,29 @@ int main() {
         pump(e, static_cast<int>(rate * 1.5));
         check(e.state().deck[0].playing == 0 && near(pos() - before, rate * 0.5, rate * 0.02), "brake ends paused after about half a second of travel");
     }
+    {   // DJ-10: sampler pads play into the main mix, once or looping, before the master level.
+        Engine e; e.prepare(rate, 256);
+        const auto a = dc(0.2f, 0.01);   // 480 frames
+        check(e.loadSample(2, a.l.data(), a.r.data(), 480, rate, "Hit"), "load a pad");
+        check(!e.loadSample(8, a.l.data(), a.r.data(), 480, rate, "x") && !e.loadSample(0, a.l.data(), a.r.data(), 480, 44100.0, "x"), "bad pad and rate refused");
+        const auto trigger = [&](double v) { e.post({ALIEN_DJ_CMD_SAMPLE_TRIGGER, 0, v, 2}); };
+        trigger(1.0);
+        auto o = pump(e, 960);
+        check(near(o.mL[100], 0.2, 1e-6) && o.mL[600] == 0.0f, "plays once");
+        auto s = e.state();
+        check(s.sampleLoaded == 4u && s.samplePlaying == 0u && std::string(s.sampleName[2]) == "Hit", "state");
+        e.post({ALIEN_DJ_CMD_SAMPLE_LOOP, 0, 1.0, 2});
+        e.post({ALIEN_DJ_CMD_SAMPLER_LEVEL, 0, 0.5});
+        cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5);
+        trigger(1.0);
+        o = pump(e, 2000);
+        check(near(o.mL[1900], 0.05, 1e-6) && e.state().samplePlaying == 4u, "loops, under the sampler and master levels");
+        trigger(1.0);
+        check(pump(e, 256).mL[100] == 0.0f, "pressing a looping pad again stops it");
+        e.post({ALIEN_DJ_CMD_SAMPLE_CLEAR, 0, 0.0, 2});
+        trigger(1.0);
+        check(pump(e, 256).mL[100] == 0.0f && e.state().sampleLoaded == 0u, "emptied");
+    }
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "DjEngineTests passed\n";
     return 0;
