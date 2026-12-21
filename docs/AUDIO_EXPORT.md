@@ -8,6 +8,8 @@ Choose **File > Export song** or **File > Export loop**. The dialog offers the s
 
 MP3 encodes at 320 kbps. It uses 44.1 or 48 kHz, halving 88.2 or 96 kHz renders for the MP3 only. M4A uses AAC-LC at 256 kbps for stereo or 128 kbps for mono. MP3 and M4A need a separate FFmpeg executable with libmp3lame and AAC encoding. Alien Studio looks on PATH or prompts you to select the executable. [FFmpeg downloads](https://ffmpeg.org/download.html)
 
+**Normalize** can aim for a true peak of -1 dBTP, or for an integrated loudness of -14, -16, -18 or -23 LUFS. A loudness target applies one gain to the whole render and never takes the true peak above -1 dBTP; nothing is limited. When the peak limit comes first, or the loudness cannot be measured (silence, or less than 400 ms), the export message says so. Command scripts set it with `SetExportSettings` (`normalize` true and `loudnessTarget`).
+
 All copies use the same range and channel count from one Song render. When Normalize is enabled, the encoders apply the same gain to a temporary floating-point render. Dither applies to the lossless integer file. The export report measures the mix before format-specific dither or compression.
 
 A cancelled or failed batch leaves existing folders untouched. Mixdown choices and tags apply to the current export.

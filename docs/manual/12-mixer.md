@@ -86,3 +86,30 @@ A track folder can link the parameters of its tracks. When you change a plugin p
 ## CPU and latency readouts
 
 When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Use these readouts to find tracks to freeze (see Section 13.6).
+
+## Mastering
+
+Click **Show FX** and choose **Master FX**. Below the destination you see the tools for finishing a mix.
+
+### Meters
+
+- **Loudness** shows the Master output in LUFS: **M** (momentary), **S** (short-term) and **I** (integrated, since the last reset).
+- **Stereo** shows correlation, width and balance. A correlation below zero means that parts of the mix cancel when played in mono.
+- The spectrum shows the frequency balance of the Master output.
+
+### The mastering assistant
+
+1. Choose a target: a style with its loudness in LUFS, a custom loudness, or **Match the reference track**.
+2. Choose a **Strength**. **Light** moves the EQ less and closes half of the loudness gap. **Strong** moves the EQ more.
+3. Choose a **Compressor** character: **Gentle**, **Transparent** or **Punch**.
+4. Click **Analyse and master**. Alien Studio renders the Song and adds a Mastering EQ, Mastering compressor and Mastering limiter to Master FX.
+
+Running it again replaces those three effects instead of adding more. If you rename one, it stays. One undo step removes the change.
+
+The targets are starting points. Listen, and adjust the effects by ear.
+
+### Reference track
+
+Click **Reference...** to load a finished song to compare with. **Hear reference** switches between it and your mix. Under **Reference level** you can match it to your mix's loudness, match it to the mastering target, or play it as it is. **Compare without FX** lets you hear your mix without Master FX at matched loudness.
+
+The project saves the target, strength, compressor character, reference level and the reference file's location. It does not copy the reference file, and neither does **Save portable**.

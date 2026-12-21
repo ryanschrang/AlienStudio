@@ -712,3 +712,16 @@ Native listening and display checks remain pending.
   bright mix, export the Song to WAV and read the true peak in the export report: it should be at or under
   -1.0 dBTP. Turn **True peak** off, export again: the true peak may read above -1.0 while the sample peak
   still does not. Turn it on and off during playback: no click, and the reported latency does not change.
+
+## Mastering assistant, reference, meters and loudness export (T2-03)
+
+Native listening and display checks remain pending.
+
+- Master FX: the Loudness and Stereo readouts and the spectrum move with playback; Reset restarts the integrated value.
+- Analyse and master with each Strength and Compressor choice: listen for pumping or harshness. Run it twice: there
+  is still one Mastering EQ, compressor and limiter. One Undo restores the previous chain.
+- Load a reference; switch Hear reference during playback: no click, and the level matching sounds even. Try each
+  Reference level choice, and Compare without FX.
+- Save, close and reopen: target, choosers and reference return. Rename the reference file and reopen: a message
+  names it, and Remove reference clears it.
+- Export with each Normalize choice and compare the export message with another loudness meter.

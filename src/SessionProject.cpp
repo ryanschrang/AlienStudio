@@ -629,6 +629,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         settings->setProperty("format", juce::String(e.formatId())); settings->setProperty("bitDepth", e.bitDepth);
         settings->setProperty("dither", e.dither); settings->setProperty("sampleRate", e.sampleRate);
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
+        if (e.loudnessTarget != 0) settings->setProperty("loudnessTarget", e.loudnessTarget);   // T2-03 (format 141)
         rootObject->setProperty("export", juce::var(settings));
     }
     if (!project.mastering.isDefault()) {   // T2-03 (format 140)
@@ -1758,6 +1759,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (object->hasProperty("normalize")) {   // format 64
             if (static_cast<int>(version) < 64 || !object->getProperty("normalize").isBool()) { error = "Invalid project export normalize setting."; return false; }
             e.normalize = static_cast<bool>(object->getProperty("normalize"));
+        }
+        if (object->hasProperty("loudnessTarget")) {   // T2-03 (format 141)
+            const auto value = object->getProperty("loudnessTarget");
+            if (static_cast<int>(version) < 141 || !(value.isInt() || value.isInt64())) { error = "Invalid project export loudness target."; return false; }
+            e.loudnessTarget = static_cast<int>(value);
         }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;

@@ -3316,7 +3316,9 @@ private:
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
-        window->addComboBox("normalize", {"No normalizing", "Normalize to -1 dBTP"}, "Normalize");
+        juce::StringArray levelling{"No normalizing", "Normalize to -1 dBTP"};
+        for (const int lufs : alien::ExportFileSettings::loudnessTargets) levelling.add("Normalize to " + juce::String(lufs) + " LUFS (peaks under -1 dBTP)");
+        window->addComboBox("normalize", levelling, "Normalize");
         // Hardware (External Instrument, External Audio Effect) only runs on the audio device, so a project that uses any
         // is exported in real time: the Song plays once through the device while the mix is recorded.
         const auto hardware = alien::externalDeviceBlockingRender(alien::toProjectData(controller.document()), -1);
@@ -3339,7 +3341,10 @@ private:
         window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
         window->getComboBoxComponent("bits")->setSelectedItemIndex(last.bitDepth == 16 ? 0 : last.bitDepth == 24 ? 1 : 2, juce::dontSendNotification);
         window->getComboBoxComponent("dither")->setSelectedItemIndex(last.dither ? 0 : 1, juce::dontSendNotification);
-        window->getComboBoxComponent("normalize")->setSelectedItemIndex(last.normalize ? 1 : 0, juce::dontSendNotification);
+        const auto& targets = alien::ExportFileSettings::loudnessTargets;   // item 2 on: one per loudness target
+        const auto lastTarget = std::find(targets.begin(), targets.end(), last.loudnessTarget);
+        window->getComboBoxComponent("normalize")->setSelectedItemIndex(!last.normalize ? 0
+            : lastTarget == targets.end() ? 1 : 2 + static_cast<int>(lastTarget - targets.begin()), juce::dontSendNotification);
         window->getComboBoxComponent("rate")->setSelectedItemIndex(static_cast<int>(std::find(offered.begin(), offered.end(), last.sampleRate) - offered.begin()),
                                                                      juce::dontSendNotification);
         window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
@@ -3362,7 +3367,10 @@ private:
             const int bits = window->getComboBoxComponent("bits")->getSelectedItemIndex();
             settings.bitDepth = bits == 0 ? 16 : bits == 2 ? 32 : 24;
             settings.dither = window->getComboBoxComponent("dither")->getSelectedItemIndex() == 0;
-            settings.normalize = window->getComboBoxComponent("normalize")->getSelectedItemIndex() == 1;
+            const int levelling = window->getComboBoxComponent("normalize")->getSelectedItemIndex();
+            settings.normalize = levelling >= 1;
+            if (levelling >= 2 && levelling - 2 < static_cast<int>(alien::ExportFileSettings::loudnessTargets.size()))
+                settings.loudnessTarget = alien::ExportFileSettings::loudnessTargets[static_cast<std::size_t>(levelling - 2)];
             const auto& rateChoices = alien::ExportFileSettings::sampleRates;
             settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
@@ -3852,6 +3860,8 @@ private:
                 + " dBTP  |  Sample peak " + dbfs(levels->peak)
                 + " dBFS  |  RMS " + dbfs(levels->rms)
                 + " dBFS  |  " + summary;
+            if (const auto note = options.file.loudnessNote(levels->integratedLufs); note.isNotEmpty())
+                summary = note + "  |  " + summary;
         }
         return summary;
     }
@@ -5093,7 +5103,7 @@ private:
         menu.addItem(2,"Match my mix's loudness (measured on Master)",referenceAudio!=nullptr,referenceMatch==M::mix);
         menu.addItem(4,"Match the mastering target",referenceAudio!=nullptr,referenceMatch==M::target);
         menu.addItem(5,"Play it as it is",referenceAudio!=nullptr,referenceMatch==M::asIs);
-        menu.addItem(3,"Remove reference",referenceAudio!=nullptr);
+        menu.addItem(3,"Remove reference",referenceAudio!=nullptr||controller.document().mastering.referencePath.isNotEmpty());
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.referenceButton()),[safe](int id){
             if(safe==nullptr)return;

@@ -1080,6 +1080,12 @@ static void exportSettingsCommandChecks() {
         const auto left = cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"wav\", \"bitDepth\": 24, \"dither\": false, \"sampleRate\": 48000}"), error);
         require(left && !std::get<cmd::SetExportSettings>(*left).settings.normalize, "a script that leaves normalize out does not normalize");
         require(cmd::describe(d, cmd::Command{normalized}).contains("normalized to -1 dBTP"), "it describes itself");
+        auto loud = normalized; loud.settings.loudnessTarget = -16;   // T2-03
+        const auto loudAgain = cmd::parse(cmd::name(cmd::Command{loud}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{loud}))), error);
+        const auto* loudBack = loudAgain ? std::get_if<cmd::SetExportSettings>(&*loudAgain) : nullptr;
+        require(loudBack && loudBack->settings == loud.settings, "a loudness target round-trips through the script form");
+        auto wrong = loud; wrong.settings.loudnessTarget = -12;
+        require(!commands.execute(wrong).ok, "a loudness target that is not offered is refused");
     }
 }
 
