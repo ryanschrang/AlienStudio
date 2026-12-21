@@ -100,6 +100,13 @@ bool ProjectController::redo() {
     return false;
 }
 
+bool ProjectController::jumpToHistory(std::uint64_t node) {
+    if (take.active || songTake.active) return false;
+    DocumentHistory::Step step;
+    if (const auto* state = history.jumpTo(node, step)) { restore(*state, step); return true; }
+    return false;
+}
+
 void ProjectController::newProject() {
     abandonRecording();
     engine.playing.store(false);
@@ -3542,6 +3549,8 @@ std::size_t ProjectController::releaseUnreachableAudio(std::uint32_t nowMs) {
     if (busy || warpWorkActive || isRecording() || engine.playing.load()) return 0;
     if (unreachableSwept && nowMs - unreachableSweptAt < 1000) return 0;
     unreachableSwept = true; unreachableSweptAt = nowMs;
+    // REQ-26: old undo branches are kept while there is room for them.
+    if (availableAudioBytes() < maxSessionAudioBytes / 4) history.dropSideBranches();
     // D17: rack files no channel names, now or in any undo/redo step, leave the caches first.
     std::set<std::string> reachableRackFiles;
     history.forEachDocument([&](const ProjectDocument& state) { addRackFiles(state.channelRack, reachableRackFiles); });

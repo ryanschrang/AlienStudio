@@ -1,0 +1,2 @@
+checklist-id: REQ-26
+checklist: REQ-26 (part 2): branching, searchable undo with snapshots: editing after an Undo keeps the old branch. **Edit > Undo history...** lists every state of every branch, searches them, goes to one (double-click or Enter) and names the current one as a snapshot. At 200 states the oldest unnamed state off the current branch is dropped first, and all of them when the session is close to its audio memory limit. The history lasts for the session; it is not saved with the project. Covered by ProjectControllerTests; the window is not click-tested.

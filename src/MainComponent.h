@@ -17,6 +17,7 @@
 #include "ProjectController.h"
 #include "StepSequencerView.h"
 #include "ChannelRackView.h"
+#include "HistoryPanel.h"
 #include "TimelineView.h"
 #include "SessionView.h"
 #include "ControllerDispatcher.h"
@@ -476,6 +477,7 @@ public:
 
     ~MainComponent() override {
         if (channelMacroWindow != nullptr) delete channelMacroWindow.getComponent();
+        if (historyWindow != nullptr) delete historyWindow.getComponent();
         alien::stock::ExternalInstrument::midiLabel = nullptr;
         pluginHost.onParameterTouched = {};
         pluginHost.linkedRacks = {};
@@ -898,6 +900,7 @@ private:
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
                 case Menu::undo:undo();break;
                 case Menu::redo:redo();break;
+                case Menu::undoHistory:showUndoHistory();break;
                 case Menu::devices:case Menu::midiSettings:workspace.showDevices(true);break;
                 case Menu::keyboard:
                     // Release the UI's held notes without interrupting external MIDI or playback.
@@ -2093,6 +2096,29 @@ private:
     // Undo / redo / file commands --------------------------------------------
     void undo() { if (projectBusy || controller.isBusy() || controller.isRecording()) return; snapshotPlugins(SnapshotReason::whenEdited); releaseNotes(); controller.undo(); }
     void redo() { if (projectBusy || controller.isBusy() || controller.isRecording()) return; snapshotPlugins(SnapshotReason::whenEdited); releaseNotes(); controller.redo(); }
+    // REQ-26: the history list, in a window of its own.
+    juce::Component::SafePointer<juce::DialogWindow> historyWindow;
+    void showUndoHistory() {
+        if (historyWindow != nullptr) delete historyWindow.getComponent();
+        const juce::Component::SafePointer<MainComponent> safe(this);
+        auto panel = std::make_unique<alien::HistoryPanel>();
+        panel->rows = [safe] { return safe != nullptr ? safe->controller.historyRows() : std::vector<alien::DocumentHistory::Row>{}; };
+        panel->jump = [safe](std::uint64_t node) {
+            if (safe == nullptr || safe->projectBusy || safe->controller.isBusy() || safe->controller.isRecording()) return;
+            safe->snapshotPlugins(SnapshotReason::whenEdited);
+            safe->releaseNotes();
+            safe->controller.jumpToHistory(node);
+        };
+        panel->name = [safe](const juce::String& name) { if (safe != nullptr) safe->controller.nameHistoryState(name); };
+        panel->refresh();
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "Undo history";
+        options.dialogBackgroundColour = alien::ui::colours::window;
+        options.content.setOwned(panel.release());
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        historyWindow = options.launchAsync();
+    }
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
