@@ -1,6 +1,7 @@
 #include "MidiControllerProfile.h"
 #include "MidiPadBank.h"
 #include "LaunchpadX.h"
+#include "Push2.h"
 #include "MackieControl.h"
 #include "MackieHui.h"
 #include <vector>
@@ -54,6 +55,40 @@ static void checkLaunchpadX() {
     check(session.trackOffset() == 0 && session.sceneOffset() == 0, "deleting tracks or scenes clamps banks");
     session.reset();
     check(!session.handle({0x90, 81, 127}), "new device session starts clear");
+}
+
+static void checkPush2() {
+    using namespace push2;
+    check(isUserPortName("MIDIIN2 (Ableton Push 2)") && isUserPortName("MIDIOUT2 (Ableton Push 2) 1")
+        && isUserPortName("Ableton Push 2 User Port") && !isUserPortName("Ableton Push 2")
+        && !isUserPortName("Ableton Push 2 Live Port") && !isUserPortName("MIDIIN2 (LPX MIDI)"),
+        "find the Push 2 User port without taking the Live port");
+    check(userMode(true) == SysEx{0xf0, 0, 0x21, 0x1d, 1, 1, 0x0a, 1, 0xf7} && userMode(false)[7] == 0,
+          "Push 2 enters User mode and returns to Live mode");
+    check(toSession({0x90, 36, 100}) == Midi{0x90, 11, 100} && toSession({0x90, 99, 1}) == Midi{0x90, 88, 1},
+          "bottom-left and top-right pads");
+    check(toSession({0xb0, 43, 127}) == Midi{0xb0, 89, 127} && toSession({0xb0, 36, 127}) == Midi{0xb0, 19, 127},
+          "scene buttons run top to bottom");
+    check(toSession({0xb0, 44, 127}) == Midi{0xb0, launchpad_x::left, 127}
+        && toSession({0xb0, 45, 127}) == Midi{0xb0, launchpad_x::right, 127}
+        && toSession({0xb0, 46, 127}) == Midi{0xb0, launchpad_x::up, 127}
+        && toSession({0xb0, 47, 127}) == Midi{0xb0, launchpad_x::down, 127}, "arrows bank the grid");
+    check(!toSession({0x90, 0, 127}) && !toSession({0x90, 100, 127}) && !toSession({0x80, 36, 64})
+        && !toSession({0x91, 36, 127}) && !toSession({0xb0, 71, 1}) && !toSession({0xb0, 35, 127})
+        && !toSession({0xb0, 89, 127}), "touches, releases, encoders and other buttons do nothing");
+
+    check(toDevice({0x90, 81, 45}) == Midi{0x90, 92, 125} && toDevice({0x90, 11, 21}) == Midi{0x90, 36, 126}
+        && toDevice({0x90, 88, 13}) == Midi{0x99, 99, 126} && toDevice({0x90, 11, 5}) == Midi{0x90, 36, 127}
+        && toDevice({0x90, 11, 0}) == Midi{0x90, 36, 0}, "pad colours: ready, playing, queued pulse, offline, empty");
+    check(toDevice({0xb0, 89, 1}) == Midi{0xb0, 43, 124} && toDevice({0xb0, 19, 0}) == Midi{0xb0, 36, 0}
+        && toDevice({0xb0, launchpad_x::up, 1}) == Midi{0xb0, 46, 16}
+        && toDevice({0xb0, launchpad_x::left, 0}) == Midi{0xb0, 44, 0}, "scene and arrow buttons light dimly");
+
+    launchpad_x::Session session;
+    session.resize(9, 9);
+    session.handle(*toSession({0xb0, 45, 127}));
+    check(session.handle(*toSession({0x90, 92, 127})) == launchpad_x::Action{launchpad_x::Action::clip, 8, 0},
+          "the top-left pad launches the banked clip");
 }
 
 static void checkMcuMixer() {
@@ -334,6 +369,7 @@ static void checkHuiMixer() {
 
 int main(){
     checkLaunchpadX();
+    checkPush2();
     checkMcuMixer();
     checkHuiMixer();
     checkMidiPadBank();

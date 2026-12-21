@@ -37,7 +37,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | --- | --- |
 | MIDI 1.0 | Notes, controllers, pressure, program change, pitch bend, MPE, SysEx (librarian) |
 | MIDI 2.0 | UMP input and output through Windows MIDI Services, where available |
-| Control surfaces | Mackie Control (MCU), HUI, Launchpad X; dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
+| Control surfaces | Mackie Control (MCU), HUI, Launchpad X, Ableton Push 2 (clips and scenes); dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
 | Synchronisation | Ableton Link, MIDI clock, OSC |
 | MIDI file exchange | Standard MIDI File (.mid), MusicXML |
 
