@@ -153,6 +153,53 @@ static void masteringAssistantChecks() {
         require(alien::mastering::describe(*s, target).contains("Match the reference track") && alien::mastering::describe(*s, target).contains("-9 LUFS"),
                 "the status names the reference as the target");
     }
+    // Running the assistant again replaces its own devices (matched by label) in one Undo step, keeping their place.
+    {
+        auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine);
+        c.pushDocumentToEngine(); c.markAsNewBaseline();
+        cmd::CommandEngine commands(c);
+        const auto master = [&]() -> const alien::PluginRackState& { return c.document().masterPlugins; };
+        const auto add = [&](const mastering::Suggestion& s) { return mastering::add(c, [] {}, [] {}, s); };
+        require(commands.execute(cmd::InsertDevice{alien::RackStage::master, 0, 0, deviceEffect("Before")}).changed, "a device before");
+        require(add(suggestion).changed && master().effects.size() == 4, "the first run appends");
+        require(master().effects[1].label == "Mastering EQ" && master().effects[2].label == "Mastering compressor"
+                && master().effects[3].label == "Mastering limiter", "the assistant names its devices");
+        require(commands.execute(cmd::InsertDevice{alien::RackStage::master, 0, 4, deviceEffect("After")}).changed, "a device after");
+        const auto first = c.document();
+        auto louder = suggestion; louder.limiterGain = 7.0f;
+        require(mastering::hasAssistantChain(c.document()) && add(louder).changed && master().effects.size() == 5, "the second run replaces");
+        require(master().effects[0].label.isEmpty() && master().effects[1].label == "Mastering EQ" && master().effects[3].label == "Mastering limiter"
+                && alien::pluginDisplayName(master().effects[4]) == "After", "in the same place");
+        auto replaced = masteringEffect(master().effects[3]);
+        require(std::abs(masteringValue(*replaced, limiter::gain) - 7.0) < 1e-3, "with the new settings");
+        require(c.undo() && alien::sameContent(first, c.document()), "one Undo brings the first chain back");
+
+        // A device the user renamed is theirs and stays. A full rack still has room when the old chain goes.
+        require(commands.execute(cmd::SetDeviceLabel{alien::RackStage::master, 0, 1, "My EQ"}).changed, "renamed");
+        require(add(louder).changed && master().effects.size() == 6 && master().effects[1].label == "My EQ", "a renamed device is kept");
+        while (static_cast<int>(master().effects.size()) < alien::device_edit::maxEffects)
+            require(commands.execute(cmd::InsertDevice{alien::RackStage::master, 0, static_cast<int>(master().effects.size()), deviceEffect("Fill")}).changed, "filling");
+        require(!mastering::refusal(c.document()).isEmpty() && mastering::assistantRefusal(c.document()).isEmpty(), "replacing needs no free slot");
+        require(add(suggestion).changed && static_cast<int>(master().effects.size()) == alien::device_edit::maxEffects, "replaced in a full rack");
+    }
+    // Strength: how far the EQ and the limiter move toward the target.
+    {
+        alien::MasterExportLevels mix; mix.integratedLufs = -22.0; mix.truePeak = 0.5;
+        auto b = mastering::referenceBalance; b[B::low] += 10.0; b[B::high] -= 3.0; mix.balance = b;
+        const auto& target = mastering::targets[0];
+        const auto light = mastering::suggest(mix, target, mastering::strengths[0]);
+        const auto normal = mastering::suggest(mix, target, mastering::strengths[mastering::defaultStrength]);
+        const auto strong = mastering::suggest(mix, target, mastering::strengths[2]);
+        require(light && light->lowGain == -1.0f && light->highGain == 1.0f && light->limiterGain == 4.0f, "light: a quarter, at most 1 dB, half the loudness gap");
+        require(normal && normal->lowGain == -2.0f && normal->highGain == 1.5f && normal->limiterGain == 8.0f, "normal is the behaviour from before");
+        require(strong && strong->lowGain == -3.0f && strong->highGain == 2.5f && strong->limiterGain == 8.0f, "strong: three quarters, at most 3 dB");
+    }
+    // Character: the compressor's settings; Gentle is the one from before.
+    for (const auto& character : mastering::chainPresets) {
+        auto comp = masteringEffect(mastering::chain(suggestion, character)[1]);
+        masteringSettingsHold(*comp, std::array<mastering::Setting, 3>{{{comp::ratio, character.ratio}, {comp::attack, character.attackMs}, {comp::release, character.releaseMs}}});
+    }
+    masteringSettingsHold(*masteringEffect(mastering::chain(suggestion, mastering::chainPresets[0])[1]), mastering::compressorSettings);
     std::cout << "PASS: mastering assistant" << std::endl;
 }
 

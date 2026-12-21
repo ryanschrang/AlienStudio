@@ -566,6 +566,18 @@ int main() {
               && chooser->getItemText(0).contains("-14 LUFS"), "Master FX offers the assistant's targets, the balanced one first");
         chooser->setSelectedId(3, juce::dontSendNotification);
         check(masterPanel.masteringAnalysisTarget().lufs == -10.0, "the chosen target is what the assistant uses");
+        // How hard the assistant pushes and how its compressor behaves; today's behaviour first chosen.
+        {
+            auto* strength = combos(masterPanel)[4]; auto* character = combos(masterPanel)[5];
+            check(strength->getName() == "Assistant strength" && strength->isVisible() && strength->getWidth() > 0 && strength->getNumItems() == 3
+                  && masterPanel.assistantStrength().maxEqDb == 2.0, "Master FX offers the assistant's strength, Normal chosen");
+            check(character->getName() == "Compressor character" && character->isVisible() && character->getWidth() > 0 && character->getNumItems() == 3
+                  && juce::String(masterPanel.assistantCharacter().name) == "Gentle", "and the compressor's character, Gentle chosen");
+            strength->setSelectedId(3, juce::dontSendNotification); character->setSelectedId(3, juce::dontSendNotification);
+            check(masterPanel.assistantStrength().maxEqDb == 3.0 && juce::String(masterPanel.assistantCharacter().name) == "Punch", "the choices are what the assistant uses");
+            masterPanel.setSize(820, masterPanel.getHeight());
+            check(strength->getRight() <= masterPanel.getWidth() && character->getRight() <= masterPanel.getWidth(), "both fit in a narrow window");
+        }
         // Compare without FX (T2-03): on Master FX, a toggle that reports its state and shows the level change.
         {
             auto& compare = masterPanel.compareMasterButton();
