@@ -493,6 +493,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     midi.processRoutedWithToken([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
         [this](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
             if (channel < 0) {
+                djMidi.reset();
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 controllerMappings.releaseHeldNotes();
                 talkback.setEngaged(false, 0);
@@ -500,6 +501,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
             }
+            if (djMidi.takeControl(channel, controller, value)) return;   // DJ-06
             // Routed MIDI controls follow the same track filter as notes.
             bool routed = false, hasListeners = false;
             for (std::size_t t = 0; t < sessionTracks; ++t) {
@@ -537,6 +539,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            if (djMidi.takeNote(channel, note, on)) return true;   // DJ-06: the DJ window's pads come first
             const bool talkbackBound = talkback.midiSource.load(std::memory_order_relaxed) == 1
                 && talkback.midiChannel.load(std::memory_order_relaxed) == channel
                 && talkback.midiControl.load(std::memory_order_relaxed) == note;

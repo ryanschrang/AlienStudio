@@ -1,9 +1,11 @@
 #pragma once
 // One deck of the DJ window (DJ-02 to DJ-07): transport, cues and loops, tone, effects, gain and faders.
 #include "AudioImportFormats.h"
+#include "DjControlRegistry.h"
 #include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjKeyMatch.h"
+#include "DjMidiTap.h"
 #include "DjModuleLoader.h"
 #include "DjRecorder.h"
 #include "DjTrackDecoder.h"
@@ -27,6 +29,10 @@ struct DjPanelServices {
     std::function<std::vector<juce::PluginDescription>()> hostedEffects;
     std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, juce::String&)> loadHosted;
     DjRecorder* recorder{};   // DJ-07
+    // DJ-06: the studio's MIDI, where the mappings are saved, and how many MIDI devices are connected.
+    MidiTap* midi{};
+    juce::File controlsFile;
+    std::function<int()> midiInputs;
 };
 
 // What a deck view needs from the window around it.
@@ -405,6 +411,33 @@ public:
         g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 6.0f, 1.0f);
     }
     ~DeckView() override { for (auto& w : fxEditors) w.reset(); }
+    // DJ-06
+    void registerControls(controls::Registry& r) {
+        const auto button = [&](const char* id, juce::Button& b) { r.button(id, deck, b); };
+        button("play", play); button("cue", cue); button("sync", sync); button("keylock", keylock);
+        button("headphones", headphone); button("slip", slipButton); button("match", keyMatch);
+        button("keydown", keyDown); button("keyup", keyUp); button("range", rangeButton); button("assign", assignButton);
+        for (std::size_t k = 0; k < pads.size(); ++k) r.pad("hotcue" + std::to_string(k + 1), deck, pads[k]);
+        for (std::size_t k = 0; k < loopSizes.size(); ++k) r.button("loop" + std::to_string(loopSizes[k]), deck, loopSize[k]);
+        button("loopin", loopInButton); button("loopout", loopOutButton); button("reloop", reloop);
+        button("loophalf", loopHalf); button("loopdouble", loopDouble);
+        button("jumpback8", jumpBack8); button("jumpback4", jumpBack4); button("jumpfwd4", jumpFwd4); button("jumpfwd8", jumpFwd8);
+        for (std::size_t k = 0; k < roll.size(); ++k) r.hold("roll" + std::to_string(k + 1), deck, roll[k]);
+        r.hold("benddown", deck, bendDown); r.hold("bendup", deck, bendUp);
+        r.hold("brake", deck, brakeButton); r.hold("reverse", deck, reverseButton);
+        static const char* const bands[3] = {"low", "mid", "high"};
+        for (std::size_t k = 0; k < eq.size(); ++k) {
+            r.slider(std::string("eq") + bands[k], deck, eq[k]);
+            r.button(std::string("kill") + bands[k], deck, kill[k]);
+        }
+        r.slider("filter", deck, filter); r.slider("gain", deck, gain); r.slider("volume", deck, fader); r.slider("tempo", deck, tempo);
+        if (panel.services().fx)
+            for (int s = 0; s < DjFxChain::slots; ++s) {
+                const auto i = static_cast<std::size_t>(s);
+                r.slider("wet" + std::to_string(s + 1), deck, fxWet[i]);
+                r.button("fx" + std::to_string(s + 1), deck, fxBypass[i]);
+            }
+    }
 
     void chooseEffect(int slot) {
         auto* fx = panel.services().fx;

@@ -30,6 +30,7 @@
 #include "ParameterAutomation.h"
 #include <string_view>
 #include "MidiControllerMappings.h"
+#include "DjMidiTap.h"
 #include "SessionAudioClip.h"
 #include "TrackMixer.h"
 #include "SessionProject.h"
@@ -266,6 +267,7 @@ public:
     alien::reference::Player referencePlayer;   // audio thread
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
+    alien::dj::MidiTap djMidi;   // DJ-06: pads and knobs the DJ window has taken
     std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
     alien::ExternalSyncMailbox<> externalSync;
     std::atomic<alien::SyncSource> syncSource{alien::SyncSource::internal};
