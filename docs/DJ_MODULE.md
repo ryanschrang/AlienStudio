@@ -173,7 +173,7 @@ The DJ window uses the app theme and a normal title bar: it can be moved to anot
 
 ## What exists (DJ-10)
 
-- **Sampler**: 8 pads under the decks, for sounds up to a minute. Click an empty pad or drop a file on it to load; click to play; right-click to loop; Clear then a pad empties it (shift-click too). Hot cues have the same Clear button, and right-click removes one. One level for all pads, mixed in before the master level (and so included in recordings). No beat sync.
+- **Sampler**: 8 pads under the decks, for sounds up to a minute. Click an empty pad or drop a file on it to load; click to play; right-click to loop; Clear then a pad empties it (shift-click too). Hot cues have the same Clear button, and right-click removes one. A file a pad refuses is named on the pad for a few seconds ("Over 1 minute" or "Can't load"). One level for all pads, mixed in before the master level (and so included in recordings). No beat sync.
 
 ## Controllers and keyboard (DJ-06)
 

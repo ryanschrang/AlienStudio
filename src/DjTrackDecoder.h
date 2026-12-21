@@ -58,6 +58,8 @@ public:
         });
     }
 
+    static constexpr const char* sampleTooLong = "Sampler pads take sounds up to a minute. This one is longer.";
+
     // Message thread. The same, into a sampler pad (no analysis; up to a minute).
     void loadSample(const ModuleLoader& module, int pad, const juce::File& file, double deviceRate,
                     std::function<void(bool, juce::String)> done) {
@@ -68,8 +70,9 @@ public:
         pool.addJob([=] {
             auto result = std::make_shared<Decoded>();
             result->message = decode(file, deviceRate, *result);
-            if (result->message.isEmpty() && static_cast<double>(result->left.size()) > 60.0 * deviceRate)
-                result->message = "Sampler pads take sounds up to a minute. This one is longer.";
+            // Past the decks' own limit the decoder words it for a deck.
+            if (result->message == deckTooLong || (result->message.isEmpty() && static_cast<double>(result->left.size()) > 60.0 * deviceRate))
+                result->message = sampleTooLong;
             juce::MessageManager::callAsync([=] {
                 if (!*token) return;
                 if (result->message.isNotEmpty()) { done(false, result->message); return; }
@@ -81,6 +84,7 @@ public:
     }
 
 private:
+    static constexpr const char* deckTooLong = "DJ decks load tracks up to 15 minutes. This one is longer.";
     struct Decoded { std::vector<float> left, right; juce::String message; TrackAnalysis analysis; };
 
     static juce::String decode(const juce::File& file, double deviceRate, Decoded& out) {
@@ -90,7 +94,7 @@ private:
         if (!reader || reader->sampleRate <= 0.0 || reader->numChannels < 1) return audio_import::decodeFailureMessage(file);
         const double seconds = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
         if (reader->lengthInSamples <= 0) return "This file has no audio.";
-        if (seconds > maxSeconds) return "DJ decks load tracks up to 15 minutes. This one is longer.";
+        if (seconds > maxSeconds) return deckTooLong;
         const auto frames = static_cast<std::size_t>(reader->lengthInSamples);
         std::vector<float> left(frames), right(frames);
         constexpr int block = 1 << 16;
