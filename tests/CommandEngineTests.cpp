@@ -71,15 +71,17 @@ static void midiOutputTargetCommandTests() {
     const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
     require(parsed && std::get<cmd::SetTrackMidiOutput>(*parsed).device == "device-42",
         "SetTrackMidiOutput arguments round-trip through the command script");
-    const cmd::SetTrackMidiOutputOptions options{1, true, false, 8.5};
+    const cmd::SetTrackMidiOutputOptions options{1, true, false, 8.5, true};
     const auto optionsPreview = commands.preview(options);
     require(optionsPreview.ok && optionsPreview.changed && optionsPreview.after.tracks[1].settings.midiOut.offsetMs == 8.5
         && commands.execute(options).changed && alien::sameContent(optionsPreview.after, controller.document())
         && controller.document().tracks[1].settings.midiOut.sendClock
-        && !controller.document().tracks[1].settings.midiOut.sendProgramChange,
+        && !controller.document().tracks[1].settings.midiOut.sendProgramChange
+        && controller.document().tracks[1].settings.midiOut.sendTimecode && engine.tracks[1].midiSendTimecode.load(),
         "output options are saved as a separate undoable command");
     const auto parsedOptions = cmd::parse(cmd::name(cmd::Command{options}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{options}))), error);
-    require(parsedOptions && std::get<cmd::SetTrackMidiOutputOptions>(*parsedOptions).offsetMs == 8.5,
+    require(parsedOptions && std::get<cmd::SetTrackMidiOutputOptions>(*parsedOptions).offsetMs == 8.5
+        && std::get<cmd::SetTrackMidiOutputOptions>(*parsedOptions).timecode,
         "SetTrackMidiOutputOptions arguments round-trip through the command script");
     require(!commands.execute(cmd::SetTrackMidiOutput{1, "bad", "Bad", 17}).ok
         && !commands.execute(cmd::SetTrackMidiOutputOptions{1, false, true, 5001}).ok,

@@ -913,12 +913,13 @@ bool ProjectController::setTrackNotes(int track, const juce::String& text) {
     return true;
 }
 
-bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs) {
+bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs, bool timecode) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
         || !std::isfinite(offsetMs) || offsetMs < -5000.0 || offsetMs > 5000.0) return false;
     auto& target = doc.tracks[static_cast<std::size_t>(track)].settings.midiOut;
-    if (target.sendClock == clock && target.sendProgramChange == programChange && target.offsetMs == offsetMs) return false;
-    target.sendClock = clock; target.sendProgramChange = programChange; target.offsetMs = offsetMs;
+    if (target.sendClock == clock && target.sendProgramChange == programChange && target.offsetMs == offsetMs
+        && target.sendTimecode == timecode) return false;
+    target.sendClock = clock; target.sendProgramChange = programChange; target.offsetMs = offsetMs; target.sendTimecode = timecode;
     engine.tracks[static_cast<std::size_t>(track)].setMidiOutput(target);
     return true;
 }

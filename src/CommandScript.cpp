@@ -10,7 +10,7 @@ juce::var arguments(const Command& command) {
     juce::var result(object);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("device", c->device); object->setProperty("deviceName", c->deviceName); object->setProperty("channel", c->channel); return result; }
-    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); return result; }
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); if (c->timecode) object->setProperty("timecode", true); return result; }
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) { object->setProperty("track", c->track); object->setProperty("devices", midiFxToVar(c->chain)); return result; }
     if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) { object->setProperty("track", c->track); object->setProperty("source", c->source); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<MapController>(&command)) {   // P0 WS-3: "track" and "slot" only where the target takes them
@@ -692,7 +692,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize", "loudnessTarget"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
-        juce::StringArray{"track", "clock", "programChange", "offsetMs"},
+        juce::StringArray{"track", "clock", "programChange", "offsetMs", "timecode"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "mode"},
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
@@ -1269,7 +1269,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 198: {
             const int track = integer("track"); const bool clock = boolean("clock"), programChange = boolean("programChange");
-            command = SetTrackMidiOutputOptions{track, clock, programChange, number("offsetMs")};
+            const bool timecode = object != nullptr && object->hasProperty("timecode") && boolean("timecode");
+            command = SetTrackMidiOutputOptions{track, clock, programChange, number("offsetMs"), timecode};
             break;
         }
         case 199: {   // P0 WS-5: "mode" is read, write, latch or touch

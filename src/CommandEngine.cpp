@@ -693,7 +693,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
         auto& target = d.tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
-        target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
+        target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs; target.sendTimecode = c->timecode;
         return {};
     }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) {
@@ -1264,8 +1264,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
         const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
-        return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
-            || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
+        return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs && current.sendTimecode == c->timecode)
+            || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs, c->timecode);
     }
     if (const auto* c = std::get_if<SetTrackNotes>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].notes == c->text || controller.setTrackNotes(c->track, c->text);

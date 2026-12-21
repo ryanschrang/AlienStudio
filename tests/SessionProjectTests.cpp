@@ -1679,6 +1679,17 @@ int main() {
         require(alien::parseSessionProject(juce::JSON::toString(legacyTarget), restoredTarget, error)
             && restoredTarget.trackSettings[0].midiOut.deviceIdentifier.isEmpty(),
             "format 60 projects open with MIDI output disabled");
+        {
+            auto timecoded = source;
+            timecoded.trackSettings[0].midiOut.sendTimecode = true;
+            const auto timecodedJson = alien::serializeSessionProject(timecoded);
+            require(alien::parseSessionProject(timecodedJson, restoredTarget, error)
+                && restoredTarget.trackSettings[0].midiOut.sendTimecode, "format 144 saves and restores MIDI timecode output");
+            auto older = juce::JSON::parse(timecodedJson);
+            older.getDynamicObject()->setProperty("version", 143);
+            require(!alien::parseSessionProject(juce::JSON::toString(older), restoredTarget, error),
+                "a format 143 project cannot carry MIDI timecode output");
+        }
         auto invalidTarget = juce::JSON::parse(json);
         auto* invalidTracks = invalidTarget.getDynamicObject()->getProperty("trackSettings").getArray();
         (*invalidTracks)[0].getDynamicObject()->getProperty("midiOut").getDynamicObject()->setProperty("channel", 17);
