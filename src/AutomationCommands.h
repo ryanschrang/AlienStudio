@@ -71,7 +71,8 @@ struct Edit {
 inline std::size_t writtenCount(const Edit& e) noexcept { return e.written != nullptr ? e.written->size() : 0; }
 
 inline constexpr std::array<const char*, automation::parametersPerTrack> parameterNames{
-    "volume", "pan", "sendA", "sendB", "sendC", "sendD", "sendE", "sendF", "sendG", "sendH"};
+    "volume", "pan", "sendA", "sendB", "sendC", "sendD", "sendE", "sendF", "sendG", "sendH",
+    "synthCutoff", "synthResonance", "synthFilterEnv", "synthDrive", "synthCrush", "synthChorus"};
 inline const char* parameterName(automation::Parameter p) noexcept {
     return automation::validParameter(p) ? parameterNames[static_cast<std::size_t>(p)] : "";
 }

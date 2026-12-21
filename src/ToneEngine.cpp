@@ -2,6 +2,7 @@
 // longer compiles them (short accessors stay inline in the header). Built into the app, AlienDeviceTiming and
 // AlienCore; see ALIEN_TONE_ENGINE_TESTS in CMakeLists.txt.
 #include "ToneEngine.h"
+#include "UserSynthPatchControls.h"
 #include "MtcSync.h"
 #include "LiveRepitch.h"
 
@@ -382,7 +383,23 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         // PARITY-15: a saved user patch on the track replaces the factory preset (copied from its slot, no allocation).
         alien::Patch trackPatch = alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))];
         tracks[t].customPatch->consume(trackPatch);
-        trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(trackPatch)));
+        // PARITY-15: the Song's synth lanes move their settings, once a block. A lane being written plays the control.
+        bool synthLanes = false;
+        if (modeNow == 2 && playNow && settings.instrument == 0) {
+            const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
+            for (const auto& lane : song->timeline.automationLanes) {
+                if (lane.track != static_cast<int>(t) || !lane.enabled) continue;
+                const auto* control = alien::user_synth::controlFor(alien::automation::synthKey(lane.parameter));
+                if (control == nullptr) continue;
+                synthLanes = true;
+                if (lane.points.empty() || ((writing >> static_cast<unsigned>(lane.parameter)) & 1u)) continue;
+                alien::user_synth::setControlPosition(*control, trackPatch,
+                    lane.valueAt(timelineTick, alien::user_synth::controlPosition(*control, trackPatch)));
+            }
+        }
+        const auto shaped = settings.strings.applied(settings.drum.applied(trackPatch));
+        if (synthLanes) trackSynths[t].updateAuditionPatch(shaped);   // held notes follow too
+        else trackSynths[t].setPatch(shaped);
         trackMixers[t].setTarget(settings, anySolo);
         // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
         const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];

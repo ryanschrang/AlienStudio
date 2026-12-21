@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandEngine.h"
+#include "UserSynthPatchControls.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -211,6 +212,10 @@ private:
         if (key.track < 0 || key.track >= d.trackCount()) return 0.0f;
         const auto& s = d.tracks[static_cast<std::size_t>(key.track)].settings;
         if (const int send = automation::sendIndex(key.parameter); send >= 0) return static_cast<float>(s.send[static_cast<std::size_t>(send)]);
+        if (const auto* control = user_synth::controlFor(automation::synthKey(key.parameter))) {
+            const auto patch = user_synth::synthPatchOf(s);
+            return patch ? user_synth::controlPosition(*control, *patch) : 0.0f;
+        }
         return static_cast<float>(key.parameter == automation::Parameter::pan ? s.pan : s.gain);
     }
     // One point per tick; a run of equal values keeps only its ends, so a held fader costs two points.
@@ -227,6 +232,7 @@ private:
     int commit(ProjectController& controller, std::vector<Pass> passes) {
         const auto& d = controller.document();
         std::vector<command::Command> commands;
+        std::vector<std::pair<int, Patch>> synths;   // PARITY-15: each track's patch with its synth controls put back
         int committed = 0;
         for (auto& pass : passes) {
             // The lane as the commands name it; a track lane past the last track, or a macro lane whose rack is
@@ -254,9 +260,18 @@ private:
             if (pass.key.isPlugin() || !pass.restoring || valueOf(d, pass.key) == pass.restore) continue;
             if (pass.key.isMacro()) commands.push_back(command::SetRackMacro{lane.stage, lane.rack, lane.macro, pass.restore});
             else if (const int send = automation::sendIndex(pass.key.parameter); send >= 0) commands.push_back(command::SetTrackSend{pass.key.track, send, pass.restore});
+            else if (const auto* control = user_synth::controlFor(automation::synthKey(pass.key.parameter))) {
+                const auto patch = user_synth::synthPatchOf(d.tracks[static_cast<std::size_t>(pass.key.track)].settings);
+                if (!patch) continue;
+                auto at = std::find_if(synths.begin(), synths.end(), [&](const auto& s) { return s.first == pass.key.track; });
+                if (at == synths.end()) at = synths.insert(synths.end(), {pass.key.track, *patch});
+                user_synth::setControlPosition(*control, at->second, pass.restore);
+            }
             else if (pass.key.parameter == automation::Parameter::pan) commands.push_back(command::SetTrackPan{pass.key.track, pass.restore});
             else commands.push_back(command::SetTrackVolume{pass.key.track, pass.restore});
         }
+        for (const auto& [track, patch] : synths)
+            commands.push_back(command::SetTrackUserPatch{track, d.tracks[static_cast<std::size_t>(track)].settings.preset, patch});
         if (commands.empty()) return 0;
         command::CommandEngine engine(controller);
         if (!engine.batch(commands, "Record automation").ok) return 0;
