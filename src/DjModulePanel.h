@@ -2,11 +2,14 @@
 // The window behind Tools > DJ module...: the two decks, the crossfader and the master and headphone levels
 // (DJ-02), or, when the module is not running, why and what to do (DJ-01). The window only sends commands and
 // reads the module's state; the audio runs in the module through DjHostAudio.
+#include "DjControlMap.h"
 #include "DjDeckView.h"
+#include "DjMidiTap.h"
 #include "DjSamplerView.h"
 #include "StudioTheme.h"
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -72,10 +75,45 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
+        deckSwitch.onClick = [this] { switchDeck(); };
+        deckSwitch.setTooltip("Which deck a controller's shared knobs and pads work");
+        addAndMakeVisible(deckSwitch);
+        registerControls();
         setSize(1200, 1080);
         startTimerHz(30);
     }
-    ~DjModulePanel() override { stopTimer(); }
+    ~DjModulePanel() override { stopTimer(); releaseHeld(); }
+
+    // DJ-06: controllers and keys work the on-screen controls.
+    const controls::Registry& controls() const noexcept { return registry; }
+    controls::Map& controlMap() noexcept { return bindings; }
+    int focusedDeck() const noexcept { return focused; }
+    void refreshNow() { if (decks[0]) timerCallback(); }
+    void apply(const MidiTap::Event& event) {
+        if (event.reset) { releaseHeld(); return; }
+        const int code = (event.note ? 16 * 128 : 0) + event.channel * 128 + event.number;
+        const bool down = event.note ? event.value > 0 : event.value >= 64;
+        if (const auto found = held.find(code); found != held.end()) {
+            if (!down) { press(found->second.first, found->second.second, false); held.erase(found); }
+            return;
+        }
+        const auto* binding = bindings.find(event.note, event.channel, event.number);
+        if (!binding) return;
+        const int deck = binding->deck == controls::deckFocused ? focused : binding->deck;
+        const auto* target = registry.find(binding->id, deck);
+        if (!target) return;
+        if (target->continuous()) {
+            if (!event.note && pickups[{binding->id, deck}].accept(event.value / 127.0, target->get())) target->set(event.value / 127.0);
+        } else if (down) {
+            held[code] = {binding->id, deck};
+            press(binding->id, deck, true);
+        }
+    }
+    void releaseHeld() {
+        const auto was = held;
+        held.clear();
+        for (const auto& [code, control] : was) press(control.first, control.second, false);
+    }
 
     void paint(juce::Graphics& g) override {
         if (!decks[0]) return;
@@ -131,6 +169,7 @@ public:
         row(masterLabel, master, &quantizeButton);
         row(headphonesLabel, headphones);
         row(mixLabel, headphoneMix);
+        deckSwitch.setBounds(recordRow.removeFromRight(160).reduced(8, 1));
     }
 
     void send(int type, int deck, double value, int index = 0) override {
@@ -142,6 +181,26 @@ public:
     void setStatus(const juce::String& text) override { transientStatus = text; transientUntil = juce::Time::getMillisecondCounter() + 6000; }
 
 private:
+    void press(const std::string& id, int deck, bool down) {
+        if (const auto* target = registry.find(id, deck); target && target->press) target->press(down);
+    }
+    void switchDeck() {
+        focused = 1 - focused;
+        pickups.clear();   // the knobs now point somewhere else
+        deckSwitch.setButtonText(focused == 0 ? "Controls: Deck A" : "Controls: Deck B");
+    }
+    void registerControls() {
+        for (auto& d : decks) d->registerControls(registry);
+        sampler->registerControls(registry);
+        registry.slider("crossfader", controls::deckNone, crossfader);
+        registry.slider("master", controls::deckNone, master);
+        registry.slider("headphonelevel", controls::deckNone, headphones);
+        registry.slider("cuemix", controls::deckNone, headphoneMix);
+        registry.button("curve", controls::deckNone, curveButton);
+        registry.button("quantize", controls::deckNone, quantizeButton);
+        if (svc.recorder) registry.button("record", controls::deckNone, recordButton);
+        registry.button("deckswitch", controls::deckNone, deckSwitch);
+    }
     void setupSlider(juce::Slider& slider, juce::Slider::SliderStyle style, double lo, double hi, double initial) override {
         slider.setSliderStyle(style);
         slider.setRange(lo, hi, 0.0);
@@ -202,6 +261,12 @@ private:
     AlienDjState last{};
     juce::String transientStatus;
     std::uint32_t transientUntil{};
+    controls::Registry registry;
+    controls::Map bindings;
+    std::map<std::pair<std::string, int>, controls::Pickup> pickups;
+    std::map<int, std::pair<std::string, int>> held;   // pads and buttons down, by source
+    int focused{};
+    juce::TextButton deckSwitch{"Controls: Deck A"};
 };
 
 }  // namespace alien::dj

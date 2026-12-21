@@ -33,6 +33,70 @@ static int sliders(juce::Component& parent) {
     return n;
 }
 
+// DJ-06: every control has an id, and MIDI drives it as the mouse would.
+static void checkControls(alien::dj::DjModulePanel& panel, alien::dj::ModuleLoader& module) {
+    const juce::StringArray perDeck{"play", "cue", "sync", "keylock", "headphones", "slip", "match", "keydown", "keyup", "range",
+        "hotcue1", "hotcue2", "hotcue3", "hotcue4", "hotcue5", "hotcue6", "hotcue7", "hotcue8", "loop1", "loop2", "loop4", "loop8", "loop16",
+        "loopin", "loopout", "reloop", "loophalf", "loopdouble", "jumpback8", "jumpback4", "jumpfwd4", "jumpfwd8",
+        "roll1", "roll2", "roll3", "roll4", "roll5", "benddown", "bendup", "brake", "reverse", "assign", "eqlow", "eqmid", "eqhigh",
+        "killlow", "killmid", "killhigh", "filter", "gain", "volume", "tempo", "wet1", "wet2", "wet3", "fx1", "fx2", "fx3"};
+    const juce::StringArray shared{"sampler1", "sampler2", "sampler3", "sampler4", "sampler5", "sampler6", "sampler7", "sampler8",
+        "samplerlevel", "crossfader", "master", "headphonelevel", "cuemix", "curve", "quantize", "record", "deckswitch"};
+    const auto resolve = [&](const juce::String& id, int deck) {
+        const auto* t = panel.controls().find(id.toStdString(), deck);
+        check(t != nullptr && t->component != nullptr && panel.isParentOf(t->component), "control " + id + " deck " + juce::String(deck));
+    };
+    for (const auto& id : perDeck) { resolve(id, 0); resolve(id, 1); }
+    for (const auto& id : shared) resolve(id, -1);
+    check(panel.controls().all().size() == static_cast<std::size_t>(perDeck.size() * 2 + shared.size()), "no control is missing from the list");
+
+    namespace controls = alien::dj::controls;
+    auto& map = panel.controlMap();
+    map.bind({false, -1, 31}, "crossfader", controls::deckNone);
+    map.bind({false, -1, 27}, "filter", controls::deckFocused);
+    map.bind({true, -1, 43}, "deckswitch", controls::deckNone);
+    map.bind({true, -1, 36}, "benddown", 0);
+    map.bind({false, -1, 20}, "play", 0);
+    const auto cc = [&](int number, int value) { panel.apply({false, 0, number, value}); };
+    const auto pad = [&](int number, bool down) { panel.apply({true, 0, number, down ? 127 : 0}); };
+    const auto value = [&](const char* id, int deck) { const auto* t = panel.controls().find(id, deck); return t && t->get ? t->get() : -1.0; };
+
+    cc(31, 0);
+    check(value("crossfader", -1) == 0.5, "a knob does not jump");
+    cc(31, 127);
+    check(value("crossfader", -1) == 1.0, "and takes over once it has passed the slider");
+
+    check(panel.focusedDeck() == 0, "deck A first");
+    cc(27, 64); cc(27, 90);
+    check(value("filter", 0) > 0.6 && value("filter", 1) == 0.5, "a focused knob works deck A");
+    pad(43, true); pad(43, false);
+    check(panel.focusedDeck() == 1, "the deck switch");
+    cc(27, 20);
+    check(value("filter", 1) == 0.5, "and pickup starts again on the other deck");
+
+    const auto& api = module.api();
+    void* instance = module.instance();
+    check(api.prepare(instance, 48000.0, 512) == 1, "prepare");
+    std::vector<float> audio(48000 * 4, 0.1f), a(512), b(512), c(512), d(512);
+    check(api.loadTrack(instance, 0, audio.data(), audio.data(), static_cast<int>(audio.size()), 48000.0, "test") == 1, "load");
+    const auto run = [&] {
+        AlienDjState before{}, after{};
+        api.state(instance, &before);
+        for (int i = 0; i < 20; ++i) api.render(instance, 512, a.data(), b.data(), c.data(), d.data());
+        api.state(instance, &after);
+        panel.refreshNow();
+        return after.deck[0].positionFrames - before.deck[0].positionFrames;
+    };
+    run();
+    cc(20, 127); cc(20, 0);   // a CC button: down at 64 or more
+    check(run() > 9000.0, "play from a controller");
+    pad(36, true);
+    const double bent = run();
+    check(bent < 10100.0, "bend held");
+    panel.apply({false, 0, 0, 0, false, true});   // the input was reset with the pad still down
+    check(run() > bent + 200.0, "and released by a reset");
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << "usage: DjPanelLayoutTests <AlienDJ library>\n"; return 2; }
     juce::ScopedJuceInitialiser_GUI gui;
@@ -72,6 +136,7 @@ int main(int argc, char** argv) {
             check(sliders(*deck) == 10, juce::String(id) + ": expected 10 sliders, found " + juce::String(sliders(*deck)));
         }
     }
+    checkControls(panel, module);
     if (argc > 2) {   // optional: save a picture of the window, to look at it without the app
         alien::ui::StudioLookAndFeel look;
         panel.setLookAndFeel(&look);
