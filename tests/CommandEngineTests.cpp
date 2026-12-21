@@ -1410,6 +1410,20 @@ static void advancedTrackMappingChecks() {
         "a new MIDI connection cannot inherit a pickup latch");
     require(!commands.execute(cmd::MapController{cm::Kind::trackPan, 0, -1, 0, 11, 0, {}, cm::Source::cc,
         {cm::ControlMode::relativeBinaryOffset, 0, 1, false, true}}).ok, "pickup is rejected for relative encoders");
+
+    // PARITY-15: a knob on a setting of the track's built-in synth.
+    cmd::MapController synth{cm::Kind::synth, 0, -1, 0, 12, 0, "cutoff"};
+    require(!settings().usesCustomPatch && commands.execute(synth).ok, "map the synth's cutoff");
+    dispatcher.sync(controller.document(), engine->controllerMappings);
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(synth), juce::JSON::parse(juce::JSON::toString(cmd::arguments(synth))), error);
+    require(parsed && std::get<cmd::MapController>(*parsed).target == cm::Kind::synth
+        && std::get<cmd::MapController>(*parsed).parameterId == "cutoff", "a synth target round-trips in a script");
+    require(send(12, 127) == 1 && settings().usesCustomPatch && settings().customPatch.cutoff == 20000.0f,
+        "the knob starts a user patch and reaches the top of the cutoff");
+    require(send(12, 0) == 1 && settings().customPatch.cutoff == 20.0f, "and the bottom");
+    require(!commands.execute(cmd::MapController{cm::Kind::synth, 0, -1, 0, 13, 0, "nothing"}).ok,
+        "an unknown synth setting is refused");
 }
 
 static void automationFollowScriptChecks() {

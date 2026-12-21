@@ -1870,6 +1870,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             m.channel = static_cast<int>(o->getProperty("channel")); m.controller = static_cast<int>(o->getProperty("controller"));
             m.target.kind = *kind;
             if (*kind == controller_map::Kind::macro && static_cast<int>(version) < 68) { error = "A MIDI control mapped to a rack macro requires format 68."; return false; }
+            if (*kind == controller_map::Kind::synth && static_cast<int>(version) < 148) { error = "A MIDI control mapped to a synth setting requires format 148."; return false; }
             if (*kind == controller_map::Kind::clip && static_cast<int>(version) < 72) { error = "A MIDI control mapped to a Session clip requires format 72."; return false; }
             if ((*kind == controller_map::Kind::pluginParameter || o->hasProperty("instance") || o->hasProperty("parameterId")) && static_cast<int>(version) < 69) {
                 error = "A MIDI control mapped to a plugin parameter requires format 69."; return false;

@@ -1,5 +1,7 @@
 #pragma once
 #include "SynthEngine.h"
+#include <algorithm>
+#include <cmath>
 #include <string_view>
 
 namespace alien::user_synth {
@@ -84,6 +86,26 @@ inline bool usesFilter(const Patch& patch) noexcept {
     const Patch plain{};
     return patch.resonance != plain.resonance || patch.filterEnv != plain.filterEnv || patch.filterAttack != plain.filterAttack
         || patch.filterDecay != plain.filterDecay || patch.filterSustain != plain.filterSustain || patch.filterRelease != plain.filterRelease;
+}
+
+// PARITY-15: a continuous control by its saved key, and its value as a 0 to 1 position with the slider's own curve.
+inline const Control* controlFor(std::string_view key) noexcept {
+    for (const auto& control : controls)
+        if (key == control.key) return &control;
+    return nullptr;
+}
+inline double controlSkew(const Control& control) noexcept {
+    return control.midpoint > control.min && control.midpoint < control.max
+        ? std::log(0.5) / std::log((control.midpoint - control.min) / (control.max - control.min)) : 1.0;
+}
+inline float controlPosition(const Control& control, const Patch& patch) noexcept {
+    const double part = std::clamp((static_cast<double>(patch.*control.field) - control.min) / (control.max - control.min), 0.0, 1.0);
+    return static_cast<float>(std::pow(part, controlSkew(control)));
+}
+inline void setControlPosition(const Control& control, Patch& patch, float position) noexcept {
+    const double part = std::pow(std::clamp(static_cast<double>(position), 0.0, 1.0), 1.0 / controlSkew(control));
+    patch.*control.field = std::clamp(static_cast<float>(control.min + part * (control.max - control.min)),
+                                      static_cast<float>(control.min), static_cast<float>(control.max));
 }
 
 // Older preset files contain only the first eight controls.

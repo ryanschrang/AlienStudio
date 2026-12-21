@@ -106,7 +106,7 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::clip, 1, -1, 0, 1}, "no scene -1");
         says(cmd::MapController{cm::Kind::clip, -1, 0, 0, 1}, "no track -1");
         says(cmd::MapController{cm::Kind::clip, 99, 0, 0, 1}, "no track 99");
-        says(cmd::MapController{static_cast<cm::Kind>(13), -1, -1, 0, 1}, "target is scene");
+        says(cmd::MapController{static_cast<cm::Kind>(cm::kindCount), -1, -1, 0, 1}, "target is scene");
         says(cmd::MapController{cm::Kind::crossfader, 1, -1, 0, 1}, "takes a track");
         says(cmd::MapController{cm::Kind::crossfader, -1, -1, 9, 50, 0, "", cm::Source::note}, "note can only press");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");
