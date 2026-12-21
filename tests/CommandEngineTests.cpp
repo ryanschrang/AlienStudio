@@ -982,6 +982,40 @@ static void clipEnvelopeCommandChecks() {
     }
 }
 
+// T2-03: the mastering assistant's settings are one Undo step, saved with the project, refused out of range and scriptable.
+static void masteringSettingsCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    require(d.mastering.isDefault(), "a new project has the assistant's default settings and no reference");
+    cmd::SetMasteringSettings set;
+    set.settings.target = alien::mastering::Settings::customTarget;
+    set.settings.customLufs = -12.5; set.settings.customTilt = 1.0; set.settings.customLow = -4.0;
+    set.settings.strength = 2; set.settings.character = 1;
+    set.settings.level = alien::reference::Match::asIs; set.settings.referencePath = "C:/music/reference.wav";
+    require(commands.execute(set).changed && d.mastering == set.settings && c.undoLabel() == "Set mastering settings", "the command sets them");
+    require(!commands.execute(set).changed, "the same settings again change nothing");
+    require(c.undo() && d.mastering.isDefault() && c.redo() && d.mastering == set.settings, "one Undo step");
+    for (int edit = 0; edit < 4; ++edit) {
+        auto wild = set;
+        if (edit == 0) wild.settings.target = 8;
+        if (edit == 1) wild.settings.customLufs = -2.0;
+        if (edit == 2) wild.settings.strength = 3;
+        if (edit == 3) wild.settings.character = -1;
+        require(!commands.execute(wild).ok && d.mastering == set.settings, "out-of-range settings are refused");
+    }
+    require(alien::toProjectData(d).mastering == set.settings, "they go into the saved project");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetMasteringSettings>(&*parsed) : nullptr;
+    require(back && back->settings == set.settings, "SetMasteringSettings round-trips through its script form");
+    require(!cmd::parse("SetMasteringSettings", juce::JSON::parse("{\"target\": \"pop\"}"), error) && error.contains("strength"), "a part of the settings is refused");
+    std::cout << "PASS: mastering settings command" << std::endl;
+}
+
 // P0 WS-2: SetSyncSource is one Undo step, is refused out of range and has a script form.
 static void syncSourceCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -1523,6 +1557,7 @@ int main() {
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     syncSourceCommandChecks();
+    masteringSettingsCommandChecks();
     trackFolderCommandChecks();
     trackVersionCommandChecks();
     clipEnvelopeCommandChecks();
