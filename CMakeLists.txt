@@ -675,6 +675,13 @@ if(BUILD_TESTING)
     target_link_libraries(DjEngineTests PRIVATE Threads::Threads)
     add_test(NAME DjEngineTests COMMAND DjEngineTests)
     # DJ-04: the channel strip (EQ, kill, filter), plain C++.
+    add_executable(DjFxChainTests tests/DjFxChainTests.cpp)
+    target_include_directories(DjFxChainTests PRIVATE src)
+    target_compile_definitions(DjFxChainTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(DjFxChainTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
+    add_test(NAME DjFxChainTests COMMAND DjFxChainTests)
+    set_tests_properties(DjFxChainTests PROPERTIES TIMEOUT 120)
+
     add_executable(DjMixerTests tests/DjMixerTests.cpp)
     target_include_directories(DjMixerTests PRIVATE src)
     target_compile_features(DjMixerTests PRIVATE cxx_std_20)

@@ -3,11 +3,15 @@
 // (DJ-02), or, when the module is not running, why and what to do (DJ-01). The window only sends commands and
 // reads the module's state; the audio runs in the module through DjHostAudio.
 #include "AudioImportFormats.h"
+#include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjModuleLoader.h"
 #include "DjTrackDecoder.h"
 #include "StudioTheme.h"
 #include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace alien::dj {
@@ -17,6 +21,10 @@ struct DjPanelServices {
     ModuleLoader* module{};
     DjHostAudio* audio{};
     DjTrackDecoder* decoder{};
+    // DJ-05: the deck effects, and how the window finds and loads hosted plugin effects (both owned by the app).
+    DjFxChain* fx{};
+    std::function<std::vector<juce::PluginDescription>()> hostedEffects;
+    std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, juce::String&)> loadHosted;
 };
 
 class DjModulePanel final : public juce::Component, private juce::Timer {
@@ -69,7 +77,7 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
-        setSize(1000, 760);
+        setSize(1000, 880);
         startTimerHz(30);
     }
     ~DjModulePanel() override { stopTimer(); }
@@ -255,6 +263,29 @@ private:
             }
             panel.setupSlider(filter, juce::Slider::LinearHorizontal, -1.0, 1.0, 0.0);
             filter.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FILTER, deck, filter.getValue()); };
+            if (panel.svc.fx) {
+                for (int s = 0; s < DjFxChain::slots; ++s) {
+                    const auto i = static_cast<std::size_t>(s);
+                    fxChoose[i].setButtonText("Add effect...");
+                    fxChoose[i].onClick = [this, s] { chooseEffect(s); };
+                    fxBypass[i].setButtonText("On");
+                    fxBypass[i].setClickingTogglesState(true);
+                    fxBypass[i].setToggleState(true, juce::dontSendNotification);
+                    fxBypass[i].onClick = [this, s] {
+                        const bool on = fxBypass[static_cast<std::size_t>(s)].getToggleState();
+                        panel.svc.fx->setBypass(deck, s, !on);
+                        fxBypass[static_cast<std::size_t>(s)].setButtonText(on ? "On" : "Off");
+                    };
+                    fxEdit[i].setButtonText("Edit");
+                    fxEdit[i].onClick = [this, s] { openEditor(s); };
+                    panel.setupSlider(fxWet[i], juce::Slider::LinearHorizontal, 0.0, 1.0, 1.0);
+                    fxWet[i].setTooltip("Dry/wet");
+                    fxWet[i].onValueChange = [this, s] { panel.svc.fx->setWet(deck, s, static_cast<float>(fxWet[static_cast<std::size_t>(s)].getValue())); };
+                    for (auto* c : std::initializer_list<juce::Component*>{&fxChoose[i], &fxBypass[i], &fxEdit[i], &fxWet[i]}) addAndMakeVisible(*c);
+                }
+                fxLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
+                addAndMakeVisible(fxLabel);
+            }
             for (auto* label : {&jumpLabel, &filterLabel}) { label->setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(*label); }
         }
         void resized() override {
@@ -300,6 +331,18 @@ private:
             for (auto* b : {&jumpBack8, &jumpBack4, &jumpFwd4}) b->setBounds(jumpRow.removeFromLeft(jw).reduced(2));
             jumpFwd8.setBounds(jumpRow.reduced(2));
             area.removeFromTop(6);
+            if (panel.svc.fx) {
+                auto fxArea = area.removeFromBottom(22 + DjFxChain::slots * 28);
+                fxLabel.setBounds(fxArea.removeFromTop(22));
+                for (int s = 0; s < DjFxChain::slots; ++s) {
+                    const auto i = static_cast<std::size_t>(s);
+                    auto row = fxArea.removeFromTop(28).reduced(0, 1);
+                    fxEdit[i].setBounds(row.removeFromRight(46).reduced(2, 0));
+                    fxWet[i].setBounds(row.removeFromRight(110));
+                    fxBypass[i].setBounds(row.removeFromRight(46).reduced(2, 0));
+                    fxChoose[i].setBounds(row.reduced(2, 0));
+                }
+            }
             // Tone: three EQ columns (label, slider, kill) and the filter along the bottom.
             auto filterRow = area.removeFromBottom(24);
             filterLabel.setBounds(filterRow.removeFromLeft(50));
@@ -330,8 +373,65 @@ private:
             g.setColour(ui::colours::line);
             g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 6.0f, 1.0f);
         }
+        ~DeckView() override { for (auto& w : fxEditors) w.reset(); }
+
+        void chooseEffect(int slot) {
+            auto* fx = panel.svc.fx;
+            if (!fx) return;
+            juce::PopupMenu menu, plugins;
+            const auto hosted = panel.svc.hostedEffects ? panel.svc.hostedEffects() : std::vector<juce::PluginDescription>{};
+            menu.addItem(1, "No effect", fx->info(deck, slot).loaded);
+            menu.addSeparator();
+            menu.addSectionHeader("Alien Studio effects");
+            for (std::size_t k = 0; k < stock::catalog.size(); ++k) {
+                if (juce::String(stock::catalog[k].id) == "external") continue;   // outboard hardware has no place on a deck
+                menu.addItem(100 + static_cast<int>(k), stock::catalog[k].name);
+            }
+            for (std::size_t k = 0; k < hosted.size(); ++k) plugins.addItem(1000 + static_cast<int>(k), hosted[k].name + "  (" + hosted[k].manufacturerName + ")");
+            if (plugins.getNumItems() == 0) plugins.addItem(999, "Scan plugins in the Plugins view first", false);
+            menu.addSubMenu("Plugins", plugins);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&fxChoose[static_cast<std::size_t>(slot)]), [this, slot, hosted](int result) {
+                if (result == 0) return;
+                closeEditor(slot);
+                juce::String error;
+                if (result == 1) panel.svc.fx->clear(deck, slot);
+                else if (result >= 1000) {
+                    const auto index = static_cast<std::size_t>(result - 1000);
+                    if (index < hosted.size() && panel.svc.loadHosted) {
+                        if (auto processor = panel.svc.loadHosted(hosted[index], error)) panel.svc.fx->set(deck, slot, std::move(processor), hosted[index].name, error);
+                    } else error = "Plugins cannot be loaded here";
+                } else if (result >= 100) panel.svc.fx->setStock(deck, slot, stock::catalog[static_cast<std::size_t>(result - 100)].id, error);
+                const auto i = static_cast<std::size_t>(slot);
+                fxBypass[i].setToggleState(true, juce::dontSendNotification); fxBypass[i].setButtonText("On");
+                fxWet[i].setValue(1.0, juce::dontSendNotification);
+                if (error.isNotEmpty()) panel.setStatus(error);
+            });
+        }
+        void closeEditor(int slot) { fxEditors[static_cast<std::size_t>(slot)].reset(); }
+        void openEditor(int slot) {
+            auto& window = fxEditors[static_cast<std::size_t>(slot)];
+            if (window) { window->setVisible(true); window->toFront(true); return; }
+            if (auto* processor = panel.svc.fx->processor(deck, slot))
+                window = std::make_unique<EditorWindow>(panel.svc.fx->info(deck, slot).name + " (deck " + juce::String(deck + 1) + ")", *processor);
+        }
+        void refreshEffects(const AlienDjDeckState& d) {
+            if (!panel.svc.fx) return;
+            panel.svc.fx->setTempo(deck, d.hasGrid && d.bpm > 0.0 ? d.bpm * (1.0 + d.tempo) : 0.0);
+            for (int s = 0; s < DjFxChain::slots; ++s) {
+                const auto i = static_cast<std::size_t>(s);
+                const auto info = panel.svc.fx->info(deck, s);
+                if (fxWasLoaded[i] && !info.loaded) closeEditor(s);
+                fxWasLoaded[i] = info.loaded;
+                juce::String text = !info.loaded ? juce::String("Add effect...") : info.faulted ? info.name + " - switched off: " + info.fault : info.name;
+                if (fxChoose[i].getButtonText() != text) fxChoose[i].setButtonText(text);
+                fxChoose[i].setColour(juce::TextButton::textColourOffId, info.faulted ? ui::colours::danger : ui::colours::text);
+                fxBypass[i].setEnabled(info.loaded && !info.faulted); fxWet[i].setEnabled(info.loaded && !info.faulted);
+                fxEdit[i].setEnabled(info.loaded && !info.faulted);
+            }
+        }
         void refresh(const AlienDjState& s) {
             const auto& d = s.deck[deck];
+            refreshEffects(d);
             const bool loaded = d.loaded != 0;
             trackTitle.setText(loaded ? juce::String::fromUTF8(d.title) : juce::String("No track loaded"), juce::dontSendNotification);
             play.setButtonText(d.playing ? "Pause" : "Play");
@@ -435,6 +535,26 @@ private:
         std::array<juce::Label, 3> eqLabel;
         juce::Slider filter;
         juce::Rectangle<int> eqArea;
+        // DJ-05: three effect slots per deck.
+        class EditorWindow final : public juce::DocumentWindow {
+        public:
+            EditorWindow(const juce::String& name, juce::AudioProcessor& processor)
+                : juce::DocumentWindow(name, ui::colours::surface, juce::DocumentWindow::closeButton) {
+                juce::AudioProcessorEditor* editor = processor.hasEditor() ? processor.createEditorIfNeeded() : nullptr;
+                if (!editor) editor = new juce::GenericAudioProcessorEditor(processor);
+                setUsingNativeTitleBar(true);
+                setContentOwned(editor, true);
+                setResizable(false, false);
+                centreWithSize(getWidth(), getHeight());
+                setVisible(true);
+            }
+            void closeButtonPressed() override { setVisible(false); }
+        };
+        std::array<juce::TextButton, DjFxChain::slots> fxChoose, fxBypass, fxEdit;
+        std::array<juce::Slider, DjFxChain::slots> fxWet;
+        std::array<std::unique_ptr<EditorWindow>, DjFxChain::slots> fxEditors;
+        juce::Label fxLabel{{}, "Effects"};
+        std::array<bool, DjFxChain::slots> fxWasLoaded{};
         double phase{-1.0}, phaseError{};
         bool phaseLocked{};
         juce::Rectangle<int> phaseBar;

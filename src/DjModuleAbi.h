@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 4u
+#define ALIEN_DJ_ABI_VERSION 5u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -125,6 +125,11 @@ using AlienDjLoadTrackFn = int (*)(void*, int deck, const float* left, const flo
 using AlienDjCommandFn = int (*)(void*, const AlienDjCommand*);             // 0 when the queue is full.
 using AlienDjStateFn = int (*)(void*, AlienDjState*);
 using AlienDjOverviewFn = int (*)(void*, int deck, float* peaks, int bins); // Peak per bin, 0 to 1; returns the bins written.
+// Version 5. Called on the audio thread from inside render, once per deck and chunk, after the deck's EQ and filter
+// and before its fader, the crossfader and the headphone send. It changes the audio in place and may not block.
+using AlienDjInsertFn = void (*)(void* user, int deck, float* left, float* right, int frames);
+// Message thread, with the audio callback not running (before audio starts, or after it stops). Null clears it.
+using AlienDjSetInsertFn = int (*)(void*, AlienDjInsertFn, void* user);
 using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, float* cueL, float* cueR);   // Overwrites the four buffers.
 
 }
@@ -138,4 +143,5 @@ using AlienDjRenderFn = void (*)(void*, int frames, float* mainL, float* mainR, 
 #define ALIEN_DJ_FN_COMMAND "alien_dj_command"
 #define ALIEN_DJ_FN_STATE "alien_dj_state"
 #define ALIEN_DJ_FN_OVERVIEW "alien_dj_overview"
+#define ALIEN_DJ_FN_SET_INSERT "alien_dj_set_insert"
 #define ALIEN_DJ_FN_RENDER "alien_dj_render"

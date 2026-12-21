@@ -329,6 +329,9 @@ public:
         publish();
     }
 
+    // Message thread, with audio not running. The app's per-deck effects hook (see AlienDjInsertFn).
+    void setInsert(AlienDjInsertFn fn, void* user) noexcept { insertFn = fn; insertUser = user; }
+
     // Frees tracks the audio thread has replaced. Message thread.
     void collect() noexcept {
         Track* old = nullptr;
@@ -522,6 +525,7 @@ private:
             float* r = scratch[1].data();
             deck.render(l, r, n);
             deck.strip.process(l, r, n);
+            if (insertFn) insertFn(insertUser, d, l, r, n);   // the app's effects, in place
             float deckPeak = 0.0f;
             const float target = deck.fader * deck.trim * cfGain[d];
             float& current = smoothed[static_cast<std::size_t>(d)];
@@ -595,6 +599,8 @@ private:
     float crossfader{0.5f}, master{1.0f}, cueLevel{1.0f}, peakL{}, peakR{}, peakCue{};
     int curve{1};
     bool quantize{};
+    AlienDjInsertFn insertFn{};
+    void* insertUser{};
     double rate_{};
     int block_{};
 };
