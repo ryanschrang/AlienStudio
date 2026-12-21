@@ -2268,12 +2268,18 @@ void ProjectController::chooseProjectToOpen() {
     projectFileChooser = std::make_unique<juce::FileChooser>("Open Alien Studio session",
         projectFile.getParentDirectory().exists() ? projectFile : juce::File{}, "*.alienstudio");
     std::weak_ptr<int> token = alive;
+    openPreview = std::make_unique<project_preview::OpenDialogPreview>();
+    openPreview->play = [this](const std::vector<float>& left, const std::vector<float>& right, double rate) {
+        engine.samplePreview.request(left.data(), right.data(), static_cast<int>(left.size()), rate);
+    };
+    openPreview->stop = [this] { engine.samplePreview.stop(); };
     projectFileChooser->launchAsync(juce::FileBrowserComponent::openMode
         | juce::FileBrowserComponent::canSelectFiles,
         [this, token](const juce::FileChooser& chooser) {
-            if (token.lock() != nullptr && chooser.getResult().existsAsFile())
-                openProject(chooser.getResult());
-        });
+            if (token.lock() == nullptr) return;
+            engine.samplePreview.stop();
+            if (chooser.getResult().existsAsFile()) openProject(chooser.getResult());
+        }, openPreview.get());
 }
 
 void ProjectController::chooseAudioFile(std::function<void(const juce::File&)> chosen) {

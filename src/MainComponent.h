@@ -878,6 +878,7 @@ private:
                 case Menu::save:controller.save();break;
                 case Menu::saveAs:controller.chooseSavePath(false);break;
                 case Menu::savePortable:controller.chooseSavePath(true);break;
+                case Menu::savePreview:savePreview();break;
                 case Menu::publishSnapshot:chooseSharedSnapshot(true);break;
                 case Menu::openSharedSnapshot:chooseSharedSnapshot(false);break;
                 case Menu::keepVersionHistory: {
@@ -3727,6 +3728,30 @@ private:
                     safe->exportWav(chooser.getResult().getNonexistentChildFile("Alien Studio stems", "", false), from, to, true);
             });
     }
+    // REQ-25: "Save preview": render the Song's first seconds to a temporary file, then keep them beside the project.
+    juce::File pendingPreviewRender;
+    void savePreview() {
+        if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
+        if (controller.currentFile() == juce::File{}) { timelineView.setStatus("Save the project first: its preview is kept beside it."); return; }
+        pendingPreviewRender = juce::File::createTempFile(".wav");
+        const auto to = static_cast<std::int64_t>(alien::project_preview::seconds * controller.document().bpm / 60.0 * 960.0);
+        exportWav(pendingPreviewRender, 0, to);
+        if (!exportCancellation) pendingPreviewRender = juce::File{};   // the render did not start
+    }
+    // After a render: a "Save preview" one becomes the preview; a whole-Song export from the start refreshes it.
+    // Returns true when the render was only for the preview.
+    bool keepPreview(const juce::File& file, bool ok, const alien::WavExportOptions& options) {
+        const auto project = controller.currentFile();
+        const bool only = file == pendingPreviewRender;
+        const bool wanted = only || (ok && !options.stems && options.fromTick == 0 && options.toTick < 0);
+        const bool written = wanted && ok && project != juce::File{}
+            && alien::project_preview::writeFromAudio(file, alien::project_preview::fileFor(project));
+        if (!only) return false;
+        pendingPreviewRender = juce::File{};
+        file.deleteFile();
+        timelineView.setStatus(written ? "Saved the preview shown in the Open dialog." : "Could not save the preview.");
+        return true;
+    }
     // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
@@ -3819,6 +3844,7 @@ private:
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
                 if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
+                if (safe->keepPreview(file, ok && pluginFailures.isEmpty(), options)) return;
                 juce::String summary = exportSummary(levels ? &*levels : nullptr, options, file);
                 // Channel Rack hits and track MIDI the render had no room for (T1-04 D10, D11): the file is missing them.
                 if (const auto dropped = alien::droppedNotesText(engine->droppedRackHits(), engine->droppedTrackMidi()); ok && dropped.isNotEmpty())
@@ -3946,6 +3972,7 @@ private:
         realtimeExport = false;
         exportCancellation.reset(); setProjectBusy(false); timelineView.setExporting(false);
         pluginHost.poll();
+        keepPreview(file, ok, options);
         timelineView.setStatus(ok ? exportSummary(levels ? &*levels : nullptr, options, file) : error);
     }
     struct RealtimeRestore {

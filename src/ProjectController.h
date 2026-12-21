@@ -1,4 +1,5 @@
 #pragma once
+#include "ProjectPreview.h"
 #include <span>
 #include "DrumStretch.h"
 #include "ProjectImport.h"
@@ -1109,6 +1110,7 @@ private:
     std::uint32_t unreachableSweptAt{};
     bool unreachableSwept{};
     juce::ThreadPool pool{1};
+    std::unique_ptr<project_preview::OpenDialogPreview> openPreview;   // REQ-25: outlives the chooser that shows it
     std::unique_ptr<juce::FileChooser> audioFileChooser, projectFileChooser;
     DocumentHistory history;
     std::uint64_t savedId{}, autosavedId{};
