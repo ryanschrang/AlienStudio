@@ -5,6 +5,12 @@ Alien Studio can load an optional DJ module, `AlienDJ.dll`, shipped by its own S
 shows nothing DJ-related. The plan and phases are DJ-01 to DJ-06 (workstream claims are open pull requests
 titled with the ID).
 
+## Installing
+
+Install Alien Studio first. The DJ Setup installs into the same folder: it follows a per-user install, and for
+an all-users install (in Program Files) it asks for administrator rights. A silent install of the module for
+an all-users Alien Studio must be run as administrator with `/ALLUSERS`.
+
 ## What exists (DJ-01)
 
 | Piece | Where |
