@@ -494,9 +494,10 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetExportSettings>(&command)) {
         const auto& e = c->settings;
         object->setProperty("format", juce::String(e.formatId())); object->setProperty("bitDepth", e.bitDepth);
-        object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate); object->setProperty("normalize", e.normalize);
+        object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate); object->setProperty("normalize", e.normalize); object->setProperty("loudnessTarget", e.loudnessTarget);
         return result;
     }
+    if (const auto* c = std::get_if<SetMasteringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) {
         const auto& r = c->settings;
         object->setProperty("metronome", r.metronome); object->setProperty("metronomeVolume", static_cast<double>(r.metronomeVolume));
@@ -689,7 +690,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"tune", "decay", "punch", "noise", "tone"},
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
-        juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize"},
+        juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize", "loudnessTarget"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "mode"},
@@ -744,7 +745,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[238] = juce::StringArray{"channel", "preset"};
     allowed[239] = juce::StringArray{"stage", "rack", "count"};
     allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
-    allowed[241] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
+    allowed[241] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
+    allowed[242] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1346,7 +1348,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
-        case 241: {
+        case 242: {
             FileNaming n;
             n.take = text("take"); n.loop = text("loop"); n.render = text("render"); n.exportName = text("export");
             n.stem = text("stem"); n.stemsFolder = text("stemsFolder"); n.takesFolder = text("takesFolder");
@@ -1553,7 +1555,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (format) e.format = *format;
             e.bitDepth = integer("bitDepth"); e.dither = boolean("dither"); e.sampleRate = integer("sampleRate");
             if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
+            if (object != nullptr && object->hasProperty("loudnessTarget")) e.loudnessTarget = integer("loudnessTarget");   // optional: the peak
             command = SetExportSettings{e}; break;
+        }
+        case 241: {   // SetMasteringSettings: every setting is given, as the project file writes it
+            const auto settings = mastering::Settings::read(args);
+            if (!settings) { error = commandName + " takes \"target\", \"customLufs\", \"customTilt\", \"customLow\", \"strength\", \"character\", \"referenceLevel\" and \"reference\"."; ok = false; break; }
+            command = SetMasteringSettings{*settings}; break;
         }
         case 220: {   // SetTrackFolders: the whole folder state, as the project file writes it
             auto saved = juce::var(new juce::DynamicObject());

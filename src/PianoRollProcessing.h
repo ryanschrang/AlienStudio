@@ -170,8 +170,9 @@ inline ProcessingResult result(ProcessingStatus status, const PianoRollPattern& 
     if (retained.valid()) retained.retain(pattern); else retained.clear();
     return {status, retained};
 }
-inline ProcessingResult commit(PianoRollPattern& pattern, const PianoRollPattern& edited,
-                               const PianoRollSelection& selection) noexcept {
+inline ProcessingResult commit(PianoRollPattern& pattern, PianoRollPattern& edited,
+                               const PianoRollSelection& selection, bool scaleTimes = false) noexcept {
+    followNotes(pattern, edited, scaleTimes);   // PARITY-06: controller lane points go with their notes
     if (!edited.valid()) return result(ProcessingStatus::invalidInput, pattern, selection);
     if (samePianoRollPattern(pattern, edited)) return result(ProcessingStatus::unchanged, pattern, selection);
     pattern = edited;
@@ -956,7 +957,7 @@ inline ProcessingResult processTimeWarp(PianoRollPattern& pattern, const PianoRo
         note.lengthSteps = pattern.fromTicks(std::max(1, warp(end) - warpedStart));
         setStart(note, warpedStart, pattern);
     }
-    return commit(pattern, edited, selection);
+    return commit(pattern, edited, selection, true);
 }
 
 
@@ -1073,6 +1074,6 @@ inline ProcessingResult processStretch(PianoRollPattern& pattern, const PianoRol
         note.startStep = pattern.fromTicks(stretchedStart);
         note.lengthSteps = pattern.fromTicks(stretchedLength);
     }
-    return commit(pattern, edited, selection);
+    return commit(pattern, edited, selection, true);
 }
 }

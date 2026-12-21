@@ -1872,6 +1872,12 @@ bool ProjectController::applyExportSettings(const ExportFileSettings& settings) 
     return true;
 }
 
+bool ProjectController::applyMasteringSettings(const mastering::Settings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.mastering = settings;
+    return true;
+}
+
 bool ProjectController::applySyncSettings(const SyncSettings& settings) {
     if (busy || !settings.valid()) return false;
     doc.sync = settings;
