@@ -97,6 +97,48 @@ static void checkControls(alien::dj::DjModulePanel& panel, alien::dj::ModuleLoad
     check(run() > bent + 200.0, "and released by a reset");
 }
 
+// DJ-06: Learn binds the next control to the one picked, and it is saved.
+static void checkLearn(const alien::dj::LoadResult& loaded, alien::dj::DjPanelServices services) {
+    namespace controls = alien::dj::controls;
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("dj-controls-" + juce::Uuid().toString() + ".json");
+    file.replaceWithText("garbage");
+    alien::dj::MidiTap tap;
+    services.midi = &tap;
+    services.controlsFile = file;
+    services.midiInputs = [] { return 1; };
+    const auto saved = [&] { return controls::Map::fromJson(file.loadFileAsString()); };
+    {
+        alien::dj::DjModulePanel panel(loaded, services);
+        check(panel.controlMap().all().empty(), "a damaged file loads as empty");
+        auto* overlay = panel.findChildWithID("learn");
+        check(overlay != nullptr && !overlay->isVisible(), "learn starts off");
+        check(tap.takeNote(0, 70, true) == false, "nothing mapped yet");
+        panel.setLearning(true);
+        check(overlay && overlay->isVisible(), "learn shows the overlay");
+        panel.pick("play", 0);
+        check(tap.takeNote(0, 70, true), "the next pad is taken");
+        panel.refreshNow();
+        check(saved().find(true, 0, 70) != nullptr && saved().find(true, 0, 70)->id == "play" && saved().find(true, 0, 70)->deck == 0, "bound and saved");
+        panel.pick("volume", 0);
+        panel.apply({true, 0, 71, 127, true});
+        check(saved().find(true, 0, 71) == nullptr, "a slider does not take a pad");
+        panel.apply({false, 0, 7, 100, true});
+        check(saved().find(false, 0, 7) != nullptr, "it takes a knob");
+        panel.forget("play", 0);
+        check(saved().find(true, 0, 70) == nullptr, "right-click removes it");
+        panel.setLearning(false);
+        check(overlay && !overlay->isVisible(), "learn off");
+        panel.loadLayout(controls::mpkMiniIv());
+        check(saved().all().size() == 24, "the starter layout is saved");
+    }
+    check(!tap.takeNote(9, 36, true), "a closed window takes nothing");
+    {
+        alien::dj::DjModulePanel again(loaded, services);
+        check(again.controlMap().all().size() == 24, "and it is there next time");
+    }
+    file.deleteFile();
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << "usage: DjPanelLayoutTests <AlienDJ library>\n"; return 2; }
     juce::ScopedJuceInitialiser_GUI gui;
@@ -137,6 +179,7 @@ int main(int argc, char** argv) {
         }
     }
     checkControls(panel, module);
+    checkLearn(loaded, services);
     if (argc > 2) {   // optional: save a picture of the window, to look at it without the app
         alien::ui::StudioLookAndFeel look;
         panel.setLookAndFeel(&look);

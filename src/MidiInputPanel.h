@@ -184,6 +184,12 @@ public:
     }
     ~MidiInputPanel() override { delete sysexWindow.getComponent(); }
     std::function<void()> onOpenPadBank;
+    // DJ-06: how many inputs can send right now (the test input counts).
+    int connectedInputs() const {
+        int count = manager.getState() == MidiInputDeviceManager::State::test ? 1 : 0;
+        for (const auto& device : manager.getDevices()) if (manager.isConnected(device.identifier)) ++count;
+        return count;
+    }
     step::Queue& stepNotes() { return *stepInput; }
     MidiPadBank& pads() noexcept { return padBank; }
     juce::String connectMpkPads() { return connectPadController("MPK mini IV", isMpkPerformancePort); }

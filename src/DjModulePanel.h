@@ -4,6 +4,7 @@
 // reads the module's state; the audio runs in the module through DjHostAudio.
 #include "DjControlMap.h"
 #include "DjDeckView.h"
+#include "DjLearnOverlay.h"
 #include "DjMidiTap.h"
 #include "DjSamplerView.h"
 #include "StudioTheme.h"
@@ -79,10 +80,48 @@ public:
         deckSwitch.setTooltip("Which deck a controller's shared knobs and pads work");
         addAndMakeVisible(deckSwitch);
         registerControls();
+        setupLearning();
         setSize(1200, 1080);
         startTimerHz(30);
     }
-    ~DjModulePanel() override { stopTimer(); releaseHeld(); }
+    ~DjModulePanel() override {
+        stopTimer();
+        if (svc.midi) svc.midi->setOpen(false);   // the studio has its pads and knobs back
+        releaseHeld();
+    }
+
+    void setLearning(bool on) {
+        if (!overlay) return;
+        releaseHeld();
+        pickups.clear();
+        learnButton.setToggleState(on, juce::dontSendNotification);
+        overlay->selected.clear();
+        overlay->setVisible(on);
+        overlay->toFront(false);
+        if (!on && svc.midi) svc.midi->cancelLearn();
+        if (on) setStatus(svc.midiInputs && svc.midiInputs() == 0 ? "Turn a MIDI device on in Devices first" : "Click a control");
+        overlay->repaint();
+    }
+    void pick(const std::string& id, int deck) {
+        if (!overlay || !overlay->isVisible() || !registry.find(id, deck)) return;
+        overlay->selected = id;
+        overlay->selectedDeck = deck;
+        if (svc.midi) svc.midi->beginLearn();
+        setStatus(svc.midiInputs && svc.midiInputs() == 0 ? "Turn a MIDI device on in Devices first" : "Now move a knob or hit a pad");
+        overlay->repaint();
+    }
+    void forget(const std::string& id, int deck) {
+        bindings.unbind(id, deck);
+        if (deck >= 0) bindings.unbind(id, controls::deckFocused);
+        saveBindings();
+        setStatus("Mapping removed");
+    }
+    void loadLayout(const controls::Map& layout) {
+        releaseHeld();
+        bindings = layout;
+        pickups.clear();
+        saveBindings();
+    }
 
     // DJ-06: controllers and keys work the on-screen controls.
     const controls::Registry& controls() const noexcept { return registry; }
@@ -91,6 +130,7 @@ public:
     void refreshNow() { if (decks[0]) timerCallback(); }
     void apply(const MidiTap::Event& event) {
         if (event.reset) { releaseHeld(); return; }
+        if (overlay && overlay->isVisible()) { if (event.learned) learn(event); return; }   // nothing plays while learning
         const int code = (event.note ? 16 * 128 : 0) + event.channel * 128 + event.number;
         const bool down = event.note ? event.value > 0 : event.value >= 64;
         if (const auto found = held.find(code); found != held.end()) {
@@ -143,7 +183,14 @@ public:
 
     void resized() override {
         auto area = getLocalBounds().reduced(14);
-        title.setBounds(area.removeFromTop(28));
+        auto titleRow = area.removeFromTop(28);
+        if (decks[0]) {
+            clearButton.setBounds(titleRow.removeFromRight(130).reduced(3, 1));
+            presetButton.setBounds(titleRow.removeFromRight(210).reduced(3, 1));
+            learnButton.setBounds(titleRow.removeFromRight(90).reduced(3, 1));
+        }
+        title.setBounds(titleRow);
+        if (overlay) overlay->setBounds(area);
         if (!decks[0]) { area.removeFromTop(8); body.setBounds(area); return; }
         area.removeFromTop(6);
         auto mixer = area.removeFromBottom(136);
@@ -181,6 +228,64 @@ public:
     void setStatus(const juce::String& text) override { transientStatus = text; transientUntil = juce::Time::getMillisecondCounter() + 6000; }
 
 private:
+    void setupLearning() {
+        overlay = std::make_unique<detail::LearnOverlay>(registry, bindings);
+        overlay->setComponentID("learn");
+        overlay->onPick = [this](const std::string& id, int deck) { pick(id, deck); };
+        overlay->onForget = [this](const std::string& id, int deck) { forget(id, deck); };
+        addChildComponent(*overlay);
+        learnButton.setClickingTogglesState(true);
+        learnButton.setColour(juce::TextButton::buttonOnColourId, ui::colours::accent);
+        learnButton.setTooltip("Map a knob or pad: click a control, then move it. Right-click a control to remove its mapping.");
+        learnButton.onClick = [this] { setLearning(learnButton.getToggleState()); };
+        presetButton.setTooltip("Hot cues, transport and sampler on the pads; EQ, filter, gain, volume, tempo and crossfader on the knobs");
+        presetButton.onClick = [this] {
+            confirm("Load the MPK mini IV layout?", "It replaces your current mappings.",
+                    [this] { loadLayout(controls::mpkMiniIv()); setStatus("MPK mini IV layout loaded"); });
+        };
+        clearButton.onClick = [this] {
+            confirm("Clear all mappings?", "Every knob and pad mapping of the DJ window is removed.", [this] { loadLayout({}); setStatus("Mappings cleared"); });
+        };
+        for (auto* b : {&learnButton, &presetButton, &clearButton}) addAndMakeVisible(*b);
+        if (svc.controlsFile.existsAsFile()) bindings = controls::Map::fromJson(svc.controlsFile.loadFileAsString());
+        if (svc.midi) { svc.midi->publish(bindings); svc.midi->setOpen(true); }
+    }
+    void confirm(const juce::String& heading, const juce::String& text, std::function<void()> then) {
+        juce::Component::SafePointer<DjModulePanel> safe(this);
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, heading, text, "OK", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe, then](int ok) { if (safe && ok != 0) then(); }));
+    }
+    void learn(const MidiTap::Event& event) {
+        const auto* target = registry.find(overlay->selected, overlay->selectedDeck);
+        if (!target) return;
+        if (target->continuous() && event.note) {
+            if (svc.midi) svc.midi->beginLearn();
+            setStatus("Move a knob for this one");
+            return;
+        }
+        bindings.bind({event.note, event.channel, event.number}, target->id, target->deck);
+        saveBindings();
+        overlay->selected.clear();
+        overlay->repaint();
+        setStatus("Mapped. Click another control, or Learn to finish.");
+    }
+    void saveBindings() {
+        if (svc.midi) svc.midi->publish(bindings);
+        if (overlay) overlay->repaint();
+        if (svc.controlsFile == juce::File{}) return;
+        if (!svc.controlsFile.getParentDirectory().createDirectory().wasOk() || !svc.controlsFile.replaceWithText(bindings.toJson()))
+            setStatus("The mappings could not be saved");
+    }
+    // Pads and knobs the studio gave up, and holds that a disconnected device cannot let go of.
+    void readMidi() {
+        if (svc.midiInputs) {
+            const int connected = svc.midiInputs();
+            if (connected < inputs) releaseHeld();
+            inputs = connected;
+        }
+        MidiTap::Event event;
+        while (svc.midi && svc.midi->pop(event)) apply(event);
+    }
     void press(const std::string& id, int deck, bool down) {
         if (const auto* target = registry.find(id, deck); target && target->press) target->press(down);
     }
@@ -237,6 +342,7 @@ private:
         recordButton.setColour(juce::TextButton::buttonColourId, on ? ui::colours::danger : ui::colours::control);
     }
     void timerCallback() override {
+        readMidi();
         refreshRecording();
         svc.module->api().state(svc.module->instance(), &last);
         for (auto& d : decks) d->refresh(last);
@@ -265,7 +371,9 @@ private:
     controls::Map bindings;
     std::map<std::pair<std::string, int>, controls::Pickup> pickups;
     std::map<int, std::pair<std::string, int>> held;   // pads and buttons down, by source
-    int focused{};
+    int focused{}, inputs{};
+    std::unique_ptr<detail::LearnOverlay> overlay;
+    juce::TextButton learnButton{"Learn"}, presetButton{"Controller: MPK mini IV"}, clearButton{"Clear mappings"};
     juce::TextButton deckSwitch{"Controls: Deck A"};
 };
 

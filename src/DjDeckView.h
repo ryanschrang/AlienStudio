@@ -5,6 +5,7 @@
 #include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjKeyMatch.h"
+#include "DjMidiTap.h"
 #include "DjModuleLoader.h"
 #include "DjRecorder.h"
 #include "DjTrackDecoder.h"
@@ -28,6 +29,10 @@ struct DjPanelServices {
     std::function<std::vector<juce::PluginDescription>()> hostedEffects;
     std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, juce::String&)> loadHosted;
     DjRecorder* recorder{};   // DJ-07
+    // DJ-06: the studio's MIDI, where the mappings are saved, and how many MIDI devices are connected.
+    MidiTap* midi{};
+    juce::File controlsFile;
+    std::function<int()> midiInputs;
 };
 
 // What a deck view needs from the window around it.
