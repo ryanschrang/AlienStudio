@@ -788,6 +788,16 @@ private:
         wetMix.setVisible(!instrumentSelected);
         wetLabel.setVisible(!instrumentSelected);
         if (!mixDragging) wetMix.setValue(effect != nullptr ? 100.0 * effect->wet : 100.0, juce::dontSendNotification);
+        keepRackHiddenUnderLibrary();
+    }
+    // A refresh (adding a folder, a scan finishing) re-shows rack controls such as Outputs... on top of the open
+    // Library. Hide again whatever became visible, and remember it so closing the Library restores it.
+    void keepRackHiddenUnderLibrary(){
+        if(!libraryMode)return;
+        for(auto* c:getChildren())
+            if(c!=&target&&c!=&scan&&c!=&cancelScan&&c!=&libraryButton&&c!=&library&&c!=&status&&c->isVisible()){
+                hiddenByLibrary.push_back(c);c->setVisible(false);
+            }
     }
     void showImpulseMenu() {
         const int index = slot.getSelectedId() - 2, where = destination();
@@ -890,6 +900,7 @@ private:
         masteringTarget.setVisible(destination()==maxSessionTracks);
         strengthChoice.setVisible(destination()==maxSessionTracks);
         characterChoice.setVisible(destination()==maxSessionTracks);
+        keepRackHiddenUnderLibrary();
     }
     static constexpr int controlsWidth=780;
     // Under a stacked browser: the add row (12+32), slot (20+30), slot buttons (12+32), and a gap (16)
