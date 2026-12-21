@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: #739 and #746 started Edit synth and user presets; #861 adds Use preset on the live/step synth (format 119); #906 adds Use on track (format 125); #911 adds Use on rack (format 127, RackEngineTests playback/allocation; RackProjectTests and CommandEngineTests). Still open: automation, MIDI learn, and remaining editor fields including MPE, layers, additive levels, resonance, modulation matrix and internal FX.
+status-evidence: Not built: filter resonance and filter envelope, LFOs and mod matrix, internal FX, automation and MIDI learn of synth settings. Windows hand check pending.
