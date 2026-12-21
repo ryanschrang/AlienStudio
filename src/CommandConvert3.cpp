@@ -87,6 +87,8 @@ ALIEN_COMMAND_CONVERSION(StampLinkedAutomation)
 ALIEN_COMMAND_CONVERSION(EditLinkedAutomationClip)
 ALIEN_COMMAND_CONVERSION(UnlinkAutomationStamps)
 ALIEN_COMMAND_CONVERSION(SetRackChannelSoundFontPreset)
+ALIEN_COMMAND_CONVERSION(SetPostFaderInserts)
+ALIEN_COMMAND_CONVERSION(SetMacroEnvelope)
 ALIEN_COMMAND_CONVERSION(SetMasteringSettings)
-static_assert(std::variant_size_v<CommandVariant> == 240, "list a new command type above");
+static_assert(std::variant_size_v<CommandVariant> == 242, "list a new command type above");
 } // namespace alien::command

@@ -1,0 +1,26 @@
+name: Change notes
+
+# Validates docs/changes/*.md. The Windows workflows skip docs paths and do not run this check, so a
+# note that could not be folded used to merge unnoticed. Path-filtered: do not mark it required in
+# branch protection, or pull requests that touch none of these paths would wait for it forever.
+on:
+  pull_request:
+    paths:
+      - 'docs/changes/**'
+      - 'tools/fold_change_notes.py'
+      - '.github/workflows/change-notes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check change notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 tools/fold_change_notes.py --check

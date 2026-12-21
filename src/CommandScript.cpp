@@ -119,6 +119,9 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chain", c->chain);
         object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); return result;
     }
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("count", c->count); return result;
+    }
     if (const auto* c = std::get_if<SetEffectChain>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("chain", c->chain); return result;
     }
@@ -342,6 +345,11 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(edit->stage)); object->setProperty("rack", edit->rack); object->setProperty("macro", edit->macro);
         if (const auto* c = std::get_if<SetRackMacro>(&command)) object->setProperty("value", c->value);
         if (const auto* c = std::get_if<RenameRackMacro>(&command)) object->setProperty("name", c->name);
+        if (const auto* c = std::get_if<SetMacroEnvelope>(&command)) {
+            object->setProperty("on", c->on); object->setProperty("track", c->track); object->setProperty("attackMs", c->attackMs);
+            object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
+            object->setProperty("depth", c->depth);
+        }
         if (const auto* c = std::get_if<SetMacroFollower>(&command)) {
             object->setProperty("on", c->on); object->setProperty("track", c->track); object->setProperty("attackMs", c->attackMs);
             object->setProperty("releaseMs", c->releaseMs); object->setProperty("depth", c->depth); object->setProperty("gain", c->gain);
@@ -727,7 +735,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[236] = juce::StringArray{};
     allowed[237] = juce::StringArray{};
     allowed[238] = juce::StringArray{"channel", "preset"};
-    allowed[239] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
+    allowed[239] = juce::StringArray{"stage", "rack", "count"};
+    allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
+    allowed[241] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1328,6 +1338,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 240: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), track = integer("track");
+            const bool on = boolean("on");
+            const double attack = number("attackMs"), decay = number("decayMs"), sustain = number("sustain"), release = number("releaseMs"), depth = number("depth");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroEnvelope{*stage, rack, macro, on, track, attack, decay, sustain, release, depth};
+            break;
+        }
         case 219: {
             const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), track = integer("track");
             const bool on = boolean("on");
@@ -1380,6 +1400,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 if (!sound.inserts) { error = commandName + " needs three valid insert FX slots."; ok = false; }
             }
             if (ok) command = sound;
+            break;
+        }
+        case 239: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), count = integer("count");
+            const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
+            if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (ok) command = SetPostFaderInserts{*stage, rack, count};
             break;
         }
         case 209: case 210: case 211: {
@@ -1513,7 +1540,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
             command = SetExportSettings{e}; break;
         }
-        case 239: {   // SetMasteringSettings: every setting is given, as the project file writes it
+        case 241: {   // SetMasteringSettings: every setting is given, as the project file writes it
             const auto settings = mastering::Settings::read(args);
             if (!settings) { error = commandName + " takes \"target\", \"customLufs\", \"customTilt\", \"customLow\", \"strength\", \"character\", \"referenceLevel\" and \"reference\"."; ok = false; break; }
             command = SetMasteringSettings{*settings}; break;

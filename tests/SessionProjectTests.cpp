@@ -1163,7 +1163,7 @@ static void exportSettingsFormatTests() {
     std::cout << "PASS: export settings are saved" << std::endl;
 }
 
-// T2-03 (format 137): the mastering assistant's settings are saved with the project; the default writes nothing.
+// T2-03 (format 140): the mastering assistant's settings are saved with the project; the default writes nothing.
 static void masteringSettingsFormatTests() {
     alien::SessionProjectData source, parsed; juce::String error;
     require(!alien::serializeSessionProject(source).contains("\"mastering\""), "the default mastering settings write nothing");
@@ -1172,8 +1172,8 @@ static void masteringSettingsFormatTests() {
     source.mastering.level = alien::reference::Match::target; source.mastering.referencePath = "C:/music/reference.wav";
     const auto json = alien::serializeSessionProject(source);
     require(alien::parseSessionProject(json, parsed, error) && parsed.mastering == source.mastering, "mastering settings round-trip");
-    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 136);
-    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 137"), "a format 136 file cannot hold them");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 139);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 140"), "a format 139 file cannot hold them");
     old.getDynamicObject()->removeProperty("mastering");
     require(alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && parsed.mastering.isDefault(), "an older project opens with the defaults");
     for (int edit = 0; edit < 5; ++edit) {

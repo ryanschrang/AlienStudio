@@ -504,6 +504,22 @@ int main() {
         chainPanel.chooseParallel(10); chainPanel.chooseParallel(101); chainPanel.chooseParallel(20);
         check(rackCalls == 1 && chainCalls == 0 && moves == 0, "chain choices do nothing while the rack is serial");
 
+        // REQ-27: the same menu puts the selected FX and those after it behind the fader.
+        int postCount = -1;
+        chainPanel.onPostFader = [&](int count) { postCount = count; };
+        auto* row = combos(chainPanel)[1];
+        row->setSelectedId(3, juce::dontSendNotification);
+        chainPanel.chooseParallel(30);
+        check(postCount == 2, "FX 2 and after go after the fader");
+        rack.postFader = 2;
+        chainPanel.refresh({"Track 1"}, rack, known);
+        const auto postRows = slotTexts(*combos(chainPanel)[1]);
+        check(postRows[1] == "FX 1: Dry" && postRows[2] == "FX 2 (post-fader): Saturator" && postRows[3] == "FX 3 (post-fader): High pass",
+              "post-fader rows say so: " + postRows.joinIntoString("|"));
+        chainPanel.chooseParallel(31);
+        check(postCount == 0, "and they can all go back before the fader");
+        rack.postFader = 0;
+
         rack.parallel.chains = 2; rack.effects[1].chain = 1; rack.effects[2].chain = 1;
         chainPanel.refresh({"Track 1"}, rack, known);
         const auto rows = slotTexts(*combos(chainPanel)[1]);

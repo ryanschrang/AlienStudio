@@ -39,6 +39,15 @@ inline std::vector<command::Command> followerOnParameter(RackStage stage, int ra
     edits.push_back(command::SetMacroFollower{stage, rack, macro, true, source, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold});
     return edits;
 }
+
+// REQ-29: the same for a note envelope, started by the notes of Session track `track`.
+inline std::vector<command::Command> envelopeOnParameter(RackStage stage, int rack, int macro, const std::vector<MacroTarget>& currentTargets,
+                                                         const MacroEnvelope& v, int track, std::uint64_t instance,
+                                                         const juce::String& parameterId, float valueNow = -1.0f) {
+    auto edits = retarget(stage, rack, macro, currentTargets, instance, parameterId, valueNow);
+    edits.push_back(command::SetMacroEnvelope{stage, rack, macro, true, track, v.attackMs, v.decayMs, v.sustain, v.releaseMs, v.depth});
+    return edits;
+}
 // REQ-29: which macro should modulate a parameter chosen on its own, without disturbing what the others move. A macro
 // that moves only this parameter is reused; otherwise the first macro that moves nothing and has no modulator, after
 // `release` takes the parameter off the macro that shares it. -1: none is free, and nothing is changed.

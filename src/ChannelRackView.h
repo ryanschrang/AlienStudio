@@ -1,4 +1,5 @@
 #pragma once
+#include "ChannelMacroPanel.h"
 // The Channel Rack screen: one row per sound, a grid of steps for the selected
 // pattern, and a graph editor for velocity, pan, pitch and probability. It is
 // modelled on FL Studio's rack, in layout and in look: a light, two small knobs
@@ -51,6 +52,7 @@ public:
     std::function<juce::StringArray()> pluginInstruments;
     std::function<void(int row, int index)> onChoosePlugin;
     std::function<void(int row)> onOpenPluginEditor;
+    std::function<void(int row)> onOpenChannelMacros;   // REQ-29
     std::function<void()> onLayoutChanged;       // the name column was resized, so the steps start elsewhere
     // How pop-up menus and the rename box are shown. Left empty they use JUCE's
     // real windows; the tests set them to capture what would be shown and to
@@ -314,7 +316,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 300, outputBase = 301, chokeNone = 380, chokeBase = 381,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, soundFontBase = 47000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, cmdChannelMacros = 191, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, soundFontBase = 47000, starterBase = 50000 };
     // One id per Session track, so the output block must clear the synth presets before it and the choke block after it.
     static_assert(synthBase + alien::presetCount <= outputMaster && outputBase + rack::maxOutputTrack < chokeNone && chokeBase + rack::maxChokeGroup < pluginBase,
                   "menu ids for output tracks and choke groups must not overlap other ids");
@@ -397,6 +399,7 @@ public:
         const auto& info = project().info[static_cast<std::size_t>(row)];
         menu.addItem(cmdPianoRoll, "Open in piano roll", onOpenPianoRoll != nullptr);
         if (info.hasPlugin()) menu.addItem(cmdPluginEditor, "Open instrument editor", onOpenPluginEditor != nullptr);
+        if (info.hasPlugin()) menu.addItem(cmdChannelMacros, "Macros...", onOpenChannelMacros != nullptr);
         menu.addItem(cmdRename, "Rename...");
         menu.addSeparator();
         juce::PopupMenu sound;
@@ -998,6 +1001,7 @@ public:
         else if (id == cmdLoadSample) chooseSample(row);
         else if (id == cmdLoadMultisample) chooseMultisample(row);
         else if (id == cmdPluginEditor) { if (onOpenPluginEditor) onOpenPluginEditor(row); }
+        else if (id == cmdChannelMacros) { if (onOpenChannelMacros) onOpenChannelMacros(row); }
         else if (id >= starterBase) {
             const auto index = static_cast<std::size_t>(id - starterBase);
             if (index < starterSamples.size()) command::loadRackSample(controller, starterSamples[index].file, row);

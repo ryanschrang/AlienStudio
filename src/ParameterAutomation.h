@@ -1,6 +1,7 @@
 #pragma once
 #include "Automation.h"
 #include "MacroFollower.h"
+#include "MacroEnvelope.h"
 #include "MacroLfo.h"
 #include <string>
 #include <string_view>
@@ -183,6 +184,8 @@ struct MacroLfoPlayback {
     MacroLfo lfo;
     MacroFollower follower;   // PARITY-34 part 2
     int source{-1};           // the Session track the follower listens to now, or -1 when it is gone
+    MacroEnvelope envelope;   // REQ-29
+    int envelopeSource{-1};   // the Session track whose notes start the envelope, or -1 when it is gone
     std::vector<MacroPlayback::Target> targets;
     bool operator==(const MacroLfoPlayback&) const = default;
 };

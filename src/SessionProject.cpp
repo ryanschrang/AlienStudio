@@ -631,7 +631,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
-    if (!project.mastering.isDefault()) {   // T2-03 (format 137)
+    if (!project.mastering.isDefault()) {   // T2-03 (format 140)
         auto* settings = new juce::DynamicObject();
         project.mastering.write(*settings);
         rootObject->setProperty("mastering", juce::var(settings));
@@ -688,6 +688,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("recording", recordingVar);
     }
     rootObject->setProperty("channelRack", rack::rackToVar(project.channelRack, true));
+    {   // REQ-29: only channels with something on a macro are written.
+        juce::Array<juce::var> list;
+        for (const auto& [lane, state] : project.channelRacks) {
+            if (std::none_of(state.macros.begin(), state.macros.end(), [](const RackMacro& m) { return !m.isDefault(); }) && state.macroVariations.empty()) continue;
+            auto* entry = new juce::DynamicObject();
+            entry->setProperty("lane", instanceIdString(lane)); entry->setProperty("rack", rackToVar(state));
+            list.add(juce::var(entry));
+        }
+        if (!list.isEmpty()) rootObject->setProperty("channelMacros", list);
+    }
     juce::Array<juce::var> pluginRacks;
     for (const auto& pluginRack : project.plugins) pluginRacks.add(rackToVar(pluginRack));
     rootObject->setProperty("plugins", juce::var(pluginRacks));
@@ -1753,7 +1763,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.exportSettings = e;
     }
     if (rootObject->hasProperty("mastering")) {   // T2-03
-        if (static_cast<int>(version) < 137) { error = "Project mastering settings require format 137."; return false; }
+        if (static_cast<int>(version) < 140) { error = "Project mastering settings require format 140."; return false; }
         const auto settings = mastering::Settings::read(rootObject->getProperty("mastering"));
         if (!settings) { error = "Invalid project mastering settings."; return false; }
         parsed.mastering = *settings;
@@ -2395,6 +2405,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    {   // format 137: FX after the fader, on tracks only
+        const auto post = [](const PluginRackState& rack) { return rack.postFader != 0; };
+        if (formatVersion < 137 && std::any_of(parsed.plugins.begin(), parsed.plugins.end(), post)) { error = "Post-fader effects require format 137."; return false; }
+        if (post(parsed.masterPlugins) || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), post)
+            || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), post)) { error = "Only a track has post-fader effects."; return false; }
+    }
     if (formatVersion < 104) {   // before 104 a macro had no LFO
         const auto hasLfo = [](const PluginRackState& rack) {
             return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.lfo.isDefault(); });
@@ -2432,6 +2448,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             for (const auto& clip : row)
                 if (static_cast<const PianoRollPattern&>(clip.pattern).groove.on()) { error = "A clip groove requires format 106."; return false; }
     }
+    if (formatVersion < 138) {   // before 138 a macro had no note envelope
+        const auto hasEnvelope = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.envelope.isDefault(); });
+        };
+        if (hasEnvelope(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasEnvelope)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasEnvelope) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasEnvelope)) {
+            error = "A macro envelope requires format 138.";
+            return false;
+        }
+    }
     if (formatVersion < 105) {   // before 105 a macro had no envelope follower
         const auto hasFollower = [](const PluginRackState& rack) {
             return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.follower.isDefault(); });
@@ -2443,6 +2469,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (rootObject->hasProperty("channelMacros")) {   // format 139
+        if (formatVersion < 139) { error = "Channel Rack macros require format 139."; return false; }
+        const auto* list = rootObject->getProperty("channelMacros").getArray();
+        if (list == nullptr || list->size() > rack::maxChannels) { error = "The Channel Rack macros are not valid."; return false; }
+        for (const auto& item : *list) {
+            const auto* entry = item.getDynamicObject();
+            std::uint64_t lane{};
+            PluginRackState state;
+            if (entry == nullptr || !parseInstanceId(entry->getProperty("lane"), lane) || !rackFromVar(entry->getProperty("rack"), state)) { error = "The Channel Rack macros are not valid."; return false; }
+            parsed.channelRacks[lane] = std::move(state);
+        }
+    }
     if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
         if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)

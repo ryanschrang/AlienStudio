@@ -1,6 +1,7 @@
 #pragma once
 #include "DrumPadFx.h"
 #include "MacroFollower.h"
+#include "MacroEnvelope.h"
 #include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
@@ -23,13 +24,15 @@ inline constexpr int maxPluginStateChars = 24 * 1024 * 1024;
 enum class KeySource : std::uint8_t { track, trackPostFader, bus, returnTrack };
 // Where in the mix a rack runs. Each block runs the tracks' FX, then the faders, then the buses' FX,
 // then the returns' FX, then the master's, so a key is ready only for the stages after it is made.
-enum class RackStage { track, bus, returnTrack, master };
+// `channel` is a Channel Rack plugin channel (REQ-29): it has macros only, no effects or sidechains.
+enum class RackStage { track, bus, returnTrack, master, channel };
 inline bool keyReady(RackStage stage, KeySource from) noexcept {
     switch (stage) {
     case RackStage::track: return from == KeySource::track;
     case RackStage::bus: return from == KeySource::track || from == KeySource::trackPostFader;
     case RackStage::returnTrack: return from != KeySource::returnTrack;
     case RackStage::master: return true;
+    case RackStage::channel: return false;
     }
     return false;
 }
@@ -109,11 +112,12 @@ struct RackMacro {
     float value{};
     std::vector<MacroTarget> targets;
     MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
+    MacroEnvelope envelope;   // REQ-29, format 138: also moves the value with each note on a track
     MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault() && envelope.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid()
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid() || !envelope.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -270,6 +274,7 @@ struct PluginRackState {
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
+    int postFader{};   // REQ-27, format 137: how many of the last FX run after the fader; tracks only, serial racks only
     std::vector<PadPluginSlot> padInserts; // Session tracks only
     // REQ-02: at most one third-party MIDI effect ahead of the track's plugin instrument (empty or one; tracks only).
     std::vector<PluginState> midiEffect;
@@ -302,6 +307,7 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        if (postFader < 0 || postFader > static_cast<int>(effects.size()) || (postFader != 0 && parallel.active())) return false;
         if (midiEffect.size() > 1) return false;
         for (const auto& midi : midiEffect)
             if (midi.descriptionXml.isEmpty() || !midi.valid() || midi.sidechain != -1 || midi.chain != 0) return false;
@@ -401,6 +407,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
         }
         o->setProperty("layers", layers);
     }
+    if (rack.postFader != 0) o->setProperty("postFader", rack.postFader);   // format 137
     // Format 81: written only when the rack has parallel chains.
     if (!rack.parallel.isDefault()) {
         auto par = juce::var(new juce::DynamicObject()); auto* po = par.getDynamicObject();
@@ -445,6 +452,14 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 fo->setProperty("depth", static_cast<double>(m.follower.depth)); fo->setProperty("gain", static_cast<double>(m.follower.gain));
                 fo->setProperty("curve", static_cast<double>(m.follower.curve)); fo->setProperty("threshold", static_cast<double>(m.follower.threshold));   // format 107
                 mo->setProperty("follower", follower);
+            }
+            if (!m.envelope.isDefault()) {   // format 138
+                auto envelope = juce::var(new juce::DynamicObject()); auto* eo = envelope.getDynamicObject();
+                eo->setProperty("on", m.envelope.on); eo->setProperty("source", instanceIdString(m.envelope.source));
+                eo->setProperty("attackMs", static_cast<double>(m.envelope.attackMs)); eo->setProperty("decayMs", static_cast<double>(m.envelope.decayMs));
+                eo->setProperty("sustain", static_cast<double>(m.envelope.sustain)); eo->setProperty("releaseMs", static_cast<double>(m.envelope.releaseMs));
+                eo->setProperty("depth", static_cast<double>(m.envelope.depth));
+                mo->setProperty("envelope", envelope);
             }
             macros.add(macro);
         }
@@ -506,6 +521,11 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
 }
 inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
     const auto* o = value.getDynamicObject(); if (!o || !pluginFromVar(o->getProperty("instrument"), rack.instrument)) return false;
+    rack.postFader = 0;
+    if (o->hasProperty("postFader")) {   // the rack's valid() checks the range once its FX are read
+        if (!o->getProperty("postFader").isInt()) return false;
+        rack.postFader = static_cast<int>(o->getProperty("postFader"));
+    }
     rack.padInserts.clear();
     if (o->hasProperty("padInserts")) {
         const auto* pads = o->getProperty("padInserts").getArray();
@@ -615,6 +635,15 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
+            }
+            if (mo->hasProperty("envelope")) {   // format 138
+                const auto* eo = mo->getProperty("envelope").getDynamicObject();
+                if (!eo || !eo->getProperty("on").isBool()) return false;
+                auto& e = macro.envelope;
+                e.on = static_cast<bool>(eo->getProperty("on"));
+                if (!parseInstanceId(eo->getProperty("source"), e.source) || !number(eo->getProperty("attackMs"), e.attackMs)
+                    || !number(eo->getProperty("decayMs"), e.decayMs) || !number(eo->getProperty("sustain"), e.sustain)
+                    || !number(eo->getProperty("releaseMs"), e.releaseMs) || !number(eo->getProperty("depth"), e.depth) || !e.valid()) return false;
             }
             if (mo->hasProperty("follower")) {   // format 105
                 const auto* fo = mo->getProperty("follower").getDynamicObject();

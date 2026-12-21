@@ -251,6 +251,7 @@ public:
             const auto problem = pluginHost.health(alien::PluginRuntime::channelBase + channel, -1);
             if (problem.isNotEmpty()) statusBar.setProjectStatus(chosen.name + ": " + problem, problem);
         };
+        rackView.rackGrid().onOpenChannelMacros = [this](int channel) { showChannelMacros(channel); };
         rackView.rackGrid().onOpenPluginEditor = [this](int channel) {
             const auto problem = pluginHost.openEditor(alien::PluginRuntime::channelBase + channel, -1);
             if (problem.isNotEmpty()) statusBar.setProjectStatus(problem, problem);
@@ -358,6 +359,10 @@ public:
         pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute});
+        };
+        pluginPanel.onPostFader = [this](int count) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetPostFaderInserts{stage, rack, count});
         };
         pluginPanel.onEffectChain = [this](int slot, int chain) {
             const auto [stage, rack] = pluginRackAddress();
@@ -471,6 +476,7 @@ public:
     }
 
     ~MainComponent() override {
+        if (channelMacroWindow != nullptr) delete channelMacroWindow.getComponent();
         alien::stock::ExternalInstrument::midiLabel = nullptr;
         pluginHost.onParameterTouched = {};
         pluginHost.linkedRacks = {};
@@ -4255,6 +4261,9 @@ private:
         const auto returns = controller.returnRacks(); const auto buses = controller.busRacks();
         for (int r = 0; r < alien::maxReturns; ++r) racks.push_back({alien::PluginRuntime::returnIndex(r), returns[static_cast<std::size_t>(r)]});
         for (int b = 0; b < alien::maxBuses; ++b) racks.push_back({alien::PluginRuntime::busIndex(b), buses[static_cast<std::size_t>(b)]});
+        for (int c = 0; c < d.channelRack.channelCount; ++c)   // REQ-29: the plugin channels' macros
+            if (const auto* rack = alien::sidechain_edit::macroRackOf(d, alien::RackStage::channel, c))
+                racks.push_back({alien::PluginRuntime::channelBase + c, *rack});
         return racks;
     }
     // Sets the loaded plugins' parameters from the document's macros: every rack after the plugins were loaded again
@@ -4557,6 +4566,9 @@ private:
             for (int r = 0; r < alien::maxReturns; ++r) follow.addItem(700 + alien::maxSessionTracks + r, "Return " + juce::String(r + 1));
             follow.addItem(700 + alien::maxSessionTracks + alien::maxReturns, "Master");
             modulate.addSubMenu("With a follower of", follow);
+            juce::PopupMenu envelope;
+            for (int t = 0; t < document.trackCount(); ++t) envelope.addItem(9200 + t, document.tracks[static_cast<std::size_t>(t)].name);
+            modulate.addSubMenu("With a note envelope from", envelope);
             menu.addSubMenu("Modulate " + touched->second + " (last touched)", modulate);
         } else
             menu.addItem(3, "Modulate a parameter (move one in a plug-in window first)", false);
@@ -4583,7 +4595,9 @@ private:
                 const auto& macro = macros->macros.view()[static_cast<std::size_t>(picked.macro)];
                 const float now = safe->pluginHost.parameterValue(where, instance, parameter);
                 const int slot = id - 700;
-                const auto rest = id == 600
+                const auto rest = id >= 9200
+                    ? alien::macro_modulate::envelopeOnParameter(stage, rack, picked.macro, macro.targets, macro.envelope, id - 9200, instance, parameter, now)
+                    : id == 600
                     ? alien::macro_modulate::lfoOnParameter(stage, rack, picked.macro, macro.targets, macro.lfo, instance, parameter, now)
                     : alien::macro_modulate::followerOnParameter(stage, rack, picked.macro, macro.targets, macro.follower,
                           slot < alien::maxSessionTracks ? slot
@@ -4641,13 +4655,31 @@ private:
     // A macro's menu: rename it, and choose the rack's parameters it moves (each over its whole range, or reversed).
     // The first parameter a macro takes keeps its sound: the macro starts at that parameter's current value.
     static constexpr int followerIdBase = 100000;   // REQ-29: menu ids from here name a follower source and a parameter
+    // A macro of the Plugins panel's rack, or of a Channel Rack plugin channel (REQ-29).
+    struct MacroPlace {
+        alien::RackStage stage{};
+        int rack{};
+        int where{};               // the plugin host's rack number
+        std::uint64_t owner{};     // a channel: its identity, so a menu answered late cannot hit another one
+        juce::Component* anchor{};
+    };
+    bool macroPlaceStands(const MacroPlace& place) {
+        if (place.stage != alien::RackStage::channel) return pluginTarget() == place.where;
+        return controller.document().trackId(alien::TrackRole::rack, place.rack).value == place.owner;
+    }
     void showMacroMenu(int macro) {
         const auto [stage, rack] = pluginRackAddress();
-        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        showMacroMenu(macro, {stage, rack, pluginTarget(), 0, &pluginPanel.macroName(macro)});
+    }
+    void showMacroMenu(int macro, const MacroPlace& place) {
+        const auto stage = place.stage;
+        const int rack = place.rack, where = place.where;
+        const auto* state = alien::sidechain_edit::macroRackOf(controller.document(), stage, rack);
         if (state == nullptr || macro < 0 || macro >= alien::rackMacroCount) return;
         const auto current = state->macros[static_cast<std::size_t>(macro)];
-        const int where = pluginTarget();
-        const auto choices = pluginHost.parameterChoices(where);
+        const auto choices = stage == alien::RackStage::channel
+            ? pluginHost.parameterChoices(alien::PluginRuntime::channelBase + alien::PluginRuntime::maxRackChannels, state->instrument.instanceId)
+            : pluginHost.parameterChoices(where);
         const auto mappedHere = [&](const alien::automation::ParameterTarget& t) {
             return std::find_if(current.targets.begin(), current.targets.end(), [&](const alien::MacroTarget& m) {
                 return m.instance == t.instance && m.parameterId.toStdString() == t.parameterId; });
@@ -4754,10 +4786,32 @@ private:
             follow.addSubMenu("Threshold (ignore quiet levels)", threshold);
             menu.addSubMenu(f.on ? "Envelope follower (on)" : "Envelope follower", follow);
         }
+        {   // REQ-29: a note envelope, started by the notes of a track (ids 9000 to 9199)
+            static constexpr float attacks[] = {1.0f, 10.0f, 100.0f, 500.0f}, decays[] = {50.0f, 200.0f, 500.0f, 2000.0f}, releases[] = {50.0f, 300.0f, 1000.0f, 3000.0f};
+            static constexpr float sustains[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}, depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f};
+            const auto& v = current.envelope;
+            const auto& document = controller.document();
+            const auto sourceSlot = document.trackSlot(alien::TrackId{v.source}, alien::TrackRole::session);
+            juce::PopupMenu envelope, source, attack, decay, sustain, release, depth;
+            envelope.addItem(9000, "On", v.source != 0 || document.trackCount() > 0, v.on);
+            for (int t = 0; t < document.trackCount(); ++t) source.addItem(9100 + t, document.tracks[static_cast<std::size_t>(t)].name, true, t == sourceSlot);
+            envelope.addSubMenu("Notes from track", source);
+            for (int i = 0; i < 4; ++i) attack.addItem(9010 + i, juce::String(attacks[i]) + " ms", true, std::abs(v.attackMs - attacks[i]) < 0.01f);
+            envelope.addSubMenu("Attack", attack);
+            for (int i = 0; i < 4; ++i) decay.addItem(9020 + i, juce::String(decays[i]) + " ms", true, std::abs(v.decayMs - decays[i]) < 0.01f);
+            envelope.addSubMenu("Decay", decay);
+            for (int i = 0; i < 5; ++i) sustain.addItem(9030 + i, juce::String(juce::roundToInt(sustains[i] * 100.0f)) + "%", true, std::abs(v.sustain - sustains[i]) < 0.001f);
+            envelope.addSubMenu("Sustain", sustain);
+            for (int i = 0; i < 4; ++i) release.addItem(9040 + i, juce::String(releases[i]) + " ms", true, std::abs(v.releaseMs - releases[i]) < 0.01f);
+            envelope.addSubMenu("Release", release);
+            for (int i = 0; i < 5; ++i) depth.addItem(9050 + i, juce::String(juce::roundToInt(depths[i] * 100.0f)) + "%", true, std::abs(v.depth - depths[i]) < 0.001f);
+            envelope.addSubMenu("Depth (negative moves it down)", depth);
+            menu.addSubMenu(v.on ? "Note envelope (on)" : "Note envelope", envelope);
+        }
         juce::Component::SafePointer<MainComponent> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroName(macro)),
-            [safe, macro, stage, rack, where, choices, current](int id) {
-            if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(place.anchor),
+            [safe, macro, stage, rack, where, choices, current, place](int id) {
+            if (safe == nullptr || id == 0 || !safe->macroPlaceStands(place)) return;
             namespace cmd = alien::command;
             if (id >= followerIdBase) {   // REQ-29: id = followerIdBase * (1 + source) + parameter
                 const int slot = id / followerIdBase - 1;
@@ -4815,6 +4869,24 @@ private:
                 }), true);
                 return;
             }
+            if (id >= 9000 && id < 9200) {   // REQ-29
+                static constexpr float attacks[] = {1.0f, 10.0f, 100.0f, 500.0f}, decays[] = {50.0f, 200.0f, 500.0f, 2000.0f}, releases[] = {50.0f, 300.0f, 1000.0f, 3000.0f};
+                static constexpr float sustains[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}, depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f};
+                auto v = current.envelope;
+                int track = -1;
+                if (id == 9000) {
+                    v.on = !v.on;
+                    if (v.on && v.source == 0) track = 0;
+                }
+                else if (id >= 9100) { track = id - 9100; v.on = true; }
+                else if (id >= 9050) { v.depth = depths[id - 9050]; }
+                else if (id >= 9040) v.releaseMs = releases[id - 9040];
+                else if (id >= 9030) v.sustain = sustains[id - 9030];
+                else if (id >= 9020) v.decayMs = decays[id - 9020];
+                else if (id >= 9010) v.attackMs = attacks[id - 9010];
+                safe->runMacroCommands({cmd::SetMacroEnvelope{stage, rack, macro, v.on, track, v.attackMs, v.decayMs, v.sustain, v.releaseMs, v.depth}}, "Change macro envelope");
+                return;
+            }
             if (id >= 6000) {   // PARITY-34 part 6
                 const auto& choice = choices[static_cast<std::size_t>(id - 6000)];
                 const auto parameter = juce::String(choice.target.parameterId);
@@ -4846,6 +4918,40 @@ private:
     static std::pair<alien::RackStage,int> rackAddress(int t) {
         const auto stage=alien::PluginRuntime::stageOf(t);
         return {stage,stage==alien::RackStage::bus?t-alien::PluginRuntime::busBase:stage==alien::RackStage::returnTrack?t-alien::PluginRuntime::returnBase:stage==alien::RackStage::master?0:t};
+    }
+    // REQ-29: the eight knobs of a plugin channel, in a window of their own.
+    juce::Component::SafePointer<juce::DialogWindow> channelMacroWindow;
+    void showChannelMacros(int channel) {
+        if (channelMacroWindow != nullptr) delete channelMacroWindow.getComponent();
+        const auto owner = controller.document().trackId(alien::TrackRole::rack, channel).value;
+        const juce::Component::SafePointer<MainComponent> safe(this);
+        auto panel = std::make_unique<alien::ChannelMacroPanel>();
+        auto* view = panel.get();
+        view->state = [safe, channel, owner]() -> std::optional<alien::PluginRackState> {
+            if (safe == nullptr || safe->controller.document().trackId(alien::TrackRole::rack, channel).value != owner) return std::nullopt;
+            const auto* rack = alien::sidechain_edit::macroRackOf(safe->controller.document(), alien::RackStage::channel, channel);
+            if (rack == nullptr) return std::nullopt;
+            return *rack;
+        };
+        view->onValue = [safe, channel](int macro, double value, const juce::String& gesture) {
+            if (safe == nullptr || safe->projectBusy || safe->controller.isBusy()) return;
+            const auto result = alien::command::CommandEngine(safe->controller).execute(
+                alien::command::SetRackMacro{alien::RackStage::channel, channel, macro, value}, gesture, gesture.isNotEmpty());
+            if (!result.ok) safe->statusBar.setProjectStatus(result.error, result.error);
+            safe->applyMacros(false);
+        };
+        view->onMenu = [safe, channel, owner](int macro, juce::Component& anchor) {
+            if (safe != nullptr) safe->showMacroMenu(macro, {alien::RackStage::channel, channel, alien::PluginRuntime::channelBase + channel, owner, &anchor});
+        };
+        view->refresh();
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "Channel " + juce::String(channel + 1) + " macros";
+        options.dialogBackgroundColour = alien::ui::colours::window;
+        options.content.setOwned(panel.release());
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        channelMacroWindow = options.launchAsync();
+        view->onGone = [window = channelMacroWindow] { if (window != nullptr) window->exitModalState(0); };
     }
     std::pair<alien::RackStage,int> pluginRackAddress() const { return rackAddress(pluginTarget()); }
     void setRackEffectMix(int destination, int layer, int effect, std::uint64_t instance, float wet, bool commit) {

@@ -416,6 +416,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetParallelChain>(&command))
         return "Set chain " + juce::String(c->chain + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to level " + juce::String(c->gain, 2)
              + ", pan " + juce::String(c->pan, 2) + (c->mute ? ", muted" : "");
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command))
+        return c->count == 0 ? "Put every FX before the fader on " + detail::rackTitle(d, c->stage, c->rack)
+                             : "Run the last " + juce::String(c->count) + " FX after the fader on " + detail::rackTitle(d, c->stage, c->rack);
     if (const auto* c = std::get_if<SetEffectChain>(&command))
         return "Move FX " + juce::String(c->slot + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to chain " + juce::String(c->chain + 1);
     if (const auto* c = std::get_if<MoveDevice>(&command)) return "Move " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to FX slot " + juce::String(c->to + 1);
@@ -426,7 +429,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto edit = macroEdit(command); edit && (edit->kind == macro_edit::Kind::storeVariation || edit->kind == macro_edit::Kind::removeVariation || edit->kind == macro_edit::Kind::renameVariation)) {
         const auto rackName = detail::rackTitle(d, edit->stage, edit->rack);
         if (edit->kind == macro_edit::Kind::storeVariation && edit->variation == -1) return "Keep " + rackName + "'s macro values as the variation \"" + edit->name.trim() + "\"";
-        const auto* rack = sidechain_edit::rackOf(d, edit->stage, edit->rack);
+        const auto* rack = sidechain_edit::macroRackOf(d, edit->stage, edit->rack);
         if (rack == nullptr || edit->variation < 0 || static_cast<std::size_t>(edit->variation) >= rack->macroVariations.size())
             return "Invalid macro variation slot.";
         const auto& variations = rack->macroVariations;
@@ -434,10 +437,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return juce::String(edit->kind == macro_edit::Kind::storeVariation ? "Update " : "Forget ") + rackName + "'s macro variation \"" + variations[static_cast<std::size_t>(edit->variation)].name + "\"";
     }
     if (const auto edit = macroEdit(command)) {
-        const auto& macro = sidechain_edit::rackOf(d, edit->stage, edit->rack)->macros[static_cast<std::size_t>(edit->macro)];
+        const auto& macro = sidechain_edit::macroRackOf(d, edit->stage, edit->rack)->macros[static_cast<std::size_t>(edit->macro)];
         const auto title = macroDisplayName(macro, edit->macro) + " on " + detail::rackTitle(d, edit->stage, edit->rack);
         juce::String device = "a device";
-        if (const auto* rack = sidechain_edit::rackOf(d, edit->stage, edit->rack)) {
+        if (const auto* rack = sidechain_edit::macroRackOf(d, edit->stage, edit->rack)) {
             if (rack->instrument.instanceId == edit->target.instance) device = pluginDisplayName(rack->instrument);
             for (const auto& layer : rack->layers) {
                 if (layer.instrument.instanceId == edit->target.instance) device = pluginDisplayName(layer.instrument);
@@ -449,6 +452,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case macro_edit::Kind::value: return "Set " + title + " to " + juce::String(edit->value, 3);
         case macro_edit::Kind::rename: return "Rename " + title + (edit->name.trim().isEmpty() ? juce::String(" back to its number") : " to \"" + edit->name.trim() + "\"");
         case macro_edit::Kind::map: return "Let " + title + " move " + device + "'s \"" + edit->target.parameterId + "\" from " + juce::String(edit->target.from, 3) + " to " + juce::String(edit->target.to, 3);
+        case macro_edit::Kind::envelope: return juce::String(edit->envelope.on ? "Give " : "Take the note envelope off ") + title + (edit->envelope.on ? juce::String(" a note envelope") : juce::String());
         case macro_edit::Kind::follower: return juce::String(edit->follower.on ? "Make " : "Stop ") + title + (edit->follower.on ? (edit->followerTrack == masterFollow ? juce::String(" follow the master") : edit->followerTrack >= returnFollowBase ? " follow return " + juce::String(edit->followerTrack - returnFollowBase + 1) : " follow track " + juce::String(edit->followerTrack + 1)) : juce::String(" following a track"));
         case macro_edit::Kind::lfo: return juce::String(edit->lfo.on ? "Turn on" : "Turn off") + " the LFO of " + title + " (" + juce::String(edit->lfo.sync ? "synced, " : "") + "depth " + juce::String(edit->lfo.depth, 2) + ")";
         case macro_edit::Kind::unmap: return "Stop " + title + " moving " + device + "'s \"" + edit->target.parameterId + "\"";
@@ -1447,6 +1451,7 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<SetParallelChain>(&command)) {
         device_edit::Edit e{Kind::setChainMix, c->stage, c->rack}; e.chain = c->chain; e.gain = static_cast<float>(c->gain); e.pan = static_cast<float>(c->pan); e.mute = c->mute; return e;
     }
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) { device_edit::Edit e{Kind::setPostFader, c->stage, c->rack}; e.to = c->count; return e; }
     if (const auto* c = std::get_if<SetEffectChain>(&command)) { device_edit::Edit e{Kind::setChain, c->stage, c->rack, c->slot}; e.chain = c->chain; return e; }
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
         return device_edit::Edit{Kind::addLayer, RackStage::track, c->track, -1, -1, false, c->device, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};
@@ -1467,6 +1472,12 @@ std::optional<macro_edit::Edit> macroEdit(const Command& command) {
         e.kind = Kind::map; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
         e.target = {c->instance, c->parameter, static_cast<float>(c->from), static_cast<float>(c->to)};
         if (!std::isfinite(c->from) || !std::isfinite(c->to)) e.target.from = -1;   // refused as out of range
+        return e;
+    }
+    if (const auto* c = std::get_if<SetMacroEnvelope>(&command)) {
+        e.kind = Kind::envelope; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.followerTrack = c->track;
+        const auto finite = [](double v) { return std::isfinite(v) ? static_cast<float>(v) : -100.0f; };   // refused as out of range
+        e.envelope = {c->on, 0, finite(c->attackMs), finite(c->decayMs), finite(c->sustain), finite(c->releaseMs), finite(c->depth)};
         return e;
     }
     if (const auto* c = std::get_if<SetMacroFollower>(&command)) {
