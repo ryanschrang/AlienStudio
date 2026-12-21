@@ -23,7 +23,7 @@ int main() {
     const auto kickHits = rank(presets, "kick");
     require(!kickHits.empty() && presets[static_cast<std::size_t>(kickHits.front().index)].label == "Drum Kick",
             "typing kick ranks Drum Kick first among presets");
-    require(rank(presets, "preset kick").size() == 1, "the Preset group word narrows the search to that preset");
+    require(rank(presets, "preset kick").size() == 3, "the Preset group word narrows the search to the three kick presets");
 
     const auto catalog = alien::PluginBrowser::entriesFor({});
     const auto plugins = pluginPaletteEntries(catalog);

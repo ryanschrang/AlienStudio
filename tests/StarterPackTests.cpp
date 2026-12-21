@@ -64,11 +64,14 @@ static void samplesDecode() {
         const float peak = audio.getMagnitude(0, audio.getNumSamples());
         require(peak > 0.5f && peak < 0.95f, "normalized below full scale: " + name);
         const int head = static_cast<int>(reader->sampleRate * 0.03);
-        require(audio.getMagnitude(0, std::min(head, audio.getNumSamples())) > 0.05f, "the hit starts at once: " + name);
-        const int tail = std::min(64, audio.getNumSamples());
-        require(audio.getMagnitude(audio.getNumSamples() - tail, tail) < 0.01f, "it fades out without a click: " + name);
+        if (sample.category != "FX")   // a riser or a reversed cymbal swells in
+            require(audio.getMagnitude(0, std::min(head, audio.getNumSamples())) > 0.05f, "the hit starts at once: " + name);
+        // Effects and loops may run at full level to the end of their bar, so only the very last frames count.
+        const bool cut = sample.category == "FX" || sample.category == "Loops";
+        const int tail = std::min(cut ? 4 : 64, audio.getNumSamples());
+        require(audio.getMagnitude(audio.getNumSamples() - tail, tail) < (cut ? 0.02f : 0.01f), "it fades out without a click: " + name);
     }
-    require(bytes < 16 * 1024 * 1024, "the samples stay small enough to ship in the repository");
+    require(bytes < 24 * 1024 * 1024, "the samples stay small enough to ship in the repository");
     std::puts("PASS: every Starter Pack sample decodes as a stereo one-shot that starts at once and ends quietly");
 }
 
@@ -97,7 +100,7 @@ static void clipsParse() {
             require(last <= ppq * 16, "a groove is four bars long: " + name);
         ++clips;
     }
-    require(clips >= 30, "the pack has chord progressions and drum grooves");
+    require(clips >= 75, "the pack has chord progressions, bass lines, melodies and drum grooves");
     std::puts("PASS: every Starter Pack MIDI clip parses and ends every note it starts");
 }
 
@@ -109,7 +112,7 @@ static void drumListing() {
         if (i > 0 && samples[i].category == samples[i - 1].category)
             require(samples[i - 1].file.getFileName().compareNatural(samples[i].file.getFileName()) < 0, "sorted by name within a category");
     }
-    for (const auto* category : {"Kicks", "Snares", "Hats", "Claps", "Toms", "Cymbals", "Percussion"})
+    for (const auto* category : {"Kicks", "Snares", "Hats", "Claps", "Toms", "Cymbals", "Percussion", "Bass", "Synths", "FX", "Loops"})
         require(categories.count(category) == 1, juce::String("has ") + category);
     require(alien::starterPack::drumSamples(pack.getChildFile("missing")).empty(), "a missing pack lists nothing");
     require(alien::starterPack::folder().getFileName() == "Starter Pack"

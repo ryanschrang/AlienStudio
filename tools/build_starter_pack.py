@@ -2,8 +2,8 @@
 """Rebuilds content/Starter Pack from pinned, openly licensed sources.
 
 The Starter Pack is a small set of drum one-shots and MIDI clips that ships with Alien
-Studio. Nothing in it is original to this project: every file is derived from one of the
-sources below, and content/Starter Pack/manifest.csv records exactly which.
+Studio. This script derives files from the sources below; tools/build_starter_edm.py, which it
+also runs, makes the EDM and pop material. content/Starter Pack/manifest.csv records which is which.
 
   - Virtuosity Drums (Versilian Studios and Karoryfer Samples), CC0-1.0: drum kit and
     hand-percussion one-shots. The kit's close, overhead and room microphones are mixed
@@ -31,6 +31,8 @@ from pathlib import Path
 import mido
 import numpy as np
 import soundfile as sf
+
+import build_starter_edm
 
 VIRTUOSITY = ("sfzinstruments/virtuosity_drums", "9f04cf9a734527edfbb0a4eee1f674e45bbf71bc")
 VCSL = ("sgossner/VCSL", "c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e")
@@ -316,6 +318,8 @@ def main():
     (licenses / "CC0-1.0.txt").write_bytes(raw(VIRTUOSITY, "LICENSE", cache).read_bytes())
     (licenses / "MIT-free-midi-chords.txt").write_bytes(chords.read("LICENSE"))
     (licenses / "CC-BY-4.0.txt").write_bytes(fetch("https://creativecommons.org/licenses/by/4.0/legalcode.txt", cache).read_bytes())
+
+    rows += build_starter_edm.build(OUT)   # the EDM and pop material made by this project
 
     with open(OUT / "manifest.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, lineterminator="\n")

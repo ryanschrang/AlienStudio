@@ -749,6 +749,15 @@ static void layerTests() {
             require(allocations == before && e > 0.01, "the layered presets sound without allocating");
         }
     }
+    {   // The EDM and pop presets sit after the earlier ones and each sounds.
+        require(presetCount >= 70 && std::string(presetNames[56]) == "EDM Supersaw Lead" && std::string(presetNames[69]) == "Trap Hat",
+                "the EDM and pop presets come after Unison Pad");
+        for (int preset = 56; preset < 70; ++preset) {
+            SynthEngine s; s.prepare(rate); s.setPatch(presets[static_cast<std::size_t>(preset)]);
+            s.noteOn(48, 1.0f);
+            require(energy(s, 4800) > 0.01, "an EDM or pop preset sounds");
+        }
+    }
     std::cout << "PASS: synth layers" << std::endl;
 }
 

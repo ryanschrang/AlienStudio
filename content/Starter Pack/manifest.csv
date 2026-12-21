@@ -1,19 +1,31 @@
 file,source,license,origin
+Drums/Claps/Big Clap.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Claps/Clap Alt.wav,vcsl,CC0-1.0,Idiophones/Struck Idiophones/Claps/Clap_rr4.wav
 Drums/Claps/Clap.wav,vcsl,CC0-1.0,Idiophones/Struck Idiophones/Claps/Clap_rr1.wav
+Drums/Claps/EDM Clap.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Claps/Finger Snap.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Claps/Solo Clap.wav,vcsl,CC0-1.0,Idiophones/Struck Idiophones/Claps/SoloClap_vl3.wav
+Drums/Claps/Tight Clap.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Cymbals/Crash Sizzle.wav,virtuosity,CC0-1.0,Samples/kickmic/crash/kickmic_crash_sizzle_vl3_rr1.flac + Samples/snaremic/crash/snaremic_crash_sizzle_vl3_rr1.flac + Samples/oh/crash/oh_crash_sizzle_vl3_rr1.flac + Samples/room/crash/room_crash_sizzle_vl3_rr1.flac
 Drums/Cymbals/Crash.wav,virtuosity,CC0-1.0,Samples/kickmic/crash/kickmic_crash_crash_vl3_rr1.flac + Samples/snaremic/crash/snaremic_crash_crash_vl3_rr1.flac + Samples/oh/crash/oh_crash_crash_vl3_rr1.flac + Samples/room/crash/room_crash_crash_vl3_rr1.flac
 Drums/Cymbals/Ride Bell.wav,virtuosity,CC0-1.0,Samples/kickmic/ride/kickmic_ride_bell_vl3_rr1.flac + Samples/snaremic/ride/snaremic_ride_bell_vl3_rr1.flac + Samples/oh/ride/oh_ride_bell_vl3_rr1.flac + Samples/room/ride/room_ride_bell_vl3_rr1.flac
 Drums/Cymbals/Ride.wav,virtuosity,CC0-1.0,Samples/kickmic/ride/kickmic_ride_ride_vl3_rr1.flac + Samples/snaremic/ride/snaremic_ride_ride_vl3_rr1.flac + Samples/oh/ride/oh_ride_ride_vl3_rr1.flac + Samples/room/ride/room_ride_ride_vl3_rr1.flac
+Drums/Hats/EDM Hat Closed.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Hats/EDM Hat Open.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Hats/Hat Closed Soft.wav,virtuosity,CC0-1.0,Samples/kickmic/hh/kickmic_hh_closed_vl2_rr1.flac + Samples/snaremic/hh/snaremic_hh_closed_vl2_rr1.flac + Samples/oh/hh/oh_hh_closed_vl2_rr1.flac + Samples/room/hh/room_hh_closed_vl2_rr1.flac
 Drums/Hats/Hat Closed.wav,virtuosity,CC0-1.0,Samples/kickmic/hh/kickmic_hh_closed_vl3_rr1.flac + Samples/snaremic/hh/snaremic_hh_closed_vl3_rr1.flac + Samples/oh/hh/oh_hh_closed_vl3_rr1.flac + Samples/room/hh/room_hh_closed_vl3_rr1.flac
 Drums/Hats/Hat Half Open.wav,virtuosity,CC0-1.0,Samples/kickmic/hh/kickmic_hh_half_vl3_rr1.flac + Samples/snaremic/hh/snaremic_hh_half_vl3_rr1.flac + Samples/oh/hh/oh_hh_half_vl3_rr1.flac + Samples/room/hh/room_hh_half_vl3_rr1.flac
 Drums/Hats/Hat Open.wav,virtuosity,CC0-1.0,Samples/kickmic/hh/kickmic_hh_open_vl3_rr1.flac + Samples/snaremic/hh/snaremic_hh_open_vl3_rr1.flac + Samples/oh/hh/oh_hh_open_vl3_rr1.flac + Samples/room/hh/room_hh_open_vl3_rr1.flac
 Drums/Hats/Hat Pedal.wav,virtuosity,CC0-1.0,Samples/kickmic/hh/kickmic_hh_pedal_vl3_rr1.flac + Samples/snaremic/hh/snaremic_hh_pedal_vl3_rr1.flac + Samples/oh/hh/oh_hh_pedal_vl3_rr1.flac + Samples/room/hh/room_hh_pedal_vl3_rr1.flac
+Drums/Hats/Trap Hat.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Kicks/808 Kick.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Kicks/Big Room Kick.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Kicks/House Kick.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Kicks/Kick Snares On.wav,virtuosity,CC0-1.0,Samples/kickmic/kick/kickmic_kick_snon_vl3_rr1.flac + Samples/snaremic/kick/snaremic_kick_snon_vl3_rr1.flac + Samples/oh/kick/oh_kick_snon_vl3_rr1.flac + Samples/room/kick/room_kick_snon_vl3_rr1.flac
 Drums/Kicks/Kick Soft.wav,virtuosity,CC0-1.0,Samples/kickmic/kick/kickmic_kick_snoff_vl2_rr1.flac + Samples/snaremic/kick/snaremic_kick_snoff_vl2_rr1.flac + Samples/oh/kick/oh_kick_snoff_vl2_rr1.flac + Samples/room/kick/room_kick_snoff_vl2_rr1.flac
 Drums/Kicks/Kick.wav,virtuosity,CC0-1.0,Samples/kickmic/kick/kickmic_kick_snoff_vl3_rr1.flac + Samples/snaremic/kick/snaremic_kick_snoff_vl3_rr1.flac + Samples/oh/kick/oh_kick_snoff_vl3_rr1.flac + Samples/room/kick/room_kick_snoff_vl3_rr1.flac
+Drums/Kicks/Pop Kick.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Kicks/Trap Kick.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Percussion/Agogo High.wav,virtuosity,CC0-1.0,Samples/perc/close/agogo/Agogo_High_v3_rr1_Close.wav
 Drums/Percussion/Agogo Low.wav,virtuosity,CC0-1.0,Samples/perc/close/agogo/Agogo_Low_v2_rr1_Close.wav
 Drums/Percussion/Bongo High.wav,virtuosity,CC0-1.0,Samples/perc/close/bongoh/BongoH_Hit1_v3_rr1_Close.wav
@@ -22,11 +34,14 @@ Drums/Percussion/Cabasa.wav,virtuosity,CC0-1.0,Samples/perc/close/cabasa/Cabasa1
 Drums/Percussion/Claves.wav,virtuosity,CC0-1.0,Samples/perc/close/claves/Claves1_Hit_v3_rr1_Close.wav
 Drums/Percussion/Conga.wav,virtuosity,CC0-1.0,Samples/perc/close/conga/Conga_22_HitN_101_127_rr1_Close.wav
 Drums/Percussion/Cowbell.wav,virtuosity,CC0-1.0,Samples/perc/close/cowbell/Cowbell1_Normal_v3_rr1_Close.wav
+Drums/Percussion/EDM Shaker.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Percussion/Shaker.wav,virtuosity,CC0-1.0,Samples/perc/close/shaker/LShaker_Shake1D_rr1_Close.wav
 Drums/Percussion/Tambourine.wav,virtuosity,CC0-1.0,Samples/perc/close/tambourine/Tamb1_Shake_rr1_Close.wav
 Drums/Percussion/Triangle.wav,virtuosity,CC0-1.0,Samples/perc/close/triangle/Triangle1_Hit_v2_rr1_Close.wav
 Drums/Percussion/Tumba.wav,virtuosity,CC0-1.0,Samples/perc/close/tumba/Tumba_24_HitN_101_127_rr1_Close.wav
 Drums/Percussion/Vibraslap.wav,virtuosity,CC0-1.0,Samples/perc/close/vibraslap/Vibraslap1_1_Hit_71_127_rr1_Close.wav
+Drums/Snares/EDM Snare.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Drums/Snares/Pop Snare.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Snares/Snare Cross-stick.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_snare_crossstick_vl14.flac + Samples/snaremic/snare/snaremic_snare_crossstick_vl14.flac + Samples/oh/snare/oh_snare_crossstick_vl14.flac + Samples/room/snare/room_snare_crossstick_vl14.flac
 Drums/Snares/Snare Flam.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_snare_flam_vl10.flac + Samples/snaremic/snare/snaremic_snare_flam_vl10.flac + Samples/oh/snare/oh_snare_flam_vl10.flac + Samples/room/snare/room_snare_flam_vl10.flac
 Drums/Snares/Snare Muted.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_snare_muted_vl14.flac + Samples/snaremic/snare/snaremic_snare_muted_vl14.flac + Samples/oh/snare/oh_snare_muted_vl14.flac + Samples/room/snare/room_snare_muted_vl14.flac
@@ -34,9 +49,24 @@ Drums/Snares/Snare Rimshot.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_
 Drums/Snares/Snare Snares Off.wav,virtuosity,CC0-1.0,Samples/kickmic/snareoff/kickmic_snareoff_center_vl10.flac + Samples/snaremic/snareoff/snaremic_snareoff_center_vl10.flac + Samples/oh/snareoff/oh_snareoff_center_vl10.flac + Samples/room/snareoff/room_snareoff_center_vl10.flac
 Drums/Snares/Snare Soft.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_snare_center_vl16.flac + Samples/snaremic/snare/snaremic_snare_center_vl16.flac + Samples/oh/snare/oh_snare_center_vl16.flac + Samples/room/snare/room_snare_center_vl16.flac
 Drums/Snares/Snare.wav,virtuosity,CC0-1.0,Samples/kickmic/snare/kickmic_snare_center_vl31.flac + Samples/snaremic/snare/snaremic_snare_center_vl31.flac + Samples/oh/snare/oh_snare_center_vl31.flac + Samples/room/snare/room_snare_center_vl31.flac
+Drums/Snares/Trap Snare.wav,alien,CC0-1.0,tools/build_starter_edm.py
 Drums/Toms/Tom High.wav,virtuosity,CC0-1.0,Samples/kickmic/htom/kickmic_htom_center_vl14.flac + Samples/snaremic/htom/snaremic_htom_center_vl14.flac + Samples/oh/htom/oh_htom_center_vl14.flac + Samples/room/htom/room_htom_center_vl14.flac
 Drums/Toms/Tom Low Rimshot.wav,virtuosity,CC0-1.0,Samples/kickmic/ltom/kickmic_ltom_rimshot_vl8.flac + Samples/snaremic/ltom/snaremic_ltom_rimshot_vl8.flac + Samples/oh/ltom/oh_ltom_rimshot_vl8.flac + Samples/room/ltom/room_ltom_rimshot_vl8.flac
 Drums/Toms/Tom Low.wav,virtuosity,CC0-1.0,Samples/kickmic/ltom/kickmic_ltom_center_vl14.flac + Samples/snaremic/ltom/snaremic_ltom_center_vl14.flac + Samples/oh/ltom/oh_ltom_center_vl14.flac + Samples/room/ltom/room_ltom_center_vl14.flac
+MIDI/Bass Lines/Funk Pop Bass 112 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Future Bass Sub 150 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Octave Disco Bass 118 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Pop Root Bass 104 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Rolling House Bass 124 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Sidechain Eighth Bass 128 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Tech House Groove 126 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Bass Lines/Trap 808 Line 140 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/Big Room Lift - F G Am C.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/Deep House - Dm7 Am7 Bb Fmaj7.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/Festival Anthem - Am F C G.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/Future Bass - Fmaj7 G Em7 Am7.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/House Piano - Am7 Dm7 Fmaj7 Em7.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/EDM/Trance Pads - Am G F E.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Chord Progressions/Major/C - I IV V - Joyful Excited.mid,chords,MIT,Major/C - I IV V - Joyful Excited.mid
 MIDI/Chord Progressions/Major/C - I IV ii V - Joyful Triumphant.mid,chords,MIT,Major/C - I IV ii V - Joyful Triumphant.mid
 MIDI/Chord Progressions/Major/C - I V vi IV - Hopeful Romantic.mid,chords,MIT,Major/C - I V vi IV - Hopeful Romantic.mid
@@ -57,17 +87,30 @@ MIDI/Chord Progressions/Minor/A - i iv v - Sad Lonely.mid,chords,MIT,Minor/A - i
 MIDI/Chord Progressions/Minor/A - i v iv VII - Sad Rebellious.mid,chords,MIT,Minor/A - i v iv VII - Sad Rebellious.mid
 MIDI/Chord Progressions/Minor/A - im7 ivsus4 v7 isus4 - Mysterious Tender.mid,chords,MIT,Minor/A - im7 ivsus4 v7 isus4 - Mysterious Tender.mid
 MIDI/Chord Progressions/Minor/A - iv i v VI - Nostalgic Hopeful.mid,chords,MIT,Minor/A - iv i v VI - Nostalgic Hopeful.mid
+MIDI/Chord Progressions/Pop/Dream Pop - Cadd9 Am7 Fmaj7 G.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/Pop/Power Ballad - C Em F Gsus4.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/Pop/Radio Pop - C G Am F.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/Pop/Sad Pop - Am F C G.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/Pop/Summer Pop - F G C Am.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Chord Progressions/Pop/Synth Pop - Am C G F.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Afrobeat 94 BPM.mid,groove,CC-BY-4.0,drummer1/session3/11_afrobeat_94_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Big Room 128 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Blues Shuffle 72 BPM.mid,groove,CC-BY-4.0,drummer5/session1/17_blues-shuffle_72_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Bossa Nova 127 BPM.mid,groove,CC-BY-4.0,drummer5/session1/1_latin-brazilian-bossa_127_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Breakbeat 170 BPM.mid,groove,CC-BY-4.0,drummer1/session1/80_dance-breakbeat_170_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Dance Pop 116 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Disco 120 BPM.mid,groove,CC-BY-4.0,drummer1/session1/101_dance-disco_120_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Drum and Bass 174 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Funk 80 BPM.mid,groove,CC-BY-4.0,drummer1/session1/1_funk_80_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Future Bass 150 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Hip-Hop 92 BPM.mid,groove,CC-BY-4.0,drummer3/session2/25_hiphop_92_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/House 124 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Jazz Swing 124 BPM.mid,groove,CC-BY-4.0,drummer10/session1/1_jazz-swing_124_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Latin 118 BPM.mid,groove,CC-BY-4.0,drummer8/session1/12_latin_118_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/New Orleans Funk 84 BPM.mid,groove,CC-BY-4.0,drummer1/session1/82_neworleans-funk_84_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Pop 142 BPM.mid,groove,CC-BY-4.0,drummer7/session2/100_pop_142_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Pop Backbeat 100 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Drum Grooves/Pop Ballad 76 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
 MIDI/Drum Grooves/Punk 140 BPM.mid,groove,CC-BY-4.0,drummer1/session2/32_punk_140_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Reggae 78 BPM.mid,groove,CC-BY-4.0,drummer1/session1/184_reggae_78_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Reggaeton 90 BPM.mid,groove,CC-BY-4.0,drummer1/session1/79_latin-reggaeton_90_beat_4-4.mid (first 4 bars)
@@ -75,3 +118,39 @@ MIDI/Drum Grooves/Rock 115 BPM.mid,groove,CC-BY-4.0,drummer1/session2/181_rock_1
 MIDI/Drum Grooves/Rock Halftime 140 BPM.mid,groove,CC-BY-4.0,drummer1/session1/202_rock-halftime_140_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Samba 89 BPM.mid,groove,CC-BY-4.0,drummer5/session1/3_latin-brazilian-samba_89_beat_4-4.mid (first 4 bars)
 MIDI/Drum Grooves/Soul 96 BPM.mid,groove,CC-BY-4.0,drummer5/session2/11_soul_96_beat_4-4.mid (first 4 bars)
+MIDI/Drum Grooves/Tech House 126 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Drum Grooves/Trance 138 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Drum Grooves/Trap 140 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Drum Grooves/UK Garage 132 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Chip Riff 130 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Festival Lead 128 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Pluck Arp Am F C G 126 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Pop Hook 104 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Trance Arp 138 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+MIDI/Melodies/Vocal Chop Phrase 100 BPM.mid,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Bass/808 Bass C Dirty.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Bass/808 Bass C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Bass/Donk Bass C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Bass/Reese Bass C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Bass/Sub Bass C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Downlifter.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Impact.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Noise Riser 1 Bar 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Noise Riser 2 Bars 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Reverse Cymbal.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Snare Roll 1 Bar 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Sub Drop.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/FX/Synth Riser 2 Bars 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/Big Room Beat 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/House Beat 124 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/Pop Beat 100 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/Pumping Bass A 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/Pumping Chords A Minor 128 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Loops/Trap Beat 140 BPM.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Bell C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Pluck C.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Pluck Chord A Minor.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Pop Keys A Minor.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Pop Keys C Major.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Supersaw Chord C Major.wav,alien,CC0-1.0,tools/build_starter_edm.py
+Sounds/Synths/Supersaw Stab C Minor.wav,alien,CC0-1.0,tools/build_starter_edm.py

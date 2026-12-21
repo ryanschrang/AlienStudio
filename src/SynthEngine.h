@@ -303,9 +303,31 @@ inline constexpr std::array<double, voices> spread{{-1.0, -2.0 / 3.0, -1.0 / 3.0
 }
 namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targetCount = 3; }
 namespace layerwave { inline constexpr int off = 0, sine = 1, saw = 2, square = 3, count = 4; }
+// EDM and pop sounds: the basics positionally, anything else set by name.
+constexpr Patch voiced(Waveform wave, double attack, double decay, double sustain, double release, double cutoff) {
+    return Patch{wave, attack, decay, sustain, release, cutoff};
+}
+constexpr Patch superSaw(double attack, double decay, double sustain, double release, double cutoff, double detune,
+                         int layer = layerwave::off, double semitones = 0.0, double mix = 0.0) {
+    auto p = voiced(Waveform::unison, attack, decay, sustain, release, cutoff);
+    p.unisonDetune = detune; p.layerWave = layer; p.layerSemitones = semitones; p.layerMix = mix;
+    return p;
+}
+constexpr Patch fmVoice(double attack, double decay, double sustain, double release, double cutoff, double ratio, double index, double fall) {
+    auto p = voiced(Waveform::fm, attack, decay, sustain, release, cutoff);
+    p.fmRatio = ratio; p.fmIndex = index; p.fmDecay = fall;
+    return p;
+}
+constexpr Patch drumVoice(int kind, double release, double tune, double decay, double punch, double body, double noise,
+                          double noiseDecay, double colour) {
+    auto p = voiced(Waveform::drum, 0.001, 0.01, 1.0, release, 16000.0);
+    p.drumKind = kind; p.drumTune = tune; p.drumDecay = decay; p.drumPunch = punch; p.drumBody = body;
+    p.drumNoise = noise; p.drumNoiseDecay = noiseDecay; p.drumColor = colour;
+    return p;
+}
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 56> presets{{
+inline constexpr std::array<Patch, 70> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -376,7 +398,22 @@ inline constexpr std::array<Patch, 56> presets{{
     {Waveform::pulse,    0.40,   0.80,  0.85,   1.20,   3500.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.35, 0.70, 0.20, 12.0}, // PWM Pad
     {Waveform::unison,   0.01,   0.20,  0.75,   0.25,   7000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 18.0}, // Unison Lead
     {Waveform::unison,   0.003,  0.15,  0.70,   0.12,   2200.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 10.0}, // Unison Bass
-    {Waveform::unison,   0.50,   1.00,  0.85,   1.50,   4500.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 28.0}  // Unison Pad
+    {Waveform::unison,   0.50,   1.00,  0.85,   1.50,   4500.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 28.0}, // Unison Pad
+    // EDM and pop
+    superSaw(0.005,  0.25,  0.80,   0.30,   11000.0, 24.0, layerwave::square, -12.0, 0.2),  // EDM Supersaw Lead
+    superSaw(0.001,  0.18,  0.00,   0.16,   5000.0, 16.0),  // EDM Pluck
+    superSaw(0.03,   0.50,  0.70,   0.45,   6500.0, 32.0, layerwave::saw, 12.0, 0.25),  // Future Bass Chords
+    superSaw(0.25,   0.80,  0.80,   0.90,   5500.0, 22.0, layerwave::saw, -12.0, 0.3),  // Trance Gate Pad
+    superSaw(0.008,  0.30,  0.85,   0.15,   650.0, 26.0, layerwave::sine, -12.0, 0.45),  // Reese Bass
+    voiced(Waveform::sine, 0.002, 1.60,  0.00,   0.20,   1200.0),  // 808 Bass
+    fmVoice(0.003,   0.28,  0.35,   0.10,   900.0, 1.0, 1.8, 0.12),  // Deep House Bass
+    fmVoice(0.001,   0.22,  0.00,   0.10,   5000.0, 2.0, 3.0, 0.05),  // Donk Bass
+    fmVoice(0.002,   1.10,  0.20,   0.35,   6500.0, 1.0, 1.4, 0.45),  // Pop Keys
+    superSaw(0.04,   0.30,  0.65,   0.20,   3400.0, 9.0),  // Pop Synth Brass
+    drumVoice(drum::kick,  0.30, 48.0, 0.45, 3.0, 1.0, 0.20, 0.012, 3500.0),  // Big Room Kick
+    drumVoice(drum::kick,  0.80, 41.0, 1.20, 1.6, 1.0, 0.05, 0.008, 2500.0),  // Trap 808 Kick
+    drumVoice(drum::clap,  0.30, 100.0, 0.01, 0.0, 0.0, 1.00, 0.260, 1700.0),  // EDM Clap
+    drumVoice(drum::hat,   0.04, 520.0, 0.025, 0.0, 0.4, 0.80, 0.025, 9000.0)  // Trap Hat
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -391,7 +428,10 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "MPE Morph Pad", "MPE Slide Keys", "MPE Dual Lead", "Layer Wide Saw",
     "String Piano", "Stiff Wire",
     "Drum Rim", "Drum Cowbell", "Concert Piano", "MPE Bowed Violin",
-    "PWM Lead", "PWM Bass", "PWM Pad", "Unison Lead", "Unison Bass", "Unison Pad"
+    "PWM Lead", "PWM Bass", "PWM Pad", "Unison Lead", "Unison Bass", "Unison Pad",
+    "EDM Supersaw Lead", "EDM Pluck", "Future Bass Chords", "Trance Gate Pad", "Reese Bass",
+    "808 Bass", "Deep House Bass", "Donk Bass", "Pop Keys", "Pop Synth Brass",
+    "Big Room Kick", "Trap 808 Kick", "EDM Clap", "Trap Hat"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
