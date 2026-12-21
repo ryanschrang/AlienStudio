@@ -8,6 +8,7 @@
 #include "SandboxPlugin.h"
 #include "StockEffectEditors.h"
 #include "PluginEditorTabs.h"
+#include "WindowChrome.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
 #include <map>
@@ -241,6 +242,7 @@ public:
 
     struct EditorWindow final : juce::DocumentWindow {
         explicit EditorWindow(const juce::String& title) : juce::DocumentWindow(title,juce::Colour(0xff17181c),juce::DocumentWindow::closeButton) { setUsingNativeTitleBar(true); }
+        void visibilityChanged() override { DocumentWindow::visibilityChanged(); ui::applyBrandTitleBar(*this); }
         void closeButtonPressed() override { setVisible(false); }
     };
     // Direct MIDI learn from a plug-in's own window: the owner (MainComponent) holds the learn state; each window's

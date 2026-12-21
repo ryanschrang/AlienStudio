@@ -3,6 +3,7 @@
 #include "SoundSettingsMenu.h"
 #include "SynthEngine.h"
 #include "SynthPatchEditor.h"
+#include "WindowChrome.h"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -185,7 +186,7 @@ private:
             [safe](Patch patch, bool retrigger) { if (safe && safe->onPatchAudition) safe->onPatchAudition(patch, retrigger); },
             [safe](user_synth::Preset preset) { return safe && safe->saveUserPatch(std::move(preset)); },
             [safe] { if (safe) safe->stop(); }));
-        dialog.launchAsync();
+        ui::launchThemedDialog(dialog);
     }
     bool saveUserPatch(user_synth::Preset preset) {
         if (patchFile == juce::File{} || !patchFileReadable) return false;

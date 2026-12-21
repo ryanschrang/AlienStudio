@@ -33,4 +33,12 @@ inline void applyBrandTitleBar([[maybe_unused]] juce::Component& window) {
     DwmSetWindowAttribute(hwnd, 36, &text, sizeof(text));
    #endif
 }
+
+// A dialog is its own native window, so it needs the colours applied when it opens;
+// theme changes afterwards are handled by MainComponent::applyUserAppearance.
+inline juce::DialogWindow* launchThemedDialog(juce::DialogWindow::LaunchOptions& options) {
+    auto* window = options.launchAsync();
+    if (window != nullptr) applyBrandTitleBar(*window);
+    return window;
+}
 } // namespace alien::ui

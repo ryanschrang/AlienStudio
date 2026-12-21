@@ -2123,7 +2123,7 @@ private:
         options.content.setOwned(panel.release());
         options.useNativeTitleBar = true;
         options.resizable = true;
-        historyWindow = options.launchAsync();
+        historyWindow = alien::ui::launchThemedDialog(options);
     }
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
@@ -2674,6 +2674,7 @@ private:
             padBankWindow.reset(options.create());
         }
         padBankWindow->setVisible(true);
+        alien::ui::applyBrandTitleBar(*padBankWindow);
         padBankWindow->toFront(true);
         updatePadBank();
     }
@@ -2996,7 +2997,7 @@ private:
         options.componentToCentreAround = this;
         options.useNativeTitleBar = true;
         options.resizable = false;
-        scriptConsoleWindow = options.launchAsync();
+        scriptConsoleWindow = alien::ui::launchThemedDialog(options);
     }
 
     void showAppearance() {
@@ -3011,7 +3012,7 @@ private:
         options.dialogBackgroundColour = alien::ui::colours::surface;
         options.useNativeTitleBar = true;
         options.resizable = false;
-        appearanceWindow = options.launchAsync();
+        appearanceWindow = alien::ui::launchThemedDialog(options);
     }
 
     juce::String oscRuntimeStatusText() const {
@@ -3114,7 +3115,7 @@ private:
         options.componentToCentreAround = this;
         options.useNativeTitleBar = true;
         options.resizable = false;
-        oscSettingsWindow = options.launchAsync();
+        oscSettingsWindow = alien::ui::launchThemedDialog(options);
     }
 
     void showAudioSettings() {
@@ -3164,7 +3165,7 @@ private:
         auto* panel = new Panel(audio, engine);
         juce::DialogWindow::LaunchOptions options; options.content.setOwned(panel);
         options.dialogTitle = "Audio input & output"; options.dialogBackgroundColour = alien::ui::colours::surface;
-        options.useNativeTitleBar = true; options.resizable = false; audioSettingsWindow = options.launchAsync();
+        options.useNativeTitleBar = true; options.resizable = false; audioSettingsWindow = alien::ui::launchThemedDialog(options);
     }
     void chooseRecording() {
         if(activeCapture){finishRecording();return;}
@@ -5066,7 +5067,7 @@ private:
         options.content.setOwned(panel.release());
         options.useNativeTitleBar = true;
         options.resizable = false;
-        channelMacroWindow = options.launchAsync();
+        channelMacroWindow = alien::ui::launchThemedDialog(options);
         view->onGone = [window = channelMacroWindow] { if (window != nullptr) window->exitModalState(0); };
     }
     std::pair<alien::RackStage,int> pluginRackAddress() const { return rackAddress(pluginTarget()); }
@@ -5363,7 +5364,7 @@ private:
         options.useNativeTitleBar = true;
         options.resizable = true;
         options.escapeKeyTriggersCloseButton = false;
-        plugStudioWindow = options.launchAsync();
+        plugStudioWindow = alien::ui::launchThemedDialog(options);
     }
     void openPlugStudioFromRack() {
         snapshotPlugins(SnapshotReason::save);
