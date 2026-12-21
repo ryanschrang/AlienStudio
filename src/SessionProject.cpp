@@ -633,7 +633,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
-    if (!project.fileNaming.isDefault()) {   // REQ-24 (format 142)
+    if (!project.fileNaming.isDefault()) {   // REQ-24 (format 143)
         const auto& n = project.fileNaming;
         auto* naming = new juce::DynamicObject();
         naming->setProperty("take", n.take); naming->setProperty("loop", n.loop); naming->setProperty("render", n.render);
@@ -1781,7 +1781,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.exportSettings = e;
     }
     if (rootObject->hasProperty("fileNaming")) {   // REQ-24
-        if (static_cast<int>(version) < 142) { error = "File naming requires format 142."; return false; }
+        if (static_cast<int>(version) < 143) { error = "File naming requires format 143."; return false; }
         const auto value = rootObject->getProperty("fileNaming");
         const auto* object = value.getDynamicObject();
         if (object == nullptr) { error = "Invalid file naming settings."; return false; }
