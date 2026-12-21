@@ -247,16 +247,26 @@ inline void forEachZone(const File& f, int preset, int key, int velocity, Visit&
     }
 }
 
-// A polyphonic player over one parsed File. render() allocates nothing; noteOn/noteOff may be called between blocks.
-class Player {
+// A polyphonic player over one parsed File, with room for `Voices` sounding zones. render() allocates nothing;
+// noteOn/noteOff may be called between blocks. `Player` is the 64-voice one; `Note` holds one note's zones (the rack
+// keeps one per voice and reads it a sample at a time with renderOne).
+template <int Voices>
+class BasicPlayer {
 public:
-    Player(std::shared_ptr<const File> file, double sampleRate) : file_(std::move(file)), rate_(sampleRate > 0.0 ? sampleRate : 44100.0) {}
+    BasicPlayer() = default;
+    BasicPlayer(std::shared_ptr<const File> file, double sampleRate) { reset(std::move(file), sampleRate); }
+    void reset(std::shared_ptr<const File> file, double sampleRate) noexcept {
+        file_ = std::move(file); rate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
+        for (auto& v : voices_) v.active = false;
+    }
 
     // Starts the zones of `preset` that sound for `key` and `velocity` (1..127); returns how many voices started.
-    int noteOn(int preset, int key, int velocity) noexcept {
+    // `scaleByVelocity` false leaves the level to the caller (the rack applies velocity in its own gains) and uses
+    // the velocity only to choose zones.
+    int noteOn(int preset, int key, int velocity, bool scaleByVelocity = true) noexcept {
         if (!file_ || key < 0 || key > 127 || velocity < 1 || velocity > 127) return 0;
         int started = 0;
-        forEachZone(*file_, preset, key, velocity, [&](const Resolved& z) { if (start(z, key, velocity)) ++started; });
+        forEachZone(*file_, preset, key, velocity, [&](const Resolved& z) { if (start(z, key, scaleByVelocity ? velocity : 127)) ++started; });
         return started;
     }
     // Releases every voice playing `key`.
@@ -268,6 +278,10 @@ public:
     // Adds `frames` frames of the sounding voices to left and right.
     void render(float* left, float* right, int frames) noexcept {
         for (auto& v : voices_) if (v.active) renderVoice(v, left, right, frames);
+    }
+    // Adds one frame of every sounding voice to `l` and `r`.
+    void renderOne(float& l, float& r) noexcept {
+        for (auto& v : voices_) if (v.active) renderVoice(v, &l, &r, 1);
     }
 
 private:
@@ -350,9 +364,12 @@ private:
     }
 
     std::shared_ptr<const File> file_;
-    double rate_;
-    std::array<Voice, maxVoices> voices_{};
+    double rate_{44100.0};
+    std::array<Voice, static_cast<std::size_t>(Voices)> voices_{};
     std::uint64_t clock_{};
 };
+
+using Player = BasicPlayer<maxVoices>;
+using Note = BasicPlayer<8>;
 
 }  // namespace alien::sf2

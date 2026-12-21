@@ -1,4 +1,6 @@
 #include "AudioClipImport.h"
+#include "Sf2TestFont.h"
+#include "SoundFontImport.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -66,6 +68,23 @@ int main() {
         .getChildFile("AlienStudioUnsupportedAudio.xyz");
     require(!alien::decodeSessionAudioClip(unsupported).clip,
         "unsupported file extensions are rejected before decoder lookup");
+    // T2-02: a SoundFont is read for the Channel Rack only.
+    {
+        const auto bytes = sf2_test::makeFont();
+        const auto sf = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("AlienStudioTestFont.sf2");
+        require(sf.replaceWithData(bytes.data(), bytes.size()), "the test SoundFont is written");
+        const auto rack = alien::decodeRackAudioClip(sf);
+        require(rack.clip != nullptr && rack.clip->soundFont != nullptr && rack.clip->valid() && rack.clip->frames == 0,
+            "the rack reads an .sf2 as a clip that carries the SoundFont");
+        require(rack.clip->soundFont->presets.size() == 1 && rack.clip->decodedBytes() > 0, "its samples are counted against audio memory");
+        require(!alien::decodeSessionAudioClip(sf).clip, "Session audio still refuses an .sf2");
+        const auto damaged = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("AlienStudioDamagedFont.sf2");
+        require(damaged.replaceWithData(bytes.data(), bytes.size() / 2), "a half font is written");
+        const auto bad = alien::decodeRackAudioClip(damaged);
+        require(bad.clip == nullptr && bad.error.isNotEmpty(), "a damaged .sf2 is refused with a reason");
+        require(!alien::decodeRackAudioClip(sf.getSiblingFile("AlienStudioNoSuchFont.sf2")).clip, "a missing .sf2 is refused");
+        sf.deleteFile(); damaged.deleteFile();
+    }
     wav.deleteFile();
 
     // Centralized format extension checks (case-insensitive across WAV/MP3/FLAC/AIFF/AIF/OGG)

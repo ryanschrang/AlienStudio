@@ -1,5 +1,6 @@
 // Channel Rack playback: step clock, swing, voices, pitch, pan, probability,
 // gate, nudge, ratchets, choke, mute/solo, routing, and real-time safety. No JUCE.
+#include "Sf2TestFont.h"
 #include "RackEngine.h"
 #include "DrumSampler.h"
 #include "RackModel.h"
@@ -757,6 +758,50 @@ static void keyZoneTests() {
     near(preview.master()[200], 0.500 * kCenter, 1e-5, "auditioning a key plays its zone");
 }
 
+// SoundFont (T2-02): a channel whose clip carries an SF2 plays the preset's zones for the note, the step's velocity
+// scales it once (and picks zones), the gate releases it, and the voice frees itself after the preset's own release.
+static void soundFontTests() {
+    const auto bytes = sf2_test::makeFont();
+    const auto parsed = alien::sf2::parse(bytes);
+    check(parsed.has_value(), "the test SoundFont parses");
+    if (!parsed) return;
+    auto clip = std::make_shared<SessionAudioClip>();
+    clip->sampleRate = 48000.0; clip->channels = 1;
+    clip->soundFont = std::make_shared<const alien::sf2::File>(*parsed);
+    clip->soundFontPreset = 0;
+
+    Rig rig; rig.keep.push_back(clip);
+    rig.clips[0].store(clip.get());
+    rig.on(0, 0, 127);                                         // note 60, full velocity: zone A
+    rig.on(0, 4, 40);                                          // the same note, quieter
+    rig.run(90000, true);                                      // a step every 6000 samples; the pattern repeats at 96000
+    const double loud = peakOf(rig.master(), 100, 5000), soft = peakOf(rig.master(), 24100, 29000);
+    check(loud > 0.05, "a SoundFont note sounds (peak " + std::to_string(loud) + ")");
+    check(soft > 0.0 && loud > 2.0 * soft, "a quieter step is quieter, scaled once");
+    near(peakOf(rig.master(), 70000, 90000), 0.0, 1e-4, "the notes have ended and nothing is left sounding");
+    check(rig.player.activeVoices() == 0, "every SoundFont voice freed itself after its release");
+
+    // Key 90 at velocity 40 is outside zone B's velocity range (64 and up); at velocity 100 it sounds.
+    Rig quiet; quiet.keep.push_back(clip); quiet.clips[0].store(clip.get());
+    quiet.on(0, 0, 40); quiet.project.setStepField(0, 0, 0, StepField::pitch, 30);
+    quiet.run(20000, true);
+    near(peakOf(quiet.master(), 0, 20000), 0.0, 1e-6, "a key outside the velocity range of its zone is silent");
+    Rig firm; firm.keep.push_back(clip); firm.clips[0].store(clip.get());
+    firm.on(0, 0, 100); firm.project.setStepField(0, 0, 0, StepField::pitch, 30);
+    firm.run(20000, true);
+    check(peakOf(firm.master(), 100, 5000) > 0.05, "the same key at velocity 100 sounds zone B");
+
+    // Auditioning a held key sounds until released.
+    Rig preview; preview.keep.push_back(clip);
+    preview.publish();
+    preview.player.audition(*preview.snap, 0, 1.0f, clip.get(), 9, true);   // note 69 = sample A's own pitch
+    preview.run(4000, false);
+    check(peakOf(preview.master(), 2000, 4000) > 0.05, "an audition sounds");
+    preview.player.audition(*preview.snap, 0, 0.0f, clip.get(), 9);
+    preview.run(96000, false);
+    check(preview.player.activeVoices() == 0, "releasing the audition frees the voice");
+}
+
 // Granular (T2-01): while a note is held, windowed grains are read from around the position, at the note's pitch, so
 // a short sample sounds for as long as the note does; nothing is allocated on the way.
 static void granularTests() {
@@ -1132,6 +1177,29 @@ static void customSynthPatches() {
     check(peakOf(custom.master(), 0, 1000) < peakOf(factory.master(), 0, 1000), "custom synth attack reaches the rack playback");
     check(custom.project.setInstrumentPreset(0, 9), "selecting the same factory preset clears the custom patch");
     check(!custom.project.channels[0].customPatch.value, "factory patch selection removes custom state");
+}
+
+// REQ-28: a slide note over a chord glides one voice; the others hold their pitch.
+static void polyphonicSlide() {
+    Rig rig;
+    rig.project.setInstrumentPreset(0, 9); // Organ: sustaining, so the chord still sounds after the glide.
+    PianoRollPattern notes; notes.loopSteps = 16;
+    const auto low = notes.add(57, 0, 12, 1), high = notes.add(69, 0, 12, 1), slide = notes.add(71, 4, 2, 1);
+    notes.find(low)->performance = {1, 0, false}; notes.find(high)->performance = {1, 0, false};
+    notes.find(slide)->performance = {1, 0, true};
+    check(rig.project.setChannelNotes(0, 0, notes), "a chord and a slide in one colour group are accepted");
+    rig.publish(); rig.run(48000, true);
+    const auto level = [&](double hz) {
+        double real = 0, imaginary = 0;
+        for (int i = 38000; i < 46000; ++i) {
+            const double phase = 2.0 * 3.14159265358979323846 * hz * i / 48000.0;
+            real += rig.master()[static_cast<std::size_t>(i)] * std::cos(phase);
+            imaginary += rig.master()[static_cast<std::size_t>(i)] * std::sin(phase);
+        }
+        return std::hypot(real, imaginary) / 8000.0;
+    };
+    check(level(220.0) > 10.0 * level(350.0), "the lower chord note holds its pitch under a slide");
+    check(level(493.88) > 10.0 * level(350.0), "the nearest chord note glides to the slide pitch");
 }
 
 static void synthChannels() {
@@ -1687,6 +1755,7 @@ static void pluginExpressionNotes() {
 }
 
 int main() {
+    polyphonicSlide();
     sampleTuning();
     triggerConditionPlayback();
     rowRatePlayback();
@@ -1715,6 +1784,7 @@ int main() {
     realTimeSafetyTests();
     sliceTests();
     keyZoneTests();
+    soundFontTests();
     granularTests();
     sampleShapeTests();
     resynthesisTests();

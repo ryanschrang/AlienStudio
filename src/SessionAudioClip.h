@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sf2.h"
 #include "DiskAudioStream.h"
 #include "PianoRollSequence.h"
 #include <algorithm>
@@ -45,6 +46,10 @@ struct SessionAudioClip {
     // A Channel Rack key map (T2-01): this clip has no PCM of its own, and the rack plays the zone holding the note.
     // Its rate, channels, frames and waveform describe the sample the zones were cut from.
     std::shared_ptr<const std::vector<SampleKeyZone>> keyZones;
+    // A Channel Rack SoundFont (T2-02): this clip has no PCM of its own; the rack plays `soundFontPreset` of the file
+    // (an index in sf2::File::presets). Immutable once published.
+    std::shared_ptr<const sf2::File> soundFont;
+    int soundFontPreset{};
     // TEMPO-02: the tempo heard when a Session clip was imported or loaded (clip_tempo::analyse, on the import worker).
     // 0 when it was not analysed or no steady tempo was found. Not saved: it is heard again on load.
     double detectedBpm{}, heardBpm{};
@@ -61,9 +66,12 @@ struct SessionAudioClip {
 
     bool streamed() const noexcept { return streamSource != nullptr; }
     std::size_t decodedBytes() const noexcept {
-        return (left.size() + right.size()) * sizeof(float);
+        return (left.size() + right.size()) * sizeof(float) + (soundFont ? soundFont->samples.size() * sizeof(std::int16_t) : 0);
     }
     bool valid() const noexcept {
+        if (soundFont)   // T2-02: no PCM of its own; the preset must exist
+            return !soundFont->presets.empty() && soundFontPreset >= 0 && static_cast<std::size_t>(soundFontPreset) < soundFont->presets.size()
+                && left.empty() && right.empty() && !sliceSource && !streamed() && !keyZones;
         if (!std::isfinite(sampleRate) || sampleRate < 8000.0 || sampleRate > 192000.0
             || channels < 1 || channels > 2 || frames == 0) return false;
         if (sliceSource)

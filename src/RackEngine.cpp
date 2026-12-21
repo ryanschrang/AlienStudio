@@ -112,7 +112,7 @@ void RackPlayer::audition(const Snapshot& snap, int channel, float velocity, con
     const int note = stepPitchBaseNote + std::clamp(pitch, -stepPitchBaseNote, 127 - stepPitchBaseNote);
     if (velocity <= 0) {
         for (auto& v : voices) if (v.active && v.preview && v.channel == channel && v.note == note) {
-            if (v.plugin || v.granular || v.resynth) releaseVoice(v);
+            if (v.plugin || v.granular || v.resynth || v.soundFont) releaseVoice(v);
             else if (v.synthPreset >= 0) synthFor(v).noteOff(v.note, v.expressive ? SynthEngine::expressionChannel : 0);
         }
         return;
@@ -122,7 +122,7 @@ void RackPlayer::audition(const Snapshot& snap, int channel, float velocity, con
     if (clip != nullptr && clip->keyZones && !settings.resynthesis.on) { clip = zoneFor(*clip, semitones, root); if (clip == nullptr) return; }
     auto* voice = start(settings, channel, clip, std::clamp(velocity, 0.0f, 1.0f), 0.0f, semitones, true, -1, root);
     // Clicking a channel name must not leave a sustaining instrument held.
-    if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular || voice->resynth) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
+    if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular || voice->resynth || voice->soundFont) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
 }
 
 void RackPlayer::process(const Snapshot& snap, const SampleTable& clips, bool running, double bpm, int activeTracks, int samples, float* const* left, float* const* right) noexcept {
@@ -207,6 +207,7 @@ void RackPlayer::releaseVoice(Voice& v) noexcept {
     if (v.plugin) { emitNote(v.channel, v.note, 0.0f, v.midiChannel); v.active = false; --pluginHeld; return; }
     v.releasing = true;
     if (v.synthPreset >= 0) synthFor(v).noteOff(v.note, v.expressive ? SynthEngine::expressionChannel : 0);
+    if (v.soundFont) soundFontFor(v).noteOff(v.note);
 }
 
 void RackPlayer::syncChannels(const Snapshot& snap) noexcept {
@@ -384,14 +385,23 @@ void RackPlayer::play(const Snapshot& snap, const SampleTable& clips, int c, flo
     }
     if (performance.portamento) {
         const int samples = static_cast<int>(std::clamp<std::int64_t>(gate - 1, 1, 2147483647));
+        // REQ-28: one slide glides one voice, the nearest in pitch that no other slide took at this instant.
+        const int target = stepPitchBaseNote + pitch;
+        const auto distance = [target](const Voice& v) { return std::abs((v.slidPitch >= 0 ? v.slidPitch : v.note) - target); };
+        Voice* nearest = nullptr;
         for (auto& v : voices) {
-            if (!v.active || v.preview || v.releasing || v.gateLeft <= 0 || v.synthPreset < 0 || v.plugin
+            if (!v.active || v.preview || v.releasing || v.gateLeft <= 0 || v.synthPreset < 0 || v.plugin || v.slideClaimed
                 || v.instance != instance || v.colourChannel != performance.channel || v.channel != c) continue;
-            synthFor(v).slideTo(stepPitchBaseNote + pitch, v.expressive ? SynthEngine::expressionChannel : 0, 1.0f, samples);
-            v.glideSamples = samples;
-            v.glideTarget = velocity / std::max(v.velocity, 1.0f / 127.0f);
-            v.glideStep = (v.glideTarget - v.glideGain) / samples;
+            if (nearest == nullptr || distance(v) < distance(*nearest)) nearest = &v;
         }
+        if (nearest == nullptr) return;
+        auto& v = *nearest;
+        v.slideClaimed = true;
+        v.slidPitch = target;
+        synthFor(v).slideTo(target, v.expressive ? SynthEngine::expressionChannel : 0, 1.0f, samples);
+        v.glideSamples = samples;
+        v.glideTarget = velocity / std::max(v.velocity, 1.0f / 127.0f);
+        v.glideStep = (v.glideTarget - v.glideGain) / samples;
         return;
     }
     const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
@@ -401,7 +411,7 @@ void RackPlayer::play(const Snapshot& snap, const SampleTable& clips, int c, flo
     Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance, root, expression, length, performance.channel);
     if (started == nullptr) return;
     Voice& v = *started;
-    v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate;
+    v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth || v.soundFont) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate;
     if (v.looping && v.gateLeft <= 0) v.gateLeft = static_cast<std::int64_t>(stepSamples) + 1; v.pattern = pattern; v.sequence = sequence; v.instance = instance;   // a loop with no length of its own lasts a step
     v.patternClip = pattern >= 0 && pattern < maxPatterns ? snap.clips[static_cast<std::size_t>(pattern)] : 0;
 }
@@ -465,6 +475,13 @@ auto RackPlayer::start(const Channel& channel, int index, const SessionAudioClip
             synth.noteOn(chosen->note, 1.0f, SynthEngine::expressionChannel);
         } else
         synth.noteOn(chosen->note, 1.0f); // Velocity is applied once, by the rack's stereo gains.
+    } else if (clip != nullptr && clip->soundFont) {
+        // T2-02: a SoundFont preset. The velocity picks the zones; the level is applied once, by the rack's stereo gains.
+        auto& note = soundFontFor(*chosen);
+        note.reset(clip->soundFont, sampleRate);
+        const int midiVelocity = std::clamp(static_cast<int>(std::lround(velocity * 127.0f)), 1, 127);
+        if (note.noteOn(clip->soundFontPreset, chosen->note, midiVelocity, false) == 0) { *chosen = Voice{}; return nullptr; }   // no zone for this key
+        chosen->soundFont = true;
     } else {
         chosen->rate = clip->sampleRate / sampleRate * pitchRatio(root, semitones);
         if (!(chosen->rate > 0.0)) { *chosen = Voice{}; return nullptr; }   // a key the tuning's mapping leaves silent
@@ -602,8 +619,10 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             if (v.gateLeft > 0 && --v.gateLeft == 0) releaseVoice(v);
             continue;
         }
+        v.slideClaimed = false;
         if (v.gateLeft > 0 && --v.gateLeft == 0) {
             if (v.synthPreset >= 0) synthFor(v).noteOff(v.note, v.expressive ? SynthEngine::expressionChannel : 0);
+            else if (v.soundFont) { soundFontFor(v).noteOff(v.note); v.releasing = true; }
             else v.releasing = true;
         }
         if (v.expressive && v.synthPreset < 0) {   // MIDI-08 part 8: a sampled note's curve, every control interval
@@ -623,6 +642,10 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             }
             l = r = synth.nextSample();
             if (synth.activeVoices() == 0) { v.active = false; continue; }
+        } else if (v.soundFont) {
+            auto& note = soundFontFor(v);
+            note.renderOne(l, r);
+            if (note.activeVoices() == 0) { v.active = false; continue; }
         } else if (v.resynth) {
             float sum = 0.0f;
             for (int k = 0; k < v.partialCount; ++k) {
@@ -724,7 +747,7 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             }
             fade = v.envLevel;
             if (v.envStage == 4 && v.envLevel < 0.001f) { v.active = false; continue; }
-        } else if (v.releasing) {
+        } else if (v.releasing && !v.soundFont) {   // a SoundFont note ends when its own release has died away
             v.release *= releaseCoefficient;
             fade = v.release;
             if (fade < 0.001f) { v.active = false; if (v.synthPreset >= 0) synthFor(v).allSoundOff(); continue; }
