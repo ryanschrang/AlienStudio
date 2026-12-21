@@ -43,6 +43,31 @@ static void deviceCommandChecks() {
     require(sameBypass.ok && !sameBypass.changed, "the same state is a no-op");
     require(c.undo() && !trackRack().effects[1].bypass, "one Undo enables it");
 
+    // REQ-27: the last FX of a track can run after its fader.
+    {
+        const auto before = c.document();
+        require(commands.execute(cmd::SetPostFaderInserts{RackStage::track, 0, 2}).changed && trackRack().postFader == 2 && c.undoLabel() == "Set post-fader inserts",
+            "two FX go after the fader in one Undo step");
+        require(commands.execute(cmd::SetDeviceBypass{RackStage::track, 0, 0, true}).changed && c.undo() && trackRack().postFader == 2, "other edits keep it");
+        require(!commands.execute(cmd::SetPostFaderInserts{RackStage::track, 0, 4}).ok && !commands.execute(cmd::SetPostFaderInserts{RackStage::track, 0, -1}).ok
+            && !commands.execute(cmd::SetPostFaderInserts{RackStage::master, 0, 0}).ok, "only as many as the track holds, and only on a track");
+        require(commands.execute(cmd::RemoveDevice{RackStage::track, 0, 2}).changed && trackRack().postFader == 1 && c.undo(), "removing a post-fader FX takes it from the count");
+        require(commands.execute(cmd::RemoveDevice{RackStage::track, 0, 0}).changed && trackRack().postFader == 2 && c.undo(), "removing one before the fader does not");
+        require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 3, deviceEffect("D")}).changed && trackRack().postFader == 3 && c.undo(), "an FX added at the end joins them");
+        require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 1, deviceEffect("E")}).changed && trackRack().postFader == 2 && c.undo(), "one added before them stays before the fader");
+
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded; juce::String why;
+        require(alien::parseSessionProject(json, loaded, why) && loaded.plugins[0].postFader == 2, "it is saved and loaded");
+        auto older = juce::JSON::parse(json);
+        older.getDynamicObject()->setProperty("version", 136);
+        require(!alien::parseSessionProject(juce::JSON::toString(older), loaded, why) && why.contains("format 137"), "an older format cannot hold it");
+
+        require(commands.execute(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0}).changed && trackRack().postFader == 0, "parallel chains run before the fader");
+        require(!commands.execute(cmd::SetPostFaderInserts{RackStage::track, 0, 1}).ok, "and keep every FX there");
+        require(c.undo() && trackRack().postFader == 2 && c.undo() && alien::sameContent(before, c.document()), "Undo puts it back");
+    }
+
     // REQ-16: a name of the user's own; the plugin's own name comes back when it is cleared.
     require(commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, "  Vocal verb  "}).changed && trackRack().effects[1].label == "Vocal verb", "a plugin can be renamed, trimmed");
     require(alien::pluginDisplayName(trackRack().effects[1]) == "Vocal verb" && names(trackRack()) == "A,Vocal verb,C", "and shows the new name");

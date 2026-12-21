@@ -86,5 +86,6 @@ ALIEN_COMMAND_CONVERSION(EditSessionPlaylist)
 ALIEN_COMMAND_CONVERSION(StampLinkedAutomation)
 ALIEN_COMMAND_CONVERSION(EditLinkedAutomationClip)
 ALIEN_COMMAND_CONVERSION(UnlinkAutomationStamps)
-static_assert(std::variant_size_v<CommandVariant> == 238, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetPostFaderInserts)
+static_assert(std::variant_size_v<CommandVariant> == 239, "list a new command type above");
 } // namespace alien::command

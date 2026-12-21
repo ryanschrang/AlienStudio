@@ -415,6 +415,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetParallelChain>(&command))
         return "Set chain " + juce::String(c->chain + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to level " + juce::String(c->gain, 2)
              + ", pan " + juce::String(c->pan, 2) + (c->mute ? ", muted" : "");
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command))
+        return c->count == 0 ? "Put every FX before the fader on " + detail::rackTitle(d, c->stage, c->rack)
+                             : "Run the last " + juce::String(c->count) + " FX after the fader on " + detail::rackTitle(d, c->stage, c->rack);
     if (const auto* c = std::get_if<SetEffectChain>(&command))
         return "Move FX " + juce::String(c->slot + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to chain " + juce::String(c->chain + 1);
     if (const auto* c = std::get_if<MoveDevice>(&command)) return "Move " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to FX slot " + juce::String(c->to + 1);
@@ -1440,6 +1443,7 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<SetParallelChain>(&command)) {
         device_edit::Edit e{Kind::setChainMix, c->stage, c->rack}; e.chain = c->chain; e.gain = static_cast<float>(c->gain); e.pan = static_cast<float>(c->pan); e.mute = c->mute; return e;
     }
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) { device_edit::Edit e{Kind::setPostFader, c->stage, c->rack}; e.to = c->count; return e; }
     if (const auto* c = std::get_if<SetEffectChain>(&command)) { device_edit::Edit e{Kind::setChain, c->stage, c->rack, c->slot}; e.chain = c->chain; return e; }
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
         return device_edit::Edit{Kind::addLayer, RackStage::track, c->track, -1, -1, false, c->device, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};

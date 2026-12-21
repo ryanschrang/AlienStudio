@@ -359,6 +359,10 @@ public:
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute});
         };
+        pluginPanel.onPostFader = [this](int count) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetPostFaderInserts{stage, rack, count});
+        };
         pluginPanel.onEffectChain = [this](int slot, int chain) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetEffectChain{stage, rack, slot, chain});

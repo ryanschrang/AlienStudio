@@ -119,6 +119,9 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chain", c->chain);
         object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); return result;
     }
+    if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("count", c->count); return result;
+    }
     if (const auto* c = std::get_if<SetEffectChain>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("chain", c->chain); return result;
     }
@@ -724,6 +727,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[235] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
     allowed[236] = juce::StringArray{};
     allowed[237] = juce::StringArray{};
+    allowed[238] = juce::StringArray{"stage", "rack", "count"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1375,6 +1379,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 if (!sound.inserts) { error = commandName + " needs three valid insert FX slots."; ok = false; }
             }
             if (ok) command = sound;
+            break;
+        }
+        case 238: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), count = integer("count");
+            const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
+            if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (ok) command = SetPostFaderInserts{*stage, rack, count};
             break;
         }
         case 209: case 210: case 211: {
