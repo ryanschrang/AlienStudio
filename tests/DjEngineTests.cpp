@@ -1,6 +1,7 @@
 // DJ-02: the two-deck engine, without a device. Plain C++ (no JUCE): direct playback is bit-exact, tempo moves
 // position and (with keylock) not pitch, the crossfader, faders, cue bus and clamp do what the DJ module says,
 // a stopped or finished deck is silent, and render() allocates nothing and never shows a torn state.
+#include "DjKeyMatch.h"
 #include "dj/DjEngine.h"
 #include <atomic>
 #include <cmath>
@@ -503,6 +504,44 @@ int main() {
         cmd(e, ALIEN_DJ_CMD_CUE_SEND, 1, 1.0);   // deck B stopped: cue bus silent, so half of main
         pump(e, 512);
         check(near(level(pump(e, 256).cL, 200), 0.1, 1e-6) && near(e.state().headphoneMix, 0.5, 1e-6), "half and half");
+    }
+    {   // DJ-08: the tempo range and key shift.
+        Engine e; e.prepare(rate, 512);
+        load(e, 0, sine(440.0, 6.0));
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.5);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.16, 1e-9) && near(e.state().deck[0].tempoRange, 0.16, 1e-6), "16 % to start");
+        cmd(e, ALIEN_DJ_CMD_TEMPO_RANGE, 0, 0.5);
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.4);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.4, 1e-9), "wide range");
+        cmd(e, ALIEN_DJ_CMD_TEMPO_RANGE, 0, 0.08);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.08, 1e-9), "a narrower range pulls the tempo in");
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_KEY_SHIFT, 0, 4.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        pump(e, static_cast<int>(rate));
+        const double before = e.state().deck[0].positionFrames;
+        const auto o = pump(e, static_cast<int>(rate));
+        check(e.state().deck[0].keyShift == 4, "shift in the state");
+        check(near(crossingsHz(o.mL, 4800, static_cast<std::size_t>(rate)), 440.0 * std::pow(2.0, 4.0 / 12.0), 8.0), "pitched up four semitones");
+        check(near(e.state().deck[0].positionFrames - before, rate, 1.0), "at the same speed");
+        cmd(e, ALIEN_DJ_CMD_KEY_SHIFT, 0, 20.0);
+        pump(e, 512);
+        check(e.state().deck[0].keyShift == 4, "out of range ignored");
+        load(e, 0, sine(440.0, 1.0));
+        pump(e, 512);
+        check(e.state().deck[0].keyShift == 0 && near(e.state().deck[0].tempoRange, 0.08, 1e-6), "a new track is unshifted; the range stays");
+    }
+    {   // DJ-08: which keys mix, and the shift that gets there. C is 0, A minor 9 + 12.
+        check(compatibleKeys(0, 0) && compatibleKeys(0, 21) && compatibleKeys(0, 7) && compatibleKeys(0, 5), "same, relative, fifths");
+        check(!compatibleKeys(0, 2) && !compatibleKeys(0, 12) && !compatibleKeys(0, -1), "others");
+        int shift = 99;
+        check(matchShift(0, 0, shift) && shift == 0, "already matching");
+        check(matchShift(1, 0, shift) && shift == -1, "one down");
+        check(matchShift(2, 0, shift) && std::abs(shift) <= 2 && compatibleKeys(transposeKey(2, shift), 0), "smallest shift");
+        check(!matchShift(-1, 0, shift) && !matchShift(0, -1, shift), "unknown keys");
     }
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "DjEngineTests passed\n";

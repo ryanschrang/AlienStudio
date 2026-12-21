@@ -3,6 +3,7 @@
 #include "AudioImportFormats.h"
 #include "DjFxChain.h"
 #include "DjHostAudio.h"
+#include "DjKeyMatch.h"
 #include "DjModuleLoader.h"
 #include "DjRecorder.h"
 #include "DjTrackDecoder.h"
@@ -50,6 +51,7 @@ public:
     void setMarks(const std::array<double, ALIEN_DJ_HOT_CUES>& cues, double loopFrom, double loopTo, bool loopOn) {
         if (cues != hot || loopFrom != in || loopTo != out || loopOn != looping) { hot = cues; in = loopFrom; out = loopTo; looping = loopOn; repaint(); }
     }
+    void setWarning(bool on) { if (on != warning) { warning = on; repaint(); } }
     void setPlayhead(double playFraction, double cueFraction) {
         if (playFraction != play || cueFraction != cue) { play = playFraction; cue = cueFraction; repaint(); }
     }
@@ -78,8 +80,8 @@ public:
         if (cue >= 0.0) { g.setColour(ui::colours::warning); g.drawVerticalLine(static_cast<int>(cue * w), 0.0f, static_cast<float>(h)); }
         g.setColour(ui::colours::text);
         g.drawVerticalLine(static_cast<int>(play * w), 0.0f, static_cast<float>(h));
-        g.setColour(ui::colours::line);
-        g.drawRect(getLocalBounds());
+        g.setColour(warning ? ui::colours::warning : ui::colours::line);
+        g.drawRect(getLocalBounds(), warning ? 3 : 1);
     }
     void mouseDown(const juce::MouseEvent& e) override { seekTo(e); }
     void mouseDrag(const juce::MouseEvent& e) override { seekTo(e); }
@@ -88,7 +90,7 @@ private:
     std::vector<float> peaks;
     std::array<double, ALIEN_DJ_HOT_CUES> hot = [] { std::array<double, ALIEN_DJ_HOT_CUES> a{}; a.fill(-1.0); return a; }();
     double in{-1.0}, out{-1.0};
-    bool looping{};
+    bool looping{}, warning{};
     double play{}, cue{-1.0};
 };
 
@@ -153,7 +155,30 @@ public:
             };
             addAndMakeVisible(pad);
         }
-        loopAuto.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_BEATS, deck, 4.0); };
+        for (std::size_t k = 0; k < loopSizes.size(); ++k) {
+            auto& b = loopSize[k];
+            const int beats = loopSizes[k];
+            b.setButtonText(juce::String(beats));
+            b.setTooltip("Loop " + juce::String(beats) + (beats == 1 ? " beat" : " beats") + " from here; press again to leave");
+            b.onClick = [this, beats] { panel.send(ALIEN_DJ_CMD_LOOP_BEATS, deck, static_cast<double>(beats)); };
+            addAndMakeVisible(b);
+        }
+        keyDown.onClick = [this] { panel.send(ALIEN_DJ_CMD_KEY_SHIFT, deck, std::max(-6, panel.state().deck[deck].keyShift - 1)); };
+        keyUp.onClick = [this] { panel.send(ALIEN_DJ_CMD_KEY_SHIFT, deck, std::min(6, panel.state().deck[deck].keyShift + 1)); };
+        keyMatch.onClick = [this] { matchKey(); };
+        keyDown.setTooltip("Down a semitone, at the same speed");
+        keyUp.setTooltip("Up a semitone, at the same speed");
+        keyMatch.setTooltip("Shift to a key that mixes with the other deck. Press again for the track's own key.");
+        for (auto* b : {&keyDown, &keyUp, &keyMatch}) addAndMakeVisible(*b);
+        rangeButton.setButtonText(juce::String::fromUTF8("\xc2\xb1") + "16%");
+        rangeButton.setTooltip("Tempo slider range: 8, 16 or 50 percent");
+        rangeButton.onClick = [this] {
+            const float now = panel.state().deck[deck].tempoRange;
+            panel.send(ALIEN_DJ_CMD_TEMPO_RANGE, deck, now < 0.1f ? 0.16 : now < 0.3f ? 0.5 : 0.08);
+        };
+        addAndMakeVisible(rangeButton);
+        loopLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
+        addAndMakeVisible(loopLabel);
         loopInButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_IN, deck, 0.0); };
         loopOutButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_OUT, deck, 0.0); };
         reloop.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_TOGGLE, deck, 0.0); };
@@ -163,7 +188,7 @@ public:
         jumpBack4.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, -4.0); };
         jumpFwd4.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, 4.0); };
         jumpFwd8.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, 8.0); };
-        for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8}) addAndMakeVisible(*b);
+        for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8}) addAndMakeVisible(*b);
         static const char* const bands[3] = {"Low", "Mid", "High"};
         for (int k = 0; k < 3; ++k) {
             auto& slider = eq[static_cast<std::size_t>(k)];
@@ -216,11 +241,15 @@ public:
         auto area = getLocalBounds().reduced(8);
         auto head = area.removeFromTop(24);
         name.setBounds(head.removeFromLeft(70));
-        time.setBounds(head.removeFromRight(130));
+        time.setBounds(head.removeFromRight(200));
         trackTitle.setBounds(head);
         area.removeFromTop(4);
         overview.setBounds(area.removeFromTop(86));
-        analysisText.setBounds(area.removeFromTop(22));
+        auto analysisRow = area.removeFromTop(22);
+        keyMatch.setBounds(analysisRow.removeFromRight(64).reduced(2, 0));
+        keyUp.setBounds(analysisRow.removeFromRight(44).reduced(2, 0));
+        keyDown.setBounds(analysisRow.removeFromRight(44).reduced(2, 0));
+        analysisText.setBounds(analysisRow);
         phaseBar = area.removeFromTop(10).reduced(0, 2);
         area.removeFromTop(4);
         auto faders = area.removeFromRight(150);
@@ -229,6 +258,7 @@ public:
         auto tempoColumn = faders.removeFromLeft(60);
         tempoLabel.setBounds(tempoColumn.removeFromTop(18));
         tempoText.setBounds(tempoColumn.removeFromBottom(20));
+        rangeButton.setBounds(tempoColumn.removeFromBottom(22).reduced(4, 1));
         tempo.setBounds(tempoColumn);
         gainLabel.setBounds(faders.removeFromTop(18));
         gain.setBounds(faders.removeFromTop(48));
@@ -251,9 +281,14 @@ public:
         const int pw = padRow.getWidth() / ALIEN_DJ_HOT_CUES;
         for (auto& pad : pads) pad.setBounds(padRow.removeFromLeft(pw).reduced(2));
         area.removeFromTop(4);
+        auto sizeRow = area.removeFromTop(30);
+        loopLabel.setBounds(sizeRow.removeFromLeft(sizeRow.getWidth() / 6));
+        const int sw = sizeRow.getWidth() / static_cast<int>(loopSizes.size());
+        for (auto& b : loopSize) b.setBounds(sizeRow.removeFromLeft(sw).reduced(2));
+        area.removeFromTop(4);
         auto loopRow = area.removeFromTop(30);
-        const int lw = loopRow.getWidth() / 6;
-        for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf}) b->setBounds(loopRow.removeFromLeft(lw).reduced(2));
+        const int lw = loopRow.getWidth() / 5;
+        for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf}) b->setBounds(loopRow.removeFromLeft(lw).reduced(2));
         loopDouble.setBounds(loopRow.reduced(2));
         area.removeFromTop(4);
         auto jumpRow = area.removeFromTop(28);
@@ -376,7 +411,18 @@ public:
         trackTitle.setText(loaded ? juce::String::fromUTF8(d.title) : juce::String("No track loaded"), juce::dontSendNotification);
         play.setButtonText(d.playing ? "Pause" : "Play");
         const double rate = d.sampleRate > 0.0 ? d.sampleRate : 1.0;
-        time.setText(loaded ? formatTime(d.positionFrames / rate) + " / " + formatTime(d.lengthFrames / rate) : juce::String(), juce::dontSendNotification);
+        const double left = std::max(0.0, d.lengthFrames - d.positionFrames) / rate;
+        time.setText(loaded ? formatTime(d.positionFrames / rate) + " / " + formatTime(d.lengthFrames / rate) + "   -" + formatTime(left) : juce::String(), juce::dontSendNotification);
+        // The waveform's border flashes in the last 30 seconds of a playing track.
+        overview.setWarning(loaded && d.playing && left < 30.0 && (juce::Time::getMillisecondCounter() / 500) % 2 == 0);
+        const double range = d.tempoRange > 0.0f ? d.tempoRange : 0.16;
+        if (std::abs(tempo.getMaximum() - range * 100.0) > 0.01) {
+            tempo.setRange(-range * 100.0, range * 100.0, 0.0);
+            tempo.setValue(d.tempo * 100.0, juce::dontSendNotification);
+            const double pct = d.tempo * 100.0;
+            tempoText.setText(juce::String(pct >= 0 ? "+" : "") + juce::String(pct, 1) + "%", juce::dontSendNotification);
+            rangeButton.setButtonText(juce::String::fromUTF8("\xc2\xb1") + juce::String(juce::roundToInt(range * 100.0)) + "%");
+        }
         overview.setPlayhead(d.lengthFrames > 0.0 ? d.positionFrames / d.lengthFrames : 0.0,
                              loaded && d.lengthFrames > 0.0 && d.cuePointFrames > 0.0 ? d.cuePointFrames / d.lengthFrames : -1.0);
         play.setEnabled(loaded); cue.setEnabled(loaded);
@@ -397,7 +443,14 @@ public:
         }
         reloop.setButtonText(d.loopActive ? "Exit" : "Reloop");
         reloop.setColour(juce::TextButton::buttonColourId, d.loopActive ? ui::colours::accent : ui::colours::control);
-        for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8}) b->setEnabled(loaded);
+        for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8, &keyDown, &keyUp}) b->setEnabled(loaded);
+        keyMatch.setEnabled(loaded && d.key >= 0);
+        const double beat = d.hasGrid && d.bpm > 0.0 ? rate * 60.0 / d.bpm : rate * 0.5;
+        for (std::size_t k = 0; k < loopSizes.size(); ++k) {
+            const bool active = d.loopActive && std::abs((d.loopOutFrames - d.loopInFrames) - loopSizes[k] * beat) < 1.5;
+            loopSize[k].setEnabled(loaded);
+            loopSize[k].setColour(juce::TextButton::buttonColourId, active ? ui::colours::accent : ui::colours::control);
+        }
         sync.setEnabled(d.hasGrid != 0);
         if (sync.getToggleState() != (d.synced != 0)) sync.setToggleState(d.synced != 0, juce::dontSendNotification);
         if (d.synced) {   // the slider shows the tempo sync chose
@@ -407,8 +460,9 @@ public:
         }
         juce::String text = d.hasGrid ? juce::String(d.bpm, 2) + " BPM" : (loaded ? juce::String("No beat grid") : juce::String());
         if (d.hasGrid && std::abs(d.tempo) > 0.0005) text += "  (" + juce::String(d.bpm * (1.0 + d.tempo), 1) + ")";
-        const auto key = keyName(d.key);
+        const auto key = keyName(transposeKey(d.key, d.keyShift));
         if (key.isNotEmpty()) text += "    " + key;
+        if (d.keyShift != 0) text += "  (" + juce::String(d.keyShift > 0 ? "+" : "") + juce::String(d.keyShift) + " st)";
         analysisText.setText(text, juce::dontSendNotification);
         const double newPhase = d.hasGrid ? d.beatPhase : -1.0;
         if (newPhase != phase || (d.phaseLocked != 0) != phaseLocked) { phase = newPhase; phaseLocked = d.phaseLocked != 0; repaint(phaseBar.expanded(4)); }
@@ -439,6 +493,19 @@ public:
     }
 
 private:
+    void matchKey() {
+        const auto& s = panel.state();
+        const auto& mine = s.deck[deck];
+        const auto& other = s.deck[1 - deck];
+        int shift = 0;
+        if (mine.keyShift != 0) { panel.send(ALIEN_DJ_CMD_KEY_SHIFT, deck, 0.0); return; }
+        if (!other.loaded || !matchShift(mine.key, transposeKey(other.key, other.keyShift), shift)) {
+            panel.setStatus("The other deck has no key to match");
+            return;
+        }
+        if (shift == 0) panel.setStatus("These keys already mix");
+        else panel.send(ALIEN_DJ_CMD_KEY_SHIFT, deck, shift);
+    }
     // Name and Camelot code (8A is A minor, 8B is C major) for root + 12 if minor.
     static juce::String keyName(int key) {
         if (key < 0 || key > 23) return {};
@@ -467,7 +534,11 @@ private:
     juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
     juce::TextButton keylock{"Keylock"}, headphone{"Headphones"}, sync{"Sync"};
     std::array<juce::TextButton, ALIEN_DJ_HOT_CUES> pads;
-    juce::TextButton loopAuto{"Loop 4"}, loopInButton{"In"}, loopOutButton{"Out"}, reloop{"Reloop"}, loopHalf{"1/2"}, loopDouble{"x2"};
+    static constexpr std::array<int, 5> loopSizes{1, 2, 4, 8, 16};
+    std::array<juce::TextButton, 5> loopSize;
+    juce::Label loopLabel{{}, "Loop beats"};
+    juce::TextButton keyDown{"Key -"}, keyUp{"Key +"}, keyMatch{"Match"}, rangeButton;
+    juce::TextButton loopInButton{"In"}, loopOutButton{"Out"}, reloop{"Reloop"}, loopHalf{"1/2"}, loopDouble{"x2"};
     juce::TextButton jumpBack8{"-8"}, jumpBack4{"-4"}, jumpFwd4{"+4"}, jumpFwd8{"+8"};
     juce::Label jumpLabel{{}, "Beat jump"}, filterLabel{{}, "Filter"};
     juce::Label tempoLabel{{}, "Tempo"}, faderLabel{{}, "Volume"}, wetLabel{{}, "Dry/wet"}, gainLabel{{}, "Gain"};
