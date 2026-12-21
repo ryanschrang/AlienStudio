@@ -1,5 +1,7 @@
 #pragma once
 // DJ-08: musical keys for mixing. A key is root (0 is C) + 12 if minor, or -1 for none.
+#include <initializer_list>
+
 namespace alien::dj {
 
 inline int transposeKey(int key, int semitones) noexcept {
