@@ -140,3 +140,7 @@ a struct or a function signature in `DjModuleAbi.h` and bump the number in the s
   written and compiled by the nightly workflow, but nobody has run the result).
 - Third-party notices: nothing is ported from Open DJ or ClubCraft in DJ-01. Add them to
   `THIRD_PARTY_NOTICES.md` when a later phase ports an algorithm.
+
+## Window
+
+The DJ window uses the app theme and a normal title bar: it can be moved to another monitor, resized and maximised. When it is smaller than the panel was designed for (1000x880), the panel is scaled down so nothing is cut off. Every slider is labelled.

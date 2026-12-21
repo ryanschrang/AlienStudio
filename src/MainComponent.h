@@ -29,6 +29,7 @@
 #include "DjHostAudio.h"
 #include "DjTrackDecoder.h"
 #include "DjModulePanel.h"
+#include "DjWindow.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
 #include "CommandPalette.h"
@@ -2861,7 +2862,6 @@ private:
     }
     void openDjModule() {
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
-        juce::DialogWindow::LaunchOptions options;
         alien::dj::DjPanelServices services{&djModule, djAudio.get(), &djDecoder};
         services.fx = &djFx;
         services.hostedEffects = [this] {
@@ -2876,13 +2876,7 @@ private:
             const double rate = djAudio ? djAudio->sampleRate() : 48000.0;
             return alien::instantiatePlugin(state, false, rate, error);   // in this process, behind the fault guard
         };
-        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, services));
-        options.dialogTitle = "DJ module";
-        options.dialogBackgroundColour = alien::ui::colours::surface;
-        options.componentToCentreAround = this;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
-        djModuleWindow = options.launchAsync();
+        djModuleWindow = new alien::dj::DjWindow(std::make_unique<alien::dj::DjModulePanel>(djLoad, services), *this);
     }
 
     void openScriptConsole() {
@@ -5632,7 +5626,8 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, djModuleWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
+    juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
