@@ -158,3 +158,10 @@ The DJ window uses the app theme and a normal title bar: it can be moved to anot
 - **Loop sizes** 1, 2, 4, 8 and 16 beats.
 - **Key shift** of up to 6 semitones at the same speed, and **Match**, which picks the smallest shift that mixes with the other deck (same key, relative major or minor, or a fifth).
 - **Time remaining** beside the position; the waveform border flashes in the last 30 seconds.
+
+## What exists (DJ-09)
+
+- **Bend -/+**: hold to run 4 percent slower or faster; the Tempo slider does not move and sync waits.
+- **Slip**: the track keeps time under loops, hot cues, brake and reverse; letting go returns to it.
+- **Roll**: hold for a loop of 1/8 to 2 beats that always returns on release.
+- **Brake** slows to a stop in about a second; **Reverse** plays backwards while held.

@@ -68,7 +68,7 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
-        setSize(1200, 960);
+        setSize(1200, 1000);
         startTimerHz(30);
     }
     ~DjModulePanel() override { stopTimer(); }

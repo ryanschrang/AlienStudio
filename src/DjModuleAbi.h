@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 7u
+#define ALIEN_DJ_ABI_VERSION 8u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -89,7 +89,15 @@ enum {
     ALIEN_DJ_CMD_XF_ASSIGN,         // deck: 0 crossfader A side, 1 B side, 2 through (the crossfader has no effect)
     // Version 7.
     ALIEN_DJ_CMD_TEMPO_RANGE,       // deck: how far the tempo may move either way, 0.08 to 0.5 (0.16 to start)
-    ALIEN_DJ_CMD_KEY_SHIFT          // deck: semitones, -6 to 6, without changing the speed
+    ALIEN_DJ_CMD_KEY_SHIFT,         // deck: semitones, -6 to 6, without changing the speed
+    // Version 8. Slip: while on, a second playhead keeps time during loops, hot cues, brake and reverse, and
+    // letting go returns to it.
+    ALIEN_DJ_CMD_BEND,              // deck: -1 slower, 0 off, +1 faster (4 percent), without moving the tempo
+    ALIEN_DJ_CMD_SLIP,              // deck: 1 on, 0 off
+    ALIEN_DJ_CMD_ROLL,              // deck: hold a loop of `value` beats (0.125 to 2); 0 lets go, always slipped
+    ALIEN_DJ_CMD_BRAKE,             // deck: 1 slows to a stop in about a second; 0 lets go (resumes with slip)
+    ALIEN_DJ_CMD_REVERSE,           // deck: 1 plays backwards while held, 0 lets go
+    ALIEN_DJ_CMD_HOT_CUE_RELEASE    // deck: the hot cue pad was let go (returns, with slip)
 };
 
 struct AlienDjCommand {
@@ -113,6 +121,7 @@ struct AlienDjDeckState {
     std::int32_t assign;                  // version 6: see ALIEN_DJ_CMD_XF_ASSIGN
     std::int32_t keyShift;                // version 7: semitones; `key` stays the track's own
     float tempoRange;                     // version 7
+    std::int32_t slip;                    // version 8
     char title[96];
 };
 
