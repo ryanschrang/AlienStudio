@@ -703,7 +703,7 @@ if(BUILD_TESTING)
     add_executable(DjPanelLayoutTests tests/DjPanelLayoutTests.cpp)
     target_include_directories(DjPanelLayoutTests PRIVATE src)
     target_compile_features(DjPanelLayoutTests PRIVATE cxx_std_20)
-    target_compile_definitions(DjPanelLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_compile_definitions(DjPanelLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(DjPanelLayoutTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
         juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
     add_dependencies(DjPanelLayoutTests AlienDJ)

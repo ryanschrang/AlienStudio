@@ -33,6 +33,94 @@ static int sliders(juce::Component& parent) {
     return n;
 }
 
+// Enough of a device to start the DJ audio without hardware.
+struct FakeDevice final : juce::AudioIODevice {
+    FakeDevice() : juce::AudioIODevice("fake", "fake") {}
+    juce::StringArray getOutputChannelNames() override { return {"L", "R"}; }
+    juce::StringArray getInputChannelNames() override { return {}; }
+    juce::Array<double> getAvailableSampleRates() override { return {48000.0}; }
+    juce::Array<int> getAvailableBufferSizes() override { return {512}; }
+    int getDefaultBufferSize() override { return 512; }
+    juce::String open(const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start(juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return true; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return 512; }
+    double getCurrentSampleRate() override { return 48000.0; }
+    int getCurrentBitDepth() override { return 24; }
+    juce::BigInteger getActiveOutputChannels() const override { return 3; }
+    juce::BigInteger getActiveInputChannels() const override { return 0; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+};
+
+// A file dropped on pad 1 has to end up on the pad, with the real decoder, module and panel.
+static void checkSampleLoads(alien::dj::DjModulePanel& panel, alien::dj::DjHostAudio& audio) {
+    FakeDevice device;
+    audio.audioDeviceAboutToStart(&device);
+    juce::TemporaryFile wav(".wav");
+    {
+        std::unique_ptr<juce::OutputStream> stream = wav.getFile().createOutputStream();
+        juce::WavAudioFormat format;
+        auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions().withSampleRate(44100.0).withNumChannels(2).withBitsPerSample(16));
+        juce::AudioBuffer<float> tone(2, 44100);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < 44100; ++i) tone.setSample(c, i, 0.5f * std::sin(0.05f * static_cast<float>(i)));
+        check(writer && writer->writeFromAudioSampleBuffer(tone, 0, 44100), "could not write the test sample");
+    }
+    auto* strip = panel.findChildWithID("sampler");
+    juce::TextButton* pad = nullptr;
+    for (auto* child : strip->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == "1  +") pad = b;
+    auto* target = dynamic_cast<juce::FileDragAndDropTarget*>(pad);
+    check(target != nullptr, "sample pad 1 takes no files");
+    if (!target) return;
+    target->filesDropped(juce::StringArray{wav.getFile().getFullPathName()}, 0, 0);
+    std::vector<float> l(512), r(512);
+    float* out[2] = {l.data(), r.data()};
+    for (int i = 0; i < 100 && pad->getButtonText() == "1  +"; ++i) {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        audio.audioDeviceIOCallbackWithContext(nullptr, 0, out, 2, 512, {});
+    }
+    check(pad->getButtonText() == wav.getFile().getFileNameWithoutExtension(), "pad 1 after loading says '" + pad->getButtonText() + "'");
+    pad->onClick();
+    float peak = 0.0f;
+    for (int i = 0; i < 4; ++i) { audio.audioDeviceIOCallbackWithContext(nullptr, 0, out, 2, 512, {}); for (float v : l) peak = std::max(peak, std::abs(v)); }
+    check(peak > 0.1f, "pad 1 played nothing, peak " + juce::String(peak));
+
+    // A file the pads refuse: the pad itself says why, then goes back.
+    juce::TemporaryFile tooLong(".wav"), broken(".wav");
+    {
+        std::unique_ptr<juce::OutputStream> stream = tooLong.getFile().createOutputStream();
+        juce::WavAudioFormat format;
+        auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions().withSampleRate(8000.0).withNumChannels(1).withBitsPerSample(16));
+        juce::AudioBuffer<float> silence(1, 61 * 8000);
+        silence.clear();
+        check(writer && writer->writeFromAudioSampleBuffer(silence, 0, silence.getNumSamples()), "could not write the long sample");
+    }
+    broken.getFile().replaceWithText("not audio");
+    juce::TextButton* second = nullptr;
+    for (auto* child : strip->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == "2  +") second = b;
+    check(second != nullptr, "no sample pad 2");
+    if (!second) return;
+    const auto dropped = [&](const juce::File& file) {
+        dynamic_cast<juce::FileDragAndDropTarget*>(second)->filesDropped(juce::StringArray{file.getFullPathName()}, 0, 0);
+        for (int i = 0; i < 100 && second->getButtonText() == "2  +"; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(200);   // the panel's refresh must not wipe it
+        return second->getButtonText();
+    };
+    const auto longText = dropped(tooLong.getFile());
+    check(longText == "Over 1 minute", "a 61 s file on a pad says '" + longText + "'");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(4500);
+    check(second->getButtonText() == "2  +", "the refusal stays on the pad: '" + second->getButtonText() + "'");
+    const auto brokenText = dropped(broken.getFile());
+    check(brokenText == "Can't load", "an unreadable file on a pad says '" + brokenText + "'");
+    audio.audioDeviceStopped();
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << "usage: DjPanelLayoutTests <AlienDJ library>\n"; return 2; }
     juce::ScopedJuceInitialiser_GUI gui;
@@ -72,6 +160,7 @@ int main(int argc, char** argv) {
             check(sliders(*deck) == 10, juce::String(id) + ": expected 10 sliders, found " + juce::String(sliders(*deck)));
         }
     }
+    checkSampleLoads(panel, audio);
     if (argc > 2) {   // optional: save a picture of the window, to look at it without the app
         alien::ui::StudioLookAndFeel look;
         panel.setLookAndFeel(&look);

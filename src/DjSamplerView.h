@@ -60,6 +60,8 @@ public:
             const bool has = (s.sampleLoaded >> k) & 1u, on = (s.samplePlaying >> k) & 1u;
             auto text = has ? juce::String::fromUTF8(s.sampleName[k]) : juce::String(k + 1) + "  +";
             if (has && ((s.sampleLoop >> k) & 1u)) text = "Loop: " + text;
+            const auto& refused = refusals[static_cast<std::size_t>(k)];
+            if (juce::Time::getMillisecondCounter() < refused.until) text = refused.text;
             if (pad.getButtonText() != text) pad.setButtonText(text);
             pad.setColour(juce::TextButton::buttonColourId, on ? ui::colours::accent : ui::colours::control);
             pad.setColour(juce::TextButton::textColourOffId, on ? juce::Colours::black : has ? ui::colours::text : ui::colours::textDim);
@@ -81,13 +83,21 @@ private:
     void load(int k, const juce::File& file) {
         const auto& s = panel.services();
         juce::Component::SafePointer<SamplerView> safe(this);
-        s.decoder->loadSample(*s.module, k, file, s.audio->sampleRate(), [safe](bool ok, const juce::String& message) {
-            if (safe && !ok) safe->panel.setStatus(message);
+        refusals[static_cast<std::size_t>(k)] = {};
+        s.decoder->loadSample(*s.module, k, file, s.audio->sampleRate(), [safe, k](bool ok, const juce::String& message) {
+            if (!safe || ok) return;
+            safe->panel.setStatus(message);
+            // The status line is easy to miss: the pad itself says why it stayed as it was.
+            safe->refusals[static_cast<std::size_t>(k)] = {message == DjTrackDecoder::sampleTooLong ? "Over 1 minute" : "Can't load",
+                                                           juce::Time::getMillisecondCounter() + 4000};
         });
     }
 
+    struct Refusal { juce::String text; juce::uint32 until{}; };
+
     DeckHost& panel;
     std::array<SamplePad, ALIEN_DJ_SAMPLE_PADS> pads;
+    std::array<Refusal, ALIEN_DJ_SAMPLE_PADS> refusals;
     juce::Slider level;
     juce::TextButton clearPads{"Clear"};
     juce::Label label{{}, "Sampler"};
