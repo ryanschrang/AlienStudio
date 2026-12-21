@@ -258,6 +258,41 @@ static void noteLanes() {
     require(!editor.removeNoteLane(), "one lane always stays");
 }
 
+static void controllerDrawModes() {
+    using Draw = PianoRollEditor::ControllerDraw;
+    constexpr int modulation = PianoRollEditor::controllerLaneFirst + 1;
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 16;
+    editor.setPattern(p);
+    editor.setNoteLane(static_cast<PianoRollEditor::NoteLane>(modulation));
+    const juce::Point<float> low{64.0f, 460.0f}, high{64.0f + 8 * stepWidth, 410.0f};
+    auto click = [&](juce::Point<float> at) { editor.mouseDown(mouse(editor, at)); editor.mouseUp(mouse(editor, at)); };
+
+    editor.setControllerDraw(Draw::line);
+    click(low);
+    require(editor.getPattern().controllers.empty(), "the first click only marks the start");
+    click(high);
+    const auto& line = editor.getPattern().controllers;
+    require(line.size() > 8 && line.front().tick == 0 && line.back().tick == 8 * 240 && line.front().value < line.back().value,
+            "the second click draws the line");
+    editor.undo();
+    require(editor.getPattern().controllers.empty(), "one undo removes the whole line");
+    click(low);
+    editor.setControllerDraw(Draw::steps);
+    editor.setControllerDraw(Draw::line);
+    click(high);
+    require(editor.getPattern().controllers.empty(), "changing the tool forgets the start point");
+
+    editor.setControllerDraw(Draw::steps);
+    editor.mouseDown(mouse(editor, low));
+    editor.mouseDrag(mouse(editor, high));
+    editor.mouseUp(mouse(editor, high));
+    const auto& steps = editor.getPattern().controllers;
+    require(steps.size() == 9, "a step drag writes one point per grid step");
+    for (const auto& point : steps) require(point.tick % 240 == 0, "on the grid");
+}
+
 static void stepRecording() {
     PianoRollEditor roll;
     PianoRollPattern p; p.loopSteps = 4;
@@ -293,6 +328,7 @@ int main() {
     arrows();
     spanishLabels();
     noteLanes();
+    controllerDrawModes();
     stepRecording();
     return 0;
 }
