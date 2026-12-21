@@ -20,8 +20,35 @@ Click a channel name to audition its sound. Ctrl-click channel names to select s
 1. Select a pattern with the pattern selector.
 2. Set the step count. Sixteen steps make one bar of sixteenth notes in 4/4.
 3. Click a step to turn it on. Drag across steps to paint several at once.
-4. Use the erase gesture shown in the status bar hint to remove steps.
+4. Right-drag across steps to erase them.
 5. Use **Mute** and **Solo** on a channel to hear it alone or without it.
+
+### Changing pitch and velocity on a step
+
+- **Shift-drag** a step up or down to change its pitch, one semitone for every 8 pixels.
+- **Alt-drag** a step up or down to change its velocity.
+
+Each drag is one Undo step. With **Scale** on in the graph editor's **Pitch** tab, pitch changes land on notes of the project key.
+
+### Selecting, copying and moving steps
+
+- **Ctrl-drag** across steps to select a range. Drag onto other rows to select them too; the range applies to every selected channel.
+- `Ctrl+C` copies the range and `Ctrl+V` pastes it at the step cursor. Without a range, they copy and paste the whole row.
+- `Ctrl+Left` and `Ctrl+Right` move the range one step. The step it passes over swaps to the other side, so nothing is lost. This is not the **Nudge** tab, which changes when a step plays.
+
+### Editing from the keyboard
+
+Click in the rack, then use these keys. The outlined step is the cursor.
+
+| Key | Action |
+| --- | --- |
+| `Left`, `Right` | Move the step cursor |
+| `Up`, `Down` | Move to the channel above or below |
+| `Shift+Left`, `Shift+Right` | Select a range |
+| `Enter` | Turn the step on or off |
+| `Shift+Up`, `Shift+Down` | Raise or lower the pitch of the step, or of the selected range |
+| `Delete` or `Backspace` | Erase the step or the range |
+| `Esc` | Drop the range |
 
 ### Example: a basic drum groove
 
@@ -49,6 +76,12 @@ Select a parameter tab in the graph editor, then drag the bars to set a value fo
 | **Nudge** | Moves the step slightly earlier or later than the grid |
 | **Ratchet** | Repeats the step in fast subdivisions |
 | **Condition** | A rule that decides on which passes the step plays |
+
+### The Pitch tab
+
+The **Pitch** tab draws a line at every octave, and at every semitone when the editor is tall enough. The names beside the lines, and the value shown under the pointer, take the channel's own sound as C4: a step at +3 plays as D#4. For a sample or drum, these names are relative to the recorded pitch, whatever note that is.
+
+Drag the handle above the graph editor to make it taller or shorter, and double-click the handle to fit it to the window again. The height is not saved with the project.
 
 > **Tip:** When you use **Chance** or **Condition**, listen to at least four passes of the pattern. These parameters change the pattern from one pass to the next.
 
