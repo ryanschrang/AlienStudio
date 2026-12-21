@@ -544,7 +544,8 @@ private:
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
         ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
-        ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and CC1 (format 124)
+        ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and a controller (format 124)
+        int ccController{1};           // the controller `cc` drives (format 140)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
@@ -816,9 +817,10 @@ private:
     // and the start of the region that set it (a new region takes its level at once, without a ramp).
     struct MidiEnvelopeGain { float left{1.0f}, right{1.0f}; std::int64_t from{-1}; };
     std::array<MidiEnvelopeGain, sessionTracks> midiEnvelopeGains{};
-    // PARITY-18: last CC1 value sent from a MIDI clip's cc envelope (-1 = nothing yet this region).
+    // PARITY-18: the last value and controller sent from a MIDI clip's cc envelope (-1 = nothing yet this region).
     std::array<int, sessionTracks> midiClipCcLast{};
-    static constexpr int midiClipCcController = 1;   // one CC: modulation wheel
+    std::array<int, sessionTracks> midiClipCcNumber{};
+    void restoreMidiClipCc(std::size_t track) noexcept;
     // Drum pads with an output of their own add to their track's buffer here, and pads with sends add to the returns' (ROADMAP 6.2).
     // A buffer is zero between blocks: the block that used it clears it after adding it in.
     std::array<juce::AudioBuffer<float>, sessionTracks> padRouteBuffers;
