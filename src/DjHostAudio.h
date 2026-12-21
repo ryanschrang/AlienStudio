@@ -7,6 +7,7 @@
 #include "CueOutput.h"
 #include "DjFxChain.h"
 #include "DjModuleLoader.h"
+#include "DjRecorder.h"
 #include <atomic>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <vector>
@@ -15,8 +16,8 @@ namespace alien::dj {
 
 class DjHostAudio final : public juce::AudioIODeviceCallback {
 public:
-    DjHostAudio(const Api& moduleApi, void* moduleInstance, const alien::CueOutputControls& cueControls, DjFxChain* effects = nullptr)
-        : api(moduleApi), instance(moduleInstance), cue(cueControls), fx(effects) {}
+    DjHostAudio(const Api& moduleApi, void* moduleInstance, const alien::CueOutputControls& cueControls, DjFxChain* effects = nullptr, DjRecorder* recorder = nullptr)
+        : api(moduleApi), instance(moduleInstance), cue(cueControls), fx(effects), record(recorder) {}
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override {
         const double rate = device->getCurrentSampleRate();
@@ -40,6 +41,7 @@ public:
         for (int done = 0; done < frames;) {
             const int n = std::min(frames - done, chunk);
             api.render(instance, n, scratch[0].data(), scratch[1].data(), scratch[2].data(), scratch[3].data());
+            if (record) record->process(scratch[0].data(), scratch[1].data(), n, sampleRateNow.load());
             if (outputCount >= 2) {
                 std::copy(scratch[0].begin(), scratch[0].begin() + n, output[0] + done);
                 std::copy(scratch[1].begin(), scratch[1].begin() + n, output[1] + done);
@@ -69,6 +71,7 @@ private:
     const alien::CueOutputControls& cue;
     std::array<std::vector<float>, 4> scratch;
     DjFxChain* fx{};
+    DjRecorder* record{};
     int chunk{512};
     bool ready{};
     std::atomic<double> sampleRateNow{0.0};

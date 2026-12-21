@@ -144,3 +144,10 @@ a struct or a function signature in `DjModuleAbi.h` and bump the number in the s
 ## Window
 
 The DJ window uses the app theme and a normal title bar: it can be moved to another monitor, resized and maximised. When it is smaller than the panel was designed for (1000x880), the panel is scaled down so nothing is cut off. Every slider is labelled.
+
+## What exists (DJ-07)
+
+- **Gain** per deck (-12 to +12 dB) with a level meter that shows the deck after EQ, effects and gain.
+- **Crossfader side** per deck: A, B or through.
+- **Cue / Master mix** in the headphones: the cued decks, the main mix (before the master level), or a blend.
+- **Record** writes the DJ output (not the rest of Alien Studio) to a 24-bit stereo WAV while you play. Closing the DJ window does not stop it. An unfinished take is kept by the same recovery used for Alien Studio recordings. A change of sample rate ends the take.

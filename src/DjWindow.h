@@ -33,7 +33,7 @@ private:
     // size, so nothing is cut off on a small or heavily scaled screen.
     class Fit final : public juce::Component {
     public:
-        static constexpr int designWidth = 1000, designHeight = 880;
+        static constexpr int designWidth = 1200, designHeight = 920;
         explicit Fit(std::unique_ptr<juce::Component> c) : panel(std::move(c)) {
             addAndMakeVisible(*panel);
             setSize(designWidth, designHeight);

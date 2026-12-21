@@ -469,6 +469,41 @@ int main() {
         stop = true; reader.join();
         check(torn == 0 && reads > 100, "state snapshots are never torn");
     }
+    {   // DJ-07: crossfader sides, the meter includes trim, and the headphone blend.
+        Engine e; e.prepare(rate, 256);
+        const auto a = dc(0.2f, 1.0);
+        load(e, 0, a); load(e, 1, a);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 1.0);   // all the way to B: deck A is silent on its side
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.0, 1e-6), "A side muted at the B end");
+        check(e.state().deck[0].assign == 0 && e.state().deck[1].assign == 1, "default sides");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 2.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.2, 1e-6), "through ignores the crossfader");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 1.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.2, 1e-6) && e.state().deck[0].assign == 1, "A deck on the B side");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 7.0);
+        pump(e, 256);
+        check(e.state().deck[0].assign == 1, "nonsense side ignored");
+
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 6.0);
+        pump(e, 512); pump(e, 256);
+        check(near(e.state().deck[0].peak, 0.2 * std::pow(10.0, 0.3), 1e-4), "meter includes trim");
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 0.0);
+
+        cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5);
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.0, 1e-6), "nothing cued: silent headphones");
+        cmd(e, ALIEN_DJ_CMD_HEADPHONE_MIX, 0, 1.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.2, 1e-6), "main in the headphones, before the master level");
+        cmd(e, ALIEN_DJ_CMD_HEADPHONE_MIX, 0, 0.5);
+        cmd(e, ALIEN_DJ_CMD_CUE_SEND, 1, 1.0);   // deck B stopped: cue bus silent, so half of main
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.1, 1e-6) && near(e.state().headphoneMix, 0.5, 1e-6), "half and half");
+    }
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "DjEngineTests passed\n";
     return 0;
