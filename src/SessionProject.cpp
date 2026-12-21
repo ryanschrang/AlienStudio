@@ -683,6 +683,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("recording", recordingVar);
     }
     rootObject->setProperty("channelRack", rack::rackToVar(project.channelRack, true));
+    {   // REQ-29: only channels with something on a macro are written.
+        juce::Array<juce::var> list;
+        for (const auto& [lane, state] : project.channelRacks) {
+            if (std::none_of(state.macros.begin(), state.macros.end(), [](const RackMacro& m) { return !m.isDefault(); }) && state.macroVariations.empty()) continue;
+            auto* entry = new juce::DynamicObject();
+            entry->setProperty("lane", instanceIdString(lane)); entry->setProperty("rack", rackToVar(state));
+            list.add(juce::var(entry));
+        }
+        if (!list.isEmpty()) rootObject->setProperty("channelMacros", list);
+    }
     juce::Array<juce::var> pluginRacks;
     for (const auto& pluginRack : project.plugins) pluginRacks.add(rackToVar(pluginRack));
     rootObject->setProperty("plugins", juce::var(pluginRacks));
@@ -2448,6 +2458,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (rootObject->hasProperty("channelMacros")) {   // format 139
+        if (formatVersion < 139) { error = "Channel Rack macros require format 139."; return false; }
+        const auto* list = rootObject->getProperty("channelMacros").getArray();
+        if (list == nullptr || list->size() > rack::maxChannels) { error = "The Channel Rack macros are not valid."; return false; }
+        for (const auto& item : *list) {
+            const auto* entry = item.getDynamicObject();
+            std::uint64_t lane{};
+            PluginRackState state;
+            if (entry == nullptr || !parseInstanceId(entry->getProperty("lane"), lane) || !rackFromVar(entry->getProperty("rack"), state)) { error = "The Channel Rack macros are not valid."; return false; }
+            parsed.channelRacks[lane] = std::move(state);
+        }
+    }
     if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
         if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)

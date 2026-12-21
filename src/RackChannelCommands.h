@@ -450,6 +450,19 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
     auto next = d.channelRack;
     if (!editRack(next, e)) return {};
-    return d.setRack(std::move(next)) ? juce::String{} : juce::String("The Channel Rack could not take that edit.");
+    if (!d.setRack(std::move(next))) return juce::String("The Channel Rack could not take that edit.");
+    // REQ-29: a copied plugin channel takes its macros along, pointed at the copy's own plugin.
+    if (e.kind == Kind::duplicate && d.channelRack.info[static_cast<std::size_t>(e.channel + 1)].hasPlugin()) {
+        const auto from = d.channelRacks.find(d.channelRack.lanes[static_cast<std::size_t>(e.channel)]);
+        const auto to = d.channelRacks.find(d.channelRack.lanes[static_cast<std::size_t>(e.channel + 1)]);
+        if (from != d.channelRacks.end() && to != d.channelRacks.end()) {
+            const auto instance = to->second.instrument.instanceId;
+            to->second.macros = from->second.macros;
+            to->second.macroVariations = from->second.macroVariations;
+            for (auto& macro : to->second.macros)
+                for (auto& target : macro.targets) target.instance = instance;
+        }
+    }
+    return {};
 }
 } // namespace alien::rack_channel

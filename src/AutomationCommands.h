@@ -36,6 +36,7 @@ struct LaneRef {
 };
 inline LaneRef macroLaneRef(RackStage stage, int rack, int macro) { LaneRef r; r.stage = stage; r.rack = rack; r.macro = macro; return r; }
 inline TrackRole roleOf(RackStage stage) noexcept {
+    if (stage == RackStage::channel) return TrackRole::rack;
     return stage == RackStage::master ? TrackRole::master : stage == RackStage::returnTrack ? TrackRole::returnTrack
          : stage == RackStage::bus ? TrackRole::bus : TrackRole::session;
 }
@@ -366,7 +367,7 @@ inline std::vector<automation::MacroPlayback> macroPlayback(const ProjectDocumen
 inline std::vector<automation::MacroLfoPlayback> macroLfoPlayback(const ProjectDocument& d) {
     std::vector<automation::MacroLfoPlayback> result;
     const auto collect = [&](RackStage stage, int index) {
-        const auto* rack = sidechain_edit::rackOf(d, stage, index);
+        const auto* rack = sidechain_edit::macroRackOf(d, stage, index);
         if (rack == nullptr || !rack->macros.touched()) return;
         for (int m = 0; m < rackMacroCount; ++m) {
             const auto& macro = rack->macros[static_cast<std::size_t>(m)];
@@ -384,6 +385,7 @@ inline std::vector<automation::MacroLfoPlayback> macroLfoPlayback(const ProjectD
     for (int r = 0; r < maxReturns; ++r) collect(RackStage::returnTrack, r);
     for (int b = 0; b < maxBuses; ++b) collect(RackStage::bus, b);
     collect(RackStage::master, 0);
+    for (int c = 0; c < d.channelRack.channelCount; ++c) collect(RackStage::channel, c);
     return result;
 }
 // A track's chain changed: lanes of devices it no longer has go with them. Shared by the controller and the command

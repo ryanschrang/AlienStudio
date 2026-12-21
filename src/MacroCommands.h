@@ -26,12 +26,13 @@ struct Edit {
 inline int followersOn(const ProjectDocument& d) {
     int count = 0;
     const auto add = [&](RackStage stage, int index) {
-        if (const auto* rack = sidechain_edit::rackOf(d, stage, index))
+        if (const auto* rack = sidechain_edit::macroRackOf(d, stage, index))
             for (const auto& m : rack->macros.view()) count += m.follower.on;
     };
     for (int t = 0; t < d.trackCount(); ++t) add(RackStage::track, t);
     for (int r = 0; r < maxReturns; ++r) add(RackStage::returnTrack, r);
     for (int b = 0; b < maxBuses; ++b) add(RackStage::bus, b);
+    for (int c = 0; c < d.channelRack.channelCount; ++c) add(RackStage::channel, c);
     add(RackStage::master, 0);
     return count;
 }
@@ -40,18 +41,19 @@ inline int followersOn(const ProjectDocument& d) {
 inline int envelopesOn(const ProjectDocument& d) {
     int count = 0;
     const auto add = [&](RackStage stage, int index) {
-        if (const auto* rack = sidechain_edit::rackOf(d, stage, index))
+        if (const auto* rack = sidechain_edit::macroRackOf(d, stage, index))
             for (const auto& m : rack->macros.view()) count += m.envelope.on;
     };
     for (int t = 0; t < d.trackCount(); ++t) add(RackStage::track, t);
     for (int r = 0; r < maxReturns; ++r) add(RackStage::returnTrack, r);
     for (int b = 0; b < maxBuses; ++b) add(RackStage::bus, b);
+    for (int c = 0; c < d.channelRack.channelCount; ++c) add(RackStage::channel, c);
     add(RackStage::master, 0);
     return count;
 }
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
-    const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
+    const auto* rack = sidechain_edit::macroRackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before changing its macros.";
     if ((e.kind == Kind::storeVariation && e.variation == -1) || e.kind == Kind::renameVariation) {
@@ -128,7 +130,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
 // Changes `d` (an edit that changes nothing is accepted), or says why it cannot.
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
-    auto& rack = *sidechain_edit::rackOf(d, e.stage, e.rack);
+    auto& rack = *sidechain_edit::macroRackOf(d, e.stage, e.rack);
     if (e.kind == Kind::storeVariation) {
         MacroVariation v;
         v.name = e.variation == -1 ? e.name.trim() : rack.macroVariations[static_cast<std::size_t>(e.variation)].name;

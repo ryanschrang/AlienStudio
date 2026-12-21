@@ -4257,6 +4257,9 @@ private:
         const auto returns = controller.returnRacks(); const auto buses = controller.busRacks();
         for (int r = 0; r < alien::maxReturns; ++r) racks.push_back({alien::PluginRuntime::returnIndex(r), returns[static_cast<std::size_t>(r)]});
         for (int b = 0; b < alien::maxBuses; ++b) racks.push_back({alien::PluginRuntime::busIndex(b), buses[static_cast<std::size_t>(b)]});
+        for (int c = 0; c < d.channelRack.channelCount; ++c)   // REQ-29: the plugin channels' macros
+            if (const auto* rack = alien::sidechain_edit::macroRackOf(d, alien::RackStage::channel, c))
+                racks.push_back({alien::PluginRuntime::channelBase + c, *rack});
         return racks;
     }
     // Sets the loaded plugins' parameters from the document's macros: every rack after the plugins were loaded again

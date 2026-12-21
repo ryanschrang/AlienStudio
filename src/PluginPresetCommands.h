@@ -15,6 +15,7 @@ inline TrackRole role(RackStage stage) {
     case RackStage::bus: return TrackRole::bus;
     case RackStage::returnTrack: return TrackRole::returnTrack;
     case RackStage::master: return TrackRole::master;
+    case RackStage::channel: return TrackRole::rack;
     }
     return TrackRole::session;
 }
