@@ -526,7 +526,7 @@ static void drumGrooveToRack() {
 
 static void everyStarterPackClipImports() {
     const auto clips = starterPack::midiClips(pack);
-    require(clips.size() == 38, "the pack lists 20 progressions and 18 grooves");
+    require(clips.size() == 75, "the pack lists 46 pitched clips and 29 grooves");
     require(starterPack::midiClips(pack.getChildFile("missing")).empty(), "a missing pack lists none");
     for (std::size_t i = 1; i < clips.size(); ++i)
         require(clips[i - 1].category.compareNatural(clips[i].category) < 0
@@ -564,7 +564,7 @@ static void everyStarterPackClipImports() {
                     "a new Session clip grows to hold the whole progression: " + name);
         }
     }
-    require(grooves == 18, "every groove was imported");
+    require(grooves == 29, "every groove was imported");
     std::puts("PASS: every Starter Pack clip imports into the piano roll, and every groove into the Channel Rack");
 }
 
