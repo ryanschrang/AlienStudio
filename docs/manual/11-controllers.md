@@ -68,7 +68,7 @@ Alien Studio can synchronise its tempo and transport with other applications and
 
 - **Ableton Link** synchronises tempo and phase with other Link-enabled applications on the same network.
 - **MIDI clock** sends or follows tempo and transport over MIDI.
-- **OSC** (Open Sound Control) accepts remote-control messages over the network. To drive Alien Studio from an app that sends its own addresses, open **OSC remote control...** in the options and type one mapping per line in **Custom addresses**: your address, a space, then the built-in address, such as `/fader1 /track/1/volume` or `/go /transport/play`. A mapped message is checked exactly like the built-in one.
+- **OSC** (Open Sound Control) accepts remote-control messages over the network. To drive Alien Studio from an app that sends its own addresses, open **OSC remote control...** in the options and type one mapping per line in **Custom addresses**: your address, a space, then the built-in address, such as `/fader1 /track/1/volume` or `/go /transport/play`. A mapped message is checked exactly like the built-in one. When feedback is on, what Alien Studio reports about that control (play or stop, tempo, a track's mute or solo) is also sent to your address.
 
 Choose the sync source in the sync settings and configure the matching settings in the other application.
 
