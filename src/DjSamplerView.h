@@ -22,6 +22,7 @@ public:
     explicit SamplerView(DeckHost& owner) : panel(owner) {
         for (int k = 0; k < ALIEN_DJ_SAMPLE_PADS; ++k) {
             auto& pad = pads[static_cast<std::size_t>(k)];
+            pad.setButtonText(juce::String(k + 1) + "  +");
             pad.setTriggeredOnMouseDown(true);
             pad.setTooltip("Sample pad " + juce::String(k + 1) + ": click to load or play, right-click to loop, press Clear then the pad to empty it");
             pad.onClick = [this, k] { press(k); };
