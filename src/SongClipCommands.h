@@ -57,6 +57,7 @@ struct Edit {
     std::vector<timeline::EnvelopePoint> points;   // envelope: the whole new list
     timeline::ClipEnvelopeTarget target{};         // envelope
     std::optional<std::int64_t> loop{};            // envelope: its repeat length in ticks, 0 follows the clip; absent keeps it
+    std::optional<int> controller{};               // cc envelope: the controller it drives; absent keeps it
     std::string name;               // renameVersion (`row` is the track, `index` the playlist/version number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
     // compPlaylist: `row` is the track, `index` the playlist number from 1, `ticks`..`end` the range to pull in
@@ -619,6 +620,8 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             && d.placementContent(r).audio != nullptr)
             return refuse("Velocity and CC envelopes are for MIDI clips.");
         if (e.loop && (*e.loop < 0 || *e.loop > timeline::maxLength)) return refuse("An envelope loop is 0 (follow the clip) or a length in ticks.");
+        if (e.controller && !timeline::validEnvelopeController(*e.controller))
+            return refuse("A CC envelope drives a controller from 0 to 119.");
         if (!timeline::validEnvelope(e.points, e.target))
             return refuse("An envelope holds up to 64 points in time order; volume and velocity are 0 to 2, pan -1 to 1, and cc 0 to 1.");
     }
@@ -652,7 +655,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (!done && e.ticks != song.find(ids[0])->end()) return refuse("Audio can be stretched to between 1/8 and 8 times its own length, up to the next clip.");
         break;
     case Kind::slip: done = next.slip(ids, e.ticks); break;
-    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points, e.loop); break;
+    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points, e.loop, e.controller); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;
     case Kind::pitch: done = next.setPitch(ids, e.semitones, e.cents); break;

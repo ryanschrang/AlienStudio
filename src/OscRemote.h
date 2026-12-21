@@ -166,9 +166,14 @@ public:
     juce::String host() const { return peerHost; }
     int port() const noexcept { return peerPort; }
 
-    bool send(const osc_control::Feedback& message) {
+    osc_control::AddressMap addressMap;   // feedback is mirrored on the user's own addresses
+
+    bool send(const osc_control::Feedback& report) {
         if (!connected) return false;
-        return sender.send(juce::OSCMessage(message.address.c_str(), message.value));
+        bool sent = true;
+        for (const auto& message : osc_control::feedbackMessages(addressMap, report))
+            sent = sender.send(juce::OSCMessage(message.address.c_str(), message.value)) && sent;
+        return sent;
     }
 
     ~OscFeedback() { disconnect(); }

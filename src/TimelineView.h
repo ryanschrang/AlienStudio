@@ -1447,7 +1447,8 @@ public:
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
-                   cmdRampShapeBase = 11000 };   // PARITY-24 part 3: one per tempo_ramp::Shape
+                   cmdRampShapeBase = 11000,   // PARITY-24 part 3: one per tempo_ramp::Shape
+                   cmdEnvelopeCcBase = 20000, cmdEnvelopeCcOther = 20200 };   // PARITY-18: one per controller number
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
         const auto& d = controller.document();
@@ -2238,6 +2239,7 @@ public:
 private:
     std::uint32_t envelopeClip{};   // 0: no envelope is being edited
     timeline::ClipEnvelopeTarget envelopeTarget{};
+    int envelopeController{1};
     enum class DragKind { envelope, stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, ramp, loopNew, loopStart, loopEnd, loopMove, marquee, comp, compPlaylist };
     struct Drag {
         DragKind kind{DragKind::none};
@@ -2368,7 +2370,14 @@ private:
                 const bool midiClip = !isAudioRegion(*r);
                 if (midiClip) {   // PARITY-18: velocity and CC1 are MIDI-only
                     menu.addItem(cmdEnvelopeVelocity, "Edit velocity envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::velocity);
-                    menu.addItem(cmdEnvelopeCc, "Edit CC1 envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::cc);
+                    const bool editingCc = envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::cc;
+                    juce::PopupMenu controllers;
+                    for (const auto& [number, name] : envelopeControllers)
+                        controllers.addItem(cmdEnvelopeCcBase + number, "CC" + juce::String(number) + " " + name, true,
+                                            editingCc ? envelopeController == number : !r->ccEnvelope.empty() && r->ccController == number);
+                    controllers.addSeparator();
+                    controllers.addItem(cmdEnvelopeCcOther, "Other controller...");
+                    menu.addSubMenu("Edit CC envelope", controllers, true, nullptr, editingCc);
                 }
                 for (int which = 0; which < (midiClip ? 4 : 2); ++which) {   // T1-07 / PARITY-18: each envelope can repeat at its own length
                     const auto target = static_cast<timeline::ClipEnvelopeTarget>(which);
@@ -2378,7 +2387,7 @@ private:
                     for (std::size_t i = 0; i < envelopeLoops.size(); ++i)
                         loops.addItem(cmdEnvelopeLoopBase + which * static_cast<int>(envelopeLoops.size()) + static_cast<int>(i),
                                       envelopeLoops[i].second, true, current == envelopeLoops[i].first);
-                    static constexpr const char* loopMenus[]{"Volume envelope loop", "Pan envelope loop", "Velocity envelope loop", "CC1 envelope loop"};
+                    static constexpr const char* loopMenus[]{"Volume envelope loop", "Pan envelope loop", "Velocity envelope loop", "CC envelope loop"};
                     menu.addSubMenu(loopMenus[which], loops, !points.empty());
                 }
                 const bool anyEnvelope = !r->volumeEnvelope.empty() || !r->panEnvelope.empty()
@@ -2471,6 +2480,10 @@ private:
                 menu.addItem(cmdDetectSelectedChords, "Detect chords from selected clips");
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
                                            audio = source.audio, path = source.audioFilePath, chordSelection = selected](int id) {
+                if (id >= cmdEnvelopeCcBase && id <= cmdEnvelopeCcBase + timeline::maxEnvelopeController) {   // PARITY-18
+                    editCcEnvelope(region, id - cmdEnvelopeCcBase);
+                    return;
+                }
                 if (id >= cmdGrooveAudioBase && id < cmdGrooveAudioBase + 64) {   // PARITY-29: Groove audio
                     const auto pool = onListGrooves ? onListGrooves() : std::vector<std::pair<juce::String, groove::Template>>{};
                     const auto index = static_cast<std::size_t>(id - cmdGrooveAudioBase);
@@ -2556,7 +2569,17 @@ private:
                 case cmdEnvelopeVolume: editEnvelope(region, timeline::ClipEnvelopeTarget::volume); break;
                 case cmdEnvelopePan: editEnvelope(region, timeline::ClipEnvelopeTarget::pan); break;
                 case cmdEnvelopeVelocity: editEnvelope(region, timeline::ClipEnvelopeTarget::velocity); break;
-                case cmdEnvelopeCc: editEnvelope(region, timeline::ClipEnvelopeTarget::cc); break;
+                case cmdEnvelopeCcOther:
+                    askForName("Controller number the envelope drives (0-119)", juce::String(committed().find(region) != nullptr ? committed().find(region)->ccController : 1),
+                        [this, region](const juce::String& text) {
+                            const auto value = text.trim();
+                            if (value.isEmpty() || !value.containsOnly("0123456789") || !timeline::validEnvelopeController(value.getIntValue())) {
+                                say("Enter a controller number from 0 to 119.");
+                                return;
+                            }
+                            editCcEnvelope(region, value.getIntValue());
+                        });
+                    break;
                 case cmdEnvelopeRemove:
                     for (const auto target : {timeline::ClipEnvelopeTarget::volume, timeline::ClipEnvelopeTarget::pan,
                                               timeline::ClipEnvelopeTarget::velocity, timeline::ClipEnvelopeTarget::cc})
@@ -3567,10 +3590,24 @@ public:
     void editEnvelope(std::uint32_t clip, timeline::ClipEnvelopeTarget target) {
         const bool same = envelopeClip == clip && envelopeTarget == target;
         envelopeClip = same ? 0 : clip; envelopeTarget = target;
-        static constexpr const char* labels[]{"Volume", "Pan", "Velocity", "CC1"};
-        const auto label = labels[static_cast<int>(target)];
+        if (const auto* r = committed().find(clip)) envelopeController = r->ccController;
+        static constexpr const char* labels[]{"Volume", "Pan", "Velocity", "CC"};
+        juce::String label = labels[static_cast<int>(target)];
+        if (target == timeline::ClipEnvelopeTarget::cc) label << envelopeController;
         say(same ? juce::String{}
                  : juce::String(label) + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
+        repaint();
+    }
+    // PARITY-18: opens the clip's CC envelope on controller `number`; an envelope already drawn moves to it (one Undo).
+    // Choosing the controller being edited again puts the envelope away.
+    void editCcEnvelope(std::uint32_t clip, int number) {
+        using Target = timeline::ClipEnvelopeTarget;
+        const bool editing = envelopeClip == clip && envelopeTarget == Target::cc;
+        if (editing && envelopeController == number) { editEnvelope(clip, Target::cc); return; }
+        if (const auto* r = committed().find(clip); r != nullptr && !r->ccEnvelope.empty() && r->ccController != number)
+            clipCommand(command::SetSongClipEnvelope{clip, Target::cc, r->ccEnvelope, std::nullopt, number});
+        envelopeClip = clip; envelopeTarget = Target::cc; envelopeController = number;
+        say("CC" + juce::String(number) + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
         repaint();
     }
     std::uint32_t envelopeEditClip() const noexcept { return envelopeClip; }
@@ -3584,6 +3621,11 @@ public:
 private:
     static constexpr std::array<std::pair<std::int64_t, const char*>, 5> envelopeLoops{{{0, "Follow the clip"},
         {timeline::ticksPerBar / 4, "Every beat"}, {timeline::ticksPerBar, "Every bar"}, {timeline::ticksPerBar * 2, "Every 2 bars"}, {timeline::ticksPerBar * 4, "Every 4 bars"}}};
+    static constexpr std::array<std::pair<int, const char*>, 8> envelopeControllers{{{1, "Mod wheel"}, {2, "Breath"}, {7, "Volume"},
+        {10, "Pan"}, {11, "Expression"}, {64, "Sustain"}, {71, "Resonance"}, {74, "Brightness"}}};
+    std::optional<int> chosenController() const noexcept {
+        return envelopeTarget == timeline::ClipEnvelopeTarget::cc ? std::optional<int>(envelopeController) : std::nullopt;
+    }
     std::int64_t envelopeLoopOf(const timeline::Region& r) const { return r.envelopeLoop(envelopeTarget); }
     juce::Rectangle<float> envelopeArea(const timeline::Region& r) const { return regionBounds(r).withTrimmedTop(16.0f).withTrimmedBottom(4.0f); }
     const std::vector<timeline::EnvelopePoint>& envelopeOf(const timeline::Region& r) const { return r.envelope(envelopeTarget); }
@@ -3603,10 +3645,10 @@ private:
         return {content, timeline::envelopeValueFromPart(envelopeTarget, part)};
     }
     void previewEnvelope(std::vector<timeline::EnvelopePoint> points) {
-        const auto id = envelopeClip; const auto target = envelopeTarget;
+        const auto id = envelopeClip; const auto target = envelopeTarget; const auto controllerNumber = chosenController();
         drag.label = "Edit clip envelope";
-        drag.apply = [=](timeline::Timeline& t) { return t.setEnvelope(id, target, points); };
-        drag.change = command::SetSongClipEnvelope{id, target, points};
+        drag.apply = [=](timeline::Timeline& t) { return t.setEnvelope(id, target, points, {}, controllerNumber); };
+        drag.change = command::SetSongClipEnvelope{id, target, points, std::nullopt, controllerNumber};
         updatePreview();
     }
     // A press on the clip being edited, or on one of its points, belongs to the envelope. False lets it go on as usual.
@@ -3620,7 +3662,7 @@ private:
         if (e.mods.isPopupMenu()) {
             if (at < 0) return false;
             points.erase(points.begin() + at);
-            clipCommand(command::SetSongClipEnvelope{clip, envelopeTarget, std::move(points)});
+            clipCommand(command::SetSongClipEnvelope{clip, envelopeTarget, std::move(points), std::nullopt, chosenController()});
             repaint();
             return true;
         }

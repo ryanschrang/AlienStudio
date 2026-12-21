@@ -39,7 +39,7 @@ A scene can also set the project tempo when it launches. The scene tempo accepts
 
 ## MIDI clip envelopes and audio note pitch
 
-- **Edit velocity envelope...** and **Edit CC1 envelope...** in a MIDI clip's menu add envelope points that shape velocity or the CC1 (modulation) controller while the clip plays. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC1 envelope on that placement takes precedence over the clip's own.
+- **Edit velocity envelope...** and **Edit CC envelope...** in a MIDI clip's menu add envelope points that shape velocity or a MIDI controller while the clip plays. The CC envelope drives CC1 (modulation) unless you enter another controller number (0 to 119) in its dialog; on a Song clip, pick it from **Edit CC envelope** in the clip's menu. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC envelope on that placement takes precedence over the clip's own.
 - **Edit note pitch...** in an audio clip's menu finds the notes of a melody, lists each with its note name and time span, and gives each a slider of up to 12 semitones either way. **Apply** renders the moved notes into a new file in the next empty cell and keeps the original. Large moves have the artefacts of a simple pitch shifter, and polyphonic or noisy audio is detected poorly.
 
 ## Capturing and recording a performance

@@ -1956,7 +1956,7 @@ static void midiEnvelopeMenuChecks() {
     rig.fillClip(0, 0);
     rig.controller.selectClip(0, 0);
     std::function<void(int)> choose;
-    std::function<void(const juce::String&, const juce::String&)> apply;
+    std::function<void(const juce::String&, const juce::String&, const juce::String&)> apply;
     rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
         bool velocity = false, cc = false;
         for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
@@ -1966,11 +1966,11 @@ static void midiEnvelopeMenuChecks() {
         require(velocity && cc, "MIDI clip menu offers both envelopes");
         choose = std::move(done);
     };
-    rig.view.midiEnvelopePrompt = [&](const juce::String&, const juce::String&, const juce::String&,
-        std::function<void(const juce::String&, const juce::String&)> done) { apply = std::move(done); };
+    rig.view.midiEnvelopePrompt = [&](const juce::String&, const juce::String&, const juce::String&, const juce::String&,
+        std::function<void(const juce::String&, const juce::String&, const juce::String&)> done) { apply = std::move(done); };
     rig.view.showLinkMenu(); choose(3340);
     require(static_cast<bool>(apply), "velocity menu opens envelope editor");
-    apply("0:0.5, 960:1.5", "0");
+    apply("0:0.5, 960:1.5", "0", "");
     require(rig.controller.document().clip(0, 0).notes().velocityEnvelope.points.size() == 2
         && rig.controller.undoLabel() == "Edit velocity envelope", "menu applies one undoable envelope edit");
     require(rig.controller.undo() && rig.controller.document().clip(0, 0).notes().velocityEnvelope.points.empty(),
@@ -1978,8 +1978,15 @@ static void midiEnvelopeMenuChecks() {
     rig.view.showLinkMenu(); choose(3341);
     auto changed = oneNote(); changed.notes[0].pitch = 62;
     alien::test::setNotes(rig.controller, 0, 0, changed); // edit the captured pattern while the editor is open
-    apply("0:1", "0");
+    apply("0:1", "0", "1");
     require(rig.controller.document().clip(0, 0).notes().ccEnvelope.points.empty(), "a stale MIDI envelope editor refuses");
+    rig.view.showLinkMenu(); choose(3341);
+    apply("0:1", "0", "120");
+    require(rig.controller.document().clip(0, 0).notes().ccEnvelope.points.empty(), "controller 120 is refused");
+    rig.view.showLinkMenu(); choose(3341);
+    apply("0:1", "0", "11");
+    require(rig.controller.document().clip(0, 0).notes().ccController == 11
+        && rig.controller.document().clip(0, 0).notes().ccEnvelope.points.size() == 1, "the editor sets the controller");
 }
 
 int main() {
