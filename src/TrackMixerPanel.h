@@ -84,6 +84,8 @@ public:
         loadLabel.setTooltip("CPU: how much of each audio block this track's plugins use (smoothed). The time is the delay they add; every track is held back to match the slowest.");
         loadLabel.setInterceptsMouseClicks(true, false);
         loadLabel.addMouseListener(this, false);
+        for (auto* c : {static_cast<juce::Component*>(&gain), static_cast<juce::Component*>(&pan), static_cast<juce::Component*>(&mute), static_cast<juce::Component*>(&solo)})
+            c->addMouseListener(this, false);   // REQ-23
         updateLoad();
         gain.setDoubleClickReturnValue(true, 100.0);
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
@@ -314,6 +316,18 @@ public:
     std::function<double(int)> latencyMs;
     // REQ-22: click the readout to list what each plugin of the track costs, dearest first.
     std::function<std::vector<track_load::PluginCost>(int)> pluginCosts;
+    // REQ-23: the pointer entered or left this strip's volume, pan, mute or solo (hover-to-map MIDI).
+    std::function<void(controller_map::Kind, bool)> onHover;
+    void mouseEnter(const juce::MouseEvent& e) override { hoverChanged(e, true); }
+    void mouseExit(const juce::MouseEvent& e) override { hoverChanged(e, false); }
+    void hoverChanged(const juce::MouseEvent& e, bool inside) {
+        if (!onHover) return;
+        using K = controller_map::Kind;
+        if (e.eventComponent == &gain) onHover(K::trackVolume, inside);
+        else if (e.eventComponent == &pan) onHover(K::trackPan, inside);
+        else if (e.eventComponent == &mute) onHover(K::trackMute, inside);
+        else if (e.eventComponent == &solo) onHover(K::trackSolo, inside);
+    }
     void mouseUp(const juce::MouseEvent& e) override {
         if (e.eventComponent != &loadLabel || e.mouseWasDraggedSinceMouseDown() || !pluginCosts) return;
         juce::PopupMenu menu;
@@ -1222,6 +1236,14 @@ public:
         addReturnButton.setButtonText("Add return");
         addReturnButton.setTooltip("Add a return track: every track gets a send knob for it, and it has its own FX in Plugins");
         addReturnButton.onClick = [this] { addReturn(); };
+        addAndMakeVisible(hoverMapButton);
+        hoverMapButton.setButtonText("Map MIDI");
+        hoverMapButton.setClickingTogglesState(true);
+        hoverMapButton.setTooltip("Hover-to-map: point at a track's volume, pan, mute or solo, then move a knob, fader or pad on your controller to link them. Click again to stop.");
+        hoverMapButton.onClick = [this] { if (onHoverMapToggled) onHoverMapToggled(hoverMapButton.getToggleState()); };
+        addChildComponent(hoverMapLabel);
+        hoverMapLabel.setJustificationType(juce::Justification::centredRight);
+        hoverMapLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
         addAndMakeVisible(routingButton);
         routingButton.setButtonText("Routing");
         routingButton.setTooltip("Switch between mixer strips and the track output routing graph");
@@ -1252,6 +1274,11 @@ public:
     // Called whenever a strip control changes the engine. "committed" is true
     // for discrete changes and at the end of a fader/knob drag.
     std::function<void(int)> onTrackMixCommandExecuted;
+    std::function<void(controller_map::Kind, int, bool)> onTrackControlHover;   // REQ-23: kind, track, pointer inside
+    std::function<void(bool)> onHoverMapToggled;   // REQ-23: the Map MIDI button
+    void setHoverMapStatus(const juce::String& text) { hoverMapLabel.setText(text, juce::dontSendNotification); resized(); }
+    bool hoverMapOn() const { return hoverMapButton.getToggleState(); }
+    void setHoverMap(bool on) { hoverMapButton.setToggleState(on, juce::dontSendNotification); }
     std::function<std::vector<track_load::PluginCost>(int)> trackPluginCosts;   // REQ-22
     std::function<double(int)> trackLatencyMs;   // REQ-17: the milliseconds a track's plugins delay it (the owner knows the rate)
     // Master edits are already committed by CommandEngine; refresh only.
@@ -1295,6 +1322,7 @@ public:
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
             strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
             strip->pluginCosts = [this](int index) { return trackPluginCosts ? trackPluginCosts(index) : std::vector<track_load::PluginCost>{}; };
+            strip->onHover = [this, t](controller_map::Kind kind, bool inside) { if (onTrackControlHover) onTrackControlHover(kind, t, inside); };
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
             strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };
@@ -1498,6 +1526,10 @@ public:
         auto header = area.removeFromTop(22);
         routingButton.setBounds(header.removeFromRight(80));
         header.removeFromRight(gap);
+        hoverMapButton.setBounds(header.removeFromRight(90));
+        header.removeFromRight(gap);
+        hoverMapLabel.setVisible(hoverMapOn() && hoverMapLabel.getText().isNotEmpty());
+        if (hoverMapLabel.isVisible()) { hoverMapLabel.setBounds(header.removeFromRight(juce::jmin(320, header.getWidth() / 2))); header.removeFromRight(gap); }
         sidechainButton.setVisible(routingShown);
         if (routingShown) { sidechainButton.setBounds(header.removeFromRight(100)); header.removeFromRight(gap); }
         routingModeButton.setVisible(routingShown && !sidechainsShown);
@@ -1718,7 +1750,8 @@ private:
     TrackSidechainView sidechainGraph;
     juce::Viewport routingViewport;
     juce::Viewport sidechainViewport;
-    juce::TextButton routingButton, routingModeButton, sidechainButton;
+    juce::TextButton routingButton, routingModeButton, sidechainButton, hoverMapButton;
+    juce::Label hoverMapLabel;
     bool routingShown{}, sidechainsShown{};
     std::vector<std::pair<int, std::unique_ptr<ReturnChannelStrip>>> returnStrips;   // (slot, strip), in slot order
     juce::Label help;

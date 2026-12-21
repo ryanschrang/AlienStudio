@@ -123,6 +123,7 @@ void ToneEngine::prepare(double rate) {
     for (auto& mixer : returnMixers) mixer.prepare(sampleRate);
     for (auto& mixer : busMixers) mixer.prepare(sampleRate);
     for (auto& trackSends : sendRamps) for (auto& ramp : trackSends) ramp.prepare(sampleRate);
+    static_assert(alien::automation::maxMasterVolume == alien::maxMasterGain, "a master volume lane reaches as far as the master fader");
     masterRampCoefficient = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate * 0.005)));
     masterRamp = alien::sanitizedMasterGain(masterControls.gain.load()); // no fade-in on start
     click.prepare(sampleRate);
@@ -942,8 +943,14 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
     }
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTapBase + static_cast<int>(t), plugins->tracks[t], samples);
-    for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r)
-        returnMixers[r].setTarget(returns[r].snapshot().asTrack(), false);
+    mixAutomationTick = modeNow == 2 && samples > 0 ? automationTicks[0] : -1.0;
+    mixAutomationLanes = &song->timeline.mixLanes;
+    for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
+        auto strip = returns[r].snapshot().asTrack();
+        strip.gain = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::volume, strip.gain);
+        strip.pan = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::pan, strip.pan);
+        returnMixers[r].setTarget(strip, false);
+    }
     // Skip idle manual sends, but keep tracks with send automation active even
     // when their manual knobs are off and a curve starts at zero.
     std::array<bool, sessionTracks> sending{};
@@ -1049,7 +1056,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
-    const float masterTarget = alien::sanitizedMasterGain(masterControls.gain.load(std::memory_order_relaxed));
+    const float masterTarget = alien::sanitizedMasterGain(mixAutomated(alien::automation::MixStage::master, 0, alien::automation::Parameter::volume,
+                                                                       masterControls.gain.load(std::memory_order_relaxed)));
     float masterPeak = 0.0f;
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
@@ -1204,6 +1212,8 @@ void ToneEngine::mixBuses(int samples) noexcept {
         const auto index = static_cast<std::size_t>(b);
         plugins->processBus(b, samples, busPlan);
         auto strip = buses[index].snapshot().asTrack();
+        strip.gain = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::volume, strip.gain);   // PARITY-33 part 5
+        strip.pan = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::pan, strip.pan);
         {   // ROADMAP 7.2: a bus that follows a VCA fader is scaled and muted by it (the bus's own settings are untouched)
             const int vca = buses[index].vca.load(std::memory_order_relaxed);
             if (vca >= 0 && vca < alien::maxVcas) alien::applyVca(vcas[static_cast<std::size_t>(vca)].snapshot(), strip.gain, strip.mute);

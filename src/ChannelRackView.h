@@ -1058,7 +1058,7 @@ public:
     juce::File starterFolder = starterPack::folder();
     void chooseSample(int row) {
         const auto drums = starterFolder.getChildFile("Drums");
-        chooser = std::make_unique<juce::FileChooser>("Load a sample into this channel", drums.isDirectory() ? drums : juce::File{}, audio_import::wildcard);
+        chooser = std::make_unique<juce::FileChooser>("Load a sample or SoundFont into this channel", drums.isDirectory() ? drums : juce::File{}, soundFontWildcard());
         juce::Component::SafePointer<ChannelRackGrid> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe, row](const juce::FileChooser& result) {

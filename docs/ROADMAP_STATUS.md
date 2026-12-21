@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 29 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 35 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -11,7 +11,7 @@
 | Tier 1 workstreams (12) | 11 | 1 | 0 |
 | Tier 2 workstreams (5) | 3 | 2 | 0 |
 | Feature checklist (116) | 57 | 28 | 31 |
-| FL / Ableton parity backlog (43) | 22 | 19 | 2 |
+| FL / Ableton parity backlog (43) | 23 | 18 | 2 |
 
 ## Tier 1: DAW foundation
 
@@ -88,8 +88,8 @@
 | PARITY-32 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Medium | Medium | Heights (slices 1–2), collapsible folders (#833) and track versions (#836) are on main. This PR adds track playlists first slice on top of versions: format 123 `playlists` key, create/switch/rename/delete (Playlist N naming), inactive playlist lanes (view), CompTrackPlaylist to pull a range into the active arrangement; TimelineTests, SessionProjectTests, CommandEngineTests, TimelineViewTests and TimelinePlaybackTests cover save/load, comp and active-playlist playback. Still missing vs full Ableton-style: unlimited take lanes everywhere and Session-view playlists. Windows visual check not run. |
 | PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | part 1 added thinning, scaling and an LFO stamp (src/AutomationTools.h). Part 2 added a Pencil toggle in the Song automation editor (automation_tools::pencil, one Undo step). Part 3 adds Flip, Reverse and Tilt to the tools menu (automation_tools::flip, reverse, tilt; one Undo step each through WriteAutomationLane), with AutomationToolsTests. Not tried by hand in the app. The extra targets (Master, bus, return, bypass, channel rack) and a time skew are not done. |
 | PARITY-34 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Medium | Medium | parts 1 (#816) and 2 added an LFO and an envelope follower on each rack macro; part 3 added a response curve and threshold for the follower (MacroFollower::shape, SetMacroFollower curve and threshold, project format 107). Part 4 puts them on screen: Response curve and Threshold submenus in the macro's Envelope follower menu (choices in src/MacroFollower.h, checked by RackMacroCommandTests). The formula remapper and modulators that drive any parameter directly are not started; a follower listens to a Session track only. Windows listening and CPU checks not run. |
-| PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | part 1 (#822): after a separation, or from File > "Add stems from a folder...", four named tracks in one Undo step with each stem WAV placed together (src/StemImportPlan.h; StemSeparationTests). Part 2 (this PR): the stems can start at the Song cursor, and after separating a file a Song clip plays unstretched from its first sample, "Under the original clip" lines them up with it and mutes it in the same Undo step (stem_import::underOriginal / atTick, StemSeparationTests). The separation needs the optional ONNX adapter (off by default). Not done: a selected range, replacing the source, other stem layouts; not run with a real model. |
-| PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | #764, #767 add Ogg, MP3 and M4A; the export dialog already has Mono, Title/Artist and one-render Ogg/MP3/M4A copies (WavExport.h SongExportDelivery, ExportFormatTests); this slice adds Album, Copyright (not in Ogg) and an MP3 bit rate (128-320 kbps). Not done: stems in the same pass as the copies, MP3 VBR, a BPM tag; MP3/M4A encode needs FFmpeg and is not run without ALIEN_TEST_FFMPEG |
+| PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | part 1 (#822): after a separation, or from File > "Add stems from a folder...", four named tracks in one Undo step with each stem WAV placed together (src/StemImportPlan.h; StemSeparationTests). Part 2 (#904): the stems can start at the Song cursor, or "Under the original clip", which mutes it. Part 3 (#952): "Replace the original clip" deletes it instead (one Undo). Part 4 (this PR): a Shift-dragged time range is separated alone (ruler menu "Separate time selection into stems...", stem_import::rangeOf, exportFiles with a FrameRange; StemSeparationTests with fixture WAVs) and the stems start where the range does. The separation needs the optional ONNX adapter (off by default), so the ruler item and dialogs in MainComponent.h were read, not compiled; not run with a real model; nothing listened to. |
+| PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | this slice adds an MP3 variable bit rate (V0, V2, V4) and a tempo tag (MP3 TBPM, M4A tmpo) to the export dialog and SongExportDelivery. ExportFormatTests (Debug) check the tag text, the FFmpeg command line for constant and variable rates, and refusal of a bad tempo or quality. Not verified: real FFmpeg encoding of a VBR MP3 or a tagged copy (ALIEN_TEST_FFMPEG was not set here, no FFmpeg on this machine), the dialog in the running app. Still open: stems in the same pass as the copies, so PARITY-36 stays part. |
 | PARITY-37 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Medium | High | #747 parallel effect chains; no modular patcher |
 | PARITY-38 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Medium | High | A4 #797 enables JUCE Audio Unit hosting on Apple; B7 #799 adds AlienPluginWorker/SandboxPlugin opt-in OOP path for VST3 effects (SandboxPluginTests); CLAP host and ARA2 not started; instruments/editors/crash-restore and AU sandbox still deferred |
 | PARITY-39 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Medium | High | not started |
@@ -104,7 +104,15 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #971 (2026-12-21) T2-02: SF2 SoundFont reader and polyphonic player (part 1)
+- #969 (2026-12-20) Parity audit: status of PARITY-29, 33, 34, 35, 36
+- #967 (2026-12-20) PARITY-34: move one parameter with the macro LFO
+- #966 (2026-12-20) PARITY-36: MP3 variable bit rate and a tempo tag
+- #965 (2026-12-20) DJ-03: DJ analysis and sync (beat grid, key, sync, quantize)
+- #963 (2026-12-20) PARITY-38: ARA2 host design and document model
+- #962 (2026-12-20) PARITY-35: stems for a selected time range
 - #961 (2026-12-20) DJ-02: DJ two-deck core (decks, keylock, crossfader, headphone cue)
+- #960 (2026-12-20) PARITY-32: Session playlists, slice 1 (commands and format 132)
 - #959 (2026-12-20) P0-WS2: save the sync source in the project (format 132)
 - #958 (2026-12-20) DJ-01: optional DJ module scaffolding (AlienDJ add-on, loader, installer)
 - #957 (2026-12-20) PARITY-32: Session playlists design (docs only)
@@ -136,19 +144,15 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #931 (2026-12-19) INST-08: star favourite instrument presets
 - #930 (2026-12-19) INST-03: user wavetables imported from WAV or drawn
 - #929 (2026-12-19) PLUGMAN-01: test the unreachable-folder prune guard
-- #928 (2026-12-19) PLUG-01: merge main into #924 (PluginHost conflict)
-- #927 (2026-12-19) PLUGMAN-01: Plugin Library, remembered scan folders, one merged plugin list
-- #926 (2026-12-19) PARITY-18: Implement Session MIDI clip modulation envelopes (follow-up to #920)
-- #925 (2026-12-19) PARITY-16: merge main into #918 and fold the live warp into WARP-04 Live Stretch
-- #924 (2026-12-20) Claude/plug 01 sandbox midi
-- #923 (2026-12-19) PARITY-16: fix the warp command JSON round trip on #918
-- #922 (2026-12-19) Docs: fold change notes into roadmap and checklist
-- #921 (2026-12-19) WARP-04: Live Stretch, real-time pitch-preserving warp
 
 ## Open pull requests
 
-- #962 PARITY-35: stems for a selected time range
-- #960 PARITY-32: Session playlists, slice 1 (commands and format 132)
+- #974 T1-07: linked automation stamps (project format 135)
+- #973 REQ-23: hover-to-map MIDI
+- #972 DJ-05: DJ effect slots (stock effects and VST3 on each deck)
+- #970 DJ-04: DJ cues, loops, beat jump, EQ and filter
+- #968 PARITY-29: apply a Groove Pool groove to a warped audio clip
+- #964 PARITY-33: master, return and bus volume and pan automation lanes
 
 ## AI assistant (AI-01, not scheduled)
 

@@ -600,6 +600,12 @@ public:
         return true;
     }
     bool groovePoolHasRoom() const noexcept { return grooves.size() < maxGrooves; }
+    // PARITY-29: the pool's names and grooves, for the Song's "Groove audio".
+    std::vector<std::pair<juce::String, groove::Template>> groovePool() const {
+        std::vector<std::pair<juce::String, groove::Template>> list;
+        for (const auto& g : grooves) list.emplace_back(g.name, g.value);
+        return list;
+    }
     // Capture MIDI (MIDI-04). With this set, the Edit menu offers "Capture MIDI"; the owner turns what was just
     // played into notes (MidiCapture.h) and answers with importNotes, like an import.
     std::function<void()> onCaptureMidi;

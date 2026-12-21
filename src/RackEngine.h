@@ -201,7 +201,7 @@ private:
         std::uint64_t patternClip{};
         int instance{-1};
         std::uint8_t choke{};
-        bool active{false}, releasing{false}, preview{false}, plugin{false};
+        bool active{false}, releasing{false}, preview{false}, plugin{false}, soundFont{false};   // soundFont: a note of an SF2 preset (T2-02)
         // MIDI-08 part 6: a built-in synth note's MPE expression, how far into the note it is and how long the note is.
         bool expressive{false};
         NoteExpression expression{};
@@ -251,6 +251,7 @@ private:
 
     // MIDI-08 part 7: a MIDI channel (2..16) no note of rack channel `index` is playing on, or 1 when all are taken.
     int freePluginChannel(int index) const noexcept;
+    sf2::Note& soundFontFor(const Voice& voice) noexcept { return (*soundFontStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
     SynthEngine& synthFor(const Voice& voice) noexcept { return (*synthStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
     void emitNote(int channel, int note, float velocity, int midiChannel = 1, int bend = -1, int pressure = -1, int slide = -1) noexcept;
     void releaseVoice(Voice& v) noexcept;
@@ -342,6 +343,7 @@ private:
     // Independent one-note engines keep same-pitch overlaps and releases separate.
     // The shared rack voice pool still limits the total to 64 voices, not 64x16.
     std::unique_ptr<std::array<SynthEngine, voiceCount>> synthStorage = std::make_unique<std::array<SynthEngine, voiceCount>>();
+    std::unique_ptr<std::array<sf2::Note, voiceCount>> soundFontStorage = std::make_unique<std::array<sf2::Note, voiceCount>>();
     const TuningTable* tuning{};   // MIDI-09: owned by the ToneEngine; null is the standard tuning
     std::unique_ptr<std::array<MidiNote, maxMidiNotes>> midiStorage = std::make_unique<std::array<MidiNote, maxMidiNotes>>();
     int midiCount{}, midiSample{};
