@@ -248,6 +248,83 @@ static void macroLfoChecks() {
     }
 }
 
+// REQ-29: a Channel Rack plugin channel has macros of its own, driven by the same commands.
+static void channelMacroChecks() {
+    using alien::RackStage;
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::SetRackChannelPlugin{1, "<PLUGIN name=\"Test\"/>", "Test"}).changed, "channel plugin fixture");
+    const auto instance = c.document().channelRack.info[1].pluginInstance();
+    const auto lane = c.document().channelRack.lanes[1];
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto macro = [&]() { return c.document().channelRacks.at(lane).macros.view()[0]; };
+    require(commands.execute(cmd::MapRackMacro{RackStage::channel, 1, 0, instance, "cutoff", 0, 1}).changed, "a channel macro maps to its instrument");
+    require(commands.execute(cmd::SetRackMacro{RackStage::channel, 1, 0, 0.75}).changed && macro().value == 0.75f && macro().targets.size() == 1, "and keeps a value");
+    require(commands.execute(cmd::SetMacroLfo{RackStage::channel, 1, 0, true, 0, true, 1, 2, 0.5, 0}).changed, "and an LFO");
+    const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+    require(played.size() == 1 && played[0].track == c.document().trackId(alien::TrackRole::rack, 1).value && played[0].targets[0].parameter.instance == instance,
+            "which the engine is given to play");
+    require(!commands.execute(cmd::SetRackMacro{RackStage::channel, 0, 0, 0.5}).ok, "a channel with no plugin has no macros");
+    require(!commands.execute(cmd::InsertDevice{RackStage::channel, 1, 0, deviceEffect("Filter")}).ok, "a channel takes no effects");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->channelRacks.at(lane).macros == c.document().channelRacks.at(lane).macros, "channel macros are saved");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 138);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("139"), "an older format cannot hold them");
+    }
+    require(commands.execute(cmd::DuplicateRackChannel{1}).changed, "copy the channel");
+    {
+        const auto copyInstance = c.document().channelRack.info[2].pluginInstance();
+        const auto& copy = c.document().channelRacks.at(c.document().channelRack.lanes[2]).macros.view()[0];
+        require(copyInstance != instance && copy.value == 0.75f && copy.targets.size() == 1 && copy.targets[0].instance == copyInstance,
+                "the copy has the macros, pointed at its own plugin");
+    }
+    require(commands.execute(cmd::SetRackChannelPlugin{1, "<PLUGIN name=\"Other\"/>", "Other"}).changed && macro().targets.empty() && macro().value == 0.0f,
+            "another plugin starts with fresh macros");
+    while (c.canUndo()) c.undo();
+    require(alien::sameContent(before, c.document()), "Undo takes it all back");
+    std::puts("PASS: Channel Rack plugin channels have their own macros");
+}
+
+// REQ-29: the note envelope as a command (Preview, Undo, refusals, format) and what the engine is given to play.
+static void macroEnvelopeChecks() {
+    using alien::RackStage;
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "envelope fixture device");
+    const auto filter = c.document().tracks[0].plugins.effects[0].instanceId;
+    require(commands.execute(cmd::MapRackMacro{RackStage::track, 0, 2, filter, "cutoff", 0, 1}).changed, "map the macro");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto envelopeOf = [&]() { return c.document().tracks[0].plugins.macros[2].envelope; };
+    const cmd::Command on = cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 1, 5.0, 100.0, 0.25, 300.0, -0.5};
+    const auto preview = commands.preview(on);
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !c.canUndo(), "SetMacroEnvelope Preview changes no live state");
+    require(commands.execute(on).changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Set macro envelope", "SetMacroEnvelope does what Preview said");
+    require(envelopeOf().on && envelopeOf().source == c.document().trackId(alien::TrackRole::session, 1).value && envelopeOf().attackMs == 5.0f
+            && envelopeOf().decayMs == 100.0f && envelopeOf().sustain == 0.25f && envelopeOf().releaseMs == 300.0f && envelopeOf().depth == -0.5f, "the envelope's settings are kept");
+    const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+    require(played.size() == 1 && played[0].envelope == envelopeOf() && played[0].envelopeSource == 1, "it is played, with the track whose notes start it");
+    require(!commands.execute(cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 99, 5.0, 100.0, 0.25, 300.0, 0.5}).ok
+            && !commands.execute(cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 1, 5.0, 100.0, 1.5, 300.0, 0.5}).ok, "a missing track and a sustain over 1 are refused");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->plugins[0].macros[2].envelope == envelopeOf(), "the envelope is saved with the project");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 137);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("138"), "an older format cannot hold one");
+    }
+    c.undo();
+    require(alien::sameContent(before, c.document()), "one Undo takes it off");
+    std::puts("PASS: macro note envelopes are commands, saved with the project");
+}
+
 // PARITY-34 part 2: an envelope follower on a rack macro: its smoothing, the command (Preview, Undo, refusals, script
 // form), and what the engine is given to play. PluginAutomationPlaybackTests checks what the audio thread does with it.
 static void macroFollowerChecks() {

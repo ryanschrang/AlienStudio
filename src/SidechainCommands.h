@@ -20,7 +20,17 @@ auto* rackOf(Document& d, RackStage stage, int rack) {
     if (stage == RackStage::master) { if (rack == 0) found = &d.masterPlugins; }
     else if (stage == RackStage::track) { if (rack >= 0 && rack < d.trackCount()) found = &d.tracks[static_cast<std::size_t>(rack)].plugins; }
     else if (stage == RackStage::returnTrack) { if (rack >= 0 && rack < maxReturns && d.returns[static_cast<std::size_t>(rack)].used) found = &d.returns[static_cast<std::size_t>(rack)].plugins; }
-    else if (rack >= 0 && rack < maxBuses && d.buses[static_cast<std::size_t>(rack)].used) found = &d.buses[static_cast<std::size_t>(rack)].plugins;
+    else if (stage == RackStage::bus && rack >= 0 && rack < maxBuses && d.buses[static_cast<std::size_t>(rack)].used) found = &d.buses[static_cast<std::size_t>(rack)].plugins;
+    return found;
+}
+
+// The same, and a plugin channel of the Channel Rack (`rack` = its row), for the macro edits (REQ-29).
+template <class Document>
+auto* macroRackOf(Document& d, RackStage stage, int rack) {
+    if (stage != RackStage::channel) return rackOf(d, stage, rack);
+    decltype(&d.masterPlugins) found = nullptr;
+    if (d.channelRack.validChannel(rack))
+        if (const auto at = d.channelRacks.find(d.channelRack.lanes[static_cast<std::size_t>(rack)]); at != d.channelRacks.end()) found = &at->second;
     return found;
 }
 

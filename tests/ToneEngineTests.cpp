@@ -478,6 +478,17 @@ static void hardwareMidiTests() {
     require(offline.settledEnergy() > 0.001, "MIDI CC64 holds a velocity-zero release");
     e.midi.push(device, 0xb0, 64, 0);
     require(offline.settledEnergy() == 0 && !e.midi.isNoteOn(60), "pedal-up clears MIDI sound and highlight");
+    // DJ-06: a pad the DJ window has taken does not play the studio; with the window closed it does again.
+    {
+        alien::dj::controls::Map djMap; djMap.bind({true, -1, 60}, "hotcue1", 0); djMap.bind({false, -1, 64}, "eqlow", 0);
+        e.djMidi.publish(djMap); e.djMidi.setOpen(true);
+        e.midi.push(device, 0x90, 60, 127); offline.render(2048);
+        require(!e.midi.isNoteOn(60), "a DJ pad does not sound in the studio");
+        e.midi.push(device, 0x80, 60, 0); offline.settledEnergy(); e.djMidi.setOpen(false);
+        e.midi.push(device, 0x90, 60, 127); offline.render(2048);
+        require(e.midi.isNoteOn(60), "closed, the pad is the studio's again");
+        e.midi.push(device, 0x80, 60, 0); offline.settledEnergy(); e.djMidi.publish({});
+    }
     e.midi.push(device, 0x90, 60, 20); const auto soft = offline.render(2048);
     e.midi.push(device, 0x80, 60, 0); offline.settledEnergy();
     e.midi.push(device, 0x90, 60, 120); const auto loud = offline.render(2048);

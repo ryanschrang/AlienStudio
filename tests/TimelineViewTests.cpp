@@ -573,6 +573,28 @@ static bool executeNewSongClip(alien::ProjectController& controller, int row, st
     return true;
 }
 
+// PARITY-18: the clip menu picks which controller the clip's envelope drives, then a click adds a point.
+static void envelopeControllerMenuChecks() {
+    Rig rig;
+    rig.sources();   // track 4 (row 3) has nothing
+    auto& c = rig.c;
+    auto& d = rig.controller;
+    c.setSnap(Snap::bar);
+    rig.doubleClick(rig.at(2 * bar + 100, 3));
+    require(rig.t().regions.size() == 1, "a new MIDI clip");
+    const auto id = rig.t().regions[0].id;
+    while (d.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+    rig.menu.reset();
+    rig.rightClick(rig.at(3 * bar, 3));
+    int choice = 0;
+    for (const auto& item : rig.menu.items()) if (item.text == "CC11 Expression" && item.enabled) choice = item.id;
+    require(choice != 0, "the MIDI clip menu offers a controller for the envelope");
+    rig.menu.done(choice);
+    require(c.envelopeEditClip() == id, "choosing one opens the cc envelope");
+    rig.press(rig.at(3 * bar, 3));
+    require(rig.t().find(id)->ccEnvelope.size() == 1 && rig.t().find(id)->ccController == 11, "the drawn point drives CC11");
+}
+
 static void newClipChecks() {
     Rig rig;
     rig.sources();   // clips on tracks 1 to 3; track 4 (row 3) has nothing
@@ -1664,6 +1686,44 @@ static const juce::Label* labelStartingWith(juce::Component& root, const juce::S
         if (const auto* found = labelStartingWith(*child, prefix)) return found;
     }
     return nullptr;
+}
+// PARITY-24 part 4: Ctrl-drag on the ruler draws a tempo ramp: along it for the range, up or down for the end tempo.
+static void drawnRampChecks() {
+    Rig rig;
+    rig.song();
+    auto& c = rig.c;
+    c.setSnap(Snap::bar);
+    const auto at = [&](std::int64_t tick, int up) { return rig.ruler(tick) + juce::Point<int>(0, -up); };
+    const auto before = rig.t();
+    rig.drag(at(2 * bar, 0), {at(3 * bar, 5), at(4 * bar, 20)}, ctrlLeft);
+    require(rig.t().tempoChanges == alien::tempo_ramp::steps(2 * bar, 4 * bar, 120.0, 140.0),
+        "Ctrl-drag along and up the ruler draws an accelerando, one BPM a pixel");
+    require(rig.oneUndoRestores(before, true), "a drawn ramp is one undo step");
+    // Drawn backwards it still runs forwards in time, and it replaces the changes it covers.
+    const auto drawn = rig.t();
+    rig.drag(at(4 * bar, 0), {at(2 * bar, -30)}, ctrlLeft);
+    const double first = drawn.tempoChanges.front().bpm;   // the tempo at bar 3 is now the old ramp's first step
+    require(rig.t().tempoChanges == alien::tempo_ramp::steps(2 * bar, 4 * bar, first, std::round(first) - 30.0),
+        "drawn right to left and down, it replaces the ramp with a ritardando over the same bars");
+    require(rig.oneUndoRestores(drawn, true), "replacing a ramp is one undo step");
+    // Escape gives the drag up.
+    const auto kept = rig.t();
+    c.mouseDown(mouse(c, at(5 * bar, 0), ctrlLeft));
+    c.mouseDrag(mouse(c, at(6 * bar, 20), ctrlLeft, 1, true));
+    require(rig.key(juce::KeyPress::escapeKey), "Escape ends the drag");
+    c.mouseUp(mouse(c, at(6 * bar, 20), ctrlLeft, 1, true));
+    require(rig.t().tempoChanges == kept.tempoChanges, "an abandoned ramp changes nothing");
+    // A level drag has no end tempo, and no ramp starts at the start of the song.
+    rig.messages.clear();
+    rig.drag(at(5 * bar, 0), {at(6 * bar, 0)}, ctrlLeft);
+    require(rig.t().tempoChanges == kept.tempoChanges && !rig.messages.empty(), "a level drag says to drag up or down");
+    rig.messages.clear();
+    rig.drag(at(0, 0), {at(2 * bar, 20)}, ctrlLeft);
+    require(rig.t().tempoChanges == kept.tempoChanges && !rig.messages.empty(), "no ramp from the very start");
+    // Without movement Ctrl-click still puts the play position there.
+    c.setCursor(0, false);
+    rig.press(at(5 * bar, 0), ctrlLeft);
+    require(c.cursorTick() == 5 * bar && rig.t().tempoChanges == kept.tempoChanges, "a Ctrl-click moves the play position");
 }
 static void tempoChecks() {
     Rig rig;
@@ -3276,6 +3336,7 @@ int main() {
     snapChecks();
     placingChecks();
     newClipChecks();
+    envelopeControllerMenuChecks();
     clipListChecks();
     dropChecks();
     selectionChecks();
@@ -3288,6 +3349,7 @@ int main() {
     loopChecks();
     markerChecks();
     notesListChecks();
+    drawnRampChecks();
     tempoChecks();
     meterChecks();
     playbackChecks();

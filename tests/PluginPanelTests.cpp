@@ -504,6 +504,22 @@ int main() {
         chainPanel.chooseParallel(10); chainPanel.chooseParallel(101); chainPanel.chooseParallel(20);
         check(rackCalls == 1 && chainCalls == 0 && moves == 0, "chain choices do nothing while the rack is serial");
 
+        // REQ-27: the same menu puts the selected FX and those after it behind the fader.
+        int postCount = -1;
+        chainPanel.onPostFader = [&](int count) { postCount = count; };
+        auto* row = combos(chainPanel)[1];
+        row->setSelectedId(3, juce::dontSendNotification);
+        chainPanel.chooseParallel(30);
+        check(postCount == 2, "FX 2 and after go after the fader");
+        rack.postFader = 2;
+        chainPanel.refresh({"Track 1"}, rack, known);
+        const auto postRows = slotTexts(*combos(chainPanel)[1]);
+        check(postRows[1] == "FX 1: Dry" && postRows[2] == "FX 2 (post-fader): Saturator" && postRows[3] == "FX 3 (post-fader): High pass",
+              "post-fader rows say so: " + postRows.joinIntoString("|"));
+        chainPanel.chooseParallel(31);
+        check(postCount == 0, "and they can all go back before the fader");
+        rack.postFader = 0;
+
         rack.parallel.chains = 2; rack.effects[1].chain = 1; rack.effects[2].chain = 1;
         chainPanel.refresh({"Track 1"}, rack, known);
         const auto rows = slotTexts(*combos(chainPanel)[1]);
@@ -566,6 +582,18 @@ int main() {
               && chooser->getItemText(0).contains("-14 LUFS"), "Master FX offers the assistant's targets, the balanced one first");
         chooser->setSelectedId(3, juce::dontSendNotification);
         check(masterPanel.masteringAnalysisTarget().lufs == -10.0, "the chosen target is what the assistant uses");
+        // How hard the assistant pushes and how its compressor behaves; today's behaviour first chosen.
+        {
+            auto* strength = combos(masterPanel)[4]; auto* character = combos(masterPanel)[5];
+            check(strength->getName() == "Assistant strength" && strength->isVisible() && strength->getWidth() > 0 && strength->getNumItems() == 3
+                  && masterPanel.assistantStrength().maxEqDb == 2.0, "Master FX offers the assistant's strength, Normal chosen");
+            check(character->getName() == "Compressor character" && character->isVisible() && character->getWidth() > 0 && character->getNumItems() == 3
+                  && juce::String(masterPanel.assistantCharacter().name) == "Gentle", "and the compressor's character, Gentle chosen");
+            strength->setSelectedId(3, juce::dontSendNotification); character->setSelectedId(3, juce::dontSendNotification);
+            check(masterPanel.assistantStrength().maxEqDb == 3.0 && juce::String(masterPanel.assistantCharacter().name) == "Punch", "the choices are what the assistant uses");
+            masterPanel.setSize(820, masterPanel.getHeight());
+            check(strength->getRight() <= masterPanel.getWidth() && character->getRight() <= masterPanel.getWidth(), "both fit in a narrow window");
+        }
         // Compare without FX (T2-03): on Master FX, a toggle that reports its state and shows the level change.
         {
             auto& compare = masterPanel.compareMasterButton();
@@ -595,7 +623,8 @@ int main() {
     }
     PluginPanel panel; panel.setSize(900, 400);
     auto boxes = combos(panel);
-    check(boxes.size() == 4 && !boxes[3]->isVisible(), "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser, and a hidden mastering target");
+    check(boxes.size() == 6 && !boxes[3]->isVisible() && !boxes[4]->isVisible() && !boxes[5]->isVisible(),
+          "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser, and hidden mastering choosers");
     auto& slot = *boxes[1];
     const juce::StringArray tracks{"Track 1", "Track 2"};
     int liveRoute=-99;

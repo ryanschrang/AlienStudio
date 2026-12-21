@@ -421,6 +421,7 @@ public:
             }
             // Parallel chains (ROADMAP 6.3): the slots keep their places, each tagged with its chain; the chains wait for the slowest.
             rack.parallel=state.parallel;
+            if (t < maxSessionTracks) runtime.setPostFader(static_cast<std::size_t>(t), state.postFader);
             for (int i=0;i<rack.effectCount;++i) rack.effectChain[static_cast<std::size_t>(i)]=static_cast<std::uint8_t>(state.effects[static_cast<std::size_t>(i)].chain);
             {
                 std::array<int,maxParallelChains> path{};
@@ -499,7 +500,9 @@ public:
     // in the target's range for the macro's value. A device or parameter that is not loaded is skipped. Message
     // thread; the calls into the plugins are contained. Answers how many parameters were set.
     int applyMacros(int rack, const PluginRackState& state) {
-        if (rack < 0 || rack >= PluginRuntime::rackCount) return 0;
+        const int channel = rack - PluginRuntime::channelBase;   // REQ-29: a plugin channel's instrument
+        const bool isChannel = channel >= 0 && channel < PluginRuntime::maxRackChannels;
+        if (!isChannel && (rack < 0 || rack >= PluginRuntime::rackCount)) return 0;
         int set = 0;
         auto apply = [&](PluginRuntime::Slot& slot, int index) {
             if (!slot.processor || slot.faulted.get() || slot.instanceId == 0) return;
@@ -518,6 +521,7 @@ public:
                     }
             }, fault)) runtime.markFaulted(slot, rack, index, PluginPhase::automation, fault);
         };
+        if (isChannel) { apply(runtime.rackChannels[static_cast<std::size_t>(channel)], -1); return set; }
         auto& r = runtime.racks[static_cast<std::size_t>(rack)];
         apply(r.instrument, -1);
         for (int l = 0; l < r.layerCount; ++l) {
@@ -530,8 +534,10 @@ public:
     }
     // The current value (0 to 1) of a loaded device's parameter, for a new macro target's range. -1 when not loaded.
     float parameterValue(int rack, std::uint64_t instance, const juce::String& parameterId) {
-        if (rack < 0 || rack >= PluginRuntime::rackCount || instance == 0) return -1;
-        auto& r = runtime.racks[static_cast<std::size_t>(rack)];
+        const int channel = rack - PluginRuntime::channelBase;
+        const bool isChannel = channel >= 0 && channel < PluginRuntime::maxRackChannels;
+        if ((!isChannel && (rack < 0 || rack >= PluginRuntime::rackCount)) || instance == 0) return -1;
+        auto& r = runtime.racks[static_cast<std::size_t>(isChannel ? 0 : rack)];
         float value = -1;
         auto read = [&](PluginRuntime::Slot& slot, int index) {
             if (!slot.processor || slot.faulted.get() || slot.instanceId != instance) return;
@@ -541,6 +547,7 @@ public:
                     if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted != nullptr && hosted->getParameterID() == parameterId) value = p->getValue();
             }, fault)) runtime.markFaulted(slot, rack, index, PluginPhase::query, fault);
         };
+        if (isChannel) { read(runtime.rackChannels[static_cast<std::size_t>(channel)], -1); return value; }
         read(r.instrument, -1);
         for (int l = 0; l < r.layerCount; ++l) {
             read(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
