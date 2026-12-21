@@ -1,5 +1,6 @@
 // Channel Rack playback: step clock, swing, voices, pitch, pan, probability,
 // gate, nudge, ratchets, choke, mute/solo, routing, and real-time safety. No JUCE.
+#include "Sf2TestFont.h"
 #include "RackEngine.h"
 #include "DrumSampler.h"
 #include "RackModel.h"
@@ -755,6 +756,50 @@ static void keyZoneTests() {
     preview.player.audition(*preview.snap, 0, 1.0f, map.get(), 1);
     preview.run(200, false);
     near(preview.master()[200], 0.500 * kCenter, 1e-5, "auditioning a key plays its zone");
+}
+
+// SoundFont (T2-02): a channel whose clip carries an SF2 plays the preset's zones for the note, the step's velocity
+// scales it once (and picks zones), the gate releases it, and the voice frees itself after the preset's own release.
+static void soundFontTests() {
+    const auto bytes = sf2_test::makeFont();
+    const auto parsed = alien::sf2::parse(bytes);
+    check(parsed.has_value(), "the test SoundFont parses");
+    if (!parsed) return;
+    auto clip = std::make_shared<SessionAudioClip>();
+    clip->sampleRate = 48000.0; clip->channels = 1;
+    clip->soundFont = std::make_shared<const alien::sf2::File>(*parsed);
+    clip->soundFontPreset = 0;
+
+    Rig rig; rig.keep.push_back(clip);
+    rig.clips[0].store(clip.get());
+    rig.on(0, 0, 127);                                         // note 60, full velocity: zone A
+    rig.on(0, 4, 40);                                          // the same note, quieter
+    rig.run(90000, true);                                      // a step every 6000 samples; the pattern repeats at 96000
+    const double loud = peakOf(rig.master(), 100, 5000), soft = peakOf(rig.master(), 24100, 29000);
+    check(loud > 0.05, "a SoundFont note sounds (peak " + std::to_string(loud) + ")");
+    check(soft > 0.0 && loud > 2.0 * soft, "a quieter step is quieter, scaled once");
+    near(peakOf(rig.master(), 70000, 90000), 0.0, 1e-4, "the notes have ended and nothing is left sounding");
+    check(rig.player.activeVoices() == 0, "every SoundFont voice freed itself after its release");
+
+    // Key 90 at velocity 40 is outside zone B's velocity range (64 and up); at velocity 100 it sounds.
+    Rig quiet; quiet.keep.push_back(clip); quiet.clips[0].store(clip.get());
+    quiet.on(0, 0, 40); quiet.project.setStepField(0, 0, 0, StepField::pitch, 30);
+    quiet.run(20000, true);
+    near(peakOf(quiet.master(), 0, 20000), 0.0, 1e-6, "a key outside the velocity range of its zone is silent");
+    Rig firm; firm.keep.push_back(clip); firm.clips[0].store(clip.get());
+    firm.on(0, 0, 100); firm.project.setStepField(0, 0, 0, StepField::pitch, 30);
+    firm.run(20000, true);
+    check(peakOf(firm.master(), 100, 5000) > 0.05, "the same key at velocity 100 sounds zone B");
+
+    // Auditioning a held key sounds until released.
+    Rig preview; preview.keep.push_back(clip);
+    preview.publish();
+    preview.player.audition(*preview.snap, 0, 1.0f, clip.get(), 9, true);   // note 69 = sample A's own pitch
+    preview.run(4000, false);
+    check(peakOf(preview.master(), 2000, 4000) > 0.05, "an audition sounds");
+    preview.player.audition(*preview.snap, 0, 0.0f, clip.get(), 9);
+    preview.run(96000, false);
+    check(preview.player.activeVoices() == 0, "releasing the audition frees the voice");
 }
 
 // Granular (T2-01): while a note is held, windowed grains are read from around the position, at the note's pitch, so
@@ -1715,6 +1760,7 @@ int main() {
     realTimeSafetyTests();
     sliceTests();
     keyZoneTests();
+    soundFontTests();
     granularTests();
     sampleShapeTests();
     resynthesisTests();

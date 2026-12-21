@@ -32,6 +32,7 @@
 #include "ViewModes.h"
 #include "ToneEngine.h"
 #include "AudioClipImport.h"
+#include "SoundFontImport.h"
 #include "SessionAudioImportPlan.h"
 #include "SongAudioImport.h"
 #include "StereoSplit.h"
