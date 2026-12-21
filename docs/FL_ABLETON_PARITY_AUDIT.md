@@ -49,7 +49,7 @@ Contributors can start these **immediately in parallel** with no `sessionProject
 | `PARITY-22` | MIDI note/clip model & importer exist; writer module is self-contained | New `src/MidiClipExport.h`, export action UI | **Open** |
 | `PARITY-23` | `CommandEngine` already exposes 203 labeled commands | New palette/hint UI, `src/MainComponent.h`, `src/ApplicationToolbar.h` | **Done (PR pending)** |
 | `PARITY-12` | Local sidecar catalog/tag/multi-folder scanner | `src/SampleBrowser.h` + local browser index | **Open** |
-| `PARITY-35` | Connects existing ONNX stem output (`src/StemFileExport.h`) into timeline tracks | `src/StemFileExport.h`, `src/TimelineView.h` | **Open** |
+| `PARITY-35` | Connects existing ONNX stem output (`src/StemFileExport.h`) into timeline tracks | `src/StemFileExport.h`, `src/TimelineView.h` | **Done** (stems of a whole clip or a selected range, replace-original; `docs/status-updates/PARITY-35.md`) |
 
 *(Note: `PARITY-21` MCU control surface profile is also queued next in the `P0-03` series after PR #707.)*
 
@@ -89,14 +89,14 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-26` | Tier 4 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Mixing & Routing | Medium | Low–Medium | Yes | Open |
 | `PARITY-27` | Tier 4 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Hardware Integration | Medium | Medium | Yes | Open |
 | `PARITY-28` | Tier 4 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Channel Rack & Drums | Medium | Medium | Yes | Open |
-| `PARITY-29` | Tier 4 | Groove Pool, Groove Extraction & Non-Destructive Humanization | MIDI & Timing | Medium | Medium | Yes | Open |
+| `PARITY-29` | Tier 4 | Groove Pool, Groove Extraction & Non-Destructive Humanization | MIDI & Timing | Medium | Medium | Yes | Partial (grooves on warped audio; strength and humanize for audio open) |
 | `PARITY-30` | Tier 4 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | MIDI & Piano Roll | Medium | Medium | Yes | Open |
 | `PARITY-31` | Tier 4 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Live Session Performance | Medium | Medium | Yes | Open |
 | `PARITY-32` | Tier 4 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Arrangement & Comping | Medium | Medium | Yes | Open |
-| `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Open |
-| `PARITY-34` | Tier 4 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Sound Design & Modulation | Medium | Medium | Yes | Open |
-| `PARITY-35` | Tier 4 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | AI / Audio Tooling | Medium | Medium | None | Open |
-| `PARITY-36` | Tier 4 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Export & Delivery | Medium | Medium | Optional | Open |
+| `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Partial (master, return and bus volume and pan lanes done; recording them, bypass, tempo and channel rack open) |
+| `PARITY-34` | Tier 4 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Sound Design & Modulation | Medium | Medium | Yes | Partial (macro LFO and follower on any rack parameter done; formula remapper, Shaper and Peak Ctrl open) |
+| `PARITY-35` | Tier 4 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | AI / Audio Tooling | Medium | Medium | None | Done |
+| `PARITY-36` | Tier 4 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Export & Delivery | Medium | Medium | Optional | Partial (Ogg, MP3 CBR/VBR, M4A, tags and tempo tag done; stems in the same pass open) |
 | `PARITY-37` | Tier 4 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Mixing & Sound Design | Medium | High | Yes | Open |
 | `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Open |
 | `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Open |
