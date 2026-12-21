@@ -431,6 +431,15 @@ if(BUILD_TESTING)
     target_link_options(ChannelRackViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME ChannelRackViewTests COMMAND ChannelRackViewTests)
     set_tests_properties(ChannelRackViewTests PROPERTIES TIMEOUT 120)
+    add_executable(StepSequencerViewTests tests/StepSequencerViewTests.cpp)
+    target_include_directories(StepSequencerViewTests PRIVATE src)
+    target_compile_definitions(StepSequencerViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(StepSequencerViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # The rig holds a controller; a Debug build overflows Windows' default 1 MB stack.
+    target_link_options(StepSequencerViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME StepSequencerViewTests COMMAND StepSequencerViewTests)
+    set_tests_properties(StepSequencerViewTests PROPERTIES TIMEOUT 120)
     add_executable(SongFlowTests tests/SongFlowTests.cpp)
     target_include_directories(SongFlowTests PRIVATE src)
     target_compile_definitions(SongFlowTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -1132,7 +1141,7 @@ if(BUILD_TESTING)
     set(ALIEN_PROJECT_CONTROLLER_TESTS
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests
+        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
@@ -1161,7 +1170,7 @@ if(BUILD_TESTING)
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests RackPluginInstrumentTests RackProjectTests
-        SessionViewTests SidechainTests SongRecordingTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
+        SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
         PianoRollGhostNotesTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
@@ -1206,7 +1215,7 @@ if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
     set(alien_heavy_tests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests
+        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     set(alien_lane 0)
     set(alien_chained 0)

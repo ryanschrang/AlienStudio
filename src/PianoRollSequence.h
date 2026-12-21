@@ -300,6 +300,27 @@ struct PianoRollPattern {
         controllers.insert(it, point);
         return true;
     }
+    // PARITY-06 step drawing: one held value per grid cell between the two ends (0..1 of the
+    // controller's range). The cells touched lose their other points of this controller.
+    bool drawControllerSteps(int controller, int fromTick, double fromValue, int toTick, double toValue, int gridTicks) {
+        if (gridTicks <= 0 || !loopValid()) return false;
+        const int last = loopSteps * ticksPerStep - 1;
+        const int fromCell = std::clamp(fromTick, 0, last) / gridTicks, toCell = std::clamp(toTick, 0, last) / gridTicks;
+        bool edited = false;
+        for (int cell = std::min(fromCell, toCell); cell <= std::max(fromCell, toCell); ++cell) {
+            const int tick = cell * gridTicks;
+            const double fraction = cell == toCell ? 1.0 : cell == fromCell ? 0.0
+                : std::clamp(static_cast<double>(tick - fromTick) / (toTick - fromTick), 0.0, 1.0);
+            const double value = std::clamp(fromValue + (toValue - fromValue) * fraction, 0.0, 1.0);
+            const MidiControllerPoint point{tick, controller,
+                static_cast<int>(value * MidiControllerPoint::maxValue(controller) + 0.5)};
+            edited |= std::erase_if(controllers, [&](const MidiControllerPoint& p) {
+                return p.controller == controller && p.tick > tick && p.tick < tick + gridTicks;
+            }) != 0;
+            edited |= setControllerPoint(point);
+        }
+        return edited;
+    }
     bool eraseControllerPoint(MidiControllerPoint point) {
         const auto it = std::lower_bound(controllers.begin(), controllers.end(), point.key(),
             [](const auto& existing, const auto& key) { return existing.key() < key; });

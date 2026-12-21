@@ -34,6 +34,7 @@ public:
         exportMidi = 1050,
         savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
         undoHistory,                             // Edit > Undo history..., REQ-26
+        fileNaming,                              // File > File naming..., REQ-24
         openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
@@ -125,7 +126,7 @@ public:
             case exportLoop: return idle && s.hasSong && s.hasLoop;
             case exportMidi: return idle && s.hasSong;
             case savePreview: return idle && s.hasSong;
-            case undoHistory: return idle;
+            case undoHistory: case fileNaming: return idle;
             case undo: return idle && s.undoLabel.isNotEmpty();
             case redo: return idle && s.redoLabel.isNotEmpty();
             case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: return idle;
@@ -234,6 +235,7 @@ public:
                 item(exportLoop, locale::tr(locale::Id::exportLoop));
                 item(exportMidi, locale::tr(locale::Id::exportMidi));
                 item(savePreview, "Save preview for the Open dialog");
+                item(fileNaming, "File naming...");
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 item(separateAudioStems, locale::tr(locale::Id::separateAudioStems));
 #endif
