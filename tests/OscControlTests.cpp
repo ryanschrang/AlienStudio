@@ -103,6 +103,14 @@ int main() {
     check(trackMuteFeedback(0, true, 4) == Feedback{"/track/1/mute", 1.0f} && trackSoloFeedback(2, false, 4) == Feedback{"/track/3/solo", 0.0f}, "mute/solo feedback addresses");
     check(!trackMuteFeedback(-1, true, 4) && !trackSoloFeedback(4, true, 4), "mute/solo feedback refuses a missing track");
 
+    {   // PARITY-19: feedback is mirrored on the user's own addresses that map to what is reported.
+        const AddressMap map{{"/go", "/transport/play"}, {"/halt", "/transport/stop"}, {"/bpm", "/tempo"}, {"/m1", "/track/1/mute"}, {"/fader", "/track/1/volume"}};
+        check(feedbackMessages(map, playingFeedback(true)) == std::vector<Feedback>{{"/transport/playing", 1.0f}, {"/go", 1.0f}, {"/halt", 0.0f}},
+              "playing lights the mapped play button and darkens the stop button");
+        check(feedbackMessages(map, {"/tempo", 128.0f}) == std::vector<Feedback>{{"/tempo", 128.0f}, {"/bpm", 128.0f}}, "tempo is mirrored");
+        check(feedbackMessages(map, {"/track/1/mute", 1.0f}) == std::vector<Feedback>{{"/track/1/mute", 1.0f}, {"/m1", 1.0f}}, "mute is mirrored");
+        check(feedbackMessages(map, {"/track/2/solo", 0.0f}) == std::vector<Feedback>{{"/track/2/solo", 0.0f}}, "an unmapped report goes out once");
+    }
     check(!OscSettings::validPort(80) && !OscSettings::validPort(1023) && OscSettings::validPort(1024) && OscSettings::validPort(65535) && !OscSettings::validPort(65536), "port validation");
     check(OscSettings::validHost("127.0.0.1") && OscSettings::validHost("localhost") && !OscSettings::validHost("") && !OscSettings::validHost("bad host"), "host validation");
 

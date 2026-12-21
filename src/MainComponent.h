@@ -3011,6 +3011,7 @@ private:
         oscRemote.stop();
         oscRemote.addressMap = oscSettings.addressMap;   // PARITY-19: custom addresses
         oscFeedback.disconnect();
+        oscFeedback.addressMap = oscSettings.addressMap;
         if (oscSettings.enabled) {
             if (!oscRemote.start(oscSettings.port))
                 /* keep enabled flag so the status can say the bind failed */;
