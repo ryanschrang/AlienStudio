@@ -607,7 +607,8 @@ int main() {
     }
     PluginPanel panel; panel.setSize(900, 400);
     auto boxes = combos(panel);
-    check(boxes.size() == 4 && !boxes[3]->isVisible(), "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser, and a hidden mastering target");
+    check(boxes.size() == 6 && !boxes[3]->isVisible() && !boxes[4]->isVisible() && !boxes[5]->isVisible(),
+          "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser, and hidden mastering choosers");
     auto& slot = *boxes[1];
     const juce::StringArray tracks{"Track 1", "Track 2"};
     int liveRoute=-99;
