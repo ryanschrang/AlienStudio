@@ -899,6 +899,29 @@ static void envelopeControllerTests() {
     require(!pattern->valid(), "channel mode messages are not envelope targets");
 }
 
+// PARITY-06: step drawing holds one value per grid cell.
+static void controllerStepTests() {
+    auto pattern = std::make_unique<PianoRollPattern>();
+    pattern->loopSteps = 16;
+    require(pattern->setControllerPoint({100, 7, 10}) && pattern->setControllerPoint({300, 7, 20})
+            && pattern->setControllerPoint({100, 11, 5}), "step drawing fixture");
+    require(pattern->drawControllerSteps(7, 0, 0.0, 720, 1.0, 240), "draw steps");
+    std::vector<std::array<int, 3>> points;
+    for (const auto& p : pattern->controllers) points.push_back({p.tick, p.controller, p.value});
+    require(points == std::vector<std::array<int, 3>>{{0, 7, 0}, {100, 11, 5}, {240, 7, 42}, {480, 7, 85}, {720, 7, 127}},
+            "one point per cell, replacing that controller's points only");
+    require(!pattern->drawControllerSteps(7, 0, 0.0, 720, 1.0, 240), "drawing the same steps again changes nothing");
+    require(pattern->drawControllerSteps(7, 500, 0.5, 250, 0.25, 240), "drag backwards");
+    int at240 = -1, at480 = -1;
+    for (const auto& p : pattern->controllers) {
+        if (p.controller != 7) continue;
+        if (p.tick == 240) at240 = p.value;
+        if (p.tick == 480) at480 = p.value;
+    }
+    require(at240 == 32 && at480 == 64 && pattern->valid(), "the cells under both ends take the pointer's values");
+    require(!pattern->drawControllerSteps(7, 0, 1.0, 100, 1.0, 0), "no grid, no steps");
+}
+
 static void controllerPlaybackTests() {
     constexpr int bend = MidiControllerPoint::pitchBend;
     auto pattern = std::make_unique<PianoRollPattern>();
@@ -1125,6 +1148,7 @@ int main() {
     densePlaybackTest();
     performanceNoteTests();
     controllerPointTests();
+    controllerStepTests();
     controllerPlaybackTests();
     modulationEnvelopeTests();
     envelopeControllerTests();
