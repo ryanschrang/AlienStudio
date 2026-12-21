@@ -277,6 +277,7 @@ struct PianoRollPattern {
     std::vector<PianoRollNote> notes;
     std::vector<MidiControllerPoint> controllers;
     MidiClipEnvelope velocityEnvelope, ccEnvelope;
+    int ccController{1};   // the controller ccEnvelope drives (format 137)
     bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}
         && velocityEnvelope.points.empty() && ccEnvelope.points.empty(); }
     bool hasModulation() const noexcept { return !velocityEnvelope.points.empty() || !ccEnvelope.points.empty(); }
@@ -316,7 +317,8 @@ struct PianoRollPattern {
         if (count > maxNotes || !loopValid() || !groove.valid() || controllers.size() > maxControllerPoints) return false;
         const auto length = static_cast<std::int64_t>(loopSteps) * ticksPerStep;
         if (!velocityEnvelope.valid(timeline::ClipEnvelopeTarget::velocity, length)
-            || !ccEnvelope.valid(timeline::ClipEnvelopeTarget::cc, length)) return false;
+            || !ccEnvelope.valid(timeline::ClipEnvelopeTarget::cc, length)
+            || !timeline::validEnvelopeController(ccController)) return false;
         for (std::size_t i = 0; i < controllers.size(); ++i) {
             if (!validControllerPoint(controllers[i]) || (i > 0 && controllers[i - 1].key() >= controllers[i].key()))
                 return false;
@@ -693,7 +695,7 @@ public:
     template<class Send>
     void setSourceCcEnabled(bool enabled, Send&& send) noexcept {
         if (sourceCcEnabled == enabled) return;
-        if (sourceCcEnabled && pattern.cc.count != 0) restoreControl(1, send);
+        if (sourceCcEnabled && pattern.cc.count != 0) restoreControl(pattern.ccController, send);
         sourceCcEnabled = enabled;
         reconcile = true;
     }
@@ -721,6 +723,7 @@ private:
         std::array<LoadedControl, PianoRollPattern::maxControllerPoints> controllers{};
         std::size_t controls{};
         LoadedEnvelope velocity, cc;
+        int ccController{1};
         std::uint32_t channels{1};
         int loopSteps{PianoRollPattern::defaultLoopSteps};
         // `track`: the groove of the track the clip plays on (MIDI-05). A clip's own live groove wins over it.
@@ -729,6 +732,7 @@ private:
             std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
             loopSteps = source.loopSteps;
             velocity.assign(source.velocityEnvelope); cc.assign(source.ccEnvelope);
+            ccController = source.ccController;
             // A clip's live groove is applied here, once, so the scheduler plays the notes as the groove shapes them.
             const ClipGroove* shaper = source.groove.on() ? &source.groove : (track != nullptr && track->on() ? track : nullptr);
             if (shaper != nullptr) for (std::size_t i = 0; i < count; ++i) notes[i] = shaper->shape(notes[i], loopSteps);
@@ -745,10 +749,11 @@ private:
             count = source.count;
             std::copy_n(source.notes.begin(), count, notes.begin());
             controls = source.controls; channels = source.channels; velocity = source.velocity; cc = source.cc;
+            ccController = source.ccController;
             std::copy_n(source.controllers.begin(), controls, controllers.begin());
             loopSteps = source.loopSteps;
         }
-        void clear() noexcept { count = 0; controls = 0; channels = 1; velocity = {}; cc = {}; }
+        void clear() noexcept { count = 0; controls = 0; channels = 1; velocity = {}; cc = {}; ccController = 1; }
     };
     static_assert(PianoRollPattern::maxNotes <= 65536);
     struct Event { int ticks{}; std::uint16_t note{}; bool on{}; };
@@ -878,12 +883,14 @@ private:
             send(ClipControl{controller, value, pattern.channels});
         }
     }
+public:
     // Where a controller rests when no clip is moving it, or -1 for one that keeps its last value.
     static constexpr int restValue(int controller) noexcept {
         if (controller == MidiControllerPoint::pitchBend) return 8192;
         if (controller == 7 || controller == 11) return 127;   // PARITY-06: volume and expression come back to full
         return controller == 1 || controller == 64 || controller == MidiControllerPoint::channelPressure ? 0 : -1;
     }
+private:
     template<class Send>
     void restoreControl(int controller, Send&& send) noexcept {
         const auto index = static_cast<std::size_t>(controller);
@@ -904,12 +911,13 @@ private:
         std::array<std::int16_t, controllerCount> latest;
         latest.fill(-1);
         std::array<bool, controllerCount> present{};
+        const int enveloped = sourceCcEnabled && pattern.cc.count != 0 ? pattern.ccController : -1;
         nextControl = 0;
         for (std::size_t i = 0; i < pattern.controls; ++i) {
             const auto& point = pattern.controllers[i];
             const auto index = static_cast<std::size_t>(point.controller);
             if (point.tick <= ticks + tickTolerance) nextControl = i + 1;
-            if (index >= controllerCount || (index == 1 && sourceCcEnabled && pattern.cc.count != 0)) continue;
+            if (index >= controllerCount || static_cast<int>(index) == enveloped) continue;
             present[index] = true;
             if (point.tick > ticks + tickTolerance && cycle == 0) continue;   // a later point counts only once the loop has come round
             latest[index] = static_cast<std::int16_t>(point.value);
@@ -917,10 +925,10 @@ private:
         // Points from the pass before come first in time, so this pass's earlier points win.
         for (std::size_t i = 0; i < nextControl; ++i) {
             const auto index = static_cast<std::size_t>(pattern.controllers[i].controller);
-            if (index < controllerCount && !(index == 1 && sourceCcEnabled && pattern.cc.count != 0)) latest[index] = static_cast<std::int16_t>(pattern.controllers[i].value);
+            if (index < controllerCount && static_cast<int>(index) != enveloped) latest[index] = static_cast<std::int16_t>(pattern.controllers[i].value);
         }
         for (std::size_t i = 0; i < controllerCount; ++i) {
-            if (i == 1 && sourceCcEnabled && pattern.cc.count != 0) continue;
+            if (static_cast<int>(i) == enveloped) continue;
             if (!present[i]) restoreControl(static_cast<int>(i), send);   // its lane was deleted
             else if (latest[i] >= 0 && latest[i] != sent[i]) sendControl(static_cast<int>(i), latest[i], send);
         }
@@ -946,14 +954,14 @@ private:
             for (; nextControl < pattern.controls && pattern.controllers[nextControl].tick <= ticks + tickTolerance;
                  ++nextControl) {
                 const auto& control = pattern.controllers[nextControl];
-                if (control.controller != 1 || !sourceCcEnabled || pattern.cc.count == 0)
+                if (control.controller != pattern.ccController || !sourceCcEnabled || pattern.cc.count == 0)
                     sendControl(control.controller, control.value, send);
             }
         }
         if constexpr (sendsControls<Send>) {
             if (sourceCcEnabled && pattern.cc.count != 0) {
                 const int value = std::clamp(static_cast<int>(std::lround(pattern.cc.at(ticks, 0.0) * 127.0)), 0, 127);
-                if (sent[1] != value) sendControl(1, value, send);
+                if (sent[static_cast<std::size_t>(pattern.ccController)] != value) sendControl(pattern.ccController, value, send);
             }
         }
         // Note-ons precede slide targets within the same rendered sample.

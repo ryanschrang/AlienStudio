@@ -573,6 +573,28 @@ static bool executeNewSongClip(alien::ProjectController& controller, int row, st
     return true;
 }
 
+// PARITY-18: the clip menu picks which controller the clip's envelope drives, then a click adds a point.
+static void envelopeControllerMenuChecks() {
+    Rig rig;
+    rig.sources();   // track 4 (row 3) has nothing
+    auto& c = rig.c;
+    auto& d = rig.controller;
+    c.setSnap(Snap::bar);
+    rig.doubleClick(rig.at(2 * bar + 100, 3));
+    require(rig.t().regions.size() == 1, "a new MIDI clip");
+    const auto id = rig.t().regions[0].id;
+    while (d.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+    rig.menu.reset();
+    rig.rightClick(rig.at(3 * bar, 3));
+    int choice = 0;
+    for (const auto& item : rig.menu.items()) if (item.text == "CC11 Expression" && item.enabled) choice = item.id;
+    require(choice != 0, "the MIDI clip menu offers a controller for the envelope");
+    rig.menu.done(choice);
+    require(c.envelopeEditClip() == id, "choosing one opens the cc envelope");
+    rig.press(rig.at(3 * bar, 3));
+    require(rig.t().find(id)->ccEnvelope.size() == 1 && rig.t().find(id)->ccController == 11, "the drawn point drives CC11");
+}
+
 static void newClipChecks() {
     Rig rig;
     rig.sources();   // clips on tracks 1 to 3; track 4 (row 3) has nothing
@@ -3276,6 +3298,7 @@ int main() {
     snapChecks();
     placingChecks();
     newClipChecks();
+    envelopeControllerMenuChecks();
     clipListChecks();
     dropChecks();
     selectionChecks();

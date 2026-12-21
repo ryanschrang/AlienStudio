@@ -1514,6 +1514,17 @@ static void midiEnvelopeFormatChecks() {
     auto old = juce::JSON::parse(json);
     old.getDynamicObject()->setProperty("version", 128);
     require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "older formats refuse source MIDI modulation envelopes");
+    auto other = source;
+    pattern.ccController = 74;
+    other.clips[0][0].pattern = pattern;
+    other.clips[0][1].pattern = pattern;
+    const auto otherJson = alien::serializeSessionProject(other);
+    require(alien::parseSessionProject(otherJson, loaded, error) && loaded.clips[0][0].pattern->ccController == 74,
+            "a clip envelope's controller round-trips");
+    auto older = juce::JSON::parse(otherJson);
+    older.getDynamicObject()->setProperty("version", 136);
+    require(!alien::parseSessionProject(juce::JSON::toString(older), loaded, error), "format 136 refuses another controller");
+    pattern.ccController = 1;
     auto invalid = source;
     pattern.ccEnvelope.points[0].value = .5f;
     invalid.clips[0][1].pattern = pattern;

@@ -17,7 +17,8 @@ inline double envelopeTick(double tick, std::int64_t loop) noexcept {
     return loop > 0 && tick > 0.0 ? std::fmod(tick, static_cast<double>(loop)) : tick;
 }
 // Volume multiplies the clip's gain (0 to 2); pan turns one side down (-1 left to 1 right).
-// PARITY-18 / T1-07 residual: velocity multiplies note velocity (0 to 2); cc is 0 to 1 (sent as CC1).
+// PARITY-18 / T1-07 residual: velocity multiplies note velocity (0 to 2); cc is 0 to 1, sent on the clip's chosen
+// controller (CC1, the modulation wheel, unless changed). 120-127 are channel mode messages and are not offered.
 enum class ClipEnvelopeTarget { volume, pan, velocity, cc };
 inline constexpr const char* envelopeTargetName(ClipEnvelopeTarget target) noexcept {
     switch (target) {
@@ -35,6 +36,8 @@ inline bool envelopeTargetFromName(std::string_view name, ClipEnvelopeTarget& ou
     if (name == "cc") { out = ClipEnvelopeTarget::cc; return true; }
     return false;
 }
+inline constexpr int maxEnvelopeController = 119;
+inline constexpr bool validEnvelopeController(int controller) noexcept { return controller >= 0 && controller <= maxEnvelopeController; }
 inline float envelopeLow(ClipEnvelopeTarget target) noexcept {
     return target == ClipEnvelopeTarget::pan ? -1.0f : 0.0f;
 }

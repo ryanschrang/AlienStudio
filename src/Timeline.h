@@ -354,7 +354,8 @@ struct Region {
     // The parked track version this region belongs to (Timeline::parked); 0 everywhere else.
     std::uint32_t version{};
     std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio and MIDI clips, never rack patterns
-    std::vector<EnvelopePoint> velocityEnvelope, ccEnvelope;  // MIDI clips only (format 124); CC is CC1
+    std::vector<EnvelopePoint> velocityEnvelope, ccEnvelope;  // MIDI clips only (format 124)
+    int ccController{1};   // the controller ccEnvelope drives (format 137)
     std::int64_t volumeLoop{}, panLoop{};   // each envelope's own repeat length; 0 follows the clip
     std::int64_t velocityLoop{}, ccLoop{};
     const std::vector<EnvelopePoint>& envelope(ClipEnvelopeTarget target) const noexcept {
@@ -395,6 +396,7 @@ struct Region {
         };
         if (!ok(ClipEnvelopeTarget::volume) || !ok(ClipEnvelopeTarget::pan) || !ok(ClipEnvelopeTarget::velocity) || !ok(ClipEnvelopeTarget::cc))
             return false;
+        if (!validEnvelopeController(ccController)) return false;
         if (isPattern() && (!volumeEnvelope.empty() || !panEnvelope.empty() || !velocityEnvelope.empty() || !ccEnvelope.empty()))
             return false;
         return true;
@@ -688,7 +690,7 @@ struct Timeline {
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
                 || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
                 || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope
-                || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope
+                || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope || a.ccController != b.ccController
                 || a.volumeLoop != b.volumeLoop || a.panLoop != b.panLoop || a.velocityLoop != b.velocityLoop || a.ccLoop != b.ccLoop
                 || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
@@ -885,14 +887,17 @@ struct Timeline {
     // source then fills the new length, through warp markers. The edge cannot pass the next region on its row, and the
     // audio cannot be stretched past 8x or squeezed past 1/8 of its own running time.
     // Replaces one of a clip's envelopes, and its repeat length when one is given. No points removes both.
-    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points, std::optional<std::int64_t> loop = {}) {
+    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points, std::optional<std::int64_t> loop = {},
+                     std::optional<int> controller = {}) {
         Timeline next = *this;
         Region* r = next.find(id);
         if (r == nullptr || r->isPattern() || !validEnvelope(points, target)) return false;
         auto& envelope = r->envelope(target);
         auto& repeat = r->envelopeLoop(target);
         const std::int64_t length = points.empty() ? 0 : loop.value_or(repeat);
-        if (envelope == points && repeat == length) return false;
+        const int number = target == ClipEnvelopeTarget::cc ? controller.value_or(r->ccController) : r->ccController;
+        if (!validEnvelopeController(number) || (envelope == points && repeat == length && number == r->ccController)) return false;
+        r->ccController = number;
         envelope = std::move(points);
         repeat = length;
         return adopt(std::move(next));
