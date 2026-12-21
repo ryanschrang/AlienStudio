@@ -34,6 +34,25 @@ The **More** selector opens additional workspaces:
 | **Audio lab** | Record takes and match the tempo of audio files (Chapter 10) |
 | **Plugins** | Scan, manage and test VST3 plugins (Chapter 13) |
 
+## The Steps workspace
+
+![The Steps workspace: a note grid with a keyboard at the left and velocity bars below.](screenshots/steps.png)
+
+Steps programs one bar of sixteenth notes for the built-in synth. Each column is a step, each row is a note, and the bars below set how hard each note plays.
+
+| To | Do this |
+| --- | --- |
+| Draw notes | Click or drag across the grid. A step holds one note, so drawing on another row moves it |
+| Erase | Click a note and drag, or right-drag |
+| Change a note's pitch | `Shift`-drag it up or down |
+| Change velocity | `Alt`-drag a note, or drag across the velocity bars. Right-click a bar to reset it |
+| Hear a note | Click a key on the left |
+| See other notes | Scroll with the mouse wheel or the scroll bar |
+
+With the keyboard: arrows move the cursor, `Enter` adds or removes a note, `Delete` removes it, `Shift` with up or down changes its pitch and Page Up or Page Down moves an octave.
+
+When the project has a key (set it in Piano Roll > Scale), its notes are shaded and **Snap to key** keeps new and moved notes inside it.
+
 ## Transport and tempo
 
 - **Play** starts and stops playback. When **Song mode** is off, Play uses the pattern or clip of the current workspace. When **Song mode** is on, Play always plays the full arrangement.
