@@ -310,6 +310,11 @@ struct Patch {
     int modSource1{0}, modSource2{0}, modSource3{0}, modSource4{0};
     int modTarget1{0}, modTarget2{0}, modTarget3{0}, modTarget4{0};
     double modAmount1{0.0}, modAmount2{0.0}, modAmount3{0.0}, modAmount4{0.0};
+    // PARITY-15: the synth's own effects, on the sum of its voices in this order. `fxDrive` (0..1) is a soft
+    // saturation, `fxCrush` (0..1) lowers the word length to about 4 bits and holds each sample up to 16, and
+    // `fxChorus` (0..1) mixes in a copy delayed 7 to 12 ms that sways at `fxChorusRate` Hz. All 0 by default,
+    // where the synth sounds exactly as before. Longer echoes and reverb are the track's insert effects.
+    double fxDrive{0.0}, fxCrush{0.0}, fxChorus{0.0}, fxChorusRate{0.8};
 };
 namespace lfoshape { inline constexpr int sine = 0, triangle = 1, saw = 2, square = 3, count = 4; }
 namespace modsource { inline constexpr int off = 0, lfo1 = 1, lfo2 = 2, filterEnv = 3, velocity = 4, wheel = 5, count = 6; }
@@ -578,6 +583,9 @@ public:
         for (int* source : {&p.modSource1, &p.modSource2, &p.modSource3, &p.modSource4}) *source = std::clamp(*source, 0, modsource::count - 1);
         for (int* target : {&p.modTarget1, &p.modTarget2, &p.modTarget3, &p.modTarget4}) *target = std::clamp(*target, 0, modtarget::count - 1);
         for (double* amount : {&p.modAmount1, &p.modAmount2, &p.modAmount3, &p.modAmount4}) *amount = within(*amount, -1.0, 1.0, 0.0);
+        p.fxDrive = within(p.fxDrive, 0.0, 1.0, 0.0); p.fxCrush = within(p.fxCrush, 0.0, 1.0, 0.0);
+        p.fxChorus = within(p.fxChorus, 0.0, 1.0, 0.0); p.fxChorusRate = within(p.fxChorusRate, 0.05, 5.0, 0.8);
+        if (p.fxChorus > 0.0 && patch.fxChorus <= 0.0) chorus.fill(0.0f);
         patch = p;
         modulating = false; envelopeModulates = false;
         for (const auto& slot : modSlots(patch))
@@ -835,6 +843,7 @@ public:
         voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
         pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
         volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false);   // PARITY-06
+        chorus.fill(0.0f); chorusTail = 0; chorusPhase = 0.0; chorusWrite = 0; crushHeld = 0.0; crushLeft = 0;
     }
     void allSoundOff(int channel) noexcept {
         for (auto& v : voices) if (v.channel == channel) v = {};
@@ -999,10 +1008,10 @@ public:
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
-        return static_cast<float>(sum * voiceMixScale);
+        return static_cast<float>(effects(sum * voiceMixScale));
     }
     // True when no voice can be sounding: nextSample() would return 0 (T1-04 D30).
-    bool silent() const noexcept { return span == 0; }
+    bool silent() const noexcept { return span == 0 && chorusTail == 0; }
     // What nextSample() does when silent(): only the vibrato clock moves on, so a note played later
     // hears the same vibrato as if every silent sample had been rendered (T1-04 D30).
     void skipSilentSample() noexcept { advanceModulation(); }
@@ -1046,6 +1055,38 @@ private:
         }
         out.gain = std::clamp(out.gain, 0.0, 2.0);
         return out;
+    }
+    // PARITY-15: drive, crush and chorus on the summed voices.
+    double effects(double x) noexcept {
+        if (patch.fxDrive > 0.0) {
+            const double gain = 1.0 + 30.0 * patch.fxDrive;
+            x += std::min(1.0, 4.0 * patch.fxDrive) * (std::tanh(gain * x) / std::sqrt(gain) - x);
+        }
+        if (patch.fxCrush > 0.0) {
+            if (crushLeft <= 0) {
+                const double steps = std::exp2(15.0 - 12.0 * patch.fxCrush);
+                crushHeld = std::round(x * steps) / steps;
+                crushLeft = 1 + static_cast<int>(15.0 * patch.fxCrush);
+            }
+            --crushLeft; x = crushHeld;
+        }
+        if (patch.fxChorus > 0.0) {
+            constexpr std::size_t mask = chorusSamples - 1;
+            chorus[chorusWrite & mask] = static_cast<float>(x);
+            const double sway = std::sin(6.283185307179586 * chorusPhase);
+            const double delay = std::min(static_cast<double>(chorusSamples - 2), (0.0095 + 0.0025 * sway) * sampleRate);
+            const auto whole = static_cast<std::size_t>(delay);
+            const double part = delay - static_cast<double>(whole);
+            const double late = (1.0 - part) * chorus[(chorusWrite - whole) & mask] + part * chorus[(chorusWrite - whole - 1) & mask];
+            ++chorusWrite;
+            chorusPhase += patch.fxChorusRate / sampleRate; chorusPhase -= std::floor(chorusPhase);
+            x += 0.5 * patch.fxChorus * (late - x);
+            if (span > 0) chorusTail = static_cast<int>(chorusSamples);
+            else if (chorusTail > 0) --chorusTail;
+        } else {
+            chorusTail = 0;
+        }
+        return x;
     }
     void advanceModulation() noexcept {
         modulationPhase += 5.0/sampleRate;
@@ -1277,6 +1318,11 @@ private:
     float gainSmoothing{gainCoefficient(44100)};
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
     const TuningTable* tuning{};   // MIDI-09
+    static constexpr std::size_t chorusSamples = 2048;   // PARITY-15: a power of two, over 12 ms at 96 kHz
+    std::array<float, chorusSamples> chorus{};
+    std::size_t chorusWrite{};
+    double chorusPhase{}, crushHeld{};
+    int chorusTail{}, crushLeft{};
     bool modulating{}, envelopeModulates{};   // PARITY-15: whether any matrix slot does anything
 };
 }

@@ -856,6 +856,37 @@ static void modulationTests() {
     std::cout << "PASS: modulation" << std::endl;
 }
 
+// PARITY-15: the synth's own drive, bit crush and chorus.
+static void effectsTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](double drive, double crush, double chorusMix) {
+        Patch p{Waveform::sine, 0.001, 0.01, 1.0, 0.005, 20000.0}; p.fxDrive = drive; p.fxCrush = crush; p.fxChorus = chorusMix; return p;
+    };
+    const auto played = [&](const Patch& p) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 480); return render(synth, 24000);
+    };
+    auto rated = patch(0, 0, 0); rated.fxChorusRate = 5.0;
+    const auto dry = played(patch(0, 0, 0));
+    require(played(rated) == dry, "with every effect at 0 the sound is as before");
+    require(levelAt(played(patch(1, 0, 0)), 3 * a, rate) > 0.01 && levelAt(dry, 3 * a, rate) < 0.001, "drive adds odd harmonics");
+    const auto crushed = played(patch(0, 1, 0));
+    require(levelAt(crushed, 3000.0 - a, rate) > 5.0 * levelAt(dry, 3000.0 - a, rate), "crush adds the held rate's images");
+    require(played(patch(0, 0, 1)) != dry, "chorus changes the sound");
+    {   // The chorus rings out briefly after the voice ends, then the engine is silent; nothing allocates.
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(1, 1, 1));
+        const auto before = allocations;
+        synth.noteOn(57, 1.0f);
+        for (int i = 0; i < 4800; ++i) { const auto s = synth.nextSample(); require(std::isfinite(s) && std::abs(s) <= 1.0f, "effects stay bounded"); }
+        synth.noteOff(57);
+        int rang = 0;
+        while (!synth.silent() && rang < 48000) { synth.nextSample(); ++rang; }
+        require(synth.silent() && rang > 240 && rang < 4800 && allocations == before, "the chorus tail ends");
+    }
+    std::cout << "PASS: synth effects" << std::endl;
+}
+
 // INST-05 part 3: a stiff string's harmonics run sharp (k sqrt(1 + B k^2) times the note), as a piano's do.
 static void stiffStringTests() {
     using namespace alien;
@@ -1186,6 +1217,7 @@ int main() {
     stringTests();
     filterTests();
     modulationTests();
+    effectsTests();
     stiffStringTests();
     stiffnessTrackTests();
     bowTests();

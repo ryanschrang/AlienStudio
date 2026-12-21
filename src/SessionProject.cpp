@@ -1955,6 +1955,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (formatVersion < 119) { error = "A live synth custom patch requires format 119."; return false; }
         if (formatVersion < 145 && rootObject->getProperty("synthPatch").hasProperty("resonance")) { error = "A synth patch's filter settings require format 145."; return false; }
         if (formatVersion < 146 && rootObject->getProperty("synthPatch").hasProperty("modSource1")) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
+        if (formatVersion < 147 && rootObject->getProperty("synthPatch").hasProperty("fxDrive")) { error = "A synth patch's effects require format 147."; return false; }
         const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
         if (!loaded || loaded->base != parsed.synthPreset) {
             error = "Invalid live synth custom patch."; return false;
@@ -2040,6 +2041,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (formatVersion < 130 && object->getProperty("userPatch").hasProperty(user_synth::tableKey)) { error = "A user wavetable requires format 130."; return false; }
                 if (formatVersion < 145 && object->getProperty("userPatch").hasProperty("resonance")) { error = "A synth patch's filter settings require format 145."; return false; }
                 if (formatVersion < 146 && object->getProperty("userPatch").hasProperty("modSource1")) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
+                if (formatVersion < 147 && object->getProperty("userPatch").hasProperty("fxDrive")) { error = "A synth patch's effects require format 147."; return false; }
                 const auto loaded = user_synth::fromVar(object->getProperty("userPatch"));
                 if (!loaded || loaded->base != track.preset) { error = "Invalid track user synth patch."; return false; }
                 track.usesCustomPatch = true;
@@ -2546,6 +2548,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (channel.customPatch.value && user_synth::usesFilter(*channel.customPatch.value)) { error = "A synth patch's filter settings require format 145."; return false; }
     if (formatVersion < 146) for (const auto& channel : parsed.channelRack.channels)
         if (channel.customPatch.value && user_synth::usesModulation(*channel.customPatch.value)) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
+    if (formatVersion < 147) for (const auto& channel : parsed.channelRack.channels)
+        if (channel.customPatch.value && user_synth::usesEffects(*channel.customPatch.value)) { error = "A synth patch's effects require format 147."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     if (formatVersion < 51) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
