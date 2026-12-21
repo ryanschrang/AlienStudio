@@ -96,6 +96,16 @@ static void midiOutputTargetCommandTests() {
         "a channel choice remains available while the track output is off");
     require(!commands.execute(cmd::SetTrackMidiOutput{1, {}, {}, 17}).ok,
         "an invalid channel is refused even when output is off");
+    // PARITY-19: changing the port or channel keeps the output's clock, timecode, program change and offset.
+    require(commands.execute(cmd::SetTrackMidiOutput{1, "device-42", "External Synth", 3}).changed
+        && commands.execute(cmd::SetTrackMidiOutputOptions{1, true, false, 8.5, true}).changed, "set up output options");
+    const cmd::SetTrackMidiOutput moved{1, "device-7", "Other Synth", 5};
+    const auto movedPreview = commands.preview(moved);
+    require(movedPreview.ok && commands.execute(moved).changed && alien::sameContent(movedPreview.after, controller.document()),
+        "moving the output to another port matches its preview");
+    const auto& kept = controller.document().tracks[1].settings.midiOut;
+    require(kept.deviceIdentifier == "device-7" && kept.channel == 5 && kept.sendClock && kept.sendTimecode
+        && !kept.sendProgramChange && kept.offsetMs == 8.5, "the output options survive a port and channel change");
 }
 
 // PARITY-09: SetTrackMidiFx replaces a track's MIDI FX chain as one undoable edit and hands it to the engine.

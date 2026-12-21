@@ -3,6 +3,13 @@
 namespace alien::command {
 
 namespace {
+// PARITY-19: a new port or channel keeps the output's clock, timecode, program change and offset. Turning the output
+// off drops them, as the project only saves them with a port.
+MidiOutputTarget retargetedMidiOutput(MidiOutputTarget current, const SetTrackMidiOutput& c) {
+    if (c.device.isEmpty()) return {{}, {}, c.channel};
+    current.deviceIdentifier = c.device; current.deviceName = c.deviceName; current.channel = c.channel;
+    return current;
+}
 // SetTrackDrum and SetTrackStrings as the settings they give a track.
 template <typename C> DrumSettings drumOf(const C& c) {
     return {static_cast<float>(c.tune), static_cast<float>(c.decay), static_cast<float>(c.punch), static_cast<float>(c.noise), static_cast<float>(c.tone)};
@@ -687,8 +694,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.output = c->bus; return {}; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
         auto& target = d.tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
-        target = c->device.isEmpty() ? MidiOutputTarget{{}, {}, c->channel}
-                                     : MidiOutputTarget{c->device, c->deviceName, c->channel};
+        target = retargetedMidiOutput(target, *c);
         return {};
     }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
@@ -1258,8 +1264,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
         const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
-        const MidiOutputTarget target = c->device.isEmpty() ? MidiOutputTarget{{}, {}, c->channel}
-                                                            : MidiOutputTarget{c->device, c->deviceName, c->channel};
+        const auto target = retargetedMidiOutput(current, *c);
         return current == target || controller.setTrackMidiOutput(c->track, target);
     }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {

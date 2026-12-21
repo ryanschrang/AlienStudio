@@ -281,6 +281,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         for (std::size_t t = 0; t < sessionTracks; ++t)
             synchronizedTrackRackSources[t + 1] = sceneTrackRackClip[t].exchange(alien::rack::RackPlayer::noLaunchRequest);
     }
+    bool stoppedLocate = false;   // PARITY-19: the Song was moved while stopped
     if (modeNow == 2) {
         // A requested position is where the song starts when it next plays, or
         // where it jumps to if it already is.
@@ -296,7 +297,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const double target = linked ? linkSeekTick : timelineStart;
         if (begins) seekTimeline(target, true);
         else if (playNow && (request >= 0 || linked)) seekTimeline(target, true);
-        else if (request >= 0) setTimelineTick(timelineStart);
+        else if (request >= 0) { setTimelineTick(timelineStart); stoppedLocate = true; }
     }
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;
@@ -650,6 +651,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     bool timecodeWanted = false;
     for (std::size_t t = 0; t < blockTracks; ++t) timecodeWanted = timecodeWanted || blockSettings[t].midiOut.sendTimecode;
     if (!timecodeWanted || !playNow) midiTimecodeOutput.stop();
+    if (timecodeWanted && stoppedLocate)
+        midiTimecodeOutput.locate(songTempo().secondsBetween(0.0, timelineStart),
+            [this, &blockSettings](const std::uint8_t* bytes, std::size_t size) noexcept {
+                for (std::size_t t = 0; t < blockTracks; ++t)
+                    if (blockSettings[t].midiOut.sendTimecode) midiOutputs[t].pushMtc(bytes, size);
+            });
     for (int i = 0; i < samples; ++i) {
         plugins->sampleOffset = i;
         automationTicks[static_cast<std::size_t>(i)] = -1.0;
