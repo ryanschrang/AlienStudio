@@ -1795,6 +1795,7 @@ static void transientHistoryTests() {
 #include "AudioImportPlanTests.h"
 #include "ProjectScaleTests.h"
 #include "DrumSliceControllerTests.h"
+#include "ProjectPreviewChecks.h"
 #include "DrumTransientControllerTests.h"
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
@@ -1814,6 +1815,7 @@ static void transientHistoryTests() {
 
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    projectPreviewChecks();
     euclideanEditorTests();
     seedMelodyEditorTests();
     bassLineEditorTests();

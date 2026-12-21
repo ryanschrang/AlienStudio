@@ -1,0 +1,2 @@
+checklist-id: REQ-25
+checklist: REQ-25 (part 2): audio preview of a closed project: **File > Save preview for the Open dialog** (and every whole-Song export) keeps the Song's first 20 seconds as `<name>.preview.ogg` beside the project; the Open dialog shows its date and plays it without opening the project. A project without one shows "No preview" (nothing is rendered on an ordinary save, so a preview can be older than the project). Covered by ProjectControllerTests; the dialog itself is not click-tested.
