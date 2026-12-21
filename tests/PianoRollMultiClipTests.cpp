@@ -1,5 +1,6 @@
 // Multi-clip editing (PROD-05): several Session clips merged into one piano-roll pattern and each edit split
 // back into the clips its notes came from, which clips take part, and the editor's switch and colours.
+#include "CommandEngine.h"
 #include "PianoRollEditor.h"
 #include "PianoRollGhostSources.h"
 #include "PianoRollMultiClip.h"
@@ -108,6 +109,51 @@ static void mergeAndSplit() {
     std::puts("PASS: merging clips and splitting edits back");
 }
 
+// The editor changes only notes, so each clip keeps its own controller lanes, clip envelopes and live groove when
+// the split notes are written back with SetClipNotes.
+static void keepsWhatTheEditorDoesNotChange() {
+    const auto dressed = [](int pitch, int controller) {
+        auto p = std::make_shared<PianoRollPattern>(*notes(16, {{pitch, 0}}));
+        require(p->setControllerPoint({240, controller, 90}), "controller point fixture");
+        p->velocityEnvelope.points = {{0, .5f}, {960, 1.5f}};
+        p->ccEnvelope.points = {{0, 0.0f}, {960, 1.0f}};
+        p->ccController = controller;
+        p->groove.amount = controller;
+        p->groove.grid[1].timingTicks = 30;
+        require(p->valid(), "dressed clip fixture");
+        return std::shared_ptr<const PianoRollPattern>(std::move(p));
+    };
+    const std::shared_ptr<const PianoRollPattern> clips[] = {dressed(40, 11), dressed(60, 74)};
+    auto doc = ProjectDocument::createDefault(2, 1);
+    for (int t = 0; t < 2; ++t) { SessionClip c; c.pattern = clips[t]; doc.setClip(t, 0, c); }
+
+    MultiClipEdit edit;
+    require(edit.begin({{0, 0, clips[0]}, {1, 0, clips[1]}}), "merge the dressed clips");
+    auto edited = edit.combined();
+    require(edited.setVelocity(idOf(edited, 40), .3f) && edited.setVelocity(idOf(edited, 60), .3f), "edit a note of each clip");
+    std::vector<std::shared_ptr<const PianoRollPattern>> parts;
+    require(edit.split(edited, parts) && parts.size() == 2, "split the edit");
+    for (int t = 0; t < 2; ++t)
+        require(alien::command::applyTo(doc, alien::command::SetClipNotes{t, 0, parts[static_cast<std::size_t>(t)]}).isEmpty(),
+                "write each clip's notes");
+    for (int t = 0; t < 2; ++t) {
+        const auto& after = doc.clip(t, 0).notes();
+        const auto& before = *clips[t];
+        require(after.notes.size() == 1 && after.notes[0].velocity == .3f, "the note edit reaches the clip");
+        require(after.controllers == before.controllers, "controller lanes are kept");
+        require(after.velocityEnvelope == before.velocityEnvelope && after.ccEnvelope == before.ccEnvelope
+                && after.ccController == before.ccController, "clip envelopes are kept");
+        require(after.groove == before.groove, "the live groove is kept");
+    }
+
+    // Deleting every note of a clip leaves the rest of the clip.
+    require(edited.erase(idOf(edited, 60)) && edit.split(edited, parts), "delete the second clip's only note");
+    require(parts[1]->notes.empty() && parts[1]->controllers == clips[1]->controllers
+            && parts[1]->ccEnvelope == clips[1]->ccEnvelope && parts[1]->groove == clips[1]->groove,
+            "an emptied clip keeps its lanes, envelopes and groove");
+    std::puts("PASS: multi-clip edits keep what the editor does not change");
+}
+
 static void whichClips() {
     auto doc = ProjectDocument::createDefault(4, 2);
     const auto put = [&](int t, int s, std::shared_ptr<const PianoRollPattern> p) { SessionClip c; c.pattern = std::move(p); doc.setClip(t, s, c); };
@@ -170,6 +216,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     mergeAndSplit();
     wrappedOriginalIds();
+    keepsWhatTheEditorDoesNotChange();
     whichClips();
     editorSwitch();
     return 0;
