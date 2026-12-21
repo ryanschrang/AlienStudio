@@ -68,6 +68,16 @@ int main(int argc, char** argv) {
             check(sliders(*deck) == 10, juce::String(id) + ": expected 10 sliders, found " + juce::String(sliders(*deck)));
         }
     }
+    if (argc > 2) {   // optional: save a picture of the window, to look at it without the app
+        alien::ui::StudioLookAndFeel look;
+        panel.setLookAndFeel(&look);
+        panel.setSize(1200, 920);
+        juce::File out(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat().writeImageToStream(panel.createComponentSnapshot(panel.getLocalBounds()), stream);
+        panel.setLookAndFeel(nullptr);
+    }
     if (failures == 0) std::cout << "DjPanelLayoutTests passed\n";
     return failures == 0 ? 0 : 1;
 }
