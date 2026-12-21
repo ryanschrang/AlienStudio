@@ -1,16 +1,16 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-21 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 39 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 0 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
 | Area | Finished in code | Partly done | Not started |
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
-| Tier 2 workstreams (5) | 3 | 2 | 0 |
-| Feature checklist (116) | 58 | 28 | 30 |
+| Tier 2 workstreams (5) | 4 | 1 | 0 |
+| Feature checklist (116) | 59 | 26 | 31 |
 | FL / Ableton parity backlog (43) | 23 | 18 | 2 |
 
 ## Tier 1: DAW foundation
@@ -25,9 +25,9 @@
 | T1-06 Piano Roll V1 completion | Finished in code | a note-off under the pedal (value 64 or more) keeps sounding until it lifts, and a key still held when the pedal lifts is not cut | Windows listening and manual checks pending |
 | T1-07 Recording completion | Finished in code | None (loop-pass recording (#107), take lanes (#121), audio clip envelopes (#837), MIDI volume/pan + envelope loops (#844), Song MIDI velocity and CC1 envelopes (#881, format 124), Session MIDI clip envelopes (#913, format 129) and linked automation stamps (this PR, format 135: a clip pool in the project, a stamp that remembers where it was written, one clip edit rewriting every stamp; CommandEngineTests and SessionProjectTests). The Windows listening checks are the owner's and do not count against the code.) | Windows listening checks pending |
 | T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
-| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +7 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
+| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +8 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
 | T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while...; REX still not covered | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending); +1 more in the full status |
-| T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done; project format 123 saves them as `playlists` (format 110–122 `versions` still open); +2 more in the full status | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending); +1 more in the full status |
+| T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done; project format 123 saves them as `playlists` (format 110–122 `versions` still open); +3 more in the full status | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending); +1 more in the full status |
 | T1-12 Windows hardware verification | Finished in code | None (this is the owner-run hardware qualification track, not unimplemented code) | This is the testing workstream: needs people with audio interfaces, MIDI controllers and plugins |
 
 ## Tier 2: what makes Alien Studio competitive
@@ -35,7 +35,7 @@
 | Workstream | State | Code still to do | Owner checks waiting |
 | --- | --- | --- | --- |
 | T2-01 Integrated sampler: audio clip -> quick sample -> slice -> multisample -> granular/resynthesis, one audio object throughout (Milestone G) | Finished in code | None (PR 784 adds quick slice, slice at attacks and multisample from clips; SessionViewTests, ChannelRackViewTests, TimelineViewTests and CommandEngineTests pass) | frames no format change, Windows listening pending); granular playback of a sample channel: windowed grains from a chosen position while a note is held, with grain length, density and spray (format 42, Windows listening...; Additive resynthesis of a sample channel: the pitch and first 32 harmonics measured at a chosen position, played as sine waves at any note while it is held (format 46,...; +5 more in the full status |
-| T2-02 Instrument and effect racks with macros; remaining stock effects | Partly done | Grain Delay and SF2 remain deferred; Beat Repeat, Grain Delay and SF2 remain deferred; SF2 remains deferred | eight macros per track, bus, return and master rack, each moving mapped plugin parameters across their own ranges (RACK-01 part 1, format 40, Windows listening pending); a Song automation lane per macro, played by moving the mapped parameters (RACK-01 part 2, format 41, Windows listening pending); FX rack presets save a rack's effects and macros to a file and load them in place of another rack's in one Undo step (no format change, Windows check pending); +17 more in the full status |
+| T2-02 Instrument and effect racks with macros; remaining stock effects | Finished in code | None (Beat Repeat (beatrepeat) and Grain Delay (graindelay) stock effects are in code (StockDspTests + StockEffectsTests). SF2: reader and player (src/Sf2.h, Sf2Tests), and a Channel Rack channel plays a loaded .sf2's first preset (RackEngineTests, AudioClipImportTests; docs/SF2_DESIGN.md); the preset is chosen per channel (SetRackChannelSoundFontPreset, format 136, channel menu picker; CommandEngineTests). Racks and macros are in code, Windows listening pending.) | eight macros per track, bus, return and master rack, each moving mapped plugin parameters across their own ranges (RACK-01 part 1, format 40, Windows listening pending); a Song automation lane per macro, played by moving the mapped parameters (RACK-01 part 2, format 41, Windows listening pending); FX rack presets save a rack's effects and macros to a file and load them in place of another rack's in one Undo step (no format change, Windows check pending); +18 more in the full status |
 | T2-03 Mixing and mastering environment | Partly done | The row says Partial but names no specific code gap | **Add mastering chain** on Master FX appends a gentle, editable EQ, compressor and limiter preset as one Undo step (#298, no format change, Windows listening pending); **Analyse and master** renders the Song without Master FX, measures integrated loudness, true peak and a four-band tonal balance, and adds the same chain with small...; a target chooser beside it picks the loudness and balance: streaming -14, pop and electronic -9, hip-hop -10, rock -11, acoustic -18 or speech -16 LUFS, each a broad...; +9 more in the full status |
 | T2-04 Chord and arrangement system: chord track, project-wide scale, arrangement sections (Milestone H foundation) | Finished in code | None (Project key and scale (format 34), Song sections (format 35) and the chord track (format 36), plus later arrangement commands with no format change, are in code. SongSectionMoveCommandTests, SongSectionCopyCommandTests, SongSectionSwapCommandTests, SongChordViewTests, TimelineViewTests, SessionProjectTests and PianoRollProcessingTests cover them. Windows listening and DPI checks do not keep this at part. The global row-height sentence on the roadmap row is PARITY-32.) | a section moves with its clips to the playhead (#309, no format change, Windows check pending); a section is copied with its clips to the playhead (`CopySongSection`, no format change, Windows check pending); two sections swap places with their clips (`SwapSongSections`, no format change, Windows check pending); +5 more in the full status |
 | T2-05 Live performance: follow actions, scene capture, record performance to the Song, controller mapping, crossfader, live looping (Milestone F) | Finished in code | None (Crossfader persistence (#791, format 101), crossfader MIDI Learn (#792) and probabilistic A/B scene follow actions (PR #812, format 102) complete T2-05 in code; CommandEngineTests, SessionProjectTests, MixerRoutingTests, ControlSurfaceTests and SessionViewTests pass) | Record performance to the Song: Record to Song in Session notes what each track plays and, when stopped, places each stretch as a Song clip of its Session cell after...; Scene follow actions: after 1 to 64 bars a scene launches the next, previous, first, last or any other scene, or stops every clip, starting exactly on the bar (format...; no Windows check yet; +10 more in the full status |
@@ -104,6 +104,19 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #988 (2026-12-21) Docs: fold 43 change notes into the roadmap and checklist
+- #987 (2026-12-21) Docs: file the SysEx librarian under MIDI-01, not MIDI-08
+- #986 (2026-12-21) DJ-10: sampler pads, and a visible way to clear pads
+- #985 (2026-12-21) REQ-27: Mono, Dim and Mute keys on the main monitor (part 1)
+- #984 (2026-12-21) DJ-09: pitch bend, slip, loop roll, brake and reverse
+- #983 (2026-12-21) REQ-29: modulate the last-touched parameter on a free macro (part 2)
+- #982 (2026-12-21) DJ-08: tempo range, loop sizes, key shift and match, time remaining
+- #981 (2026-12-21) REQ-29: move one parameter with the envelope follower (part 1)
+- #980 (2026-12-21) DJ-07: gain and meters, cue/master mix, crossfader sides, set recording
+- #979 (2026-12-21) DJ-04: put each deck's EQ and filter sliders inside its own deck view
+- #978 (2026-12-21) DJ-05: keep the deck sliders in their decks, themed resizable DJ window, labels
+- #977 (2026-12-21) REQ-28: FL-style piano roll entry (right-drag erase, polyphonic slides)
+- #976 (2026-12-21) T2-02: choose the preset a rack SoundFont plays (part 2b)
 - #975 (2026-12-21) T2-02: a Channel Rack channel plays a loaded SF2 SoundFont (part 2a)
 - #974 (2026-12-21) T1-07: linked automation stamps (project format 135)
 - #973 (2026-12-21) REQ-23: hover-to-map MIDI
@@ -131,26 +144,11 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #951 (2026-12-20) PARITY-33: automation time skew
 - #950 (2026-12-20) PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
 - #949 (2026-12-20) PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
-- #948 (2026-12-20) REQ-22: CPU load per plugin
-- #947 (2026-12-20) LIVE-04: make Library::prune linear so MemoryPeakTests runs at 64x128
-- #946 (2026-12-20) DOCS-WISHLIST: roadmap rows REQ-22 to REQ-32 and stem separation plan
-- #945 (2026-12-20) UI polish: layout tokens, theme contrast guard, hover states
-- #944 (2026-12-20) MIDI-06: Chord Stamp can stamp the triad the project scale gives the â€¦
-- #943 (2026-12-20) INST-04: test that the FM settings are editable, auditioned and saved
-- #942 (2026-12-20) REQ-20: profile denoise for audio clips (offline, new clip, one Undo)
-- #941 (2026-12-20) REQ-21: Plug Studio (build, save and insert a user device)
-- #940 (2026-12-20) Docs: refresh user manual and What's New to main ab770e67
-- #939 (2026-12-20) REQ-20: Clean sample for a Session audio clip
-- #938 (2026-12-20) Fix black border around the startup splash on Windows
-- #937 (2026-12-20) REQ-13: list every track and marker note in the Song ruler menu
-- #936 (2026-12-20) MIDI-05: play a groove on a whole track, saved in the project
 
 ## Open pull requests
 
-- #979 DJ-04: put each deck's EQ and filter sliders inside its own deck view
-- #978 Claude/dj 05 effect slots
-- #977 REQ-28: FL-style piano roll entry (right-drag erase, polyphonic slides)
-- #976 T2-02: choose the preset a rack SoundFont plays (part 2b)
+- #990 T2-03: replace the mastering assistant's chain on a re-run; strength and compressor choices
+- #989 CI: check change notes on pull requests that touch them
 
 ## AI assistant (AI-01, not scheduled)
 
