@@ -295,6 +295,11 @@ struct Patch {
     // INST-03 part 2: a user wavetable (wavetable::userTables slot, 1 up) in place of the five built-in frames, whose
     // position then runs across the table's own frames. 0, the default, is the built-in table. Wavetable only.
     int wtUser{0};
+    // PARITY-15: the voice filter. `resonance` (0..1) peaks it at the cutoff: any amount above 0 blends in a two-pole
+    // resonant low-pass (fully by 0.25). `filterEnv` (-4..4 octaves) is how far its own envelope moves the cutoff at
+    // that envelope's peak; the four times and level below shape it. With resonance and filterEnv at 0, the defaults,
+    // the filter is the plain one-pole and the patch sounds exactly as before.
+    double resonance{0.0}, filterEnv{0.0}, filterAttack{0.0}, filterDecay{0.3}, filterSustain{1.0}, filterRelease{0.3};
 };
 namespace unison {
 inline constexpr int voices = 7;
@@ -438,26 +443,28 @@ inline constexpr int presetCount = static_cast<int>(presets.size());
 class Envelope {
 public:
     enum class Stage { idle, attack, decay, sustain, release };
-    void start(const Patch& p, double rate) noexcept {
-        patch = p; sampleRate = rate; level = 0; remaining = samples(patch.attack); stage = Stage::attack;
+    void start(const Patch& p, double rate) noexcept { start(p.attack, p.decay, p.sustain, p.release, rate); }
+    void start(double a, double d, double s, double r, double rate) noexcept {
+        attack = a; decay = d; sustain = s; release = r;
+        sampleRate = rate; level = 0; remaining = samples(attack); stage = Stage::attack;
     }
     void stop() noexcept {
         if (stage != Stage::idle && stage != Stage::release) {
             stage = Stage::release;
-            remaining = samples(patch.release);
+            remaining = samples(release);
             releaseStep = level / static_cast<double>(remaining);
         }
     }
     double next() noexcept {
         switch (stage) {
         case Stage::attack:
-            level += 1.0 / static_cast<double>(samples(patch.attack));
-            if (--remaining == 0) { level = 1.0; remaining = samples(patch.decay); stage = Stage::decay; }
+            level += 1.0 / static_cast<double>(samples(attack));
+            if (--remaining == 0) { level = 1.0; remaining = samples(decay); stage = Stage::decay; }
             break;
         case Stage::decay:
-            level -= (1.0 - patch.sustain) / static_cast<double>(samples(patch.decay));
+            level -= (1.0 - sustain) / static_cast<double>(samples(decay));
             if (--remaining == 0) {
-                level = patch.sustain;
+                level = sustain;
                 stage = level == 0.0 ? Stage::idle : Stage::sustain;
             }
             break;
@@ -477,7 +484,7 @@ private:
         return static_cast<std::uint64_t>(std::max(1.0, std::ceil(seconds * sampleRate)));
     }
     std::uint64_t remaining{};
-    Patch patch{presets[0]};
+    double attack{}, decay{}, sustain{}, release{};
     double sampleRate{44100}, level{}, releaseStep{};
     Stage stage{Stage::idle};
 };
@@ -544,6 +551,10 @@ public:
         p.pwmRate = within(p.pwmRate, 0.05, 20.0, 4.0);
         p.unisonDetune = within(p.unisonDetune, 0.0, 50.0, 12.0);
         if (wavetable::userTables().get(p.wtUser) == nullptr) p.wtUser = 0;
+        p.resonance = within(p.resonance, 0.0, 1.0, 0.0);
+        p.filterEnv = within(p.filterEnv, -4.0, 4.0, 0.0);
+        p.filterAttack = seconds(p.filterAttack); p.filterDecay = seconds(p.filterDecay); p.filterRelease = seconds(p.filterRelease);
+        p.filterSustain = within(p.filterSustain, 0.0, 1.0, 1.0);
         patch = p;
     }
     // Only the audition engine calls this, on its audio thread. Existing
@@ -555,7 +566,9 @@ public:
             auto& voice = voices[slot];
             if (!voice.active()) continue;
             voice.cutoff = patch.cutoff;
-            voice.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * voice.cutoff / sampleRate);
+            voice.resonance = patch.resonance;
+            voice.filterAmount = patch.filterEnv;
+            tuneFilter(voice);
             if (voice.waveform == Waveform::fm) {
                 voice.fmRatio = patch.fmRatio;
                 if (previous.fmIndex > 0.0) voice.fmDepth = (voice.fmDepth / previous.fmIndex) * patch.fmIndex;
@@ -676,8 +689,13 @@ public:
             chosen->strStiff = stiffness > 0.0;
             chosen->drumNoiseState = 0x9E3779B9u ^ (static_cast<std::uint32_t>(note + 1) * 2654435761u);   // the bow's noise
         }
-        chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
+        chosen->resonance = patch.resonance; chosen->filterAmount = patch.filterEnv;   // PARITY-15
+        chosen->filterLevel = 0.0; chosen->ic1 = 0.0; chosen->ic2 = 0.0; chosen->filterClock = 0;
+        chosen->filterEnvelope.start(patch.filterAttack, patch.filterDecay, patch.filterSustain, patch.filterRelease, sampleRate);
+        chosen->slideApplied = 0.0;
+        chosen->pressureApplied = 0.0;
+        tuneFilter(*chosen);
         chosen->mpeFloor = patch.mpeFloor; chosen->mpeBrightness = patch.mpeBrightness; chosen->mpeTimbre = patch.mpeTimbre;   // INST-09
         chosen->slideTarget = patch.mpeSlideTarget; chosen->slideDepth = patch.mpeSlideDepth; chosen->slideLevel = 1.0;   // INST-09 part 2
         chosen->layerWave = patch.layerWave; chosen->layerMix = patch.layerMix; chosen->layerPressure = patch.layerPressure;   // part 3
@@ -843,11 +861,15 @@ public:
             // INST-09 part 2: slide goes where the patch sends it (the filter unless it chose tone or level).
             const double filterSlide = v.slideTarget == mpeslide::filter ? slideNow * v.slideDepth : 0.0;
             const double opened = voiceMpe && v.mpeBrightness > 0.0 ? v.pressureNow : 0.0;
-            if (filterSlide != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002) {
-                v.slideApplied = filterSlide; v.pressureApplied = opened;
-                const double hz = std::min(v.cutoff * std::exp2(filterSlide + v.mpeBrightness * opened), sampleRate * 0.45);
-                v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
+            bool retune = filterSlide != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002;
+            if (retune) { v.slideApplied = filterSlide; v.pressureApplied = opened; }
+            if (v.filterAmount != 0.0) {   // PARITY-15: the filter envelope releases with the note and retunes every 16 samples
+                if (v.envelope.state() == Envelope::Stage::release && v.filterEnvelope.state() != Envelope::Stage::release)
+                    v.filterEnvelope.stop();
+                v.filterLevel = v.filterEnvelope.next();
+                if (v.filterClock++ % 16 == 0) retune = true;
             }
+            if (retune) tuneFilter(v);
             const double toneSlide = v.slideTarget == mpeslide::tone ? slideNow * v.slideDepth / 4.0 : 0.0;
             const double timbre = voiceMpe ? v.mpeTimbre * v.pressureNow + toneSlide : 0.0;   // INST-09
             if (v.slideTarget == mpeslide::level)
@@ -916,12 +938,20 @@ public:
             v.filtered += v.filterCoefficient * (value - v.filtered);
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
+            double shaped = v.filtered;
+            if (v.resonance > 0.0) {   // PARITY-15: a two-pole state-variable low-pass, stable while its cutoff moves
+                const double v3 = value - v.ic2, band = v.a1 * v.ic1 + v.a2 * v3, low = v.ic2 + v.a2 * v.ic1 + v.a3 * v3;
+                v.ic1 = 2.0 * band - v.ic1; v.ic2 = 2.0 * low - v.ic2;
+                if (std::abs(v.ic1) < 1e-20) v.ic1 = 0;
+                if (std::abs(v.ic2) < 1e-20) v.ic2 = 0;
+                shaped += std::min(1.0, v.resonance * 4.0) * (low - shaped);
+            }
             // PARITY-06: CC 7 and CC 11 changes ramp (about 5 ms), so a controller lane makes no steps in the sound.
             if (const float target = channelGain(v.channel); v.ccGain != target) {
                 v.ccGain += gainSmoothing * (target - v.ccGain);
                 if (std::abs(target - v.ccGain) < 1e-4f) v.ccGain = target;
             }
-            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel * static_cast<double>(v.ccGain);
+            sum += shaped * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel * static_cast<double>(v.ccGain);
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -933,6 +963,16 @@ public:
     // hears the same vibrato as if every silent sample had been rendered (T1-04 D30).
     void skipSilentSample() noexcept { advanceModulation(); }
 private:
+    // Sets the voice's filter from its cutoff as MPE slide, pressure and the filter envelope have moved it.
+    template <typename V> void tuneFilter(V& v) const noexcept {
+        const double octaves = v.slideApplied + v.mpeBrightness * std::max(0.0, v.pressureApplied) + v.filterAmount * v.filterLevel;
+        const double hz = std::clamp(v.cutoff * std::exp2(octaves), 20.0, sampleRate * 0.45);
+        v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
+        if (v.resonance <= 0.0) return;
+        const double g = std::tan(3.141592653589793 * hz / sampleRate);
+        const double k = 1.0 / (0.7071067811865476 * std::pow(12.0 / 0.7071067811865476, v.resonance));   // Q 0.71 to 12
+        v.a1 = 1.0 / (1.0 + g * (g + k)); v.a2 = g * v.a1; v.a3 = g * v.a2;
+    }
     void advanceModulation() noexcept {
         modulationPhase += 5.0/sampleRate;
         if(modulationPhase>=1.0) modulationPhase-=1.0;
@@ -1112,6 +1152,9 @@ private:
         std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};
         double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
         double cutoff{1000}, pressureGain{1.0}, slideApplied{};   // MIDI-08 MPE
+        // PARITY-15: resonance, the filter envelope and its depth in octaves, and the two-pole filter's state and gains.
+        double resonance{}, filterAmount{}, filterLevel{}, ic1{}, ic2{}, a1{}, a2{}, a3{};
+        Envelope filterEnvelope; std::uint32_t filterClock{};
         double pressureNow{}, pressureApplied{-1.0}, mpeFloor{0.3}, mpeBrightness{}, mpeTimbre{};   // INST-09: smoothed pressure, patch response
         int slideTarget{}; double slideDepth{2.0}, slideLevel{1.0};
         int layerWave{}; double layerRatio{1.0}, layerPhase{}, layerMix{}, layerPressure{};   // INST-09 part 3   // INST-09 part 2: where slide goes, and its smoothed level

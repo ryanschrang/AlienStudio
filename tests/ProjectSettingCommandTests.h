@@ -137,6 +137,26 @@ static void projectSettingCommandChecks() {
             require(!cmd::parse(cmd::name(withLayer), broken, error) && error.contains("layerWave"), "a layer wave out of range is refused");
         }
 
+        {   // PARITY-15: filter resonance and envelope travel in the script form and need project format 145.
+            auto shaped = alien::presets[3]; shaped.resonance = 0.5; shaped.filterEnv = -2.0; shaped.filterDecay = 0.75; shaped.filterSustain = 0.25;
+            const cmd::Command withFilter{cmd::SetLiveUserPatch{3, shaped}};
+            const auto again = cmd::parse(cmd::name(withFilter), juce::JSON::parse(juce::JSON::toString(cmd::arguments(withFilter))), error);
+            const auto* back = again ? std::get_if<cmd::SetLiveUserPatch>(&*again) : nullptr;
+            require(back != nullptr && back->patch.resonance == 0.5 && back->patch.filterEnv == -2.0 && back->patch.filterDecay == 0.75
+                    && back->patch.filterSustain == 0.25, "SetLiveUserPatch keeps the filter settings through JSON");
+            require(commands.execute(withFilter).changed, "apply the filtered patch");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.resonance == 0.5 && parsed.synthPatch.filterEnv == -2.0,
+                    "the project keeps the filter settings");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 144);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("145"),
+                    "filter settings before format 145 are refused");
+            require(c.undo(), "undo the filtered patch");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
