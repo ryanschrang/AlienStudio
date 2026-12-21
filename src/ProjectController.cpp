@@ -1338,7 +1338,7 @@ int ProjectController::followedScene() const noexcept {
 }
 
 void ProjectController::applySceneTrigger(const SceneTrigger& trigger) {
-    if (trigger.hasTempo()) { engine.bpm.store(trigger.tempo); triggerApplied = true; }
+    if (trigger.hasTempo()) { engine.bpm.store(trigger.tempo); engine.linkTempoRequest.store(trigger.tempo); triggerApplied = true; }
     if (trigger.hasMeter()) {
         engine.sessionBarSteps.store(trigger.stepsPerBar(), std::memory_order_relaxed);
         sessionBeatsPerBar = trigger.beatsPerBar(); triggerApplied = true;
@@ -2089,6 +2089,7 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     if(e.kind==tempo_edit::Kind::projectTempo && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     if(tempo_edit::apply(doc,e).isNotEmpty())return false;
     engine.bpm.store(doc.bpm);
+    if(e.kind==tempo_edit::Kind::projectTempo)engine.linkTempoRequest.store(doc.bpm);
     if(unfreezing){
         pushDocumentToEngine();
         status("Tracks unfrozen for tempo change.",{});
@@ -2102,10 +2103,12 @@ void ProjectController::auditionTempo(double bpm) {
     const double value=tempo_edit::rounded(juce::jlimit<double>(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm));
     if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
+    engine.linkTempoRequest.store(value);
 }
 
 void ProjectController::endTempoAudition() {
     engine.bpm.store(doc.bpm);
+    engine.linkTempoRequest.store(doc.bpm);
     if(engine.arrangementPreparing.load() && !warpWorkActive)publishArrangement();
 }
 

@@ -50,6 +50,7 @@
 #include <limits>
 #include <memory>
 #include <ableton/Link.hpp>
+#include "LinkTransport.h"
 
 // Fixed-capacity array stored on the heap. Allocated once at construction, so
 // large per-track buffers do not bloat the engine object (or a test's stack)
@@ -272,6 +273,9 @@ public:
     alien::ExternalSyncMailbox<> externalSync;
     std::atomic<alien::SyncSource> syncSource{alien::SyncSource::internal};
     std::unique_ptr<ableton::Link> linkSession{std::make_unique<ableton::Link>(120.0)};
+    // A tempo the user set, waiting to be sent to the Link session (0 = none).
+    std::atomic<double> linkTempoRequest{0.0};
+    alien::LinkTransport linkTransport; // audio thread only
     alien::MidiClockOutputScheduler midiClockOutput;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
