@@ -5032,13 +5032,16 @@ private:
     // it measured (finishMasteringAnalysis). Refused up front when the chain would not fit.
     void analyseAndMaster() {
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
-        if(const auto why=alien::mastering::refusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
+        if(const auto why=alien::mastering::assistantRefusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
         const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("Alien Studio mastering analysis",".wav",false);
         masteringTarget=pluginPanel.masteringAnalysisTarget();   // the target as chosen when the analysis began
+        masteringStrength=pluginPanel.assistantStrength(); masteringCharacter=pluginPanel.assistantCharacter();
         pluginPanel.setStatus("Listening to the mix before Master FX...");
         exportWav(file,0,-1,false,true);
     }
     alien::mastering::Target masteringTarget=alien::mastering::targets.front();   // T2-03: the assistant target for the analysis in progress
+    alien::mastering::Strength masteringStrength=alien::mastering::strengths[alien::mastering::defaultStrength];
+    alien::mastering::ChainPreset masteringCharacter=alien::mastering::chainPresets.front();
     // T2-03: the mastering reference for this session: the decoded file, its measured loudness and whether its level is
     // matched to the chosen target. Not saved with the project.
     std::shared_ptr<const alien::SessionAudioClip> referenceAudio;
@@ -5137,10 +5140,11 @@ private:
         if(!ok){tell("Mastering analysis stopped: "+error);return;}
         if(pluginFailures.isNotEmpty()){tell("Mastering analysis not used: a plugin failed while rendering, so the mix it heard was incomplete: "+pluginFailures.trim().replace("\n"," "));return;}
         const auto& target=masteringTarget;
-        const auto suggestion=levels?alien::mastering::suggest(*levels,target):std::nullopt;
+        const auto suggestion=levels?alien::mastering::suggest(*levels,target,masteringStrength):std::nullopt;
         if(!suggestion){tell("The Song is silent before Master FX, so there was nothing to analyse.");return;}
-        const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion);
-        tell(result.ok?alien::mastering::describe(*suggestion,target)+" One Undo removes the chain.":result.error);
+        const bool replacing=alien::mastering::hasAssistantChain(controller.document());
+        const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion,masteringCharacter);
+        tell(result.ok?alien::mastering::describe(*suggestion,target)+(replacing?" The earlier mastering chain was replaced; one Undo brings it back.":" One Undo removes the chain."):result.error);
     }
     // RACK-01, T2-02: FX rack presets. Saving writes the shown rack's effects and macros, with the plugins' live state;
     // loading replaces them in one Undo step (rack_preset::load).
