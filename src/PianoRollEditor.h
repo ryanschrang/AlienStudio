@@ -836,6 +836,14 @@ public:
         repaint();
         return true;
     }
+    // PARITY-06: how a press or drag writes into a controller lane.
+    enum class ControllerDraw { freehand, steps, line };
+    void setControllerDraw(ControllerDraw mode) {
+        if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
+        controllerDraw = mode;
+        cancelLine();
+    }
+    ControllerDraw getControllerDraw() const noexcept { return controllerDraw; }
     void setNoteLane(NoteLane lane) {
         if (!controllerLanesAvailable && static_cast<int>(lane) >= controllerLaneFirst) return;
         if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::programChange || lane == noteLane) return;
@@ -938,6 +946,7 @@ public:
         releaseAudition();
         ++grooveTargetRevision;
         pattern = replacement;
+        lineAnchor.reset();
         selection.clear();
         activeId = 0;
         insertionStep = 0.0;
@@ -1341,9 +1350,10 @@ public:
                 if (activeController() >= 0) eraseControllerAt(e.position, a);
                 return;
             }
+            expressionFrom = { laneStep(e.position.x, a), laneValue(e.position.y, a) };
+            if (lineToolActive()) { clickLine(expressionFrom); return; }
             beginEdit();
             drag = Drag::expression;
-            expressionFrom = { laneStep(e.position.x, a), laneValue(e.position.y, a) };
             if (activeController() >= 0) drawControllerLine(expressionFrom, expressionFrom);
             else drawExpressionLine(expressionFrom.first, expressionFrom.second, expressionFrom.first, expressionFrom.second);
             repaint();
@@ -1494,7 +1504,13 @@ public:
         }
     }
 
-    void mouseUp(const juce::MouseEvent&) override {
+    void mouseUp(const juce::MouseEvent& e) override {
+        // The line tool also takes one press, drag and release.
+        if (lineAnchor && lineToolActive() && e.getDistanceFromDragStart() > 4) {
+            const auto a = areas();
+            if (a.velocity.contains(e.mouseDownPosition.roundToInt()) && !e.mods.isPopupMenu())
+                clickLine({ laneStep(e.position.x, a), laneValue(e.position.y, a) });
+        }
         releaseAudition();
         drag = Drag::none;
         endEdit();
@@ -1540,6 +1556,7 @@ public:
         bool textEntry = false;
         for (auto* c = focused; c != nullptr && c != this; c = c->getParentComponent())
             textEntry = textEntry || dynamic_cast<juce::TextEditor*>(c) != nullptr;
+        if (lineAnchor && code == juce::KeyPress::escapeKey && !textEntry) { cancelLine(); return true; }
         if (panelOpen && code == juce::KeyPress::escapeKey && !textEntry) { closeToolPanel(); return true; }
         if (key.getModifiers().isAltDown() && !key.getModifiers().isCtrlDown()
             && !key.getModifiers().isCommandDown()) {
@@ -1617,6 +1634,9 @@ private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity, lanes; };
     enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression, erase };
     int deviationDragStart{};
+    ControllerDraw controllerDraw{ControllerDraw::freehand};
+    std::optional<std::pair<double, double>> lineAnchor;   // the line tool's first click: step, value 0..1
+    int lineAnchorController{-1};
     bool dragCreated{};   // the move drag is placing a note this click made
     static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
     int visiblePitches { defaultVisiblePitches };
@@ -1817,6 +1837,34 @@ private:
             g.fillEllipse(pos.x - 2.0f, pos.y - 2.0f, 4.0f, 4.0f);
         }
         g.strokePath(line, juce::PathStrokeType(1.4f));
+        if (lineAnchor && lineToolActive() && lineAnchorController == activeController()) {
+            const juce::Point<float> at{stepX(lineAnchor->first, a),
+                                        velocityY(static_cast<float>(lineAnchor->second), a)};
+            g.drawEllipse(at.x - 4.0f, at.y - 4.0f, 8.0f, 8.0f, 1.4f);
+        }
+    }
+    bool lineToolActive() const {
+        return controllerDraw == ControllerDraw::line && activeController() >= 0
+            && activeController() != MidiControllerPoint::programChange;
+    }
+    void cancelLine() {
+        lineAnchor.reset();
+        statusMessage.clear();
+        repaint();
+    }
+    // The first call marks the start; the second draws from it, as one undo step.
+    void clickLine(std::pair<double, double> at) {
+        if (!lineAnchor || lineAnchorController != activeController()) {
+            lineAnchor = at;
+            lineAnchorController = activeController();
+            statusMessage = "Click the end of the line. Escape cancels.";
+        } else {
+            beginEdit();
+            drawControllerLine(*lineAnchor, at);
+            endEdit();
+            cancelLine();
+        }
+        repaint();
     }
     void eraseControllerAt(juce::Point<float> position, const Areas& a) {
         const MidiControllerPoint* nearest = nullptr;
@@ -1842,6 +1890,12 @@ private:
         if (controller == MidiControllerPoint::programChange) {
             const int tick = last / PianoRollPattern::ticksPerStep * PianoRollPattern::ticksPerStep;
             if (pattern.setControllerPoint({tick, controller, juce::roundToInt(to.second * 127.0)})) changed();
+            return;
+        }
+        if (controllerDraw == ControllerDraw::steps) {
+            const double grid = snapSteps() > 0.0 ? snapSteps() : 1.0;   // Snap off: sixteenths
+            if (pattern.drawControllerSteps(controller, first, from.second, last, to.second,
+                                            PianoRollPattern::toTicks(grid))) changed();
             return;
         }
         const int steps = (std::abs(last - first) + 14) / 15;
@@ -2114,6 +2168,7 @@ private:
 
     static constexpr int controllerMenuBase = 20000;
     static constexpr int addLaneMenuId = 20900, removeLaneMenuId = 20901;
+    static constexpr int drawMenuBase = 20910;
     juce::PopupMenu buildLaneMenu() const {
         juce::PopupMenu lanes;
         for (int i = 0; i < controllerLaneFirst; ++i)
@@ -2127,6 +2182,12 @@ private:
                            true, activeController() == cc);
         };
         lanes.addSeparator();
+        juce::PopupMenu draw;
+        const char* const drawNames[] { "Freehand", "Steps on the grid", "Line, click to click" };
+        for (int i = 0; i < 3; ++i)
+            draw.addItem(drawMenuBase + i, drawNames[i], true, static_cast<int>(controllerDraw) == i);
+        lanes.addSubMenu("Draw controllers", draw);
+        lanes.addSeparator();
         for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure,
                                MidiControllerPoint::programChange}) addController(lanes, controller);
         for (int first = 0; first < MidiControllerPoint::pitchBend; first += 16) {
@@ -2138,6 +2199,10 @@ private:
         return lanes;
     }
     bool chooseLane(int action) {
+        if (action >= drawMenuBase && action <= drawMenuBase + static_cast<int>(ControllerDraw::line)) {
+            setControllerDraw(static_cast<ControllerDraw>(action - drawMenuBase));
+            return true;
+        }
         if (action == addLaneMenuId) { addNoteLane(); return true; }
         if (action == removeLaneMenuId) { removeNoteLane(); return true; }
         if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::programChange) {
