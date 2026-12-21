@@ -403,7 +403,7 @@ if(BUILD_TESTING)
     # so the 600 s ctest default timed out; the per-test value overrides ctest --timeout. CI's test step allows 45 minutes.
     set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 1800)
     add_executable(CommandEngineTests tests/CommandEngineTests.cpp)
-    target_include_directories(CommandEngineTests PRIVATE src)
+    target_include_directories(CommandEngineTests PRIVATE src tests)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(CommandEngineTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
@@ -649,6 +649,8 @@ if(BUILD_TESTING)
     target_compile_definitions(FlexibleReturnTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlexibleReturnTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # Keeps a ProjectController on the stack, like the other controller tests.
+    target_link_options(FlexibleReturnTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME FlexibleReturnTests COMMAND FlexibleReturnTests)
 
     # Containment of crashes inside plugin code. Plain C++ (no JUCE): it really faults on purpose.

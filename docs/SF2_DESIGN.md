@@ -32,7 +32,11 @@ SF2 is the one stock-instrument item T2-02 still lists as deferred. This is the 
 * **Plays preset 0** (the first preset in the file). Choosing another preset needs a saved field: part 2b.
 * Memory: the file's 16-bit samples count against Session audio memory; a file over 128 MiB is refused.
 
-## Part 2b: choosing the preset and the rest
+## Part 2b (done): choosing the preset
+
+Done in this PR: field `soundFontPreset` on the channel (format 136), `SetRackChannelSoundFontPreset` with Undo/script, and a menu picker. Remaining below.
+
+## Part 2b leftovers
 
 1. A channel field for the preset (bank, program) is a project format bump, with the older-build refusal.
 2. `SetRackChannelSoundFontPreset {channel, bank, program}` with Undo; script and command console entries.

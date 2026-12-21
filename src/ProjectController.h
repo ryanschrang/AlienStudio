@@ -838,6 +838,11 @@ public:
         return found != rackAudio.end() && found->second != nullptr ? static_cast<std::int64_t>(found->second->frames) : 0;
     }
     bool rackChannelOffline(int channel) const;
+    // The SoundFont a channel plays (T2-02), or null when it plays anything else or its file is not loaded.
+    std::shared_ptr<const sf2::File> rackSoundFont(const rack::ChannelInfo& info) const {
+        const auto found = info.isFile() ? rackAudio.find(info.sample) : rackAudio.end();   // the file itself: a preset it lacks still shows the picker
+        return found != rackAudio.end() ? found->second->soundFont : nullptr;
+    }
 
     std::size_t availableAudioBytes() const noexcept { return maxSessionAudioBytes - retainedBytes; }
 
@@ -1117,6 +1122,8 @@ private:
     std::map<std::string, std::shared_ptr<const SessionAudioClip>> rackAudio;
     // Views of rack files for sliced channels, by file and frame range, and every one ever handed to the engine.
     mutable std::map<std::tuple<std::string, std::int64_t, std::int64_t>, std::shared_ptr<const SessionAudioClip>> rackSliceViews;
+    // A SoundFont channel's chosen preset (T2-02): the file's clip again, naming that preset. One per file and preset.
+    mutable std::map<std::pair<std::string, int>, std::shared_ptr<const SessionAudioClip>> rackSoundFontViews;
     mutable std::vector<std::shared_ptr<const SessionAudioClip>> retainedSliceViews;
     struct RackKeyMap {
         std::shared_ptr<const SessionAudioClip> file, base;
