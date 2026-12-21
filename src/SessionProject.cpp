@@ -124,7 +124,7 @@ bool SessionProjectData::valid() const noexcept {
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !sync.valid() || !automationLinks.valid()
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !mastering.valid() || !sync.valid() || !automationLinks.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
         || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
@@ -631,7 +631,13 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         settings->setProperty("format", juce::String(e.formatId())); settings->setProperty("bitDepth", e.bitDepth);
         settings->setProperty("dither", e.dither); settings->setProperty("sampleRate", e.sampleRate);
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
+        if (e.loudnessTarget != 0) settings->setProperty("loudnessTarget", e.loudnessTarget);   // T2-03 (format 142)
         rootObject->setProperty("export", juce::var(settings));
+    }
+    if (!project.mastering.isDefault()) {   // T2-03 (format 141)
+        auto* settings = new juce::DynamicObject();
+        project.mastering.write(*settings);
+        rootObject->setProperty("mastering", juce::var(settings));
     }
     if (!project.sync.isDefault()) rootObject->setProperty("sync", juce::String(project.sync.sourceId()));   // P0 WS-2 (format 132)
     if (!project.automationLinks.empty()) {   // T1-07 (format 135)
@@ -1769,8 +1775,19 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (static_cast<int>(version) < 64 || !object->getProperty("normalize").isBool()) { error = "Invalid project export normalize setting."; return false; }
             e.normalize = static_cast<bool>(object->getProperty("normalize"));
         }
+        if (object->hasProperty("loudnessTarget")) {   // T2-03 (format 142)
+            const auto value = object->getProperty("loudnessTarget");
+            if (static_cast<int>(version) < 142 || !(value.isInt() || value.isInt64())) { error = "Invalid project export loudness target."; return false; }
+            e.loudnessTarget = static_cast<int>(value);
+        }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
+    }
+    if (rootObject->hasProperty("mastering")) {   // T2-03
+        if (static_cast<int>(version) < 141) { error = "Project mastering settings require format 141."; return false; }
+        const auto settings = mastering::Settings::read(rootObject->getProperty("mastering"));
+        if (!settings) { error = "Invalid project mastering settings."; return false; }
+        parsed.mastering = *settings;
     }
     if (rootObject->hasProperty("sync")) {   // P0 WS-2
         if (static_cast<int>(version) < 132) { error = "The project sync source requires format 132."; return false; }

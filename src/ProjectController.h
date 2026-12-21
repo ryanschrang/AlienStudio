@@ -565,6 +565,8 @@ public:
     bool applyRecordSettings(const RecordSettings& settings);
     // P0-04: live side of SetExportSettings (the document only; an export reads it when it starts).
     bool applyExportSettings(const ExportFileSettings& settings);
+    // T2-03: live side of SetMasteringSettings (the document only; the app shows it and reads the reference).
+    bool applyMasteringSettings(const mastering::Settings& settings);
     // P0 WS-2: the document side of SetSyncSource; the app switches the live clock.
     bool applySyncSettings(const SyncSettings& settings);
     bool applyTrackFolders(const TrackFolders& folders);

@@ -44,6 +44,26 @@ static void settingsTests() {
         check(!plain.normalize && normalized.valid() && !normalized.isDefault() && normalized.describe() == "48 kHz, 24-bit WAV, normalized to -1 dBTP",
               "normalize is an option, off by default");
     }
+    {   // T2-03 (format 142): a loudness target, under the -1 dBTP ceiling.
+        ExportFileSettings loud{ExportFormat::wav, 24, false}; loud.normalize = true; loud.loudnessTarget = -16;
+        check(plain.loudnessTarget == 0 && loud.valid() && loud.describe() == "48 kHz, 24-bit WAV, normalized to -16 LUFS",
+              "a loudness target is valid and described");
+        auto wrong = loud; wrong.loudnessTarget = -12;
+        auto off = loud; off.normalize = false;
+        check(!wrong.valid() && !off.valid(), "only the offered targets, and only with normalize on");
+        const double ceiling = std::pow(10.0, -1.0 / 20.0);
+        const auto about = [](double a, double b) { return std::abs(a - b) < 1.0e-9; };
+        check(about(loud.normalizeGain(0.5, -10.0), std::pow(10.0, -6.0 / 20.0)), "a louder mix is turned down to the target");
+        check(about(loud.normalizeGain(0.1, -30.0), std::pow(10.0, 14.0 / 20.0)), "a quieter mix with room is turned up to the target");
+        check(about(loud.normalizeGain(0.8, -30.0), ceiling / 0.8), "the true peak ceiling caps the gain");
+        check(about(loud.normalizeGain(0.0, std::nullopt), 1.0) && about(loud.normalizeGain(0.5, std::nullopt), 1.0)
+              && about(loud.normalizeGain(1.0, std::nullopt), ceiling), "unmeasurable loudness leaves the level, under the ceiling");
+        check(loud.loudnessNote(-16.02).isEmpty(), "a reached target needs no note");
+        check(loud.loudnessNote(-19.4) == "The -16 LUFS target was not reached: the -1 dBTP peak limit held it at -19.4 LUFS.",
+              "a capped export says what it reached");
+        check(loud.loudnessNote(std::nullopt).contains("could not be measured"), "and so does an unmeasurable one");
+        check(plain.loudnessNote(std::nullopt).isEmpty(), "nothing to say without a target");
+    }
     check(juce::String(ExportFileSettings{ExportFormat::flac, 16, false}.extension()) == ".flac"
           && juce::String(ExportFileSettings{ExportFormat::aiff, 16, false}.extension()) == ".aiff"
           && juce::String(plain.extension()) == ".wav", "each format has its file extension");
@@ -498,6 +518,26 @@ static void exportTests() {
               "32-bit float FLAC is refused with a message");
         check(!file.exists(), "a refused export writes no file");
     }
+    // T2-03: a loudness target scales the whole render to it, or to the true peak ceiling when that comes first.
+    for (const int wanted : {-23, -14}) {
+        const double ceiling = std::pow(10.0, -1.0 / 20.0);
+        const double byLoudness = std::pow(10.0, (wanted - *referenceLevels->integratedLufs) / 20.0);
+        const double gain = std::min(byLoudness, ceiling / referenceLevels->truePeak);
+        std::cerr << "loudness " << wanted << ": mix " << *referenceLevels->integratedLufs << " LUFS, gain " << gain
+                  << (gain < byLoudness ? " (capped)" : "") << std::endl;
+        auto options = s.options; options.file = ExportFileSettings{ExportFormat::wav, 32, false};
+        options.file.normalize = true; options.file.loudnessTarget = wanted;
+        const auto file = tempFile("alien-export-loudness", ".wav");
+        std::optional<alien::MasterExportLevels> levels;
+        error.clear();
+        check(alien::exportArrangementWav(file, *s.project, *s.song, noDrums, never, error, nullptr, options, &levels), "a loudness export");
+        check(levels && levels->integratedLufs
+              && std::abs(*levels->integratedLufs - (*referenceLevels->integratedLufs + 20.0 * std::log10(gain))) < 1.0e-6
+              && std::abs(levels->truePeak - gain * referenceLevels->truePeak) < 1.0e-6 && levels->truePeak <= ceiling + 1.0e-9,
+              "the file has the target loudness, or the ceiling's");
+        file.deleteFile();
+    }
+
     // P0-04 part 3: Normalize scales the whole render so its true peak is -1 dBTP, in any format, and reports what it wrote.
     {
         const double target = std::pow(10.0, -1.0 / 20.0);

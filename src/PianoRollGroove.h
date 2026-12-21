@@ -83,6 +83,7 @@ inline std::optional<PianoRollPattern> apply(const PianoRollPattern& source, con
     result.groove = {};   // a Commit writes the groove into the notes; the clip no longer carries it
     const auto shaper = toClipGroove(groove, settings);
     for (auto& note : result.notes) note = shaper.shape(note, source.loopSteps);
+    followNotes(source, result);   // PARITY-06: controller lane points go with their notes
     return result;
 }
 

@@ -1403,6 +1403,7 @@ public:
                 dragPattern = pattern;
                 dragOriginal = *pattern.find(created);
                 drag = Drag::move;
+                dragCreated = true;
                 holdRows();
                 changed();
             } else {
@@ -1424,6 +1425,7 @@ public:
             const auto bounds = noteBounds(*note, a);
             drag = e.position.x >= bounds.getRight() - juce::jmin(6.0f, bounds.getWidth() * 0.4f)
                  ? Drag::resize : Drag::move;
+            dragCreated = false;
             holdRows();
         }
         updateSelection();
@@ -1615,6 +1617,7 @@ private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity, lanes; };
     enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression, erase };
     int deviationDragStart{};
+    bool dragCreated{};   // the move drag is placing a note this click made
     static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
     int visiblePitches { defaultVisiblePitches };
     bool compactPanel() const { return panelOpen && getHeight() < 378; }
@@ -2044,7 +2047,15 @@ private:
             if (current->startStep != start || current->pitch != pitch)
                 edited = pattern.move(note->id, pitch, start) || edited;
         }
-        if (edited) changed();
+        if (edited) {
+            // PARITY-06: from the gesture's own start each time, so a drag never eats the points it passes over.
+            // A note still being placed by the click that made it takes none with it.
+            if (drag != Drag::move || !dragCreated) {
+                pattern.controllers = original.controllers;
+                followNotes(original, pattern);
+            }
+            changed();
+        }
     }
     void resizeSelection(const PianoRollPattern& original, double deltaLength) {
         double minimum = -original.loopSteps, maximum = original.loopSteps;
@@ -2602,13 +2613,13 @@ private:
     void pasteNotes() {
         prepareClipboardAction();
         beginEdit();
-        finishClipboardEdit(clipboard.paste(pattern, insertionStep));
+        finishClipboardEdit(clipboard.paste(pattern, insertionStep, controllerLanesAvailable));
     }
     void duplicateNotes() {
         prepareClipboardAction();
         beginEdit();
         finishClipboardEdit(duplicatePianoRollSelection(pattern, selection,
-            snapSteps() > 0.0 ? snapSteps() : PianoRollPattern::timeQuantum));
+            snapSteps() > 0.0 ? snapSteps() : PianoRollPattern::timeQuantum, controllerLanesAvailable));
     }
     void finishClipboardEdit(const ClipboardResult& result) {
         if (result.changed()) {
@@ -2628,6 +2639,8 @@ private:
     void reportClipboardFailure(ClipboardStatus status) {
         if (status == ClipboardStatus::capacityExceeded)
             statusMessage = juce::String("No changes: copying these notes would exceed the ") + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + "-note limit. Delete notes or copy a smaller selection.";
+        else if (status == ClipboardStatus::tooManyPoints)
+            statusMessage = "No changes: the pasted controller points would exceed the clip's limit. Delete points or copy a shorter block.";
         else if (status == ClipboardStatus::outOfBounds)
             statusMessage = "No changes: the copied block would extend beyond the loop. Choose an earlier paste position.";
         else if (status == ClipboardStatus::emptyClipboard)

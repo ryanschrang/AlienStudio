@@ -560,6 +560,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             : juce::String("Set the project key and scale");
     }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) return "Export the song as " + c->settings.describe();
+    if (std::holds_alternative<SetMasteringSettings>(command)) return "Set the mastering assistant's settings";
     if (std::holds_alternative<SetTrackFolders>(command)) return "Change track folders";
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
         return juce::String("Record with the metronome ") + (c->settings.metronome ? "on" : "off") + ", a count-in of " + juce::String(c->settings.countInBars)
@@ -776,6 +777,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) { d.tuning = detail::projectTuning(*c); return {}; }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) { d.recording = c->settings; return {}; }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) { d.exportSettings = c->settings; return {}; }
+    if (const auto* c = std::get_if<SetMasteringSettings>(&command)) { d.mastering = c->settings; return {}; }
     if (const auto* c = std::get_if<SetTrackFolders>(&command)) {
         if (const auto why = trackFoldersRefusal(d, c->folders); why.isNotEmpty()) return why;
         d.trackFolders = c->folders; return {};
@@ -1028,6 +1030,9 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<SetExportSettings>(&command))
         return c->settings.valid() ? juce::String{}
             : juce::String("Export settings take WAV, FLAC or AIFF at 16 or 24 bits (or a 32-bit float WAV) and 44.1, 48, 88.2 or 96 kHz.");
+    if (const auto* c = std::get_if<SetMasteringSettings>(&command))
+        return c->settings.valid() ? juce::String{}
+            : juce::String("Mastering settings take a known target, a custom loudness from -30 to -6 LUFS, a known strength and compressor, and a reference path.");
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
         return c->settings.valid() ? juce::String{}
             : "Recording settings take a metronome volume from 0 to 1, a count-in of 0 to " + juce::String(RecordSettings::maxCountInBars)
@@ -1350,6 +1355,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) return controller.applyProjectTuning(detail::projectTuning(*c));
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) return controller.applyRecordSettings(c->settings);
     if (const auto* c = std::get_if<SetExportSettings>(&command)) return controller.applyExportSettings(c->settings);
+    if (const auto* c = std::get_if<SetMasteringSettings>(&command)) return controller.applyMasteringSettings(c->settings);
     if (const auto* c = std::get_if<SetTrackFolders>(&command)) return controller.applyTrackFolders(c->folders);
     if (const auto* c = std::get_if<NewSongClip>(&command)) return controller.applyNewSongClip(c->row, c->start);
     if (const auto* c = std::get_if<MakeSongClipUnique>(&command)) return controller.applyMakePlacementUnique(c->clip);
