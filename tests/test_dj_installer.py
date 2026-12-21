@@ -10,9 +10,10 @@ class DjInstaller(unittest.TestCase):
     def test_finds_an_all_users_install(self):
         self.assertIn("HKLM64", SCRIPT)
 
-    def test_asks_for_administrator_rights_for_an_all_users_install(self):
-        self.assertIn("ShellExec('runas'", SCRIPT)
-        self.assertIn("/ALLUSERS", SCRIPT)
+    def test_uses_the_setup_loaders_own_elevation(self):
+        # A self-relaunch with "runas" from [Code] failed with "Access is denied" on a real machine.
+        self.assertIn("PrivilegesRequired=admin\n", SCRIPT)
+        self.assertNotIn("runas", SCRIPT)
 
     def test_follows_alien_studio_not_an_earlier_dj_folder(self):
         self.assertIn("UsePreviousAppDir=no", SCRIPT)

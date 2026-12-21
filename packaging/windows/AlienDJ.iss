@@ -39,7 +39,8 @@ UsePreviousPrivileges=no
 DefaultDirName={code:AlienStudioDir}
 DisableDirPage=auto
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+; Alien Studio may be in Program Files, so this Setup always asks for administrator rights.
+PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -87,21 +88,9 @@ begin
 end;
 
 function InitializeSetup(): Boolean;
-var
-  Code: Integer;
 begin
   Result := True;
   Log('Alien Studio folder: ' + AlienStudioDir(''));
-  // An all-users Alien Studio is in Program Files: start again as administrator.
-  if not IsAdminInstallMode and (InstalledUnder(HKCU) = '') and (InstalledUnder(HKLM64) <> '') then
-  begin
-    Result := False;
-    if WizardSilent then
-      Log('Alien Studio is installed for all users: run this Setup as administrator with /ALLUSERS.')
-    else if not ShellExec('runas', ExpandConstant('{srcexe}'), '/ALLUSERS ' + GetCmdTail, '', SW_SHOWNORMAL, ewNoWait, Code) then
-      MsgBox('Alien Studio is installed for all users, so this Setup needs administrator rights.' + #13#10 + SysErrorMessage(Code), mbError, MB_OK);
-    Exit;
-  end;
   if not FileExists(AlienStudioDir('') + '\Alien Studio.exe') then
     if SuppressibleMsgBox('Alien Studio was not found in ' + AlienStudioDir('') + '.' + #13#10 +
               'Install Alien Studio first, then run this Setup. Install the module there anyway?',

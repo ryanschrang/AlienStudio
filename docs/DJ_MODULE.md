@@ -7,9 +7,8 @@ titled with the ID).
 
 ## Installing
 
-Install Alien Studio first. The DJ Setup installs into the same folder: it follows a per-user install, and for
-an all-users install (in Program Files) it asks for administrator rights. A silent install of the module for
-an all-users Alien Studio must be run as administrator with `/ALLUSERS`.
+Install Alien Studio first. The DJ Setup asks for administrator rights and installs into the same folder as
+Alien Studio, whether that was installed for all users (Program Files) or for one user.
 
 ## What exists (DJ-01)
 
