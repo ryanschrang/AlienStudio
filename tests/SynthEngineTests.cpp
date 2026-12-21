@@ -810,6 +810,52 @@ static void filterTests() {
     std::cout << "PASS: filter" << std::endl;
 }
 
+// PARITY-15: two LFOs and the modulation matrix.
+static void modulationTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](int source, int target, double amount) {
+        Patch p{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+        p.modSource1 = source; p.modTarget1 = target; p.modAmount1 = amount;
+        return p;
+    };
+    const auto played = [&](const Patch& p, float velocity = 1.0f) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, velocity);
+        render(synth, 480); return render(synth, 24000);
+    };
+    const auto plain = played(patch(modsource::off, modtarget::off, 0.0));
+    require(played(patch(modsource::lfo1, modtarget::off, 1.0)) == plain && played(patch(modsource::off, modtarget::pitch, 1.0)) == plain
+            && played(patch(modsource::lfo1, modtarget::pitch, 0.0)) == plain, "a slot missing a source, target or amount does nothing");
+    const auto up = played(patch(modsource::velocity, modtarget::pitch, 1.0));
+    require(levelAt(up, 2 * a, rate) > 10.0 * levelAt(up, a, rate), "full velocity to pitch raises the note an octave");
+    {   // A square LFO on level: tremolo from twice the level to silence.
+        auto p = patch(modsource::lfo1, modtarget::level, 1.0); p.lfo1Shape = lfoshape::square; p.lfo1Rate = 2.0;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 480); const auto loud = render(synth, 4800);
+        render(synth, 12000 - 5280 + 480); const auto quiet = render(synth, 4800);
+        require(levelAt(loud, a, rate) > 0.05 && levelAt(quiet, a, rate) < 0.001, "a square LFO gates the level");
+    }
+    {   // LFO to cutoff moves the brightness; the second LFO and every shape stay finite, and nothing allocates.
+        Patch p{Waveform::saw, 0.001, 0.01, 1.0, 0.05, 500.0};
+        p.modSource1 = modsource::lfo2; p.modTarget1 = modtarget::cutoff; p.modAmount1 = 1.0; p.lfo2Shape = lfoshape::square; p.lfo2Rate = 1.0;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 2400); const auto open = render(synth, 4800);
+        render(synth, 24000 - 7200 + 2400); const auto shut = render(synth, 4800);
+        require(levelAt(open, 16 * a, rate) > 8.0 * levelAt(shut, 16 * a, rate), "an LFO sweeps the cutoff");
+        const auto before = allocations;
+        for (int shape = 0; shape < lfoshape::count; ++shape) {
+            auto wild = p; wild.lfo1Shape = shape; wild.lfo1Rate = 20.0;
+            wild.modSource2 = modsource::lfo1; wild.modTarget2 = modtarget::resonance; wild.modAmount2 = 1.0;
+            wild.modSource3 = modsource::filterEnv; wild.modTarget3 = modtarget::pitch; wild.modAmount3 = -1.0;
+            wild.modSource4 = modsource::wheel; wild.modTarget4 = modtarget::timbre; wild.modAmount4 = 9.0;
+            synth.updateAuditionPatch(wild);
+            for (int i = 0; i < 4800; ++i) require(std::isfinite(synth.nextSample()), "a full matrix stays finite");
+        }
+        require(allocations == before, "modulation never allocates");
+    }
+    std::cout << "PASS: modulation" << std::endl;
+}
+
 // INST-05 part 3: a stiff string's harmonics run sharp (k sqrt(1 + B k^2) times the note), as a piano's do.
 static void stiffStringTests() {
     using namespace alien;
@@ -1139,6 +1185,7 @@ int main() {
     recordedExpressionTests();
     stringTests();
     filterTests();
+    modulationTests();
     stiffStringTests();
     stiffnessTrackTests();
     bowTests();
