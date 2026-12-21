@@ -2,8 +2,8 @@
 // A reference track for mastering (T2-03): a finished song to compare the mix with. It is loaded and measured off the
 // audio thread, handed to the engine as an immutable snapshot, and heard in place of the Master output while the
 // transport plays, from the Song position, so switching between the mix and the reference compares the same moment.
-// Its level can be matched to a loudness target, so the louder one does not simply sound better. Kept for the session;
-// nothing is saved with the project.
+// Its level can be matched to a loudness target, so the louder one does not simply sound better. The project saves its
+// path and how its level is matched (MasteringSettings.h); the audio itself is not copied into the project.
 #include "IntegratedLoudness48k.h"
 #include "SpectralBalance48k.h"
 #include "SessionAudioClip.h"

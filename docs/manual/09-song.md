@@ -133,11 +133,13 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 | Bit depth | 16-bit, 24-bit or 32-bit floating point |
 | Sample rate | 44.1, 48, 88.2 or 96 kHz |
 | Dither | On or off, for integer bit depths |
-| Normalize | On or off |
+| Normalize | Off, a -1 dBTP true peak, or a loudness of -14, -16, -18 or -23 LUFS |
 | Channels | Stereo or **Mono** |
 | Tags | Optional **Title** and **Artist** |
 
 5. Choose the file or the parent folder and start the export.
+
+A loudness target turns the whole song up or down by one amount. It never takes the true peak above -1 dBTP, and nothing is limited. If the peak limit stops the song short of the target, the export message says which loudness it reached. To get closer, use a limiter on the Master (see Chapter 12).
 
 When you add compressed copies, Alien Studio renders the song once and writes all files together into a new export folder. MP3 is encoded at 320 kbps and M4A at 256 kbps stereo or 128 kbps mono.
 

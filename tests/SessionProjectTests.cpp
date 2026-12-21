@@ -1151,6 +1151,12 @@ static void exportSettingsFormatTests() {
         const auto saved = alien::serializeSessionProject(normalized);
         require(saved.contains("\"normalize\"") && alien::parseSessionProject(saved, parsed, error) && parsed.exportSettings.normalize
                 && parsed.exportSettings == normalized.exportSettings, "normalize round-trips");
+        auto loud = normalized; loud.exportSettings.loudnessTarget = -16;   // T2-03 (format 142)
+        const auto loudSaved = alien::serializeSessionProject(loud);
+        require(!saved.contains("loudnessTarget") && alien::parseSessionProject(loudSaved, parsed, error)
+                && parsed.exportSettings == loud.exportSettings, "a loudness target round-trips");
+        auto before = juce::JSON::parse(loudSaved); before.getDynamicObject()->setProperty("version", 141);
+        require(!alien::parseSessionProject(juce::JSON::toString(before), parsed, error), "a format 141 file cannot hold a loudness target");
         auto older = juce::JSON::parse(saved); older.getDynamicObject()->setProperty("version", 63);
         require(!alien::parseSessionProject(juce::JSON::toString(older), parsed, error), "a format 63 file cannot ask for normalizing");
         auto bad = juce::JSON::parse(saved); bad.getDynamicObject()->getProperty("export").getDynamicObject()->setProperty("normalize", 1);
@@ -1161,6 +1167,33 @@ static void exportSettingsFormatTests() {
     source.exportSettings.sampleRate = 32000;
     require(alien::serializeSessionProject(source).isEmpty(), "invalid export settings cannot be saved");
     std::cout << "PASS: export settings are saved" << std::endl;
+}
+
+// T2-03 (format 141): the mastering assistant's settings are saved with the project; the default writes nothing.
+static void masteringSettingsFormatTests() {
+    alien::SessionProjectData source, parsed; juce::String error;
+    require(!alien::serializeSessionProject(source).contains("\"mastering\""), "the default mastering settings write nothing");
+    source.mastering.target = alien::mastering::Settings::referenceTrackTarget;
+    source.mastering.strength = 0; source.mastering.character = 2;
+    source.mastering.level = alien::reference::Match::target; source.mastering.referencePath = "C:/music/reference.wav";
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.mastering == source.mastering, "mastering settings round-trip");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 140);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 141"), "a format 140 file cannot hold them");
+    old.getDynamicObject()->removeProperty("mastering");
+    require(alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && parsed.mastering.isDefault(), "an older project opens with the defaults");
+    for (int edit = 0; edit < 5; ++edit) {
+        auto root = juce::JSON::parse(json); auto* m = root.getDynamicObject()->getProperty("mastering").getDynamicObject();
+        if (edit == 0) m->setProperty("target", "loudest");
+        if (edit == 1) m->setProperty("strength", 1.5);
+        if (edit == 2) m->setProperty("customLufs", -90.0);
+        if (edit == 3) m->setProperty("referenceLevel", "louder");
+        if (edit == 4) m->removeProperty("reference");
+        require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "malformed mastering settings are refused");
+    }
+    source.mastering.strength = 5;
+    require(alien::serializeSessionProject(source).isEmpty(), "invalid mastering settings cannot be saved");
+    std::cout << "PASS: mastering settings are saved" << std::endl;
 }
 
 // P0 WS-2 (format 132): the external sync source a project follows.
@@ -1542,6 +1575,7 @@ int main() {
     mixLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();
+    masteringSettingsFormatTests();
     syncSourceFormatTests();
     automationLinksFormatTests();
     chordFormatTests();

@@ -1338,7 +1338,7 @@ int ProjectController::followedScene() const noexcept {
 }
 
 void ProjectController::applySceneTrigger(const SceneTrigger& trigger) {
-    if (trigger.hasTempo()) { engine.bpm.store(trigger.tempo); triggerApplied = true; }
+    if (trigger.hasTempo()) { engine.bpm.store(trigger.tempo); engine.linkTempoRequest.store(trigger.tempo); triggerApplied = true; }
     if (trigger.hasMeter()) {
         engine.sessionBarSteps.store(trigger.stepsPerBar(), std::memory_order_relaxed);
         sessionBeatsPerBar = trigger.beatsPerBar(); triggerApplied = true;
@@ -1618,7 +1618,9 @@ void ProjectController::pollAudioLoop() {
     }
     clip->buildWaveform();
     const auto name = doc.isValidCell(outcome.track, outcome.scene) ? doc.tracks[static_cast<std::size_t>(outcome.track)].name : juce::String("Track");
-    outcome.file = loopFolder.getNonexistentChildFile(juce::File::createLegalFileName(name + (outcome.overdub ? " overdub" : " loop")), ".wav", false);
+    auto naming = namingValues();
+    naming.track = name; naming.kind = outcome.overdub ? "overdub" : "loop";
+    outcome.file = loopFolder.getNonexistentChildFile(file_naming::fileName(doc.fileNaming.loop, "{track} {kind}", naming), ".wav", false);
     const std::atomic<bool> never{false};
     const auto& commit = outcome.overdub ? overdubAudioLoop : recordAudioLoop;
     if (!writeClipWav(outcome.file, *clip, never, outcome.error)) outcome.error = "The loop could not be saved: " + outcome.error;
@@ -1723,7 +1725,9 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     next.target=recorded_take::capture(doc);
     for (const int t : armed) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
-        const auto file = folder.getNonexistentChildFile(juce::File::createLegalFileName(track.name + " take"), ".wav", false);
+        auto naming = namingValues();
+        naming.track = track.name; naming.number = t + 1;
+        const auto file = folder.getNonexistentChildFile(file_naming::fileName(doc.fileNaming.take, "{track} take", naming), ".wav", false);
         juce::String error;
         // Tests that move the autosave folder keep take journals next to it too.
         const auto journals = recoveryDirectoryOverride() != juce::File{} ? recoveryDirectoryOverride().getChildFile("Recording Recovery")
@@ -1865,6 +1869,12 @@ bool ProjectController::applyRecordSettings(const RecordSettings& settings) {
 bool ProjectController::applyExportSettings(const ExportFileSettings& settings) {
     if (busy || !settings.valid()) return false;
     doc.exportSettings = settings;
+    return true;
+}
+
+bool ProjectController::applyMasteringSettings(const mastering::Settings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.mastering = settings;
     return true;
 }
 
@@ -2079,6 +2089,7 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     if(e.kind==tempo_edit::Kind::projectTempo && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     if(tempo_edit::apply(doc,e).isNotEmpty())return false;
     engine.bpm.store(doc.bpm);
+    if(e.kind==tempo_edit::Kind::projectTempo)engine.linkTempoRequest.store(doc.bpm);
     if(unfreezing){
         pushDocumentToEngine();
         status("Tracks unfrozen for tempo change.",{});
@@ -2092,10 +2103,12 @@ void ProjectController::auditionTempo(double bpm) {
     const double value=tempo_edit::rounded(juce::jlimit<double>(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm));
     if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
+    engine.linkTempoRequest.store(value);
 }
 
 void ProjectController::endTempoAudition() {
     engine.bpm.store(doc.bpm);
+    engine.linkTempoRequest.store(doc.bpm);
     if(engine.arrangementPreparing.load() && !warpWorkActive)publishArrangement();
 }
 

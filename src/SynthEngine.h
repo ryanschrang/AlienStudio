@@ -494,6 +494,7 @@ public:
     SynthEngine() noexcept { wavetable::tables(); }
     void prepare(double rate) noexcept {
         sampleRate = rate > 0 && std::isfinite(rate) ? rate : 44100;
+        gainSmoothing = gainCoefficient(sampleRate);
         allSoundOff();
     }
     void setPatch(Patch p) noexcept {
@@ -583,6 +584,7 @@ public:
         *chosen = Voice{};
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
         chosen->note = note; chosen->channel = channel; chosen->age = ++age;
+        chosen->ccGain = channelGain(channel);   // a new note starts at the level; only later changes ramp
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
         chosen->increment = std::min(0.45, hz / sampleRate);
         chosen->waveform = patch.waveform;
@@ -731,7 +733,8 @@ public:
     void setVolume(int channel, int value) noexcept { setLevel(volume, channel, value); }
     void setExpressionLevel(int channel, int value) noexcept { setLevel(expressionCc, channel, value); }
     // What the per-channel state PARITY-06 adds costs each SynthEngine, in bytes (the memory test counts it).
-    static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool);
+    static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool)
+        + maxVoices * sizeof(double) + sizeof(double);   // each voice's ramped level (with padding) and the ramp rate
     // CC 64: lifting the pedal releases the notes it was holding.
     void setSustain(int channel, int value) noexcept {
         if (channel < 0 || channel >= static_cast<int>(sustainDown.size())) return;
@@ -913,9 +916,12 @@ public:
             v.filtered += v.filterCoefficient * (value - v.filtered);
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
-            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel
-                * (v.channel >= 0 && v.channel < static_cast<int>(volume.size())
-                       ? static_cast<double>(volume[static_cast<std::size_t>(v.channel)] * expressionCc[static_cast<std::size_t>(v.channel)]) : 1.0);
+            // PARITY-06: CC 7 and CC 11 changes ramp (about 5 ms), so a controller lane makes no steps in the sound.
+            if (const float target = channelGain(v.channel); v.ccGain != target) {
+                v.ccGain += gainSmoothing * (target - v.ccGain);
+                if (std::abs(target - v.ccGain) < 1e-4f) v.ccGain = target;
+            }
+            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel * static_cast<double>(v.ccGain);
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -1127,6 +1133,7 @@ private:
         double unisonDetune{12.0}; std::array<double, unison::voices> unisonPhase{};      // INST-11 unison
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool sustained{};   // PARITY-06: its note-off came while the sustain pedal was down
+        float ccGain{1.0f};   // PARITY-06: CC 7 x CC 11 as this voice hears it, moving toward the channel's value
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
     std::array<Voice, maxVoices> voices{};
@@ -1144,6 +1151,12 @@ private:
         if (channel >= 0 && channel < static_cast<int>(which.size()))
             which[static_cast<std::size_t>(channel)] = static_cast<float>(std::clamp(value, 0, 127) / 127.0);
     }
+    float channelGain(int channel) const noexcept {
+        if (channel < 0 || channel >= static_cast<int>(volume.size())) return 1.0f;
+        return volume[static_cast<std::size_t>(channel)] * expressionCc[static_cast<std::size_t>(channel)];
+    }
+    static float gainCoefficient(double rate) noexcept { return static_cast<float>(1.0 - std::exp(-1.0 / (0.005 * rate))); }
+    float gainSmoothing{gainCoefficient(44100)};
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
     const TuningTable* tuning{};   // MIDI-09
 };

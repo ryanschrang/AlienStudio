@@ -144,6 +144,33 @@ static void gestures() {
     std::puts("PASS: drawing, dragging, selecting and auditioning with hidden rows");
 }
 
+// PARITY-06: dragging a note takes its controller lane points; points it only passes over stay.
+static void controllerDrag() {
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 16;
+    p.add(60, 0, 2);   // screen row 11 of the 24 shown from 48
+    p.setControllerPoint({0, 1, 10});
+    p.setControllerPoint({PianoRollPattern::toTicks(4), 1, 55});
+    editor.setPattern(p);
+    const std::vector<MidiControllerPoint> moved{{PianoRollPattern::toTicks(4), 1, 55}, {PianoRollPattern::toTicks(8), 1, 10}};
+    editor.mouseDown(mouse(editor, cell(11, 0.5f)));
+    editor.mouseDrag(mouse(editor, cell(11, 4.5f)));
+    editor.mouseDrag(mouse(editor, cell(11, 8.5f)));
+    editor.mouseUp(mouse(editor, cell(11, 8.5f)));
+    require(editor.getPattern().notes[0].startStep == 8 && editor.getPattern().controllers == moved,
+            "the point follows the dragged note and the one it passed over stays");
+    editor.undo();
+    require(samePianoRollPattern(editor.getPattern(), p), "one undo restores the note and the points");
+    // A note drawn over a point and placed by the same drag leaves the point where it was.
+    editor.mouseDown(mouse(editor, cell(10, 4.2f)));
+    editor.mouseDrag(mouse(editor, cell(10, 12.2f)));
+    editor.mouseUp(mouse(editor, cell(10, 12.2f)));
+    require(editor.getPattern().notes.size() == 2 && editor.getPattern().controllers == p.controllers,
+            "placing a new note moves no points");
+    std::puts("PASS: controller points follow a dragged note");
+}
+
 // Arrow keys step through the rows that are shown: in Scale rows, up from E is F, not a semitone that is hidden.
 static void arrows() {
     juce::Component host;
@@ -231,6 +258,41 @@ static void noteLanes() {
     require(!editor.removeNoteLane(), "one lane always stays");
 }
 
+static void controllerDrawModes() {
+    using Draw = PianoRollEditor::ControllerDraw;
+    constexpr int modulation = PianoRollEditor::controllerLaneFirst + 1;
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 16;
+    editor.setPattern(p);
+    editor.setNoteLane(static_cast<PianoRollEditor::NoteLane>(modulation));
+    const juce::Point<float> low{64.0f, 460.0f}, high{64.0f + 8 * stepWidth, 410.0f};
+    auto click = [&](juce::Point<float> at) { editor.mouseDown(mouse(editor, at)); editor.mouseUp(mouse(editor, at)); };
+
+    editor.setControllerDraw(Draw::line);
+    click(low);
+    require(editor.getPattern().controllers.empty(), "the first click only marks the start");
+    click(high);
+    const auto& line = editor.getPattern().controllers;
+    require(line.size() > 8 && line.front().tick == 0 && line.back().tick == 8 * 240 && line.front().value < line.back().value,
+            "the second click draws the line");
+    editor.undo();
+    require(editor.getPattern().controllers.empty(), "one undo removes the whole line");
+    click(low);
+    editor.setControllerDraw(Draw::steps);
+    editor.setControllerDraw(Draw::line);
+    click(high);
+    require(editor.getPattern().controllers.empty(), "changing the tool forgets the start point");
+
+    editor.setControllerDraw(Draw::steps);
+    editor.mouseDown(mouse(editor, low));
+    editor.mouseDrag(mouse(editor, high));
+    editor.mouseUp(mouse(editor, high));
+    const auto& steps = editor.getPattern().controllers;
+    require(steps.size() == 9, "a step drag writes one point per grid step");
+    for (const auto& point : steps) require(point.tick % 240 == 0, "on the grid");
+}
+
 static void stepRecording() {
     PianoRollEditor roll;
     PianoRollPattern p; p.loopSteps = 4;
@@ -262,10 +324,11 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
-    gestures();
+    gestures(); controllerDrag();
     arrows();
     spanishLabels();
     noteLanes();
+    controllerDrawModes();
     stepRecording();
     return 0;
 }

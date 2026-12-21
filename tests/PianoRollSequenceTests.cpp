@@ -1,3 +1,5 @@
+#include "PianoRollGroove.h"
+#include "PianoRollProcessing.h"
 #include "PianoRollSequence.h"
 #include "SynthEngine.h"
 #include <atomic>
@@ -897,6 +899,29 @@ static void envelopeControllerTests() {
     require(!pattern->valid(), "channel mode messages are not envelope targets");
 }
 
+// PARITY-06: step drawing holds one value per grid cell.
+static void controllerStepTests() {
+    auto pattern = std::make_unique<PianoRollPattern>();
+    pattern->loopSteps = 16;
+    require(pattern->setControllerPoint({100, 7, 10}) && pattern->setControllerPoint({300, 7, 20})
+            && pattern->setControllerPoint({100, 11, 5}), "step drawing fixture");
+    require(pattern->drawControllerSteps(7, 0, 0.0, 720, 1.0, 240), "draw steps");
+    std::vector<std::array<int, 3>> points;
+    for (const auto& p : pattern->controllers) points.push_back({p.tick, p.controller, p.value});
+    require(points == std::vector<std::array<int, 3>>{{0, 7, 0}, {100, 11, 5}, {240, 7, 42}, {480, 7, 85}, {720, 7, 127}},
+            "one point per cell, replacing that controller's points only");
+    require(!pattern->drawControllerSteps(7, 0, 0.0, 720, 1.0, 240), "drawing the same steps again changes nothing");
+    require(pattern->drawControllerSteps(7, 500, 0.5, 250, 0.25, 240), "drag backwards");
+    int at240 = -1, at480 = -1;
+    for (const auto& p : pattern->controllers) {
+        if (p.controller != 7) continue;
+        if (p.tick == 240) at240 = p.value;
+        if (p.tick == 480) at480 = p.value;
+    }
+    require(at240 == 32 && at480 == 64 && pattern->valid(), "the cells under both ends take the pointer's values");
+    require(!pattern->drawControllerSteps(7, 0, 1.0, 100, 1.0, 0), "no grid, no steps");
+}
+
 static void controllerPlaybackTests() {
     constexpr int bend = MidiControllerPoint::pitchBend;
     auto pattern = std::make_unique<PianoRollPattern>();
@@ -1047,10 +1072,83 @@ static void densePlaybackTest() {
     require(allocations.load() == before, "dense playback allocates nothing");
 }
 
+// PARITY-06: controller lane points follow the notes they belong to through moves and transforms.
+using Points = std::vector<MidiControllerPoint>;
+static int at(double steps) { return PianoRollPattern::toTicks(steps); }
+static void controllerFollowTests() {
+    constexpr int bend = MidiControllerPoint::pitchBend;
+    PianoRollPattern base;
+    const auto a = base.add(60, 0, 2);
+    const auto b = base.add(64, 4, 2);
+    for (const auto point : Points{{0, 1, 10}, {at(2), bend, 8192}, {at(3), 1, 30}, {at(4), 1, 40}, {at(20), 1, 99}})
+        base.setControllerPoint(point);
+    const auto moved = [&](auto edit) {
+        auto after = base;
+        edit(after);
+        followNotes(base, after);
+        require(after.valid(), "the followed pattern is valid");
+        return after.controllers;
+    };
+    require(moved([&](auto& p) { p.move(a, 60, 8); })
+        == Points{{at(3), 1, 30}, {at(4), 1, 40}, {at(8), 1, 10}, {at(10), bend, 8192}, {at(20), 1, 99}},
+        "a moved note takes its points and its end reset; points outside its time stay");
+    require(moved([&](auto& p) { p.move(a, 72, 0); p.resize(b, 3); }) == base.controllers,
+        "transposing and resizing leave points alone");
+    require(moved([&](auto& p) { p.move(a, 60, 1); p.move(b, 64, 5); })
+        == Points{{at(1), 1, 10}, {at(3), bend, 8192}, {at(4), 1, 30}, {at(5), 1, 40}, {at(20), 1, 99}},
+        "a group move carries the whole block");
+
+    // Shared with a note that stays.
+    PianoRollPattern chord;
+    const auto low = chord.add(48, 0, 4);
+    chord.add(60, 0, 4);
+    chord.setControllerPoint({at(1), 1, 55});
+    auto shifted = chord;
+    shifted.move(low, 48, 8);
+    followNotes(chord, shifted);
+    require(shifted.controllers == chord.controllers, "a point under a note that stays is not taken away");
+
+    // The process functions carry the points too.
+    auto pattern = base;
+    PianoRollSelection all; all.selectAll(pattern);
+    require(processStretch(pattern, all, {2.0}).changed(), "stretch");
+    require(pattern.controllers == Points{{0, 1, 10}, {at(4), bend, 8192}, {at(6), 1, 30}, {at(8), 1, 40}, {at(20), 1, 99}},
+        "stretch scales the points with the notes");
+    pattern = base;
+    require(processReverse(pattern, all).changed(), "reverse");
+    require(pattern.controllers == Points{{at(0), 1, 40}, {at(4), 1, 10}, {at(6), bend, 8192}, {at(7), 1, 30}, {at(20), 1, 99}},
+        "reverse keeps each note's points with it");
+
+    PianoRollPattern late;
+    const auto off = late.add(60, 1.25, 1);
+    late.setControllerPoint({at(1.25), MidiControllerPoint::channelPressure, 70});
+    PianoRollSelection one; one.add(off);
+    require(processQuantize(late, one, {1.0, 1.0, 0.0}).changed(), "quantize");
+    require(late.controllers == Points{{at(1), MidiControllerPoint::channelPressure, 70}}, "quantize carries the point");
+
+    // An arpeggiated chord's points stay with its first note.
+    PianoRollPattern strummed;
+    strummed.add(60, 0, 4); strummed.add(64, 0, 4);
+    strummed.setControllerPoint({at(.5), 1, 12});
+    PianoRollSelection both; both.selectAll(strummed);
+    require(processArpeggiate(strummed, both).changed(), "arpeggiate");
+    require(strummed.controllers == Points{{at(.5), 1, 12}}, "arpeggiate leaves the chord's points");
+
+    // Committing a groove moves notes, so their points go too.
+    PianoRollPattern straight;
+    straight.add(60, 1, 1);
+    straight.setControllerPoint({at(1), 1, 40});
+    groove::Template swung; swung.grid[1].timingTicks = 60;
+    const auto committed = groove::apply(straight, swung, {100, 0, 0, 100});
+    require(committed && committed->controllers == Points{{at(1) + 60, 1, 40}}, "a committed groove carries the point");
+}
+
 int main() {
+    controllerFollowTests();
     densePlaybackTest();
     performanceNoteTests();
     controllerPointTests();
+    controllerStepTests();
     controllerPlaybackTests();
     modulationEnvelopeTests();
     envelopeControllerTests();

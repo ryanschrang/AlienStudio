@@ -375,6 +375,7 @@ public:
         pluginPanel.spectrumView().onResetMixAverage = [this] { mixSpectrumAverage.clear(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
+        pluginPanel.onMasteringSettingsChanged = [this](const alien::mastering::Settings& s) { commitMasteringSettings(s); };
         pluginPanel.onCompareMaster = [this](bool on) {
             engine.masterCompare.comparing.store(on);
             pluginPanel.setCompareMaster(on, engine.masterCompare.matchDbNow());
@@ -901,6 +902,7 @@ private:
                 case Menu::undo:undo();break;
                 case Menu::redo:redo();break;
                 case Menu::undoHistory:showUndoHistory();break;
+                case Menu::fileNaming:showFileNaming();break;
                 case Menu::devices:case Menu::midiSettings:workspace.showDevices(true);break;
                 case Menu::keyboard:
                     // Release the UI's held notes without interrupting external MIDI or playback.
@@ -1411,6 +1413,7 @@ private:
         };
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
+        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity); };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
         pianoRoll.onImportMidiFile = [this](const juce::File& file) {
@@ -1718,6 +1721,7 @@ private:
         else
             devicesView.setPreset(d.livePreset);
         devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
+        showMasteringSettings();
         mixerPanel.rebuild();
         stepsView.refresh();
         rackView.refresh();
@@ -1875,7 +1879,9 @@ private:
     // Takes go next to the saved project (in "<project> takes"), or in Documents for an unsaved one.
     juce::File songTakeFolder() const {
         const auto project = controller.currentFile();
-        if (project.existsAsFile()) return project.getSiblingFile(project.getFileNameWithoutExtension() + " takes");
+        if (project.existsAsFile())   // REQ-24: the project's own folder layout, "<project> takes" unless changed
+            return alien::file_naming::folderBelow(project.getParentDirectory(), controller.document().fileNaming.takesFolder,
+                                                   "{project} takes", controller.namingValues());
         return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Alien Studio takes");
     }
     // REQ-08: pick a project, tick the tracks to bring in, import them as one Undo step.
@@ -2442,7 +2448,6 @@ private:
         const bool stepMode = engine.patternMode.load() == 0;
         const int currentStep = stepMode && isPlaying ? engine.currentStep.load() : -1;
         stepsView.setPlayhead(currentStep);
-        stepsView.setPlaying(isPlaying && stepMode);
         const auto& d = controller.document();
         const bool rackMode = engine.patternMode.load() == 3;
         const int rackStep = rackMode && isPlaying ? engine.rackStep.load() : -1;
@@ -3346,7 +3351,9 @@ private:
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
-        window->addComboBox("normalize", {"No normalizing", "Normalize to -1 dBTP"}, "Normalize");
+        juce::StringArray levelling{"No normalizing", "Normalize to -1 dBTP"};
+        for (const int lufs : alien::ExportFileSettings::loudnessTargets) levelling.add("Normalize to " + juce::String(lufs) + " LUFS (peaks under -1 dBTP)");
+        window->addComboBox("normalize", levelling, "Normalize");
         // Hardware (External Instrument, External Audio Effect) only runs on the audio device, so a project that uses any
         // is exported in real time: the Song plays once through the device while the mix is recorded.
         const auto hardware = alien::externalDeviceBlockingRender(alien::toProjectData(controller.document()), -1);
@@ -3369,7 +3376,10 @@ private:
         window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
         window->getComboBoxComponent("bits")->setSelectedItemIndex(last.bitDepth == 16 ? 0 : last.bitDepth == 24 ? 1 : 2, juce::dontSendNotification);
         window->getComboBoxComponent("dither")->setSelectedItemIndex(last.dither ? 0 : 1, juce::dontSendNotification);
-        window->getComboBoxComponent("normalize")->setSelectedItemIndex(last.normalize ? 1 : 0, juce::dontSendNotification);
+        const auto& targets = alien::ExportFileSettings::loudnessTargets;   // item 2 on: one per loudness target
+        const auto lastTarget = std::find(targets.begin(), targets.end(), last.loudnessTarget);
+        window->getComboBoxComponent("normalize")->setSelectedItemIndex(!last.normalize ? 0
+            : lastTarget == targets.end() ? 1 : 2 + static_cast<int>(lastTarget - targets.begin()), juce::dontSendNotification);
         window->getComboBoxComponent("rate")->setSelectedItemIndex(static_cast<int>(std::find(offered.begin(), offered.end(), last.sampleRate) - offered.begin()),
                                                                      juce::dontSendNotification);
         window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
@@ -3392,7 +3402,10 @@ private:
             const int bits = window->getComboBoxComponent("bits")->getSelectedItemIndex();
             settings.bitDepth = bits == 0 ? 16 : bits == 2 ? 32 : 24;
             settings.dither = window->getComboBoxComponent("dither")->getSelectedItemIndex() == 0;
-            settings.normalize = window->getComboBoxComponent("normalize")->getSelectedItemIndex() == 1;
+            const int levelling = window->getComboBoxComponent("normalize")->getSelectedItemIndex();
+            settings.normalize = levelling >= 1;
+            if (levelling >= 2 && levelling - 2 < static_cast<int>(alien::ExportFileSettings::loudnessTargets.size()))
+                settings.loudnessTarget = alien::ExportFileSettings::loudnessTargets[static_cast<std::size_t>(levelling - 2)];
             const auto& rateChoices = alien::ExportFileSettings::sampleRates;
             settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
@@ -3455,7 +3468,8 @@ private:
             }
         }
         if (delivery.hasCopies()) {
-            const auto name = juce::File::createLegalFileName(projectName()).substring(0, 64).trim() + " export";
+            const auto name = alien::file_naming::fileName(controller.document().fileNaming.exportName, "{project}",
+                                                           exportNamingValues()).substring(0, 64).trim() + " export";
             exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for the audio files");
             exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                 [safe, from, to, settings, delivery, name, realtime](const juce::FileChooser& chooser) {
@@ -3466,7 +3480,13 @@ private:
             return;
         }
         const juce::String extension = settings.extension();
-        exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), juce::File{}, "*" + extension);
+        // REQ-24: a naming pattern of your own is offered as the file name.
+        const auto& naming = controller.document().fileNaming;
+        const auto offered = naming.exportName == alien::FileNaming{}.exportName ? juce::File{}
+            : (controller.currentFile().existsAsFile() ? controller.currentFile().getParentDirectory()
+                                                       : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory))
+                  .getChildFile(alien::file_naming::fileName(naming.exportName, "{project}", exportNamingValues()) + extension);
+        exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), offered, "*" + extension);
         exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
             [safe, from, to, settings, delivery, extension, realtime](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult() != juce::File{})
@@ -3748,15 +3768,52 @@ private:
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
     }
 
+    alien::file_naming::Values exportNamingValues() {
+        auto v = controller.namingValues();
+        if (controller.currentFile() == juce::File{}) v.project = projectName();
+        return v;
+    }
+    // REQ-24: the patterns new files are named by.
+    void showFileNaming() {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        auto* window = new juce::AlertWindow("File naming",
+            "Wildcards: {project} {date} {time} {bpm}. Takes and loops: {track}; loops: {kind}. Renders: {source}. Stems: {number} {name}.\n"
+            "The takes folder is made beside the project; / starts a subfolder.", juce::MessageBoxIconType::NoIcon, this);
+        const auto current = controller.document().fileNaming;
+        window->addTextEditor("take", current.take, "Take");
+        window->addTextEditor("loop", current.loop, "Loop");
+        window->addTextEditor("render", current.render, "Rendered clip (before its suffix)");
+        window->addTextEditor("export", current.exportName, "Song export");
+        window->addTextEditor("stem", current.stem, "Track stem");
+        window->addTextEditor("stemsFolder", current.stemsFolder, "Stems folder");
+        window->addTextEditor("takesFolder", current.takesFolder, "Takes folder");
+        window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Use defaults", 2);
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        const juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int ok) {
+            if (safe == nullptr || ok == 0) return;
+            alien::FileNaming n;
+            if (ok == 1) {
+                n.take = window->getTextEditorContents("take"); n.loop = window->getTextEditorContents("loop");
+                n.render = window->getTextEditorContents("render"); n.exportName = window->getTextEditorContents("export");
+                n.stem = window->getTextEditorContents("stem"); n.stemsFolder = window->getTextEditorContents("stemsFolder");
+                n.takesFolder = window->getTextEditorContents("takesFolder");
+            }
+            const auto result = alien::command::CommandEngine(safe->controller).execute(alien::command::SetFileNaming{n});
+            if (!result.ok) safe->timelineView.setStatus(result.error);
+        }), true);
+    }
     void chooseStemExport(std::int64_t from, std::int64_t to) {
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
         exportFileChooser = std::make_unique<juce::FileChooser>("Choose parent folder for stems", juce::File{}, "*");
         juce::Component::SafePointer<MainComponent> safe(this);
+        const auto stemsName = alien::file_naming::fileName(controller.document().fileNaming.stemsFolder, "Alien Studio stems", exportNamingValues());
         exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [safe, from, to](const juce::FileChooser& chooser) {
+            [safe, from, to, stemsName](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult().isDirectory())
-                    safe->exportWav(chooser.getResult().getNonexistentChildFile("Alien Studio stems", "", false), from, to, true);
+                    safe->exportWav(chooser.getResult().getNonexistentChildFile(stemsName, "", false), from, to, true);
             });
     }
     // REQ-25: "Save preview": render the Song's first seconds to a temporary file, then keep them beside the project.
@@ -3815,6 +3872,7 @@ private:
         alien::WavExportOptions options;
         options.fromTick = from; options.toTick = to; options.stems = stems;
         options.consolidate = consolidate.has_value();
+        options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
@@ -3907,6 +3965,8 @@ private:
                 + " dBTP  |  Sample peak " + dbfs(levels->peak)
                 + " dBFS  |  RMS " + dbfs(levels->rms)
                 + " dBFS  |  " + summary;
+            if (const auto note = options.file.loudnessNote(levels->integratedLufs); note.isNotEmpty())
+                summary = note + "  |  " + summary;
         }
         return summary;
     }
@@ -5091,6 +5151,9 @@ private:
     void analyseAndMaster() {
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
         if(const auto why=alien::mastering::assistantRefusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
+        if(controller.document().mastering.target==alien::mastering::Settings::referenceTrackTarget&&!referenceAudio){
+            pluginPanel.setStatus("The reference track is not loaded. Load it from Reference..., or choose another target.");return;
+        }
         const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("Alien Studio mastering analysis",".wav",false);
         masteringTarget=pluginPanel.masteringAnalysisTarget();   // the target as chosen when the analysis began
         masteringStrength=pluginPanel.assistantStrength(); masteringCharacter=pluginPanel.assistantCharacter();
@@ -5100,8 +5163,9 @@ private:
     alien::mastering::Target masteringTarget=alien::mastering::targets.front();   // T2-03: the assistant target for the analysis in progress
     alien::mastering::Strength masteringStrength=alien::mastering::strengths[alien::mastering::defaultStrength];
     alien::mastering::ChainPreset masteringCharacter=alien::mastering::chainPresets.front();
-    // T2-03: the mastering reference for this session: the decoded file, its measured loudness and whether its level is
-    // matched to the chosen target. Not saved with the project.
+    // T2-03: the mastering reference: the decoded file and its measured loudness. The project saves its path and how its
+    // level is matched.
+    juce::String referenceRequestedPath;   // the project's reference path this session has already tried to read
     std::shared_ptr<const alien::SessionAudioClip> referenceAudio;
     std::optional<double> referenceLufs;
     juce::String referenceName;
@@ -5145,52 +5209,97 @@ private:
         menu.addItem(2,"Match my mix's loudness (measured on Master)",referenceAudio!=nullptr,referenceMatch==M::mix);
         menu.addItem(4,"Match the mastering target",referenceAudio!=nullptr,referenceMatch==M::target);
         menu.addItem(5,"Play it as it is",referenceAudio!=nullptr,referenceMatch==M::asIs);
-        menu.addItem(3,"Remove reference",referenceAudio!=nullptr);
+        menu.addItem(3,"Remove reference",referenceAudio!=nullptr||controller.document().mastering.referencePath.isNotEmpty());
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.referenceButton()),[safe](int id){
             if(safe==nullptr)return;
             if(id==1)safe->chooseReference();
             else if(id==2||id==4||id==5){
-                safe->referenceMatch=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
-                safe->publishReference();
+                auto next=safe->controller.document().mastering;
+                next.level=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
+                safe->commitMasteringSettings(next);
             }
-            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->pluginPanel.setReferenceTarget(std::nullopt);safe->publishReference();
-                           safe->pluginPanel.setStatus("Reference removed.");}
+            else if(id==3){
+                auto next=safe->controller.document().mastering;
+                next.referencePath.clear();
+                if(next.target==alien::mastering::Settings::referenceTrackTarget)next.target=0;
+                if(safe->commitMasteringSettings(next))safe->pluginPanel.setStatus("Reference removed.");
+            }
         });
     }
-    // Decodes and measures the file on a worker thread; the engine gets it as one immutable snapshot.
+    // One Undo step; the panel and the reference then follow the project.
+    bool commitMasteringSettings(const alien::mastering::Settings& settings) {
+        const auto result=alien::command::CommandEngine(controller).execute(alien::command::SetMasteringSettings{settings});
+        showMasteringSettings();
+        if(!result.ok)pluginPanel.setStatus("The mastering settings cannot be changed while the project is busy.");
+        return result.ok;
+    }
+    // Shows the project's mastering settings, after a change, Undo or opening a project, and reads its reference track.
+    void showMasteringSettings() {
+        const auto& s=controller.document().mastering;
+        pluginPanel.setMasteringSettings(s);
+        const bool levelChanged=referenceMatch!=s.level;
+        referenceMatch=s.level;
+        if(s.referencePath!=referenceRequestedPath){
+            referenceRequestedPath=s.referencePath;
+            ++referenceRequest;   // a read still running is for another project or choice
+            clearReference();
+            if(s.referencePath.isEmpty())return;
+            const juce::File file(s.referencePath);
+            if(juce::File::isAbsolutePath(s.referencePath)&&file.existsAsFile())loadReference(file,false);
+            else pluginPanel.setStatus("Reference track not found: "+s.referencePath);
+        }
+        else if(levelChanged&&referenceAudio)publishReference();
+    }
+    void clearReference() {
+        referenceAudio.reset();referenceLufs.reset();referenceName.clear();
+        pluginPanel.setReferenceTarget(std::nullopt);
+        publishReference();
+    }
     void chooseReference() {
         referenceChooser=std::make_unique<juce::FileChooser>("Load a reference track",juce::File{},alien::audio_import::wildcard);
         juce::Component::SafePointer<MainComponent> safe(this);
-        const int request=++referenceRequest;
-        referenceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe,request](const juce::FileChooser& chooser){
+        referenceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& chooser){
             const auto file=chooser.getResult();
-            if(!safe||safe->referenceRequest!=request||file==juce::File{})return;
-            safe->pluginPanel.setStatus("Reading and measuring "+file.getFileName()+"...");
-            std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,request,file]{
-                auto decoded=alien::decodeSessionAudioClip(file,false);
-                std::optional<double> lufs;
-                alien::spectrum::Bands balance;
-                std::optional<std::array<double,alien::SpectralBalance48k::count>> tonal;   // T2-03: for Match the reference track
-                if(decoded.clip){
-                    lufs=alien::reference::loudness(*decoded.clip);
-                    tonal=alien::reference::balance(*decoded.clip);
-                    const auto& clip=*decoded.clip;
-                    balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
-                }
-                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance),tonal]()mutable{
-                    if(!safe||safe->referenceRequest!=request)return;
-                    if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
-                    safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
-                    safe->referenceSpectrum=std::move(balance);
-                    safe->pluginPanel.setReferenceTarget(lufs&&tonal?std::optional(alien::mastering::referenceTarget(*lufs,*tonal)):std::nullopt);
-                    safe->publishReference();
-                    safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
-                });
-                return juce::ThreadPoolJob::jobHasFinished;
-            };
-            safe->audioWorkPool.addJob(std::move(job));
+            if(safe!=nullptr&&file!=juce::File{})safe->loadReference(file,true);
         });
+    }
+    // Decodes and measures the file on a worker thread; the engine gets it as one immutable snapshot. A file the user
+    // chose is saved in the project once it has been read, so one that cannot be read leaves the project as it was.
+    void loadReference(const juce::File& file,bool chosen) {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const int request=++referenceRequest;
+        pluginPanel.setStatus("Reading and measuring "+file.getFileName()+"...");
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,request,file,chosen]{
+            auto decoded=alien::decodeSessionAudioClip(file,false);
+            std::optional<double> lufs;
+            alien::spectrum::Bands balance;
+            std::optional<std::array<double,alien::SpectralBalance48k::count>> tonal;   // T2-03: for Match the reference track
+            if(decoded.clip){
+                lufs=alien::reference::loudness(*decoded.clip);
+                tonal=alien::reference::balance(*decoded.clip);
+                const auto& clip=*decoded.clip;
+                balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
+            }
+            juce::MessageManager::callAsync([safe,request,file,chosen,decoded=std::move(decoded),lufs,balance=std::move(balance),tonal]()mutable{
+                if(!safe||safe->referenceRequest!=request)return;
+                if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
+                if(chosen){
+                    auto next=safe->controller.document().mastering;
+                    next.referencePath=file.getFullPathName();
+                    const auto previous=safe->referenceRequestedPath;
+                    safe->referenceRequestedPath=next.referencePath;   // already read: do not read it again
+                    if(!safe->commitMasteringSettings(next)){safe->referenceRequestedPath=previous;return;}
+                }
+                safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
+                safe->referenceSpectrum=std::move(balance);
+                safe->pluginPanel.setReferenceTarget(lufs&&tonal?std::optional(alien::mastering::referenceTarget(*lufs,*tonal)):std::nullopt);
+                safe->publishReference();
+                safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
+            });
+            return juce::ThreadPoolJob::jobHasFinished;
+        };
+        audioWorkPool.addJob(std::move(job));
     }
 
     void finishMasteringAnalysis(bool ok, const juce::String& error, const std::optional<alien::MasterExportLevels>& levels, const juce::String& pluginFailures) {

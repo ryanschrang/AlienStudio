@@ -1,5 +1,6 @@
 #pragma once
 #include "MasteringTargets.h"
+#include "MasteringSettings.h"
 #include "SpectrumView.h"
 #include <charconv>
 #include <cmath>
@@ -73,7 +74,7 @@ public:
         setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
         addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
-        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. Not saved with the project.");
+        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. The project remembers which file you chose.");
         reference.onClick=[this]{if(onReferenceMenu)onReferenceMenu();};
         addChildComponent(hearReference); hearReference.setButtonText("Hear reference"); hearReference.setName("Hear reference");
         hearReference.setClickingTogglesState(true);
@@ -84,7 +85,7 @@ public:
         compareMaster.setClickingTogglesState(true);
         compareMaster.setTooltip("While the transport plays, hear the mix before Master FX, turned to the same loudness as after them, so you hear what the chain does to the sound rather than to the level. Click again to hear Master FX.");
         compareMaster.onClick=[this]{if(onCompareMaster)onCompareMaster(compareMaster.getToggleState());};
-        // The assistant's target (T2-03): a loudness and balance for the kind of music. Kept for the session, not saved.
+        // The assistant's target (T2-03): a loudness and balance for the kind of music. Saved with the project.
         addChildComponent(masteringTarget); masteringTarget.setName("Mastering target");
         for(std::size_t i=0;i<alien::mastering::targets.size();++i){
             const auto& t=alien::mastering::targets[i];
@@ -101,6 +102,10 @@ public:
                 editMasteringLoudness();
             } else if (selected > 0) {
                 selectedMasteringTargetId = selected;
+                auto next = masteringSettings;
+                next.target = selected == customMasteringTargetId ? alien::mastering::Settings::customTarget
+                    : selected == referenceMasteringTargetId ? alien::mastering::Settings::referenceTrackTarget : selected - 1;
+                changeMasteringSettings(next);
                 if (onMasteringTargetChanged) onMasteringTargetChanged();
             }
         };
@@ -110,7 +115,9 @@ public:
             strengthChoice.addItem(juce::String("Strength: ")+alien::mastering::strengths[i].name,static_cast<int>(i)+1);
         strengthChoice.setSelectedId(alien::mastering::defaultStrength+1,juce::dontSendNotification);
         strengthChoice.setTooltip("How far Analyse and master moves toward the target. Light moves the EQ less and closes half of the loudness gap; Strong moves the EQ more.");
+        strengthChoice.onChange=[this]{auto next=masteringSettings;next.strength=juce::jmax(0,strengthChoice.getSelectedId()-1);changeMasteringSettings(next);};
         addChildComponent(characterChoice); characterChoice.setName("Compressor character");
+        characterChoice.onChange=[this]{auto next=masteringSettings;next.character=juce::jmax(0,characterChoice.getSelectedId()-1);changeMasteringSettings(next);};
         for(std::size_t i=0;i<alien::mastering::chainPresets.size();++i)
             characterChoice.addItem(juce::String("Compressor: ")+alien::mastering::chainPresets[i].name,static_cast<int>(i)+1);
         characterChoice.setSelectedId(1,juce::dontSendNotification);
@@ -384,10 +391,27 @@ public:
     void setReferenceTarget(std::optional<alien::mastering::Target> target) {
         referenceMasteringTarget = std::move(target);
         masteringTarget.setItemEnabled(referenceMasteringTargetId, referenceMasteringTarget.has_value());
+        if (referenceMasteringTarget && masteringSettings.target == alien::mastering::Settings::referenceTrackTarget) {
+            selectedMasteringTargetId = referenceMasteringTargetId;
+            masteringTarget.setSelectedId(referenceMasteringTargetId, juce::dontSendNotification);
+        }
         if (!referenceMasteringTarget && (selectedMasteringTargetId == referenceMasteringTargetId || masteringTarget.getSelectedId() == referenceMasteringTargetId)) {
             selectedMasteringTargetId = 1;
             masteringTarget.setSelectedId(1, juce::dontSendNotification);
         }
+    }
+    // Shows the project's mastering settings. "Match the reference track" is shown once the reference has been read.
+    std::function<void(const alien::mastering::Settings&)> onMasteringSettingsChanged;
+    void setMasteringSettings(const alien::mastering::Settings& settings) {
+        using Settings = alien::mastering::Settings;
+        masteringSettings = settings;
+        strengthChoice.setSelectedId(settings.strength + 1, juce::dontSendNotification);
+        characterChoice.setSelectedId(settings.character + 1, juce::dontSendNotification);
+        if (settings.target == Settings::customTarget) showCustomTarget(settings.customLufs, settings.customTilt, settings.customLow);
+        selectedMasteringTargetId = settings.target == Settings::customTarget ? customMasteringTargetId
+            : settings.target == Settings::referenceTrackTarget ? (referenceMasteringTarget ? referenceMasteringTargetId : 1)
+            : settings.target + 1;
+        masteringTarget.setSelectedId(selectedMasteringTargetId, juce::dontSendNotification);
     }
     void setReference(bool loaded, bool listening, const juce::String& description) {
         hearReference.setEnabled(loaded);
@@ -727,6 +751,20 @@ private:
     bool hasCustomMasteringTarget = false;
     alien::mastering::Target customMasteringTarget = alien::mastering::targets.front();
 
+    alien::mastering::Settings masteringSettings;
+    void changeMasteringSettings(const alien::mastering::Settings& next) {
+        if (next == masteringSettings) return;
+        masteringSettings = next;
+        if (onMasteringSettingsChanged) onMasteringSettingsChanged(next);
+    }
+    void showCustomTarget(double lufs, double tilt, double low) {
+        customMasteringTarget = {"Custom loudness", lufs, tilt, low};
+        const auto label = "Custom (" + juce::String(lufs, 2) + " LUFS)";
+        if (!hasCustomMasteringTarget) masteringTarget.addItem(label, customMasteringTargetId);
+        else masteringTarget.changeItemText(customMasteringTargetId, label);
+        hasCustomMasteringTarget = true;
+    }
+
     void editMasteringLoudness() {
         auto* dialog = new juce::AlertWindow("Custom mastering loudness",
             "Enter a target between -30 and -6 LUFS. The current tonal balance is kept.",
@@ -747,16 +785,13 @@ private:
                 panel->setStatus("Enter a loudness target between -30 and -6 LUFS.");
                 return;
             }
-            panel->customMasteringTarget = {"Custom loudness", lufs, balance.tiltDbPerOctave, balance.lowDb};
-            const auto label = "Custom (" + juce::String(lufs, 2) + " LUFS)";
-            auto& chooser = panel->masteringTarget;
-            if (!panel->hasCustomMasteringTarget)
-                chooser.addItem(label, customMasteringTargetId);
-            else
-                chooser.changeItemText(customMasteringTargetId, label);
-            panel->hasCustomMasteringTarget = true;
+            panel->showCustomTarget(lufs, balance.tiltDbPerOctave, balance.lowDb);
             panel->selectedMasteringTargetId = customMasteringTargetId;
-            chooser.setSelectedId(customMasteringTargetId, juce::dontSendNotification);
+            panel->masteringTarget.setSelectedId(customMasteringTargetId, juce::dontSendNotification);
+            auto next = panel->masteringSettings;
+            next.target = alien::mastering::Settings::customTarget;
+            next.customLufs = lufs; next.customTilt = balance.tiltDbPerOctave; next.customLow = balance.lowDb;
+            panel->changeMasteringSettings(next);
             if (panel->onMasteringTargetChanged) panel->onMasteringTargetChanged();
         }), true);
     }

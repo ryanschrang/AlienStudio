@@ -68,8 +68,9 @@ public:
         if (!active() || !edited.valid() || edited.loopSteps != combinedPattern->loopSteps) return false;
         std::vector<std::shared_ptr<PianoRollPattern>> parts;
         for (std::size_t s = 0; s < clips.size(); ++s) {
-            auto part = std::make_shared<PianoRollPattern>();
-            part->loopSteps = edited.loopSteps;
+            // The editor changes only notes: everything else (controller lanes, envelopes, groove) stays the clip's own.
+            auto part = std::make_shared<PianoRollPattern>(*clips[s].pattern);
+            part->notes.clear();
             parts.push_back(std::move(part));
         }
         auto known = owners;
