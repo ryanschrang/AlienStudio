@@ -190,7 +190,10 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongLength>(&command)) { object->setProperty("bars", c->bars); return result; }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        if (r.isMidiFx()) {
+        if (r.isMix()) {
+            object->setProperty("stage", r.mixStage == 0 ? "master" : r.mixStage == 1 ? "return" : "bus"); object->setProperty("rack", r.mixIndex);
+            object->setProperty("parameter", juce::String(automation_edit::parameterName(r.parameter)));
+        } else if (r.isMidiFx()) {
             object->setProperty("track", r.track); object->setProperty("device", r.fxDevice); object->setProperty("param", r.fxParam);
         } else if (r.isMacro()) {
             object->setProperty("stage", detail::stageName(r.stage)); object->setProperty("rack", r.rack); object->setProperty("macro", r.macro);
@@ -788,6 +791,23 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     // string, as arguments() writes it) and "parameterId", or a rack macro's "stage", "rack" and "macro" (0 to 7).
     auto automationLane = [&] {
         automation_edit::LaneRef lane;
+        // A mixer strip's lane (PARITY-33 part 5): "stage" master, return or bus, its "rack" slot, and a "parameter" (volume or pan).
+        if (object != nullptr && object->hasProperty("stage") && object->hasProperty("parameter") && !object->hasProperty("macro")) {
+            if (ok && (object->hasProperty("track") || object->hasProperty("instance") || object->hasProperty("parameterId") || object->hasProperty("device") || object->hasProperty("param"))) {
+                error = commandName + " takes a mixer strip's stage, rack and parameter, not a track, plugin or MIDI effect lane as well."; ok = false; return lane;
+            }
+            const auto stageText = text("stage"), parameterText = text("parameter");
+            const int slot = object->hasProperty("rack") ? integer("rack") : 0;
+            if (!ok) return lane;
+            const auto parameter = automation_edit::parameterNamed(parameterText);
+            if (stageText == "master") lane.mixStage = 0;
+            else if (stageText == "return") lane.mixStage = 1;
+            else if (stageText == "bus") lane.mixStage = 2;
+            else { error = commandName + " needs a \"stage\" of master, return or bus for a mixer lane."; ok = false; return lane; }
+            if (!parameter || (*parameter != automation::Parameter::volume && *parameter != automation::Parameter::pan)) { error = commandName + " needs a mixer lane's \"parameter\" to be volume or pan."; ok = false; return lane; }
+            lane.mixIndex = slot; lane.parameter = *parameter;
+            return lane;
+        }
         if (object != nullptr && (object->hasProperty("device") || object->hasProperty("param"))) {
             if (ok && (object->hasProperty("stage") || object->hasProperty("macro") || object->hasProperty("instance") || object->hasProperty("parameter"))) {
                 error = commandName + " takes a MIDI effect's track, device and param, not a macro, plugin or mixer lane as well."; ok = false; return lane;

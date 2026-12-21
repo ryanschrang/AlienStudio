@@ -184,7 +184,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        const auto lane = r.isMidiFx()
+        const auto lane = r.isMix()
+            ? "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of "
+                + (r.mixStage == 0 ? juce::String("the master") : r.mixStage == 1 ? "return " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + r.mixIndex)) : "bus " + juce::String(r.mixIndex + 1))
+            : r.isMidiFx()
             ? "the automation of MIDI effect " + juce::String(r.fxDevice) + " parameter " + juce::String(r.fxParam + 1) + " of " + detail::trackTitle(d, r.track)
             : r.isMacro()
             ? "the automation of macro " + juce::String(r.macro + 1) + " of " + detail::rackTitle(d, r.stage, r.rack)

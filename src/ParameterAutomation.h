@@ -112,6 +112,54 @@ struct MidiFxLane {
     bool put(Point point) { return normalized::put(points, point); }
     float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
 };
+// PARITY-33 part 5: the master's volume, and a return's or a group bus's volume or pan, over the Song. These strips are not
+// Session tracks, so they have lanes of their own: `stage` names the strip, `index` the return slot or bus (0 for the master),
+// and `parameter` is volume or pan (the master has only volume). The values are the strip's own: volume 0 to 2 (the master
+// 0 to 4, the same limit as its fader), pan -1 to 1. A lane of a return or bus that is gone keeps its points and moves nothing.
+enum class MixStage : int { master = 0, returnTrack = 1, bus = 2 };
+inline constexpr float maxMasterVolume = 4.0f;   // TrackMixer.h's maxMasterGain, which the engine checks stays equal
+inline int mixStrips(MixStage stage) noexcept { return stage == MixStage::master ? 1 : stage == MixStage::returnTrack ? maxReturns : maxBuses; }
+inline bool validMixTarget(MixStage stage, int index, Parameter parameter) noexcept {
+    const bool known = stage == MixStage::master || stage == MixStage::returnTrack || stage == MixStage::bus;
+    if (!known || index < 0 || index >= mixStrips(stage)) return false;
+    return parameter == Parameter::volume || (parameter == Parameter::pan && stage != MixStage::master);
+}
+inline float mixMinimum(Parameter parameter) noexcept { return parameter == Parameter::pan ? -1.0f : 0.0f; }
+inline float mixMaximum(MixStage stage, Parameter parameter) noexcept {
+    return parameter == Parameter::pan ? 1.0f : stage == MixStage::master ? maxMasterVolume : 2.0f;
+}
+struct MixLane {
+    MixStage stage{MixStage::master};
+    int index{0};
+    Parameter parameter{Parameter::volume};
+    bool enabled{true};
+    std::vector<Point> points;
+    WriteMode mode{WriteMode::read};
+    bool operator==(const MixLane&) const = default;
+    bool validValue(float value) const noexcept {
+        return std::isfinite(value) && value >= mixMinimum(parameter) && value <= mixMaximum(stage, parameter);
+    }
+    bool valid(std::int64_t length) const noexcept {
+        if (!validMixTarget(stage, index, parameter) || !validMode(mode) || points.size() > maxPoints || length < 0) return false;
+        std::int64_t previous = -1;
+        for (const auto& p : points) {
+            if (p.tick < 0 || p.tick > length || p.tick <= previous || !validValue(p.value) || !validShape(p)) return false;
+            previous = p.tick;
+        }
+        return true;
+    }
+    bool put(Point point) {
+        if (point.tick < 0 || !validValue(point.value) || !validShape(point)) return false;
+        auto at = std::lower_bound(points.begin(), points.end(), point.tick, [](const Point& p, std::int64_t tick) { return p.tick < tick; });
+        if (at != points.end() && at->tick == point.tick) {
+            if (*at == point) return false;
+            *at = point; return true;
+        }
+        if (points.size() >= maxPoints) return false;
+        points.insert(at, point); return true;
+    }
+    float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
+};
 // What the audio thread plays for one macro lane: its points, and the parameters the macro moves with their ranges,
 // copied from the rack when the Song is published, so a changed mapping is published like a changed lane.
 struct MacroPlayback {

@@ -838,6 +838,17 @@ private:
     std::array<std::array<bool, alien::maxReturns>, sessionTracks> sendPre{};
     std::array<bool, alien::maxReturns> returnActive{};   // this block: which returns exist
     float masterRamp{1.0f}, masterRampCoefficient{1.0f};
+    // PARITY-33 part 5: this block's Song tick (or -1 when the Song is not playing) and the Song's mixer lanes, so the master's,
+    // the returns' and the buses' volume and pan can follow a lane once per block (their own smoothing glides between blocks).
+    double mixAutomationTick{-1.0};
+    const std::vector<alien::automation::MixLane>* mixAutomationLanes{nullptr};
+    float mixAutomated(alien::automation::MixStage stage, int index, alien::automation::Parameter parameter, float manual) const noexcept {
+        if (mixAutomationTick < 0.0 || mixAutomationLanes == nullptr) return manual;
+        for (const auto& lane : *mixAutomationLanes)
+            if (lane.stage == stage && lane.index == index && lane.parameter == parameter && lane.enabled && !lane.points.empty())
+                return std::clamp(lane.valueAt(mixAutomationTick, manual), alien::automation::mixMinimum(parameter), alien::automation::mixMaximum(stage, parameter));
+        return manual;
+    }
     FixedHeapArray<alien::DrumSampler, sessionTracks> drumSamplers;
     std::array<int, sessionTracks> instrumentModes{};
     int currentLiveDrumTrack{-1};

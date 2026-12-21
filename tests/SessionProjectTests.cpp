@@ -1236,6 +1236,31 @@ static void midiFxFormatTests() {
     }
 }
 
+static void mixLaneFormatTests() {
+    using namespace alien::automation;
+    alien::SessionProjectData source;
+    source.timeline.mixLanes.push_back({MixStage::master, 0, Parameter::volume, true, {{0, 1.5f, Curve::linear}, {480, 3.0f, Curve::hold}}, WriteMode::read});
+    source.timeline.mixLanes.push_back({MixStage::returnTrack, 0, Parameter::pan, true, {{0, -0.5f, Curve::linear}}, WriteMode::read});
+    source.timeline.mixLanes.push_back({MixStage::bus, 1, Parameter::volume, false, {{240, 1.25f, Curve::linear}}, WriteMode::read});
+    require(source.timeline.valid(), "the mixer lanes are valid");
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    alien::SessionProjectData restored;
+    require(alien::parseSessionProject(json, restored, error) && restored.timeline.mixLanes == source.timeline.mixLanes,
+            "mixer lanes round-trip with their strip, parameter, points and enable");
+    require(json.contains("mixAutomation") && !alien::serializeSessionProject(alien::SessionProjectData{}).contains("mixAutomation"),
+            "mixer lanes are written only when the Song has one");
+    auto bad = source.timeline;
+    bad.mixLanes.push_back(bad.mixLanes[0]);
+    require(!bad.valid(), "a second lane for one strip and parameter is refused");
+    bad = source.timeline; bad.mixLanes[0].points[0].value = 4.5f;
+    require(!bad.valid(), "a master volume past the fader's limit is refused");
+    bad = source.timeline; bad.mixLanes.push_back({MixStage::master, 0, Parameter::pan, true, {}, WriteMode::read});
+    require(!bad.valid(), "the master has no pan lane");
+    bad = source.timeline; bad.mixLanes.push_back({MixStage::bus, 8, Parameter::volume, true, {}, WriteMode::read});
+    require(!bad.valid(), "a bus slot past the last is refused");
+}
+
 static void midiFxLaneFormatTests() {
     using namespace alien::midifx;
     alien::SessionProjectData source;
@@ -1476,6 +1501,7 @@ int main() {
     instrumentAuxFormatChecks();
     slotMixFormatChecks();
     midiFxLaneFormatTests();
+    mixLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();
     syncSourceFormatTests();
