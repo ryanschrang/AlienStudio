@@ -6,7 +6,7 @@
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo, follower };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo, follower, envelope };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -19,6 +19,7 @@ struct Edit {
     MacroLfo lfo;          // lfo: the macro's new LFO settings
     MacroFollower follower;   // follower: the new settings (its source is set from followerTrack)
     int followerTrack{-1}; // follower: the Session track listened to; -1 keeps the one it has
+    MacroEnvelope envelope;   // envelope: the new settings (its source is set from followerTrack)
 };
 
 // How many macros have their envelope follower on, in every rack.
@@ -27,6 +28,20 @@ inline int followersOn(const ProjectDocument& d) {
     const auto add = [&](RackStage stage, int index) {
         if (const auto* rack = sidechain_edit::rackOf(d, stage, index))
             for (const auto& m : rack->macros.view()) count += m.follower.on;
+    };
+    for (int t = 0; t < d.trackCount(); ++t) add(RackStage::track, t);
+    for (int r = 0; r < maxReturns; ++r) add(RackStage::returnTrack, r);
+    for (int b = 0; b < maxBuses; ++b) add(RackStage::bus, b);
+    add(RackStage::master, 0);
+    return count;
+}
+
+// The same for note envelopes.
+inline int envelopesOn(const ProjectDocument& d) {
+    int count = 0;
+    const auto add = [&](RackStage stage, int index) {
+        if (const auto* rack = sidechain_edit::rackOf(d, stage, index))
+            for (const auto& m : rack->macros.view()) count += m.envelope.on;
     };
     for (int t = 0; t < d.trackCount(); ++t) add(RackStage::track, t);
     for (int r = 0; r < maxReturns; ++r) add(RackStage::returnTrack, r);
@@ -90,6 +105,18 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "A project runs at most " + juce::String(maxMacroFollowers) + " envelope followers; turn one off first.";
         break;
     }
+    case Kind::envelope: {
+        auto v = e.envelope;
+        const bool hasTrack = e.followerTrack >= 0 && e.followerTrack < d.trackCount();
+        if (!hasTrack && e.followerTrack != -1) return "There is no track " + juce::String(e.followerTrack) + " to take notes from.";
+        v.source = hasTrack || macro.envelope.source != 0 ? 1 : 0;
+        if (!v.valid())
+            return v.on && v.source == 0 ? juce::String("A note envelope needs a track to take notes from.")
+                : "A note envelope needs an attack and decay of 1 to 5000 ms, a sustain from 0 to 1, a release of 1 to 10000 ms and a depth from -1 to 1.";
+        if (v.on && !macro.envelope.on && envelopesOn(d) >= maxMacroEnvelopes)
+            return "A project runs at most " + juce::String(maxMacroEnvelopes) + " note envelopes; turn one off first.";
+        break;
+    }
     case Kind::unmap:
         if (std::none_of(macro.targets.begin(), macro.targets.end(), [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; }))
             return macroDisplayName(macro, e.macro) + " does not move that parameter.";
@@ -130,6 +157,12 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else if (e.followerTrack == masterFollow) f.source = d.trackId(TrackRole::master, 0).value;
         else f.source = macro.follower.source;
         macro.follower = f;
+        break;
+    }
+    case Kind::envelope: {
+        auto v = e.envelope;
+        v.source = e.followerTrack >= 0 ? d.trackId(TrackRole::session, e.followerTrack).value : macro.envelope.source;
+        macro.envelope = v;
         break;
     }
     case Kind::storeVariation: case Kind::removeVariation: case Kind::renameVariation: break;   // handled above

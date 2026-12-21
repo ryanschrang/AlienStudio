@@ -845,10 +845,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             followerLevels[i] = f.follower.on && f.source >= 0 && source < lastTrackPeaks.size()
                 ? f.follower.follow(followerLevels[i], lastTrackPeaks[source], block) : 0.0f;
         }
+        // REQ-29: each note envelope moves one block on, from the keys its track has down.
+        std::size_t envelopes = 0;
+        for (const auto& f : song->lfos) {
+            if (!f.envelope.on || envelopes >= envelopeLevels.size()) continue;
+            const auto source = static_cast<std::size_t>(std::max(f.envelopeSource, 0));
+            envelopeLevels[envelopes] = f.envelopeSource >= 0 && source < noteGates.size()
+                ? f.envelope.advance(envelopeStates[envelopes], noteGates[source].starts, noteGates[source].held(), block) : 0.0f;
+            ++envelopes;
+        }
         plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, [&](const alien::automation::MacroLfoPlayback& m) {
             return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
                 return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
-        }, followerLevels.data(), followers);
+        }, followerLevels.data(), followers, envelopeLevels.data(), envelopes);
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }
@@ -1689,7 +1698,7 @@ void ToneEngine::clearTrack(std::size_t track, bool hard) noexcept {
     rolls[track].stop(send);
     restoreMidiClipCc(track);
     endTail(track, hard);
-    if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); }
+    if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
     else {
         audioPlayers[track].release(timelineFadeSamples);
         if (trackLanes[track].audioWaiting) audioPlayers[track].cancelPending();   // its audio never started
@@ -1706,6 +1715,7 @@ void ToneEngine::releaseTrackSlot(std::size_t track) noexcept {
     endTail(track, true); audioPlayers[track].stop(); audioClipMode[track] = false; trackLanes[track] = {};
     trackSynths[track].allSoundOff(); drumSamplers[track].stop();
     if (plugins->hasInstrument(track)) plugins->silence(track);
+    noteGates[track].clear();
     const int slot = static_cast<int>(track + 1);   // its rack occurrence stops at the next launch boundary
     if (rackPlayer.playingClip(slot) != 0 || rackPlayer.waitingClip(slot) != alien::rack::RackPlayer::noLaunchRequest)
         requestedTrackRackClip[track].store(0);
@@ -2323,6 +2333,7 @@ void ToneEngine::liveTrackNote(std::size_t track, int note, float velocity, bool
 void ToneEngine::dispatchTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
     if (track >= sessionTracks) return;
     if (note < 0) { midiOutputs[track].reset(); return; }
+    if (!(plugins->racks[track].frozen && on)) noteGates[track].note(note, on);
     // A track can freeze while it has external notes held. Suppress new
     // note-ons for frozen content, but still forward matching note-offs.
     if (plugins->racks[track].frozen && on) return;
@@ -2653,6 +2664,7 @@ void ToneEngine::sendExpressivePattern(std::size_t track, int note, float veloci
         || voice < 0 || voice >= alien::SynthEngine::expressionChannels) { sendPattern(track, note, velocity, on); return; }
     const int channel = alien::SynthEngine::expressionChannel + voice;
     sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
+    noteGates[track].note(note, on);
     if (on) {
         trackSynths[track].setExpression(channel, value.bendSemitones, value.pressure, value.slide);
         trackSynths[track].noteOn(note, velocity, channel);
@@ -2711,6 +2723,7 @@ void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNot
     if (plugins->racks[track].frozen && on) return;
     const int channel = note.performance.channel;
     sendExternalTrackNote(track, note.pitch, velocity, on, plugins->sampleOffset, channel);
+    noteGates[track].note(note.pitch, on);
     if (plugins->hasInstrument(track)) { plugins->note(track, note.pitch, velocity, on, channel); return; }
     if (instrumentModes[track] == 1) { if (on) drumSamplers[track].noteOn(note.pitch, velocity, 0); else drumSamplers[track].noteOff(note.pitch, 0); return; }
     // Clip groups use negative source IDs, away from live input and MPE voice IDs.
@@ -2785,6 +2798,7 @@ void ToneEngine::allSoundOff(bool stopRack) noexcept {
         plugins->silence(t);
     if (currentLiveRackChannel >= 0) plugins->silenceLiveRack(currentLiveRackChannel);   // notes played into it live
     for (auto& voice : trackSynths) voice.allSoundOff();
+    for (auto& gate : noteGates) gate.clear();
     for (auto& sampler : drumSamplers) sampler.stop();
     for (auto& track : tracks) track.peak.store(0.0f);
 }

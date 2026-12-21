@@ -899,6 +899,9 @@ private:
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
     std::array<float, alien::maxMacroFollowers> followerLevels{};   // audio thread only: each envelope follower's smoothed level
+    std::array<alien::NoteGate, alien::maxSessionTracks> noteGates{};   // audio thread only: each Session track's keys down (REQ-29)
+    std::array<alien::MacroEnvelope::State, alien::maxMacroEnvelopes> envelopeStates{};
+    std::array<float, alien::maxMacroEnvelopes> envelopeLevels{};
     std::array<float, alien::maxSessionTracks + alien::maxReturns + 1> lastTrackPeaks{};   // each Session track's, then each return's, then the master's peak in the block before (follower sources)
     double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
