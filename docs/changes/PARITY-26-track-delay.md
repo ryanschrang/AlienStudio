@@ -1,1 +1,2 @@
-PARITY-26: every Session track has a delay (Mixer strip, below the Width knob; shown in ms or samples, ±500 ms). A positive delay plays the track late. A negative delay plays it early by holding every other track back by the same amount, so the mix stays aligned; everything that is not a Session track (the Channel Rack bus, returns, buses) is not held back. Saved in project format 149. Sound unverified by ear.
+checklist-id: MIX-01
+checklist: PARITY-26: every Session track has a delay of up to 500 ms either way, in ms or samples, on its Mixer strip; a negative delay holds the other Session tracks back so the mix stays aligned (MixerRoutingTests, SessionProjectTests; delay by ear not checked).
