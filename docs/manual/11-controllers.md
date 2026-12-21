@@ -53,12 +53,23 @@ In Program 1, the knobs send CC 3, 9 and 12–15 (bank A), 16–21 (bank B) and 
 
 In HUI mode the FLkey controls volume, pan, track selection, mute, solo, bank changes and the transport. FL Studio scripts and the proprietary display functions are not supported. See also the Novation [FLkey 2 Mini settings](https://userguides.novationmusic.com/hc/en-gb/articles/35710660189202-FLkey-2-Mini-25-Settings) and [HUI setup](https://support.novationmusic.com/hc/en-gb/articles/35005140669842-How-to-setup-the-FLkey-2-as-a-HUI-device) articles.
 
+## Ableton Push 2
+
+1. Connect the Push 2 with USB and close Ableton Live.
+2. Choose **Ableton Push 2** in the control surface settings. Alien Studio looks for the **User** port (Windows names it **MIDIIN2 (Ableton Push 2)** and **MIDIOUT2 (Ableton Push 2)**) and switches the Push to User mode. If it shows **Choose DAW ports**, pick those two under **Ports...**.
+3. The 8 by 8 pads launch Session clips, with the top row as the first scene of the bank. The column of buttons to the right of the pads launches scenes. The arrow buttons move the bank by eight tracks or scenes.
+
+A pad is blue when its clip is ready, green when playing, pulsing green when queued, red when offline and dark when empty. Choosing **Control surface off** returns the Push to Live mode.
+
+The display, encoders, touch strip and other buttons are not used. Push 1 and Push 3 are not supported. This profile has not yet been tried on Push hardware.
+
 ## Other controllers and control surfaces
 
 | Device or protocol | Setup |
 | --- | --- |
 | Any USB MIDI keyboard or drum controller | Enable it as an ordinary MIDI input. Use **MIDI Learn** for pads and controls. |
 | Novation Launchpad X | Dedicated control surface profile |
+| Ableton Push 2 | Dedicated control surface profile for clips and scenes |
 | Akai APC Mini MK2, Novation Launchpad | Starter **Pad Bank** layout. Set the hardware to the matching mode. |
 | Mackie Control (MCU) and HUI surfaces | Select the surface's separate DAW input and output in the control surface settings |
 

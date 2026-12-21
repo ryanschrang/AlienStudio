@@ -154,6 +154,146 @@ static void keepsWhatTheEditorDoesNotChange() {
     std::puts("PASS: multi-clip edits keep what the editor does not change");
 }
 
+// PARITY-06 across clips: each clip's controller lane points follow that clip's notes.
+namespace {
+using Parts = std::vector<std::shared_ptr<const PianoRollPattern>>;
+using Lanes = std::vector<MidiControllerPoint>;
+
+// Two clips of one loop: a note at step 0 with a CC 11 point under it, and a note at step 4 with a CC 74 point under
+// it plus a CC 74 point at tick 100, before any note.
+struct LaneClips {
+    std::shared_ptr<const PianoRollPattern> a, b;
+    explicit LaneClips(int loop = 16) {
+        auto one = std::make_shared<PianoRollPattern>(*notes(loop, {{40, 0}}));
+        one->setControllerPoint({240, 11, 90});
+        auto two = std::make_shared<PianoRollPattern>(*notes(loop, {{60, 4}}));
+        two->setControllerPoint({100, 74, 5});
+        two->setControllerPoint({1200, 74, 80});
+        a = std::move(one); b = std::move(two);
+    }
+    std::vector<MultiClipSource> sources() const { return {{0, 0, a}, {1, 0, b}}; }
+};
+}
+
+static void lanesFollowNotes() {
+    const LaneClips clips;
+    MultiClipEdit edit;
+    require(edit.begin(clips.sources()), "merge the clips with lanes");
+    Parts parts;
+
+    // One drag gesture: over the point at tick 100, then on to step 8.
+    auto edited = edit.combined();
+    const auto low = idOf(edited, 40), high = idOf(edited, 60);
+    require(edited.move(high, 60, 0) && edit.split(edited, parts), "drag the second clip's note to the start");
+    require(edited.move(high, 60, 8) && edit.split(edited, parts), "and on to step 8");
+    edit.commit();
+    require(parts[1]->controllers == Lanes{{100, 74, 5}, {2160, 74, 80}},
+            "the dragged note takes its point, and the point it passed over is still there");
+    require(parts[0]->controllers == clips.a->controllers, "the other clip's lane is untouched");
+
+    // A second gesture moves it on from where the first one left it.
+    require(edited.move(high, 60, 10) && edit.split(edited, parts), "move it again");
+    edit.commit();
+    require(parts[1]->controllers == Lanes{{100, 74, 5}, {2640, 74, 80}}, "a later move follows from the last one");
+    const auto beforeResize = parts[1]->controllers;
+    require(edited.resize(high, 4) && edit.split(edited, parts), "resize it");
+    edit.commit();
+    require(parts[1]->controllers == beforeResize, "a resize leaves the points where they are");
+
+    // Moving onto a point replaces it; undo (the editor restores its earlier notes) brings it back.
+    const auto beforeMove = edited;
+    require(edited.move(high, 60, 0) && edit.split(edited, parts), "move onto the early point");
+    edit.commit();
+    require(parts[1]->controllers == Lanes{{240, 74, 80}}, "the moved lane replaces the point in the note's new span");
+    require(edit.split(beforeMove, parts), "undo");
+    edit.commit();
+    require(parts[1]->controllers == beforeResize, "undo restores the replaced point");
+
+    // Delete keeps lanes, and undoing it puts the note back in its own clip.
+    auto deleted = beforeMove;
+    require(deleted.erase(low) && edit.split(deleted, parts), "delete the first clip's note");
+    edit.commit();
+    require(parts[0]->controllers == clips.a->controllers && parts[0]->notes.empty(), "delete keeps the lane points");
+    require(edit.split(beforeMove, parts), "undo the delete");
+    require(parts[0]->notes.size() == 1 && parts[1]->notes.size() == 1 && edit.ownerOf(low) == 0
+            && parts[1]->controllers == beforeResize, "the note returns to its clip");
+    std::puts("PASS: lanes follow moved notes in every clip");
+}
+
+static void lanesFollowStretch() {
+    const LaneClips clips;
+    MultiClipEdit edit;
+    require(edit.begin(clips.sources()), "merge");
+    auto edited = edit.combined();
+    PianoRollSelection selection; selection.selectAll(edited);
+    require(processStretch(edited, selection, {2}).changed(), "stretch to 200%");
+    Parts parts;
+    PianoRollEditDetails details; details.scaleTimes = true;
+    require(edit.split(edited, parts, details), "split the stretch");
+    require(parts[0]->controllers == Lanes{{480, 11, 90}}, "a point's distance from its note scales");
+    require(parts[1]->controllers == Lanes{{100, 74, 5}, {2400, 74, 80}}, "in the second clip too");
+    std::puts("PASS: lanes scale with stretched notes");
+}
+
+// The editor wired to the split the way MainComponent wires it.
+static void editorLanes() {
+    const LaneClips clips(32);   // room to paste the six-step block after the duplicate
+    MultiClipEdit edit;
+    require(edit.begin(clips.sources()), "merge");
+    juce::Component host;   // keys reach the editor only while it has keyboard focus
+    host.setSize(900, 520);
+    PianoRollEditor editor;
+    host.addAndMakeVisible(editor);
+    editor.setBounds(0, 0, 900, 520);
+    host.addToDesktop(0);
+    host.setVisible(true);
+    host.getPeer()->handleFocusGain();
+    editor.grabKeyboardFocus();
+    for (int i = 0; i < 5 && !editor.hasKeyboardFocus(false); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    require(editor.hasKeyboardFocus(false), "the piano roll takes focus");
+    editor.setPattern(edit.combined());
+    Parts parts;
+    editor.onChange = [&] { require(edit.split(editor.getPattern(), parts, editor.editDetails()), "split an editor edit"); };
+    editor.onEditCommitted = [&] { edit.commit(); };
+    editor.selectionControllers = [&](const PianoRollSelection& s) { return edit.selectionControllers(s); };
+    const auto press = [&](int code, juce::ModifierKeys mods) { require(editor.keyPressed({code, mods, 0}), "editor key"); };
+    const juce::ModifierKeys ctrl(juce::ModifierKeys::commandModifier), alt(juce::ModifierKeys::altModifier);
+
+    // Stretch through the tool panel.
+    press('A', ctrl);
+    press('Q', alt);
+    juce::ComboBox* tools = nullptr;
+    juce::TextButton* apply = nullptr;
+    for (auto* child : editor.getChildren()) {
+        if (auto* box = dynamic_cast<juce::ComboBox*>(child))
+            for (int i = 0; i < box->getNumItems(); ++i) if (box->getItemText(i) == "Stretch") tools = box;
+        if (child->getName() == "Apply piano roll processing") apply = dynamic_cast<juce::TextButton*>(child);
+    }
+    require(tools != nullptr && apply != nullptr, "tool controls");
+    tools->setSelectedId(23, juce::sendNotificationSync);
+    apply->onClick();
+    require(parts.size() == 2 && parts[0]->controllers == Lanes{{480, 11, 90}}, "the Stretch tool scales the lanes");
+    editor.undo();
+    require(parts[0]->controllers == clips.a->controllers && parts[1]->controllers == clips.b->controllers,
+            "undo restores both clips' lanes");
+
+    // Duplicate: the block is steps 0 to 6, so the copy starts at step 6 (tick 1440), in the opened clip.
+    press('A', ctrl);
+    press('C', ctrl);
+    press('D', ctrl);
+    require(parts[0]->notes.size() == 3, "the copies join the opened clip");
+    require(parts[0]->controllers == Lanes{{240, 11, 90}, {1680, 11, 90}, {2640, 74, 80}},
+            "a duplicate copies the points of the notes, from both clips");
+    require(parts[1]->controllers == clips.b->controllers, "the source clip keeps its points");
+
+    // Paste at the cursor the duplicate left, step 12 (tick 2880).
+    press('V', ctrl);
+    require(parts[0]->notes.size() == 5 && parts[0]->controllers
+                == Lanes{{240, 11, 90}, {1680, 11, 90}, {2640, 74, 80}, {3120, 11, 90}, {4080, 74, 80}},
+            "paste copies them too");
+    std::puts("PASS: the editor's stretch, duplicate, paste and undo keep the lanes with the notes");
+}
+
 static void whichClips() {
     auto doc = ProjectDocument::createDefault(4, 2);
     const auto put = [&](int t, int s, std::shared_ptr<const PianoRollPattern> p) { SessionClip c; c.pattern = std::move(p); doc.setClip(t, s, c); };
@@ -217,6 +357,9 @@ int main() {
     mergeAndSplit();
     wrappedOriginalIds();
     keepsWhatTheEditorDoesNotChange();
+    lanesFollowNotes();
+    lanesFollowStretch();
+    editorLanes();
     whichClips();
     editorSwitch();
     return 0;

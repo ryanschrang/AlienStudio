@@ -6,8 +6,11 @@
 // that was opened. Only clips with that clip's loop length are merged; clips of another length stay
 // ghosts, since a shorter clip repeats and its copies could not be told apart.
 //
+// The merged pattern has no controller lanes, so this keeps them: each clip's points follow its own notes as they do
+// in a single clip (PARITY-06), and commit() remembers each finished gesture so an editor undo or redo restores them.
+//
 // No JUCE and no audio code. Message thread only.
-#include "PianoRollSequence.h"
+#include "PianoRollClipboard.h"
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -49,9 +52,12 @@ public:
         if (!merged->valid()) { owners.clear(); return false; }
         combinedPattern = std::move(merged);
         clips = std::move(sources);
+        latest = {combinedPattern, owners, {}};
+        for (const auto& source : clips) latest.parts.push_back(source.pattern);
+        history = {latest};
         return true;
     }
-    void end() { clips.clear(); owners.clear(); combinedPattern.reset(); }
+    void end() { clips.clear(); owners.clear(); combinedPattern.reset(); history.clear(); latest = {}; }
     bool active() const noexcept { return clips.size() >= 2 && combinedPattern != nullptr; }
     const std::vector<MultiClipSource>& sources() const noexcept { return clips; }
     // The merged notes, for the editor (empty when inactive).
@@ -63,14 +69,30 @@ public:
     }
     // Splits the editor's notes back into one pattern per clip, in sources() order. A note the editor added gets an
     // id of its own in the opened clip and is remembered, so later edits of it keep that id. Returns false (and
-    // changes nothing) when `edited` is not a merged pattern of this edit (another loop length, or invalid).
-    bool split(const PianoRollPattern& edited, std::vector<std::shared_ptr<const PianoRollPattern>>& out) {
+    // changes nothing) when `edited` is not a merged pattern of this edit (another loop length, or invalid), or when
+    // the notes or pasted controller points of a clip do not fit in it. Lanes follow from where the last commit()
+    // left them, so a whole drag counts as one move.
+    bool split(const PianoRollPattern& edited, std::vector<std::shared_ptr<const PianoRollPattern>>& out,
+               const PianoRollEditDetails& details = {}) {
         if (!active() || !edited.valid() || edited.loopSteps != combinedPattern->loopSteps) return false;
+        // Notes exactly as an earlier gesture left them (editor undo or redo): that state comes back whole, with the
+        // points a move replaced and each restored note in its own clip.
+        if (details.pasted == nullptr)
+            for (auto state = history.rbegin(); state != history.rend(); ++state)
+                if (samePianoRollPattern(*state->merged, edited)) {
+                    latest = *state;
+                    owners = latest.owners;
+                    out = latest.parts;
+                    return true;
+                }
+        const auto& from = history.back();
         std::vector<std::shared_ptr<PianoRollPattern>> parts;
         for (std::size_t s = 0; s < clips.size(); ++s) {
-            // The editor changes only notes: everything else (controller lanes, envelopes, groove) stays the clip's own.
+            // The editor changes only notes: envelopes and groove stay the clip's own, and so do the controller lanes,
+            // which start from the last gesture and follow the notes below.
             auto part = std::make_shared<PianoRollPattern>(*clips[s].pattern);
             part->notes.clear();
+            part->controllers = from.parts[s]->controllers;
             parts.push_back(std::move(part));
         }
         auto known = owners;
@@ -100,18 +122,63 @@ public:
             note.id = found->original;
             part.notes.push_back(note);
         }
+        for (std::size_t s = 0; s < parts.size(); ++s) followNotes(*from.parts[s], *parts[s], details.scaleTimes);
+        // Pasted and duplicated notes are new, so they are all in the opened clip, and so are their points.
+        if (details.pasted != nullptr
+            && !details.pasted->pasteControllers(*parts[0], *from.parts[0], PianoRollPattern::toTicks(details.pasteStep)))
+            return false;
         for (const auto& part : parts) if (!part->valid()) return false;
         std::vector<std::shared_ptr<const PianoRollPattern>> next(parts.begin(),parts.end());
         out = std::move(next);
         owners = std::move(known);
         // Forget notes the editor no longer has, so the list does not grow with every delete.
         std::erase_if(owners, [&](const Owner& o) { return edited.find(o.combined) == nullptr; });
+        latest = {std::make_shared<const PianoRollPattern>(edited), owners, out};
         return true;
+    }
+
+    // The gesture is finished: later edits follow from here.
+    void commit() {
+        if (!active()) return;
+        std::erase_if(history, [&](const State& s) { return samePianoRollPattern(*s.merged, *latest.merged); });
+        history.push_back(latest);
+        if (history.size() > historyLimit) history.erase(history.begin());
+    }
+    // The controller points the selected notes own, each in its own clip, for the editor's Copy and Duplicate. Where
+    // two clips have a point on one controller and tick, the first clip's wins.
+    std::vector<MidiControllerPoint> selectionControllers(const PianoRollSelection& selection) const {
+        std::vector<MidiControllerPoint> points;
+        std::vector<std::size_t> under;
+        for (std::size_t s = 0; s < latest.parts.size(); ++s) {
+            const auto& part = *latest.parts[s];
+            for (const auto& point : part.controllers) {
+                controllerOwners(part.notes, point.tick, under);
+                const bool selected = std::any_of(under.begin(), under.end(), [&](auto i) {
+                    return std::any_of(latest.owners.begin(), latest.owners.end(), [&](const Owner& o) {
+                        return o.source == static_cast<int>(s) && o.original == part.notes[i].id && selection.contains(o.combined);
+                    });
+                });
+                if (!selected) continue;
+                const auto at = std::lower_bound(points.begin(), points.end(), point.key(),
+                    [](const auto& p, const auto& key) { return p.key() < key; });
+                if (at == points.end() || at->key() != point.key()) points.insert(at, point);
+            }
+        }
+        return points;
     }
 
 private:
     static constexpr std::uint32_t mergedIdBase = 0x40000000u;
+    static constexpr std::size_t historyLimit = 128;
     struct Owner { std::uint32_t combined; int source; std::uint32_t original; };
+    // The clips as one finished gesture left them, by the merged notes the editor then showed.
+    struct State {
+        std::shared_ptr<const PianoRollPattern> merged;
+        std::vector<Owner> owners;
+        std::vector<std::shared_ptr<const PianoRollPattern>> parts;
+    };
+    std::vector<State> history;
+    State latest;
     std::vector<MultiClipSource> clips;
     std::vector<Owner> owners;
     std::shared_ptr<const PianoRollPattern> combinedPattern;

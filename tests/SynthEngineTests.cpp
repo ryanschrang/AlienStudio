@@ -761,6 +761,101 @@ static void layerTests() {
     std::cout << "PASS: synth layers" << std::endl;
 }
 
+// PARITY-15: the voice filter's resonance and envelope.
+static void filterTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](double cutoff, double resonance, double amount) {
+        Patch p{Waveform::saw, 0.001, 0.01, 1.0, 0.2, cutoff};
+        p.resonance = resonance; p.filterEnv = amount; p.filterDecay = 0.1; p.filterSustain = 0.0;
+        return p;
+    };
+    const auto played = [&](const Patch& p) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 480); return render(synth, 4800);
+    };
+    {   // Times without a depth change nothing.
+        auto idle = patch(2000.0, 0.0, 0.0); idle.filterAttack = 1.0; idle.filterRelease = 2.0;
+        require(played(idle) == played(patch(2000.0, 0.0, 0.0)), "a filter envelope with no depth leaves the sound as it was");
+    }
+    const auto flat = played(patch(4 * a, 0.0, 0.0)), peaked = played(patch(4 * a, 1.0, 0.0));
+    require(levelAt(peaked, 4 * a, rate) > 3.0 * levelAt(flat, 4 * a, rate), "resonance peaks the harmonic at the cutoff");
+    require(levelAt(peaked, 16 * a, rate) < levelAt(flat, 16 * a, rate), "and falls away faster above it");
+    {   // The envelope opens the cutoff and lets it fall back over its decay.
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(300.0, 0.0, 4.0)); synth.noteOn(57, 1.0f);
+        const auto early = render(synth, 1200);
+        render(synth, 24000);
+        const auto late = render(synth, 1200);
+        require(levelAt(early, 8 * a, rate) > 4.0 * levelAt(late, 8 * a, rate), "the filter starts open and closes");
+        const auto closed = played(patch(300.0, 0.0, 0.0));
+        require(std::abs(levelAt(late, 8 * a, rate) - levelAt(closed, 8 * a, rate)) < 0.002, "and settles on the patch's cutoff");
+    }
+    {   // A negative depth closes it instead.
+        const auto down = played([&] { auto p = patch(3000.0, 0.0, -4.0); p.filterSustain = 1.0; return p; }());
+        require(levelAt(down, 8 * a, rate) < 0.5 * levelAt(played(patch(3000.0, 0.0, 0.0)), 8 * a, rate), "a negative depth darkens");
+    }
+    {   // Extremes stay finite, release ends the voice, and nothing allocates.
+        SynthEngine synth; synth.prepare(rate);
+        auto wild = patch(20000.0, 5.0, 40.0); wild.filterSustain = 1.0; wild.filterRelease = 0.05;
+        synth.setPatch(wild);
+        const auto before = allocations;
+        synth.noteOn(127, 1.0f);
+        for (int i = 0; i < 4800; ++i) require(std::isfinite(synth.nextSample()), "finite at the top");
+        wild.cutoff = 20.0; wild.filterEnv = -4.0; synth.updateAuditionPatch(wild);
+        for (int i = 0; i < 4800; ++i) require(std::isfinite(synth.nextSample()), "finite at the bottom");
+        synth.noteOff(127);
+        for (int i = 0; i < 24000; ++i) synth.nextSample();
+        require(synth.silent() && allocations == before, "the filtered voice ends and never allocates");
+    }
+    std::cout << "PASS: filter" << std::endl;
+}
+
+// PARITY-15: two LFOs and the modulation matrix.
+static void modulationTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](int source, int target, double amount) {
+        Patch p{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+        p.modSource1 = source; p.modTarget1 = target; p.modAmount1 = amount;
+        return p;
+    };
+    const auto played = [&](const Patch& p, float velocity = 1.0f) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, velocity);
+        render(synth, 480); return render(synth, 24000);
+    };
+    const auto plain = played(patch(modsource::off, modtarget::off, 0.0));
+    require(played(patch(modsource::lfo1, modtarget::off, 1.0)) == plain && played(patch(modsource::off, modtarget::pitch, 1.0)) == plain
+            && played(patch(modsource::lfo1, modtarget::pitch, 0.0)) == plain, "a slot missing a source, target or amount does nothing");
+    const auto up = played(patch(modsource::velocity, modtarget::pitch, 1.0));
+    require(levelAt(up, 2 * a, rate) > 10.0 * levelAt(up, a, rate), "full velocity to pitch raises the note an octave");
+    {   // A square LFO on level: tremolo from twice the level to silence.
+        auto p = patch(modsource::lfo1, modtarget::level, 1.0); p.lfo1Shape = lfoshape::square; p.lfo1Rate = 2.0;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 480); const auto loud = render(synth, 4800);
+        render(synth, 12000 - 5280 + 480); const auto quiet = render(synth, 4800);
+        require(levelAt(loud, a, rate) > 0.05 && levelAt(quiet, a, rate) < 0.001, "a square LFO gates the level");
+    }
+    {   // LFO to cutoff moves the brightness; the second LFO and every shape stay finite, and nothing allocates.
+        Patch p{Waveform::saw, 0.001, 0.01, 1.0, 0.05, 500.0};
+        p.modSource1 = modsource::lfo2; p.modTarget1 = modtarget::cutoff; p.modAmount1 = 1.0; p.lfo2Shape = lfoshape::square; p.lfo2Rate = 1.0;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, 1.0f);
+        render(synth, 2400); const auto open = render(synth, 4800);
+        render(synth, 24000 - 7200 + 2400); const auto shut = render(synth, 4800);
+        require(levelAt(open, 16 * a, rate) > 8.0 * levelAt(shut, 16 * a, rate), "an LFO sweeps the cutoff");
+        const auto before = allocations;
+        for (int shape = 0; shape < lfoshape::count; ++shape) {
+            auto wild = p; wild.lfo1Shape = shape; wild.lfo1Rate = 20.0;
+            wild.modSource2 = modsource::lfo1; wild.modTarget2 = modtarget::resonance; wild.modAmount2 = 1.0;
+            wild.modSource3 = modsource::filterEnv; wild.modTarget3 = modtarget::pitch; wild.modAmount3 = -1.0;
+            wild.modSource4 = modsource::wheel; wild.modTarget4 = modtarget::timbre; wild.modAmount4 = 9.0;
+            synth.updateAuditionPatch(wild);
+            for (int i = 0; i < 4800; ++i) require(std::isfinite(synth.nextSample()), "a full matrix stays finite");
+        }
+        require(allocations == before, "modulation never allocates");
+    }
+    std::cout << "PASS: modulation" << std::endl;
+}
+
 // INST-05 part 3: a stiff string's harmonics run sharp (k sqrt(1 + B k^2) times the note), as a piano's do.
 static void stiffStringTests() {
     using namespace alien;
@@ -1089,6 +1184,8 @@ int main() {
     layerTests();
     recordedExpressionTests();
     stringTests();
+    filterTests();
+    modulationTests();
     stiffStringTests();
     stiffnessTrackTests();
     bowTests();

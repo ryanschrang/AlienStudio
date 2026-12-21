@@ -12,7 +12,8 @@ static void controlSurfaceChecks() {
         if (auto* button = dynamic_cast<juce::TextButton*>(child)) portsButton = button;
         if (child->getName() == "Control surface profile") profiles = dynamic_cast<juce::ComboBox*>(child);
     }
-    require(profiles && profiles->getItemText(3) == "Mackie HUI" && profiles->getItemText(4) == "FLkey 2 (HUI)",
+    require(profiles && profiles->getItemText(3) == "Mackie HUI" && profiles->getItemText(4) == "FLkey 2 (HUI)"
+                && profiles->getItemText(5) == "Ableton Push 2",
             "the control surface picker offers native HUI and FLkey 2 with separate profiles");
     require(portsButton != nullptr && portsButton->getButtonText() == "Ports...", "control surface port button label is readable");
     namespace cm = alien::controller_map;

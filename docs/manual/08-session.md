@@ -63,4 +63,4 @@ To launch clips from a pad controller:
 2. Choose the target track and bank, or click **Use selected clip** to start at the selected cell.
 3. If your controller's layout differs from the default, use **MIDI Learn** to map its pads.
 
-A hardware pad launches a clip in the same way as the corresponding virtual pad, including launch quantization. Launchpad X has a dedicated control surface profile. APC Mini MK2 and Launchpad layouts are included in the starter Pad Bank mappings. See Chapter 11.
+A hardware pad launches a clip in the same way as the corresponding virtual pad, including launch quantization. Launchpad X and Ableton Push 2 have dedicated control surface profiles. APC Mini MK2 and Launchpad layouts are included in the starter Pad Bank mappings. See Chapter 11.

@@ -28,7 +28,7 @@ inline bool readLevels(const juce::var& value, Patch& patch) {
 // INST-05: the whole-number choices (the struck material) are saved under their keys, only for patches they apply to.
 inline void writeInts(juce::DynamicObject& object, const Patch& patch) {
     for (const auto& control : intControls)
-        if (control.appliesTo(patch)) object.setProperty(control.key, patch.*control.field);
+        if (control.appliesTo(patch) && written(control.key, patch)) object.setProperty(control.key, patch.*control.field);
 }
 // False when a choice is present but is not a whole number in its range (an absent one is fine).
 inline bool readInts(const juce::var& value, Patch& patch) {
@@ -136,7 +136,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         auto* object = value.getDynamicObject();
         object->setProperty("name", preset.name);
         object->setProperty("base", preset.base);
-        for (const auto& control : controls) object->setProperty(control.key, preset.patch.*control.field);
+        for (const auto& control : controls) if (written(control.key, preset.patch)) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);
         writeInts(*object, preset.patch);
         writeTable(*object, preset.patch);
@@ -152,7 +152,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     juce::var value(new juce::DynamicObject());
     auto* object = value.getDynamicObject();
     object->setProperty("base", base);
-    for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
+    for (const auto& control : controls) if (written(control.key, patch)) object->setProperty(control.key, patch.*control.field);
     writeLevels(*object, patch);
     writeInts(*object, patch);
     writeTable(*object, patch);
