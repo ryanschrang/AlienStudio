@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 34 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 35 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -104,6 +104,7 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #971 (2026-12-21) T2-02: SF2 SoundFont reader and polyphonic player (part 1)
 - #969 (2026-12-20) Parity audit: status of PARITY-29, 33, 34, 35, 36
 - #967 (2026-12-20) PARITY-34: move one parameter with the macro LFO
 - #966 (2026-12-20) PARITY-36: MP3 variable bit rate and a tempo tag
@@ -143,10 +144,15 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #931 (2026-12-19) INST-08: star favourite instrument presets
 - #930 (2026-12-19) INST-03: user wavetables imported from WAV or drawn
 - #929 (2026-12-19) PLUGMAN-01: test the unreachable-folder prune guard
-- #928 (2026-12-19) PLUG-01: merge main into #924 (PluginHost conflict)
 
 ## Open pull requests
 
+- #974 T1-07: linked automation stamps (project format 135)
+- #973 REQ-23: hover-to-map MIDI
+- #972 DJ-05: DJ effect slots (stock effects and VST3 on each deck)
+- #970 DJ-04: DJ cues, loops, beat jump, EQ and filter
+- #968 PARITY-29: apply a Groove Pool groove to a warped audio clip
+- #964 PARITY-33: master, return and bus volume and pan automation lanes
 
 ## AI assistant (AI-01, not scheduled)
 
