@@ -95,9 +95,17 @@ public:
         };
         auto row = meters.reduced(6, 4);
         const int h = row.getHeight() / 3 - 2;
-        bar(row.removeFromTop(h), last.mainPeakL); row.removeFromTop(3);
-        bar(row.removeFromTop(h), last.mainPeakR); row.removeFromTop(3);
-        bar(row.removeFromTop(h), last.cuePeak);
+        const auto meter = [&](const char* name, float v) {
+            auto r = row.removeFromTop(h);
+            g.setColour(ui::colours::textDim);
+            g.setFont(13.0f);
+            g.drawText(name, r.removeFromLeft(56), juce::Justification::centredLeft);
+            bar(r, v);
+            row.removeFromTop(3);
+        };
+        meter("Main L", last.mainPeakL);
+        meter("Main R", last.mainPeakR);
+        meter("Phones", last.cuePeak);
     }
 
     void resized() override {
