@@ -594,6 +594,25 @@ int main() {
             masterPanel.setSize(820, masterPanel.getHeight());
             check(strength->getRight() <= masterPanel.getWidth() && character->getRight() <= masterPanel.getWidth(), "both fit in a narrow window");
         }
+        {   // T2-03: the panel shows the project's settings and reports each change.
+            std::vector<alien::mastering::Settings> changes;
+            masterPanel.onMasteringSettingsChanged = [&](const alien::mastering::Settings& s) { changes.push_back(s); };
+            alien::mastering::Settings saved;
+            saved.target = alien::mastering::Settings::customTarget; saved.customLufs = -12.5; saved.strength = 0; saved.character = 1;
+            masterPanel.setMasteringSettings(saved);
+            check(changes.empty() && masterPanel.masteringAnalysisTarget().lufs == -12.5 && masterPanel.assistantStrength().maxEqDb == 1.0
+                  && juce::String(masterPanel.assistantCharacter().name) == "Transparent", "the project's settings are shown, and showing them changes nothing");
+            combos(masterPanel)[4]->setSelectedId(3, juce::sendNotificationSync);
+            check(changes.size() == 1 && changes.back().strength == 2 && changes.back().customLufs == -12.5, "a choice reports the settings with that change");
+            saved.target = alien::mastering::Settings::referenceTrackTarget;
+            masterPanel.setMasteringSettings(saved);
+            check(masterPanel.masteringAnalysisTarget().lufs == -14.0, "Match the reference track waits for the reference");
+            masterPanel.setReferenceTarget(alien::mastering::referenceTarget(-8.0, {0.0, 0.0, 0.0, 0.0}));
+            check(masterPanel.masteringAnalysisTarget().lufs == -8.0, "and is chosen again once it has been read");
+            masterPanel.setReferenceTarget(std::nullopt);
+            masterPanel.onMasteringSettingsChanged = {};
+            masterPanel.setMasteringSettings({});
+        }
         // Compare without FX (T2-03): on Master FX, a toggle that reports its state and shows the level change.
         {
             auto& compare = masterPanel.compareMasterButton();

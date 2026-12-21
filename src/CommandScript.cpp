@@ -490,6 +490,7 @@ juce::var arguments(const Command& command) {
         object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate); object->setProperty("normalize", e.normalize);
         return result;
     }
+    if (const auto* c = std::get_if<SetMasteringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) {
         const auto& r = c->settings;
         object->setProperty("metronome", r.metronome); object->setProperty("metronomeVolume", static_cast<double>(r.metronomeVolume));
@@ -737,6 +738,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[238] = juce::StringArray{"channel", "preset"};
     allowed[239] = juce::StringArray{"stage", "rack", "count"};
     allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
+    allowed[241] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1539,6 +1541,11 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             e.bitDepth = integer("bitDepth"); e.dither = boolean("dither"); e.sampleRate = integer("sampleRate");
             if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
             command = SetExportSettings{e}; break;
+        }
+        case 241: {   // SetMasteringSettings: every setting is given, as the project file writes it
+            const auto settings = mastering::Settings::read(args);
+            if (!settings) { error = commandName + " takes \"target\", \"customLufs\", \"customTilt\", \"customLow\", \"strength\", \"character\", \"referenceLevel\" and \"reference\"."; ok = false; break; }
+            command = SetMasteringSettings{*settings}; break;
         }
         case 220: {   // SetTrackFolders: the whole folder state, as the project file writes it
             auto saved = juce::var(new juce::DynamicObject());
