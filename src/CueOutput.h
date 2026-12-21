@@ -8,6 +8,7 @@ namespace alien {
 inline constexpr int cueOnMain = -1;
 inline constexpr int cueMuted = -2;
 inline constexpr int physicalOutputLimit = 64;
+inline constexpr float monitorDimGain = 0.1f; // -20 dB
 
 struct CueOutputControls {
     std::atomic<std::uint64_t> activeChannels{};
@@ -16,6 +17,9 @@ struct CueOutputControls {
     // Dim solo: the linear gain of the tracks a solo would silence; 0 silences them. Monitoring only, so it
     // is never saved in a project and an export does not use it.
     std::atomic<float> soloDim{0.0f};
+    // Control Room keys on the main monitor (REQ-27). Monitoring only, like dim solo: never saved, and meters,
+    // exports, Cue and direct outputs do not hear them.
+    std::atomic<bool> monitorDim{}, monitorMute{}, monitorMono{};
 };
 
 // JUCE packs active device channels into consecutive callback buffers. The first

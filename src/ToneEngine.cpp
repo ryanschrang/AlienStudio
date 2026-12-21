@@ -1079,6 +1079,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         ? std::clamp(talkback.dimGain.load(std::memory_order_relaxed), 0.0f, 1.0f) : 1.0f;
     const bool talkbackOnCue = talkbackLive && cueAvailable;
     const bool talkbackOnMain = talkbackLive && !cueAvailable; // cue Off: hear talkback on Main
+    const float monitorTarget = cueOutput.monitorMute.load(std::memory_order_relaxed) ? 0.0f
+        : cueOutput.monitorDim.load(std::memory_order_relaxed) ? alien::monitorDimGain : 1.0f;
+    const bool monitorMono = cueOutput.monitorMono.load(std::memory_order_relaxed);
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -1128,6 +1131,14 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             (*bounceBlock)[1][static_cast<std::size_t>(i)] = std::isfinite(r) ? alien::softLimit(r) : 0.0f;
         }
         const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
+        // Control Room Mono, Dim and Mute act on what the main speakers get, after the meters and the bounce.
+        // An export never hears them.
+        monitorRamp += masterRampCoefficient * (monitorTarget - monitorRamp);
+        if (std::abs(monitorRamp - monitorTarget) < 1.0e-6f) monitorRamp = monitorTarget;
+        float mainLeft = left, mainRight = right;
+        if (monitorMono) mainLeft = mainRight = 0.5f * (left + right);
+        mainLeft *= monitorRamp; mainRight *= monitorRamp;
+        const float mainClick = cueOnMain ? clickSample * monitorRamp : 0.0f;
         // C3 surround monitor: the mix is still stereo. Front L/R of the chosen discrete layout
         // carry it; remaining layout speakers stay silent (cleared above). Atmos is deferred.
         const auto monitorLayout = surroundMonitor.get();
@@ -1137,7 +1148,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (layoutReady && monitorLayout == alien::channel_layout::Id::mono) {
             const int dest = alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 0);
             if (dest >= 0 && dest < channels && outputs[dest]) {
-                const float sample = 0.5f * (left + right) + (cueOnMain ? clickSample : 0.0f);
+                const float sample = 0.5f * (mainLeft + mainRight) + mainClick;
                 outputs[dest][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
             }
         } else {
@@ -1146,11 +1157,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             const int rightIndex = layoutReady
                 ? alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 1) : 1;
             if (leftIndex >= 0 && leftIndex < channels && outputs[leftIndex]) {
-                const float sample = left + (cueOnMain ? clickSample : 0.0f);
+                const float sample = mainLeft + mainClick;
                 outputs[leftIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
             }
             if (rightIndex >= 0 && rightIndex < channels && outputs[rightIndex]) {
-                const float sample = right + (cueOnMain ? clickSample : 0.0f);
+                const float sample = mainRight + mainClick;
                 outputs[rightIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
             }
         }
