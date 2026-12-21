@@ -3161,7 +3161,7 @@ void ProjectController::decodeRackSample(const juce::File& file, std::function<v
     setBusy(true);
     std::weak_ptr<int> token = alive;
     std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, done = std::move(done)] {
-        auto result = std::make_shared<AudioClipImportResult>(decodeSessionAudioClip(file));
+        auto result = std::make_shared<AudioClipImportResult>(decodeRackAudioClip(file));
         juce::MessageManager::callAsync([this, token, result, done] {
             if (token.lock()) { setBusy(false); done(*result); }
         });
@@ -3176,7 +3176,7 @@ void ProjectController::decodeRackSamples(std::vector<juce::File> files, std::fu
     std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, files = std::move(files), done = std::move(done)] {
         auto results = std::make_shared<std::vector<AudioClipImportResult>>();
         for (const auto& file : files) {
-            results->push_back(decodeSessionAudioClip(file));
+            results->push_back(decodeRackAudioClip(file));
             if (!results->back().clip) break;   // the first file that fails says why; the rest need not be read
         }
         juce::MessageManager::callAsync([this, token, results, done] {
@@ -3761,7 +3761,7 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
             const auto key = (location == juce::File{} ? stored : location.getFullPathName());
             if (!attempted.insert(key.toStdString()).second) continue;
             const auto decoded = location == juce::File{} ? AudioClipImportResult{{}, "The saved audio location is not valid."}
-                                                          : decodeSessionAudioClip(location);
+                                                          : decodeRackAudioClip(location);
             if (!decoded.clip) { result.missing.push_back({false, c, 0, key, decoded.error, true}); continue; }
             const auto bytes = decoded.clip->decodedBytes();
             if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Channel Rack audio exceeds memory limit"; return result; }

@@ -19,7 +19,29 @@ SF2 is the one stock-instrument item T2-02 still lists as deferred. This is the 
 * **Not supported, ignored without error:** modulators, filters, LFOs, effects sends, exclusive classes, the envelope's
   delay stage, key-number and velocity generators, stereo linking beyond each half panning on its own.
 
-## Part 2: playing it from a track
+## Part 2a (this PR): a SoundFont plays on a Channel Rack channel
+
+* Load a `.sf2` with the channel's "Load a sample or SoundFont" chooser (the rack's picker now lists `*.sf2`). The rack's
+  decoder (`decodeRackAudioClip`, `SoundFontImport.h`) reads it into a `SessionAudioClip` with no PCM of its own that
+  carries the parsed file (`soundFont`, `soundFontPreset`). Session audio and the other pickers still refuse an `.sf2`.
+* No project format change: the channel's sample path is the `.sf2` file, so saving, relinking, the missing-file list and
+  Undo all work as for any sample. Project load decodes it like any other rack file.
+* `RackPlayer` plays it: each voice owns an 8-zone `sf2::Note`; the step's velocity picks zones and scales the level once;
+  the gate releases it; the voice frees itself when the preset's own release has died away. It renders a sample at a time
+  like the built-in synth voices, with no allocation on the audio thread.
+* **Plays preset 0** (the first preset in the file). Choosing another preset needs a saved field: part 2b.
+* Memory: the file's 16-bit samples count against Session audio memory; a file over 128 MiB is refused.
+
+## Part 2b: choosing the preset and the rest
+
+1. A channel field for the preset (bank, program) is a project format bump, with the older-build refusal.
+2. `SetRackChannelSoundFontPreset {channel, bank, program}` with Undo; script and command console entries.
+3. A preset picker listing the file's presets (name, bank, program) in the channel's panel.
+4. A SoundFont channel's piano-roll notes are not yet checked for polyphony limits beyond the 64-voice rack pool.
+5. Windows listening check with a real SoundFont (yours).
+
+## Part 2 plan as first written
+### Part 2: playing it from a track
 
 1. **Where it plugs in.** A Channel Rack instrument: a channel whose source is an SF2 preset, next to the built-in synths
    and the sample channels. The channel keeps the file path, bank and program. The audio thread holds a
