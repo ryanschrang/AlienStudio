@@ -1584,6 +1584,7 @@ private:
             if (inside) hoverMap.hover({kind, track}); else hoverMap.leave({kind, track});
             armHoverMap();
         };
+        mixerPanel.deviceSampleRate = [this] { return engine.deviceRate(); };   // PARITY-26
         mixerPanel.trackPluginCosts = [this](int t) { return engine.plugins->pluginCosts(t); };   // REQ-22
         mixerPanel.trackLatencyMs = [this](int t) { return alien::track_load::latencyMs(engine.plugins->reportedLatency(t), engine.deviceRate()); };   // REQ-17
         // Session mixer commands own their history; the host only refreshes the Mixer.

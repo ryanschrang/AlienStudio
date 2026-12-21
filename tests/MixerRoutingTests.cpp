@@ -872,6 +872,78 @@ static void splitPanPanelAndProject() {
         && error.contains("split stereo pan"), "invalid split pan positions are rejected");
 }
 
+static void trackDelay() {
+    alien::TrackMixer mixer;
+    mixer.prepare(48000, true);
+    alien::TrackSettings settings;
+    mixer.setTarget(settings, false);
+    mixer.setDelay(0);
+    float left = 0.5f, right = -0.25f;
+    mixer.process(left, right);
+    require(left == 0.5f && right == -0.25f && mixer.settled(), "no delay leaves the signal bit-identical");
+
+    mixer.setDelay(5);
+    require(!mixer.settled(), "a delayed track is never skipped as silent");
+    std::array<float, 16> out{};
+    for (int i = 0; i < 16; ++i) {
+        float l = i == 0 ? 1.0f : 0.0f, r = l * 0.5f;
+        mixer.process(l, r);
+        out[static_cast<std::size_t>(i)] = l;
+        if (i == 5) require(r == 0.5f, "both channels are delayed together");
+    }
+    require(out[5] == 1.0f && out[0] == 0.0f && out[4] == 0.0f && out[6] == 0.0f, "an impulse arrives exactly the delay later");
+
+    mixer.setDelay(0);
+    mixer.setDelay(3);
+    float l = 0.0f, r = 0.0f;
+    mixer.process(l, r);
+    require(l == 0.0f, "raising a delay from none starts from silence");
+
+    alien::TrackSettings invalid;
+    invalid.delayMs = alien::maxTrackDelayMs + 1.0f;
+    require(!invalid.valid(), "a delay beyond the limit is invalid");
+    invalid.delayMs = std::nanf("");
+    require(!invalid.valid(), "a non-finite delay is invalid");
+}
+
+static void trackDelayPanelAndProject() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    auto* strip = panel.trackStrip(0);
+    strip->setSize(118, 450);
+    juce::Slider* delay = nullptr;
+    for (auto* child : strip->getChildren())
+        if (child->getName().endsWith(" delay")) delay = dynamic_cast<juce::Slider*>(child);
+    require(delay && !delay->getBounds().isEmpty(), "track strips expose a delay control");
+    delay->onDragStart();
+    delay->setValue(4.0, juce::sendNotificationSync);
+    delay->setValue(8.0, juce::sendNotificationSync);
+    delay->onDragEnd();
+    require(controller.document().tracks[0].settings.delayMs == 8.0f && engine->tracks[0].delayMs.load() == 8.0f
+        && engine->tracks[0].snapshot().delayMs == 8.0f, "the delay reaches the document and engine");
+    require(controller.undo() && engine->tracks[0].delayMs.load() == 0.0f, "a delay drag is one undo step");
+    require(controller.redo() && engine->tracks[0].delayMs.load() == 8.0f, "the delay redoes");
+    require(!controller.editTrackDelay(0, alien::maxTrackDelayMs + 1.0f) && !controller.editTrackDelay(0, std::nanf("")),
+        "an out-of-range delay is refused");
+
+    alien::SessionProjectData project, loaded;
+    project.trackSettings[0].delayMs = -12.5f;
+    const auto json = alien::serializeSessionProject(project);
+    juce::String error;
+    require(alien::parseSessionProject(json, loaded, error) && loaded.trackSettings[0].delayMs == -12.5f
+        && loaded.trackSettings[1].delayMs == 0.0f, "track delay round-trips and defaults to none");
+    const auto malformed = juce::JSON::parse(json);
+    const auto tracks = malformed.getProperty("trackSettings", {});
+    (*tracks.getArray())[0].getDynamicObject()->setProperty("delayMs", 900.0);
+    require(!alien::parseSessionProject(juce::JSON::toString(malformed), loaded, error) && error.contains("delay"),
+        "an out-of-range saved delay is rejected");
+    auto legacy = juce::JSON::parse(alien::serializeSessionProject(alien::SessionProjectData{}));
+    legacy.getDynamicObject()->setProperty("version", 148);
+    require(alien::parseSessionProject(juce::JSON::toString(legacy), loaded, error) && loaded.trackSettings[0].delayMs == 0.0f,
+        "older projects load with no delay");
+}
+
 static void sessionCrossfadePersist() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController controller(*engine);
@@ -1003,6 +1075,8 @@ int main() {
     trackCuePfl();
     splitStereoPan();
     splitPanPanelAndProject();
+    trackDelay();
+    trackDelayPanelAndProject();
     trackStereoUtilities();
     trackStereoPanelAndProject();
     sessionCrossfadePersist();

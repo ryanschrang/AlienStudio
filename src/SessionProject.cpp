@@ -777,6 +777,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             splitObject->setProperty("enabled", track.splitPan.enabled);
             object->setProperty("splitPan", split);
         }
+        if (track.delayMs != 0.0f) object->setProperty("delayMs", track.delayMs);   // format 149 (PARITY-26)
         if (track.crossfade != CrossfadeSide::off) object->setProperty("crossfade", juce::String(crossfadeSideName(track.crossfade))); // format 101
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
@@ -2067,6 +2068,15 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     return false;
                 }
                 track.splitPan = {static_cast<float>(left), static_cast<float>(right), static_cast<bool>(enabled)};
+            }
+            if (object->hasProperty("delayMs")) {
+                const auto value = object->getProperty("delayMs");
+                const auto delay = static_cast<double>(value);
+                if ((!value.isDouble() && !value.isInt()) || !std::isfinite(delay) || delay < -maxTrackDelayMs || delay > maxTrackDelayMs) {
+                    error = "Invalid track delay.";
+                    return false;
+                }
+                track.delayMs = static_cast<float>(delay);
             }
             if (object->hasProperty("invertPolarity")) {
                 const auto inverted = object->getProperty("invertPolarity");
