@@ -1618,7 +1618,9 @@ void ProjectController::pollAudioLoop() {
     }
     clip->buildWaveform();
     const auto name = doc.isValidCell(outcome.track, outcome.scene) ? doc.tracks[static_cast<std::size_t>(outcome.track)].name : juce::String("Track");
-    outcome.file = loopFolder.getNonexistentChildFile(juce::File::createLegalFileName(name + (outcome.overdub ? " overdub" : " loop")), ".wav", false);
+    auto naming = namingValues();
+    naming.track = name; naming.kind = outcome.overdub ? "overdub" : "loop";
+    outcome.file = loopFolder.getNonexistentChildFile(file_naming::fileName(doc.fileNaming.loop, "{track} {kind}", naming), ".wav", false);
     const std::atomic<bool> never{false};
     const auto& commit = outcome.overdub ? overdubAudioLoop : recordAudioLoop;
     if (!writeClipWav(outcome.file, *clip, never, outcome.error)) outcome.error = "The loop could not be saved: " + outcome.error;
@@ -1723,7 +1725,9 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     next.target=recorded_take::capture(doc);
     for (const int t : armed) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
-        const auto file = folder.getNonexistentChildFile(juce::File::createLegalFileName(track.name + " take"), ".wav", false);
+        auto naming = namingValues();
+        naming.track = track.name; naming.number = t + 1;
+        const auto file = folder.getNonexistentChildFile(file_naming::fileName(doc.fileNaming.take, "{track} take", naming), ".wav", false);
         juce::String error;
         // Tests that move the autosave folder keep take journals next to it too.
         const auto journals = recoveryDirectoryOverride() != juce::File{} ? recoveryDirectoryOverride().getChildFile("Recording Recovery")

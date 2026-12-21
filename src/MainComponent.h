@@ -902,6 +902,7 @@ private:
                 case Menu::undo:undo();break;
                 case Menu::redo:redo();break;
                 case Menu::undoHistory:showUndoHistory();break;
+                case Menu::fileNaming:showFileNaming();break;
                 case Menu::devices:case Menu::midiSettings:workspace.showDevices(true);break;
                 case Menu::keyboard:
                     // Release the UI's held notes without interrupting external MIDI or playback.
@@ -1877,7 +1878,9 @@ private:
     // Takes go next to the saved project (in "<project> takes"), or in Documents for an unsaved one.
     juce::File songTakeFolder() const {
         const auto project = controller.currentFile();
-        if (project.existsAsFile()) return project.getSiblingFile(project.getFileNameWithoutExtension() + " takes");
+        if (project.existsAsFile())   // REQ-24: the project's own folder layout, "<project> takes" unless changed
+            return alien::file_naming::folderBelow(project.getParentDirectory(), controller.document().fileNaming.takesFolder,
+                                                   "{project} takes", controller.namingValues());
         return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Alien Studio takes");
     }
     // REQ-08: pick a project, tick the tracks to bring in, import them as one Undo step.
@@ -3465,7 +3468,8 @@ private:
             }
         }
         if (delivery.hasCopies()) {
-            const auto name = juce::File::createLegalFileName(projectName()).substring(0, 64).trim() + " export";
+            const auto name = alien::file_naming::fileName(controller.document().fileNaming.exportName, "{project}",
+                                                           exportNamingValues()).substring(0, 64).trim() + " export";
             exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for the audio files");
             exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                 [safe, from, to, settings, delivery, name, realtime](const juce::FileChooser& chooser) {
@@ -3476,7 +3480,13 @@ private:
             return;
         }
         const juce::String extension = settings.extension();
-        exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), juce::File{}, "*" + extension);
+        // REQ-24: a naming pattern of your own is offered as the file name.
+        const auto& naming = controller.document().fileNaming;
+        const auto offered = naming.exportName == alien::FileNaming{}.exportName ? juce::File{}
+            : (controller.currentFile().existsAsFile() ? controller.currentFile().getParentDirectory()
+                                                       : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory))
+                  .getChildFile(alien::file_naming::fileName(naming.exportName, "{project}", exportNamingValues()) + extension);
+        exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), offered, "*" + extension);
         exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
             [safe, from, to, settings, delivery, extension, realtime](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult() != juce::File{})
@@ -3758,15 +3768,52 @@ private:
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
     }
 
+    alien::file_naming::Values exportNamingValues() {
+        auto v = controller.namingValues();
+        if (controller.currentFile() == juce::File{}) v.project = projectName();
+        return v;
+    }
+    // REQ-24: the patterns new files are named by.
+    void showFileNaming() {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        auto* window = new juce::AlertWindow("File naming",
+            "Wildcards: {project} {date} {time} {bpm}. Takes and loops: {track}; loops: {kind}. Renders: {source}. Stems: {number} {name}.\n"
+            "The takes folder is made beside the project; / starts a subfolder.", juce::MessageBoxIconType::NoIcon, this);
+        const auto current = controller.document().fileNaming;
+        window->addTextEditor("take", current.take, "Take");
+        window->addTextEditor("loop", current.loop, "Loop");
+        window->addTextEditor("render", current.render, "Rendered clip (before its suffix)");
+        window->addTextEditor("export", current.exportName, "Song export");
+        window->addTextEditor("stem", current.stem, "Track stem");
+        window->addTextEditor("stemsFolder", current.stemsFolder, "Stems folder");
+        window->addTextEditor("takesFolder", current.takesFolder, "Takes folder");
+        window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Use defaults", 2);
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        const juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int ok) {
+            if (safe == nullptr || ok == 0) return;
+            alien::FileNaming n;
+            if (ok == 1) {
+                n.take = window->getTextEditorContents("take"); n.loop = window->getTextEditorContents("loop");
+                n.render = window->getTextEditorContents("render"); n.exportName = window->getTextEditorContents("export");
+                n.stem = window->getTextEditorContents("stem"); n.stemsFolder = window->getTextEditorContents("stemsFolder");
+                n.takesFolder = window->getTextEditorContents("takesFolder");
+            }
+            const auto result = alien::command::CommandEngine(safe->controller).execute(alien::command::SetFileNaming{n});
+            if (!result.ok) safe->timelineView.setStatus(result.error);
+        }), true);
+    }
     void chooseStemExport(std::int64_t from, std::int64_t to) {
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
         exportFileChooser = std::make_unique<juce::FileChooser>("Choose parent folder for stems", juce::File{}, "*");
         juce::Component::SafePointer<MainComponent> safe(this);
+        const auto stemsName = alien::file_naming::fileName(controller.document().fileNaming.stemsFolder, "Alien Studio stems", exportNamingValues());
         exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [safe, from, to](const juce::FileChooser& chooser) {
+            [safe, from, to, stemsName](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult().isDirectory())
-                    safe->exportWav(chooser.getResult().getNonexistentChildFile("Alien Studio stems", "", false), from, to, true);
+                    safe->exportWav(chooser.getResult().getNonexistentChildFile(stemsName, "", false), from, to, true);
             });
     }
     // REQ-25: "Save preview": render the Song's first seconds to a temporary file, then keep them beside the project.
@@ -3825,6 +3872,7 @@ private:
         alien::WavExportOptions options;
         options.fromTick = from; options.toTick = to; options.stems = stems;
         options.consolidate = consolidate.has_value();
+        options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();

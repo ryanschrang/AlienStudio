@@ -100,6 +100,7 @@ struct WavExportOptions {
     // on the message thread), and the mix is taken from here instead of being rendered. It runs at the device's rate.
     RealtimeBounce* realtime{nullptr};
     SongExportDelivery delivery;
+    juce::String projectName;   // REQ-24: {project} in a stem pattern
 };
 
 struct MasterExportLevels {
@@ -482,7 +483,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         folder = std::make_unique<AudioExportFolder>(target);
         if (!folder->begin()) { error="Choose a new stem folder inside an existing directory."; return false; }
         auto add = [&](int bus, const juce::String& name) {
-            auto output = openExportWriter(folder->staging.getChildFile(name));
+            // A pattern of the user's own can give two stems one name: the later one is numbered.
+            const auto file = folder->staging.getChildFile(name).getNonexistentSibling();
+            auto output = openExportWriter(file);
             if (!output) return false;
             stemBuses.push_back(bus); stemWriters.push_back(std::move(output)); return true;
         };
@@ -492,7 +495,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             // A track that goes to a group bus says so: its sound is in that bus's file too.
             const int output = project.trackSettings[static_cast<std::size_t>(t)].output;
             if (output >= 0) name += " (into " + juce::File::createLegalFileName(project.buses[static_cast<std::size_t>(output)].name).substring(0,64) + ")";
-            if (!add(t, juce::String(t+1).paddedLeft('0',2) + " - " + name + ".wav")) {
+            file_naming::Values v;
+            v.project = options.projectName; v.number = t + 1; v.name = name; v.track = name; v.bpm = project.bpm;
+            if (!add(t, file_naming::fileName(project.fileNaming.stem, "{number} - {name}", v) + ".wav")) {
                 error="Cannot create track stem."; return false;
             }
         }
