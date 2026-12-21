@@ -1,5 +1,5 @@
 #pragma once
-// What the mastering assistant is set to (T2-03, FINISH-02), saved with the project (format 140): the target, the
+// What the mastering assistant is set to (T2-03, FINISH-02), saved with the project (format 141): the target, the
 // assistant's strength and compressor, and the reference track with the level it plays at.
 #include "MasteringTargets.h"
 #include "ReferenceTrack.h"

@@ -980,6 +980,34 @@ static void clipEnvelopeCommandChecks() {
         require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 123 cannot hold velocity/CC envelopes");
         (void)json;
     }
+    // PARITY-18: the cc envelope drives a controller of the user's choice (format 140).
+    {
+        const cmd::SetSongClipEnvelope quiet{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.25f}}, std::nullopt, 11};
+        require(commands.execute(quiet).changed && song.regions[0].ccController == 11, "a cc envelope on CC11");
+        const auto soft = midiEnvelopeEnergy(song);
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 1.0f}}}).changed
+                    && song.regions[0].ccController == 11, "editing points keeps the chosen controller");
+        require(soft[0] < midiEnvelopeEnergy(song)[0] * 0.5, "CC11 reaches the built-in synth");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 1.0f}}, std::nullopt, 74}).changed
+                    && song.regions[0].ccController == 74, "changing only the controller is an edit");
+        require(c.undo() && song.regions[0].ccController == 11, "one Undo brings the controller back");
+        require(!commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 1.0f}}, std::nullopt, 120}).ok,
+                "channel mode messages are refused");
+        juce::String why;
+        const auto parsedCc = cmd::parse(cmd::name(cmd::Command{quiet}),
+                                         juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{quiet}))), why);
+        const auto* again = parsedCc ? std::get_if<cmd::SetSongClipEnvelope>(&*parsedCc) : nullptr;
+        require(again && again->controller == 11, "the controller round-trips through the script form");
+        const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded;
+        require(alien::parseSessionProject(saved, loaded, why) && loaded.timeline.regions[0].ccController == 11
+                    && static_cast<int>(juce::JSON::parse(saved).getProperty("version", 0)) >= 140,
+                "the controller saves in format 140");
+        auto old = juce::JSON::parse(saved);
+        old.getDynamicObject()->setProperty("version", 136);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 136 cannot hold another controller");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {}}).changed, "clear cc");
+    }
 }
 
 // T2-03: the mastering assistant's settings are one Undo step, saved with the project, refused out of range and scriptable.

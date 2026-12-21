@@ -155,7 +155,7 @@ bool SessionProjectData::valid() const noexcept {
             const auto found = std::find_if(firsts.begin(), firsts.end(), [&](const auto& f) { return f.first == clip.link; });
             if (found == firsts.end()) { firsts.push_back({clip.link, &clip}); continue; }
             const PianoRollPattern& a = clip.pattern; const PianoRollPattern& b = found->second->pattern;
-            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope || a.notes.size() != b.notes.size()) return false;
+            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.ccController != b.ccController || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope || a.notes.size() != b.notes.size()) return false;
             for (std::size_t i = 0; i < a.notes.size(); ++i)
                 if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
                     || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability || a.notes[i].performance != b.notes[i].performance) return false;
@@ -335,6 +335,8 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
             points.add(juce::Array<juce::var>{static_cast<int>(point.tick), static_cast<double>(point.value)});
         encoded.getDynamicObject()->setProperty("points", points);
         if (envelope->repeat != 0) encoded.getDynamicObject()->setProperty("repeat", static_cast<int>(envelope->repeat));
+        if (envelope == &pattern.ccEnvelope && pattern.ccController != 1)
+            encoded.getDynamicObject()->setProperty("controller", pattern.ccController);   // format 140
         clipObject->setProperty(name, encoded);
     }
     if (!pattern.controllers.empty()) {
@@ -631,7 +633,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
-    if (!project.mastering.isDefault()) {   // T2-03 (format 140)
+    if (!project.mastering.isDefault()) {   // T2-03 (format 141)
         auto* settings = new juce::DynamicObject();
         project.mastering.write(*settings);
         rootObject->setProperty("mastering", juce::var(settings));
@@ -968,6 +970,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.panLoop > 0) object->setProperty("panLoop", static_cast<int>(r.panLoop));
             if (r.velocityLoop > 0) object->setProperty("velocityLoop", static_cast<int>(r.velocityLoop));   // format 124
             if (r.ccLoop > 0) object->setProperty("ccLoop", static_cast<int>(r.ccLoop));
+            if (r.ccController != 1 && !r.ccEnvelope.empty()) object->setProperty("ccController", r.ccController);   // format 140
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
             if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
                 const auto& all = project.timeline.versions;
@@ -1178,6 +1181,13 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto repeat = encoded->getProperty("repeat");
         if (!repeat.isVoid() && !repeat.isInt()) { error = "Invalid MIDI clip envelope repeat."; return false; }
         envelope->repeat = static_cast<int>(repeat);
+        if (encoded->hasProperty("controller")) {
+            const auto controller = encoded->getProperty("controller");
+            if (envelope != &built->ccEnvelope || !controller.isInt() || !timeline::validEnvelopeController(static_cast<int>(controller))) {
+                error = "Invalid MIDI clip envelope controller."; return false;
+            }
+            built->ccController = static_cast<int>(controller);
+        }
         for (const auto& point : *points) {
             const auto* p = point.getArray();
             if (p == nullptr || p->size() != 2 || !(*p)[0].isInt() || !((*p)[1].isInt() || (*p)[1].isDouble())) {
@@ -1412,6 +1422,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             const auto value = r->getProperty(key);
             if (!value.isInt() || static_cast<int>(value) <= 0) { error = "A clip has an invalid envelope."; return false; }
             *repeat = static_cast<int>(value);
+        }
+        if (r->hasProperty("ccController")) {
+            const auto value = r->getProperty("ccController");
+            if (!value.isInt() || !timeline::validEnvelopeController(static_cast<int>(value))) { error = "A clip has an invalid envelope."; return false; }
+            region.ccController = static_cast<int>(value);
         }
         // Absent before version 27: straight fades and an equal-power crossfade.
         const auto curve = [&](const char* key, timeline::FadeCurve& out) {
@@ -1763,7 +1778,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.exportSettings = e;
     }
     if (rootObject->hasProperty("mastering")) {   // T2-03
-        if (static_cast<int>(version) < 140) { error = "Project mastering settings require format 140."; return false; }
+        if (static_cast<int>(version) < 141) { error = "Project mastering settings require format 141."; return false; }
         const auto settings = mastering::Settings::read(rootObject->getProperty("mastering"));
         if (!settings) { error = "Invalid project mastering settings."; return false; }
         parsed.mastering = *settings;
@@ -2282,6 +2297,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& clip = parsed.clips[static_cast<std::size_t>(sceneIndex)][static_cast<std::size_t>(trackIndex)];
             if (!parseProjectClip((*tracks)[trackIndex].getDynamicObject(), clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
+            if (formatVersion < 140 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
         }
     }
     if (const auto placementsValue = rootObject->getProperty("placementClips"); !placementsValue.isVoid()) {
@@ -2295,6 +2311,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             std::uint64_t id{};
             if (!parseProjectClip(object, clip, error)) return false;
             if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
+            if (formatVersion < 140 && clip.pattern->ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
             if (!parseInstanceId(object->getProperty("id"), id) || id == 0 || parsed.placementClips.count(id) != 0
                 || !object->getProperty("name").isString() || clip.audioFilePath.isNotEmpty() || clip.link != 0) {
                 error = "A Song clip is invalid."; return false;
@@ -2330,6 +2347,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (!region.velocityEnvelope.empty() || !region.ccEnvelope.empty() || region.velocityLoop != 0 || region.ccLoop != 0) {
                         error = "MIDI velocity and CC clip envelopes require format 124."; return false;
                     }
+        if (formatVersion < 140)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (region.ccController != 1) { error = "A CC envelope on another controller requires format 140."; return false; }
         if (formatVersion < 27)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)

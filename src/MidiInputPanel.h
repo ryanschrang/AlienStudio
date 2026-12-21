@@ -2,6 +2,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
+#include "DjMidiTap.h"
 #include "MidiInputDeviceManager.h"
 #include "Midi2UmpInput.h"
 #include "MidiControllerProfile.h"
@@ -14,9 +15,9 @@ namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank,
+        Connection(const std::atomic<const dj::MidiTap*>& tap, MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank,
                    MidiControllerFamily family, bool chromaticPort, sysex::Capture* librarian, step::Queue* steps)
-            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps), token(t),
+            : djTap(tap), pipe(p), profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps), token(t),
               detectedFamily(family), chromaticPerformancePort(chromaticPort) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
@@ -43,6 +44,11 @@ class JuceMidiInputBackend final : public MidiInputBackend {
             const int mapped = profile.translateForDevice(detectedFamily, bytes[0], bytes[1], bytes[2]);
             if (type == 0x80 || type == 0x90) {
                 const bool on = type == 0x90 && bytes[2] != 0;
+                // DJ-06: a pad the DJ window wants skips the Pad Bank and step entry.
+                if (djClaim.claim(djTap.load(std::memory_order_acquire), channel, mapped, on)) {
+                    pipe.push(token, bytes[0], mapped, bytes[2]);
+                    return;
+                }
                 const auto route = heldPads.route(pads, channel, bytes[1], on, bytes[2], chromaticPerformancePort, mapped);
                 if (route.releasePitch >= 0) pipe.push(token, 0x80 | channel, route.releasePitch, 0);
                 if (route.current == MidiPadBank::forward && stepQueue != nullptr)
@@ -57,6 +63,8 @@ class JuceMidiInputBackend final : public MidiInputBackend {
             }
             pipe.push(token, bytes[0], mapped, bytes[2]);
         }
+        const std::atomic<const dj::MidiTap*>& djTap;
+        dj::PadClaim djClaim;
         MidiInputPipe& pipe;
         MidiControllerProfile& profile;
         MidiPadBank& pads;
@@ -81,12 +89,14 @@ public:
     std::unique_ptr<MidiInputConnection> open(const std::string& id, MidiInputPipe& pipe, MidiInputPipe::Token token) override {
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
-        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, recognizeMidiController(name),
+        auto connection = std::make_unique<Connection>(djTap, pipe, token, profile, pads, recognizeMidiController(name),
             isMpkPerformancePort(name) || isMpd218Port(name), sysexCapture, stepQueue);
         if (!connection->open(id)) return {};
         return connection;
     }
+    void setDjTap(const dj::MidiTap* tap) noexcept { djTap.store(tap, std::memory_order_release); }
 private:
+    std::atomic<const dj::MidiTap*> djTap{};
     MidiControllerProfile& profile;
     MidiPadBank& pads;
     sysex::Capture* sysexCapture{};
@@ -184,6 +194,13 @@ public:
     }
     ~MidiInputPanel() override { delete sysexWindow.getComponent(); }
     std::function<void()> onOpenPadBank;
+    // DJ-06: how many inputs can send right now (the test input counts).
+    void setDjTap(const dj::MidiTap* tap) noexcept { backend.setDjTap(tap); }   // DJ-06
+    int connectedInputs() const {
+        int count = manager.getState() == MidiInputDeviceManager::State::test ? 1 : 0;
+        for (const auto& device : manager.getDevices()) if (manager.isConnected(device.identifier)) ++count;
+        return count;
+    }
     step::Queue& stepNotes() { return *stepInput; }
     MidiPadBank& pads() noexcept { return padBank; }
     juce::String connectMpkPads() { return connectPadController("MPK mini IV", isMpkPerformancePort); }
