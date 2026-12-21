@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis, drum, strings, shape };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis, drum, strings, shape, soundFontPreset };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -226,6 +226,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
         return p.renameChannel(e.channel, e.text.toStdString()) || changed;
     }
     case Kind::slice: return p.sliceChannel(e.channel, e.bounds);
+    case Kind::soundFontPreset: return p.setSoundFontPreset(e.channel, e.value);
     case Kind::keys: return p.setKeyZones(e.channel, keySlices(e.bounds, e.value));
     case Kind::multisample: {
         auto layout = multisampleLayout(fileStems(e.files));
@@ -364,6 +365,13 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (e.description.isEmpty()) return "A sample needs a file.";
         if (e.description.toStdString().size() > static_cast<std::size_t>(rack::maxSampleBytes)) return "That file's path is too long to store in a project.";
         break;
+    case Kind::soundFontPreset: {   // T2-02: which preset of a SoundFont sample plays
+        const auto& info = p.info[static_cast<std::size_t>(e.channel)];
+        if (!info.isFile() || p.channels[static_cast<std::size_t>(e.channel)].isInstrument() || !juce::File(juce::String(info.sample)).hasFileExtension("sf2"))
+            return "Only a channel playing a SoundFont (.sf2) has presets to choose from.";
+        if (e.value < 0 || e.value > rack::maxSoundFontPreset) return "A SoundFont preset is a number from 0 to " + juce::String(rack::maxSoundFontPreset) + ".";
+        break;
+    }
     case Kind::slice: {
         const auto& info = p.info[static_cast<std::size_t>(e.channel)];
         if (!info.isFile() || p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Only a channel playing an audio file can be sliced.";

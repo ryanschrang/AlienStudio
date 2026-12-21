@@ -74,7 +74,7 @@ static void sessionPlaylistChecks() {
     // Save and load.
     {
         const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
-        require(saved.contains("sessionPlaylists") && saved.contains("\"version\": " + juce::String(alien::sessionProjectFormatVersion)), "the file writes playlists as format 134");
+        require(saved.contains("sessionPlaylists") && saved.contains("\"version\": " + juce::String(alien::sessionProjectFormatVersion)), "the file writes playlists in the current format");
         alien::SessionProjectData loaded; juce::String error;
         require(alien::parseSessionProject(saved, loaded, error), "the project loads");
         const auto reopened = alien::fromProjectData(loaded);

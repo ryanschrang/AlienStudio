@@ -3325,6 +3325,17 @@ std::shared_ptr<const SessionAudioClip> ProjectController::rackRangeAsset(const 
     if (!info.isFile()) return {};
     const auto found = rackAudio.find(info.sample);
     if (found == rackAudio.end()) return {};
+    if (const auto& font = found->second->soundFont) {   // a SoundFont plays a preset, never a slice
+        if (info.soundFontPreset == found->second->soundFontPreset) return found->second;
+        if (info.soundFontPreset < 0 || static_cast<std::size_t>(info.soundFontPreset) >= font->presets.size()) return {};   // a preset the file lacks is silent
+        const auto key = std::make_pair(info.sample, info.soundFontPreset);
+        if (const auto view = rackSoundFontViews.find(key); view != rackSoundFontViews.end() && view->second->soundFont == font) return view->second;
+        auto view = std::make_shared<SessionAudioClip>(*found->second);
+        view->soundFontPreset = info.soundFontPreset;
+        rackSoundFontViews[key] = view;
+        retainedSliceViews.push_back(view);   // a replaced view may still be playing
+        return view;
+    }
     if (info.wholeSample()) return found->second;
     const auto key = std::make_tuple(info.sample, info.sliceStart, info.sliceEnd);
     if (const auto view = rackSliceViews.find(key); view != rackSliceViews.end() && view->second->sliceSource == found->second) return view->second;
@@ -3435,6 +3446,11 @@ std::vector<std::shared_ptr<const SessionAudioClip>> ProjectController::forgetUn
         if (current(std::get<0>(it->first), it->second->sliceSource)) { ++it; continue; }
         dropped.push_back(std::move(it->second)); it = rackSliceViews.erase(it);
     }
+    for (auto it = rackSoundFontViews.begin(); it != rackSoundFontViews.end();) {
+        const auto found = rackAudio.find(it->first.first);
+        if (found != rackAudio.end() && found->second->soundFont == it->second->soundFont) { ++it; continue; }
+        dropped.push_back(std::move(it->second)); it = rackSoundFontViews.erase(it);
+    }
     std::set<const SessionAudioClip*> files;
     for (const auto& [path, file] : rackAudio) files.insert(file.get());
     for (auto it = rackKeyMaps.begin(); it != rackKeyMaps.end();) {
@@ -3445,6 +3461,7 @@ std::vector<std::shared_ptr<const SessionAudioClip>> ProjectController::forgetUn
     // of a key map dropped above, which that map still names).
     std::set<const SessionAudioClip*> cached;
     for (const auto& [key, view] : rackSliceViews) cached.insert(view.get());
+    for (const auto& [key, view] : rackSoundFontViews) cached.insert(view.get());
     for (const auto& made : rackKeyMaps) {
         cached.insert(made.base.get());
         if (made.map->keyZones) for (const auto& zone : *made.map->keyZones) cached.insert(zone.clip.get());

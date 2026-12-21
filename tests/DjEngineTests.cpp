@@ -1,6 +1,7 @@
 // DJ-02: the two-deck engine, without a device. Plain C++ (no JUCE): direct playback is bit-exact, tempo moves
 // position and (with keylock) not pitch, the crossfader, faders, cue bus and clamp do what the DJ module says,
 // a stopped or finished deck is silent, and render() allocates nothing and never shows a torn state.
+#include "DjKeyMatch.h"
 #include "dj/DjEngine.h"
 #include <atomic>
 #include <cmath>
@@ -468,6 +469,145 @@ int main() {
         for (int i = 0; i < 12000; ++i) e.render(64, a.data(), b.data(), nullptr, nullptr);
         stop = true; reader.join();
         check(torn == 0 && reads > 100, "state snapshots are never torn");
+    }
+    {   // DJ-07: crossfader sides, the meter includes trim, and the headphone blend.
+        Engine e; e.prepare(rate, 256);
+        const auto a = dc(0.2f, 1.0);
+        load(e, 0, a); load(e, 1, a);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 1.0);   // all the way to B: deck A is silent on its side
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.0, 1e-6), "A side muted at the B end");
+        check(e.state().deck[0].assign == 0 && e.state().deck[1].assign == 1, "default sides");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 2.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.2, 1e-6), "through ignores the crossfader");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 1.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).mL, 200), 0.2, 1e-6) && e.state().deck[0].assign == 1, "A deck on the B side");
+        cmd(e, ALIEN_DJ_CMD_XF_ASSIGN, 0, 7.0);
+        pump(e, 256);
+        check(e.state().deck[0].assign == 1, "nonsense side ignored");
+
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 6.0);
+        pump(e, 512); pump(e, 256);
+        check(near(e.state().deck[0].peak, 0.2 * std::pow(10.0, 0.3), 1e-4), "meter includes trim");
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 0.0);
+
+        cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5);
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.0, 1e-6), "nothing cued: silent headphones");
+        cmd(e, ALIEN_DJ_CMD_HEADPHONE_MIX, 0, 1.0);
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.2, 1e-6), "main in the headphones, before the master level");
+        cmd(e, ALIEN_DJ_CMD_HEADPHONE_MIX, 0, 0.5);
+        cmd(e, ALIEN_DJ_CMD_CUE_SEND, 1, 1.0);   // deck B stopped: cue bus silent, so half of main
+        pump(e, 512);
+        check(near(level(pump(e, 256).cL, 200), 0.1, 1e-6) && near(e.state().headphoneMix, 0.5, 1e-6), "half and half");
+    }
+    {   // DJ-08: the tempo range and key shift.
+        Engine e; e.prepare(rate, 512);
+        load(e, 0, sine(440.0, 6.0));
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.5);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.16, 1e-9) && near(e.state().deck[0].tempoRange, 0.16, 1e-6), "16 % to start");
+        cmd(e, ALIEN_DJ_CMD_TEMPO_RANGE, 0, 0.5);
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.4);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.4, 1e-9), "wide range");
+        cmd(e, ALIEN_DJ_CMD_TEMPO_RANGE, 0, 0.08);
+        pump(e, 512);
+        check(near(e.state().deck[0].tempo, 0.08, 1e-9), "a narrower range pulls the tempo in");
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_KEY_SHIFT, 0, 4.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        pump(e, static_cast<int>(rate));
+        const double before = e.state().deck[0].positionFrames;
+        const auto o = pump(e, static_cast<int>(rate));
+        check(e.state().deck[0].keyShift == 4, "shift in the state");
+        check(near(crossingsHz(o.mL, 4800, static_cast<std::size_t>(rate)), 440.0 * std::pow(2.0, 4.0 / 12.0), 8.0), "pitched up four semitones");
+        check(near(e.state().deck[0].positionFrames - before, rate, 1.0), "at the same speed");
+        cmd(e, ALIEN_DJ_CMD_KEY_SHIFT, 0, 20.0);
+        pump(e, 512);
+        check(e.state().deck[0].keyShift == 4, "out of range ignored");
+        load(e, 0, sine(440.0, 1.0));
+        pump(e, 512);
+        check(e.state().deck[0].keyShift == 0 && near(e.state().deck[0].tempoRange, 0.08, 1e-6), "a new track is unshifted; the range stays");
+    }
+    {   // DJ-08: which keys mix, and the shift that gets there. C is 0, A minor 9 + 12.
+        check(compatibleKeys(0, 0) && compatibleKeys(0, 21) && compatibleKeys(0, 7) && compatibleKeys(0, 5), "same, relative, fifths");
+        check(!compatibleKeys(0, 2) && !compatibleKeys(0, 12) && !compatibleKeys(0, -1), "others");
+        int shift = 99;
+        check(matchShift(0, 0, shift) && shift == 0, "already matching");
+        check(matchShift(1, 0, shift) && shift == -1, "one down");
+        check(matchShift(2, 0, shift) && std::abs(shift) <= 2 && compatibleKeys(transposeKey(2, shift), 0), "smallest shift");
+        check(!matchShift(-1, 0, shift) && !matchShift(0, -1, shift), "unknown keys");
+    }
+    {   // DJ-09: bend, slip, roll, brake and reverse. A ramp shows where the deck is reading.
+        Engine e; e.prepare(rate, 512);
+        load(e, 0, ramp(static_cast<std::int64_t>(rate) * 8));
+        cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1.0);
+        const auto pos = [&] { return e.state().deck[0].positionFrames; };
+        pump(e, 4800);
+        cmd(e, ALIEN_DJ_CMD_BEND, 0, 1.0);
+        pump(e, 4800);
+        check(near(pos(), 4800 + 4800 * 1.04, 1.0) && e.state().deck[0].tempo == 0.0, "bend speeds up without moving the tempo");
+        cmd(e, ALIEN_DJ_CMD_BEND, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.25);
+        pump(e, 480);
+        double before = pos();
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 1.0);
+        const auto back = pump(e, 4800);
+        check(near(pos(), before - 4800, 1.0) && back.mL[4000] < back.mL[100], "reverse reads backwards");
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before - 4800 + 480, 1.0), "without slip it carries on from there");
+
+        cmd(e, ALIEN_DJ_CMD_SLIP, 0, 1.0);
+        pump(e, 480);
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 1.0);
+        pump(e, 4800);
+        cmd(e, ALIEN_DJ_CMD_REVERSE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 5280, 2.0) && e.state().deck[0].slip == 1, "slip returns to where the track would be");
+
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_ROLL, 0, 0.25);   // no grid: a quarter of half a second
+        pump(e, 24000);
+        check(pos() >= before && pos() <= before + 6000 && e.state().deck[0].loopActive == 1, "roll stays in its loop");
+        cmd(e, ALIEN_DJ_CMD_ROLL, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 24480, 2.0) && e.state().deck[0].loopActive == 0, "letting go of a roll returns, and no loop is left");
+
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.1);
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE_SET, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.5);
+        pump(e, 480);
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE, 0, 0.0);
+        pump(e, 4800);
+        check(pos() < before, "at the hot cue");
+        cmd(e, ALIEN_DJ_CMD_HOT_CUE_RELEASE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + 5280, 2.0), "slipped hot cue returns");
+
+        before = pos();
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 1.0);
+        pump(e, static_cast<int>(rate * 1.5));
+        const auto held = pump(e, 480);
+        check(held.mL[100] == 0.0f && e.state().deck[0].playing == 1, "slip brake holds silent");
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 0.0);
+        pump(e, 480);
+        check(near(pos(), before + rate * 1.5 + 960, 3.0), "and carries on in time");
+
+        cmd(e, ALIEN_DJ_CMD_SLIP, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 1.0);
+        cmd(e, ALIEN_DJ_CMD_BRAKE, 0, 0.0);
+        before = pos();
+        pump(e, static_cast<int>(rate * 1.5));
+        check(e.state().deck[0].playing == 0 && near(pos() - before, rate * 0.5, rate * 0.02), "brake ends paused after about half a second of travel");
     }
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "DjEngineTests passed\n";

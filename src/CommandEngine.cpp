@@ -167,6 +167,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::plugin: return "Give " + channel + " the plugin instrument \"" + edit->text + "\"";
         case Kind::sample: return "Load \"" + edit->text + "\" into " + channel;
         case Kind::multisample: return "Load a multisample of " + juce::String(static_cast<int>(edit->files.size())) + " files into " + channel;
+        case Kind::soundFontPreset: return "Play " + channel + "'s SoundFont preset " + juce::String(edit->value + 1);
         case Kind::slice: return "Slice " + channel + " into " + juce::String(static_cast<int>(edit->bounds.size()) - 1) + " channels";
         case Kind::keys:
             return edit->bounds.empty() ? "Play " + channel + "'s sample on every key"
@@ -1587,6 +1588,7 @@ std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
     if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { e.kind = Kind::plugin; e.channel = c->channel; e.description = c->description; e.text = c->name; e.instance = c->instance; return e; }
     if (const auto* c = std::get_if<LoadRackSample>(&command)) { e.kind = Kind::sample; e.channel = c->channel; e.description = c->path; e.text = c->name; return e; }
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) { e.kind = Kind::multisample; e.channel = c->channel; e.files = c->paths; e.text = c->name; return e; }
+    if (const auto* c = std::get_if<SetRackChannelSoundFontPreset>(&command)) { e.kind = Kind::soundFontPreset; e.channel = c->channel; e.value = c->preset; return e; }
     if (const auto* c = std::get_if<SliceRackChannel>(&command)) { e.kind = Kind::slice; e.channel = c->channel; e.bounds = c->bounds; return e; }
     if (const auto* c = std::get_if<SetRackChannelKeySlices>(&command)) { e.kind = Kind::keys; e.channel = c->channel; e.bounds = c->bounds; e.value = c->firstKey; return e; }
     if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) { e.kind = Kind::zone; e.channel = c->channel; e.zone = c->zone; e.low = c->low; e.high = c->high; e.root = c->root; e.frameStart = c->start; e.frameEnd = c->end; return e; }

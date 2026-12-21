@@ -140,6 +140,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetClipNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->notes.size()) : 0); return result; }
     if (const auto* c = std::get_if<SetPlacementClipNotes>(&command)) { object->setProperty("placement", static_cast<juce::int64>(c->placement)); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->notes.size()) : 0); return result; }
+    if (const auto* c = std::get_if<SetRackChannelSoundFontPreset>(&command)) { object->setProperty("channel", c->channel); object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SliceRackChannel>(&command)) {
         object->setProperty("channel", c->channel);
         juce::Array<juce::var> bounds;
@@ -727,7 +728,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[235] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
     allowed[236] = juce::StringArray{};
     allowed[237] = juce::StringArray{};
-    allowed[238] = juce::StringArray{"stage", "rack", "count"};
+    allowed[238] = juce::StringArray{"channel", "preset"};
+    allowed[239] = juce::StringArray{"stage", "rack", "count"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1104,6 +1106,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (source) settings.source = *source;
             command = SetSyncSource{settings}; break;
         }
+        case 238: command = SetRackChannelSoundFontPreset{integer("channel"), integer("preset")}; break;
         case 234: {   // EditSessionPlaylist: "playlist" for all but "add", "name" for "add" and "rename"
             EditSessionPlaylist edit;
             edit.track = integer("track");
@@ -1381,7 +1384,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (ok) command = sound;
             break;
         }
-        case 238: {
+        case 239: {
             const auto stageText = text("stage"); const int rack = integer("rack"), count = integer("count");
             const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
             if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }

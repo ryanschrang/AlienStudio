@@ -144,3 +144,24 @@ a struct or a function signature in `DjModuleAbi.h` and bump the number in the s
 ## Window
 
 The DJ window uses the app theme and a normal title bar: it can be moved to another monitor, resized and maximised. When it is smaller than the panel was designed for (1000x880), the panel is scaled down so nothing is cut off. Every slider is labelled.
+
+## What exists (DJ-07)
+
+- **Gain** per deck (-12 to +12 dB) with a level meter that shows the deck after EQ, effects and gain.
+- **Crossfader side** per deck: A, B or through.
+- **Cue / Master mix** in the headphones: the cued decks, the main mix (before the master level), or a blend.
+- **Record** writes the DJ output (not the rest of Alien Studio) to a 24-bit stereo WAV while you play. Closing the DJ window does not stop it. An unfinished take is kept by the same recovery used for Alien Studio recordings. A change of sample rate ends the take.
+
+## What exists (DJ-08)
+
+- **Tempo range** per deck: 8, 16 or 50 percent either way.
+- **Loop sizes** 1, 2, 4, 8 and 16 beats.
+- **Key shift** of up to 6 semitones at the same speed, and **Match**, which picks the smallest shift that mixes with the other deck (same key, relative major or minor, or a fifth).
+- **Time remaining** beside the position; the waveform border flashes in the last 30 seconds.
+
+## What exists (DJ-09)
+
+- **Bend -/+**: hold to run 4 percent slower or faster; the Tempo slider does not move and sync waits.
+- **Slip**: the track keeps time under loops, hot cues, brake and reverse; letting go returns to it.
+- **Roll**: hold for a loop of 1/8 to 2 beats that always returns on release.
+- **Brake** slows to a stop in about a second; **Reverse** plays backwards while held.
