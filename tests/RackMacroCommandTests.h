@@ -338,6 +338,19 @@ static void macroFollowerChecks() {
         for (const int bad : {alien::returnFollowBase + alien::maxReturns, alien::returnFollowBase - 1, alien::masterFollow + 1})
             require(!commands.preview(cmd::SetMacroFollower{RackStage::track, 0, 2, true, bad, 5.0, 150.0, 0.5, 1.0}).ok, "a return that is not there, or a number that names nothing, is refused");
     }
+    {   // REQ-29: a follower retargeted to one chosen parameter, as one batch and one Undo step
+        // Macro 2 already moves the cutoff.
+        const auto baseline = c.document();
+        const auto macroNow = [&]() -> const alien::RackMacro& { return c.document().tracks[0].plugins.macros[2]; };
+        const auto edits = alien::macro_modulate::followerOnParameter(RackStage::track, 0, 2, macroNow().targets, macroNow().follower, 0, filter, "mix", 0.4f);
+        require(commands.batch(edits, "Move a parameter with a follower").ok, "the follower batch applies");
+        require(macroNow().targets == std::vector<alien::MacroTarget>{{filter, "mix", 0.0f, 1.0f}} && macroNow().follower.on && macroNow().value == 0.4f
+                && macroNow().follower.source == c.document().trackId(alien::TrackRole::session, 0).value,
+                "the follower moves only the chosen parameter, from where it was, listening to the chosen track");
+        const auto again = alien::macro_modulate::followerOnParameter(RackStage::track, 0, 2, macroNow().targets, macroNow().follower, -1, filter, "mix", 0.9f);
+        require(again.size() == 1 && std::holds_alternative<cmd::SetMacroFollower>(again[0]), "choosing the same parameter again only turns the follower on");
+        require(c.undo() && alien::sameContent(baseline, c.document()), "one Undo puts the old mapping and knob back");
+    }
     for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 99, 5, 150, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 0, 150, 0.5, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 9000, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 2, 1}},
                                     cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, std::numeric_limits<double>::quiet_NaN(), 1}},
