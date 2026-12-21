@@ -1185,6 +1185,33 @@ static void syncSourceFormatTests() {
     std::cout << "PASS: sync source is saved" << std::endl;
 }
 
+// T1-07 (format 135): pooled automation clips and the stamps made from them are saved and restored exactly.
+static void automationLinksFormatTests() {
+    namespace al = alien::automation_links;
+    alien::SessionProjectData source, parsed; juce::String error;
+    require(!alien::serializeSessionProject(source).contains("automationLinks"), "a project without links writes none");
+    require(alien::parseSessionProject(alien::serializeSessionProject(source), parsed, error) && parsed.automationLinks.empty(), "a project without links loads with none");
+    alien::automation::Point a, b; b.tick = 600; b.value = 1.0f;
+    const auto clip = alien::automation_clips::capture({a, b}, 0, 600, 0.0f, 1.0f, "Rise");
+    require(clip.has_value(), "a clip");
+    al::Stamp onTrack; onTrack.clip = "Rise"; onTrack.track = 1; onTrack.parameter = alien::automation::Parameter::pan; onTrack.start = 100; onTrack.span = 1200; onTrack.repeats = 2; onTrack.low = -0.5f; onTrack.high = 0.5f;
+    al::Stamp onPlugin; onPlugin.clip = "Rise"; onPlugin.instance = 42; onPlugin.parameterId = "cutoff"; onPlugin.start = 0; onPlugin.span = 600;
+    source.automationLinks.pool.push_back(*clip); source.automationLinks.stamps = {onTrack, onPlugin};
+    const auto json = alien::serializeSessionProject(source);
+    require(json.contains("automationLinks") && alien::parseSessionProject(json, parsed, error), "links are written and read");
+    require(parsed.automationLinks == source.automationLinks, "pooled clips and both kinds of stamp round-trip exactly");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 134);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error), "a format 134 file cannot hold linked clips");
+    auto bad = juce::JSON::parse(json);
+    auto* stamps = bad.getProperty("automationLinks", {}).getProperty("stamps", {}).getArray();
+    require(stamps != nullptr && stamps->size() == 2, "stamps to damage");
+    stamps->getReference(0).getDynamicObject()->setProperty("clip", "Missing");
+    require(!alien::parseSessionProject(juce::JSON::toString(bad), parsed, error), "a stamp of a clip that is not pooled is refused");
+    source.automationLinks.stamps[0].clip = "Missing";
+    require(alien::serializeSessionProject(source).isEmpty(), "such links cannot be saved");
+    std::cout << "PASS: linked automation is saved" << std::endl;
+}
+
 // PARITY-09 (format 78): a track's MIDI FX chain is saved with the track and restored exactly.
 static void midiFxFormatTests() {
     using namespace alien::midifx;
@@ -1505,6 +1532,7 @@ int main() {
     midiFxFormatTests();
     exportSettingsFormatTests();
     syncSourceFormatTests();
+    automationLinksFormatTests();
     chordFormatTests();
     sectionFormatTests();
     projectScaleSerializationTests();

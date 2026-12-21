@@ -124,7 +124,7 @@ bool SessionProjectData::valid() const noexcept {
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !sync.valid()
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !sync.valid() || !automationLinks.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
         || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
@@ -631,7 +631,23 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
-    if (!project.sync.isDefault()) rootObject->setProperty("sync", juce::String(project.sync.sourceId()));   // P0 WS-2 (format 134)
+    if (!project.sync.isDefault()) rootObject->setProperty("sync", juce::String(project.sync.sourceId()));   // P0 WS-2 (format 132)
+    if (!project.automationLinks.empty()) {   // T1-07 (format 135)
+        auto links = juce::var(new juce::DynamicObject()); auto* o = links.getDynamicObject();
+        juce::Array<juce::var> clips, stamps;
+        for (const auto& clip : project.automationLinks.pool) clips.add(automation_clips::toVar(clip));
+        for (const auto& s : project.automationLinks.stamps) {
+            auto value = juce::var(new juce::DynamicObject()); auto* v = value.getDynamicObject();
+            v->setProperty("clip", juce::String::fromUTF8(s.clip.c_str()));
+            if (s.onPlugin()) { v->setProperty("instance", instanceIdString(s.instance)); v->setProperty("parameterId", juce::String::fromUTF8(s.parameterId.c_str())); }
+            else { v->setProperty("track", trackIdText(TrackId{s.track})); v->setProperty("parameter", static_cast<int>(s.parameter)); }
+            v->setProperty("start", static_cast<juce::int64>(s.start)); v->setProperty("span", static_cast<juce::int64>(s.span));
+            v->setProperty("repeats", s.repeats); v->setProperty("low", static_cast<double>(s.low)); v->setProperty("high", static_cast<double>(s.high));
+            stamps.add(value);
+        }
+        o->setProperty("clips", clips); o->setProperty("stamps", stamps);
+        rootObject->setProperty("automationLinks", links);
+    }
     if (!project.controllerMappings.empty()) {   // P0-03 (format 67)
         juce::Array<juce::var> mappings;
         for (const auto& m : project.controllerMappings) {
@@ -1737,6 +1753,42 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         const auto source = value.isString() ? SyncSettings::sourceFromId(value.toString()) : std::nullopt;
         if (!source) { error = "Invalid project sync source."; return false; }
         parsed.sync.source = *source;
+    }
+    if (rootObject->hasProperty("automationLinks")) {   // T1-07
+        if (static_cast<int>(version) < 135) { error = "Linked automation clips require format 135."; return false; }
+        const auto* o = rootObject->getProperty("automationLinks").getDynamicObject();
+        const auto* clips = o != nullptr ? o->getProperty("clips").getArray() : nullptr;
+        const auto* stamps = o != nullptr ? o->getProperty("stamps").getArray() : nullptr;
+        if (clips == nullptr || stamps == nullptr || clips->size() > static_cast<int>(automation_links::maxClips) || stamps->size() > static_cast<int>(automation_links::maxStamps)) {
+            error = "Invalid linked automation clips."; return false;
+        }
+        for (const auto& item : *clips) {
+            auto clip = automation_clips::fromVar(item);
+            if (!clip) { error = "Invalid linked automation clip."; return false; }
+            parsed.automationLinks.pool.push_back(std::move(*clip));
+        }
+        for (const auto& item : *stamps) {
+            const auto* v = item.getDynamicObject();
+            const auto number = [&](const char* key) { const auto x = v != nullptr ? v->getProperty(key) : juce::var(); return x.isInt() || x.isInt64() || x.isDouble(); };
+            if (v == nullptr || !v->getProperty("clip").isString() || !number("start") || !number("span") || !number("repeats") || !number("low") || !number("high")) {
+                error = "Invalid linked automation stamp."; return false;
+            }
+            automation_links::Stamp s;
+            s.clip = v->getProperty("clip").toString().toStdString();
+            s.start = static_cast<juce::int64>(v->getProperty("start")); s.span = static_cast<juce::int64>(v->getProperty("span"));
+            s.repeats = static_cast<int>(v->getProperty("repeats"));
+            s.low = static_cast<float>(static_cast<double>(v->getProperty("low"))); s.high = static_cast<float>(static_cast<double>(v->getProperty("high")));
+            if (v->hasProperty("instance")) {
+                if (!parseInstanceId(v->getProperty("instance"), s.instance) || !v->getProperty("parameterId").isString()) { error = "Invalid linked automation stamp plugin."; return false; }
+                s.parameterId = v->getProperty("parameterId").toString().toStdString();
+            } else {
+                const auto id = v->getProperty("track").isString() ? library::parseId<TrackKind>(v->getProperty("track").toString().toStdString()) : std::nullopt;
+                if (!id || !number("parameter")) { error = "Invalid linked automation stamp track."; return false; }
+                s.track = id->value; s.parameter = static_cast<automation::Parameter>(static_cast<int>(v->getProperty("parameter")));
+            }
+            parsed.automationLinks.stamps.push_back(std::move(s));
+        }
+        if (!parsed.automationLinks.valid()) { error = "The linked automation clips are out of range."; return false; }
     }
     if (rootObject->hasProperty("controllerMappings")) {   // P0-03
         if (static_cast<int>(version) < 67) { error = "MIDI controller mappings require format 67."; return false; }

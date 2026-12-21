@@ -26,6 +26,7 @@
 #include "SongClipCommands.h"
 #include "ClipNotesCommands.h"
 #include "AutomationCommands.h"
+#include "AutomationLinkEdit.h"
 #include "RackChannelCommands.h"
 #include "RackPatternCommands.h"
 #include "ViewModes.h"
@@ -616,6 +617,9 @@ public:
     juce::String automationRefusal(const automation_edit::Edit& e) const;
     // Live side of the automation lane commands. CommandEngine owns the history entry, and its commit plays the result.
     bool applyAutomationCommand(const automation_edit::Edit& e);
+    // T1-07: linked automation stamps (the document only; playback reads the lane points it wrote).
+    juce::String linkedAutomationRefusal(const automation_link::Edit& e) const;
+    bool applyLinkedAutomation(const automation_link::Edit& e);
     // Live side of the Song clip commands. CommandEngine owns the history entry, and its commit plays the result.
     bool applySongClipCommand(const song_clip::Edit& e);
     // Live side of the Song marker and loop commands. CommandEngine owns the history entry, and its commit plays the new loop.
