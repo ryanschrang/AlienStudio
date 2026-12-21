@@ -136,7 +136,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         auto* object = value.getDynamicObject();
         object->setProperty("name", preset.name);
         object->setProperty("base", preset.base);
-        for (const auto& control : controls) object->setProperty(control.key, preset.patch.*control.field);
+        for (const auto& control : controls) if (written(control, preset.patch)) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);
         writeInts(*object, preset.patch);
         writeTable(*object, preset.patch);
@@ -152,7 +152,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     juce::var value(new juce::DynamicObject());
     auto* object = value.getDynamicObject();
     object->setProperty("base", base);
-    for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
+    for (const auto& control : controls) if (written(control, patch)) object->setProperty(control.key, patch.*control.field);
     writeLevels(*object, patch);
     writeInts(*object, patch);
     writeTable(*object, patch);

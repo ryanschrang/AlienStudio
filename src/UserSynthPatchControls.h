@@ -1,5 +1,6 @@
 #pragma once
 #include "SynthEngine.h"
+#include <string_view>
 
 namespace alien::user_synth {
 enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison, modal };
@@ -57,8 +58,26 @@ inline constexpr std::array controls{
     Control{"layerSemitones", "Layer pitch (semitones)", &Patch::layerSemitones, -24, 24, 0.01, 0, ControlScope::common, true},
     Control{"layerDetune", "Layer detune (cents)", &Patch::layerDetune, -100, 100, 0.01, 0, ControlScope::common, true},
     Control{"layerMix", "Layer mix", &Patch::layerMix, 0, 1, 0.001, 0.5, ControlScope::common, true},
-    Control{"layerPressure", "Layer pressure", &Patch::layerPressure, -1, 1, 0.001, 0, ControlScope::common, true}
+    Control{"layerPressure", "Layer pressure", &Patch::layerPressure, -1, 1, 0.001, 0, ControlScope::common, true},
+    // PARITY-15: the filter's resonance and envelope.
+    Control{"resonance", "Filter resonance", &Patch::resonance, 0, 1, 0.001, 0.5},
+    Control{"filterEnv", "Filter env (octaves)", &Patch::filterEnv, -4, 4, 0.01, 0},
+    Control{"filterAttack", "Filter attack (s)", &Patch::filterAttack, 0, 10, 0.001, 0.1, ControlScope::common, true},
+    Control{"filterDecay", "Filter decay (s)", &Patch::filterDecay, 0, 10, 0.001, 0.3, ControlScope::common, true},
+    Control{"filterSustain", "Filter sustain", &Patch::filterSustain, 0, 1, 0.001, 0.5, ControlScope::common, true},
+    Control{"filterRelease", "Filter release (s)", &Patch::filterRelease, 0, 10, 0.001, 0.4, ControlScope::common, true}
 };
+// PARITY-15: the filter settings are written only once one of them has been changed, so other patches save as before.
+inline bool usesFilter(const Patch& patch) noexcept {
+    const Patch plain{};
+    return patch.resonance != plain.resonance || patch.filterEnv != plain.filterEnv || patch.filterAttack != plain.filterAttack
+        || patch.filterDecay != plain.filterDecay || patch.filterSustain != plain.filterSustain || patch.filterRelease != plain.filterRelease;
+}
+inline bool written(const Control& control, const Patch& patch) noexcept {
+    const std::string_view key = control.key;
+    const bool filter = key == "resonance" || key.substr(0, 6) == "filter";
+    return !filter || usesFilter(patch);
+}
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
 

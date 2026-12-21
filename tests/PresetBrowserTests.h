@@ -239,6 +239,19 @@ static void presetBrowserChecks() {
         require(comboBox(sawEditor, "Material") == nullptr, "a saw has no material choice");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // PARITY-15: filter settings are saved once changed, and a patch without them writes none.
+        alien::user_synth::Preset shaped{"Shaped", 0, alien::presets[0]};
+        shaped.patch.resonance = 0.75; shaped.patch.filterEnv = 2.5; shaped.patch.filterRelease = 0.125;
+        alien::user_synth::Preset untouched{"Plain", 0, alien::presets[0]};
+        require(alien::user_synth::save(patchFile, {untouched, shaped}), "writes a filtered patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.resonance == 0.75 && both->back().patch.filterEnv == 2.5
+                && both->back().patch.filterRelease == 0.125 && both->front().patch.filterEnv == 0.0, "round trips the filter settings");
+        require(!alien::user_synth::toVar(0, untouched.patch).hasProperty("resonance")
+                && alien::user_synth::toVar(0, shaped.patch).hasProperty("resonance")
+                && !alien::user_synth::sameEditable(untouched.patch, shaped.patch), "only a changed filter is written, and it counts as an edit");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-09: a patch's second layer (wave, pitch, detune, mix, pressure) is editable, saved and loaded.
         int layered = 0;
         while (alien::presets[static_cast<std::size_t>(layered)].layerWave == 0) ++layered;
