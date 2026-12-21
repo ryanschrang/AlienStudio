@@ -176,6 +176,21 @@ static void projectSettingCommandChecks() {
             require(c.undo(), "undo the modulated patch");
         }
 
+        {   // PARITY-15: the synth's effects travel with the patch and need project format 147.
+            auto wet = alien::presets[3]; wet.fxDrive = 0.5; wet.fxChorus = 0.25;
+            require(commands.execute(cmd::SetLiveUserPatch{3, wet}).changed, "apply the patch with effects");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.fxDrive == 0.5 && parsed.synthPatch.fxChorus == 0.25,
+                    "the project keeps the effects");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 146);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("147"),
+                    "effects before format 147 are refused");
+            require(c.undo(), "undo the patch with effects");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));

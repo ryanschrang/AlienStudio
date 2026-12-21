@@ -72,7 +72,12 @@ inline constexpr std::array controls{
     Control{"modAmount1", "Mod 1 amount", &Patch::modAmount1, -1, 1, 0.001, 0},
     Control{"modAmount2", "Mod 2 amount", &Patch::modAmount2, -1, 1, 0.001, 0},
     Control{"modAmount3", "Mod 3 amount", &Patch::modAmount3, -1, 1, 0.001, 0},
-    Control{"modAmount4", "Mod 4 amount", &Patch::modAmount4, -1, 1, 0.001, 0}
+    Control{"modAmount4", "Mod 4 amount", &Patch::modAmount4, -1, 1, 0.001, 0},
+    // PARITY-15: the synth's own effects.
+    Control{"fxDrive", "Drive", &Patch::fxDrive, 0, 1, 0.001, 0.5},
+    Control{"fxCrush", "Bit crush", &Patch::fxCrush, 0, 1, 0.001, 0.5},
+    Control{"fxChorus", "Chorus", &Patch::fxChorus, 0, 1, 0.001, 0.5},
+    Control{"fxChorusRate", "Chorus rate (Hz)", &Patch::fxChorusRate, 0.05, 5, 0.01, 1}
 };
 // PARITY-15: the filter settings are written only once one of them has been changed, so other patches save as before.
 inline bool usesFilter(const Patch& patch) noexcept {
@@ -118,10 +123,14 @@ inline bool usesModulation(const Patch& patch) noexcept {
         if (slot.source != 0 || slot.target != 0 || slot.amount != 0.0) return true;
     return false;
 }
+inline bool usesEffects(const Patch& patch) noexcept {
+    return patch.fxDrive != 0.0 || patch.fxCrush != 0.0 || patch.fxChorus != 0.0 || patch.fxChorusRate != Patch{}.fxChorusRate;
+}
 inline bool written(const char* name, const Patch& patch) noexcept {
     const std::string_view key = name;
     if (key == "resonance" || key.substr(0, 6) == "filter") return usesFilter(patch);
     if (isModulationKey(key)) return usesModulation(patch);
+    if (key.substr(0, 2) == "fx") return usesEffects(patch);
     return true;
 }
 inline bool validInts(const Patch& patch) noexcept {
