@@ -81,6 +81,7 @@ public:
         addAndMakeVisible(deckSwitch);
         registerControls();
         setupLearning();
+        setWantsKeyboardFocus(true);
         setSize(1200, 1080);
         startTimerHz(30);
     }
@@ -128,6 +129,27 @@ public:
     controls::Map& controlMap() noexcept { return bindings; }
     int focusedDeck() const noexcept { return focused; }
     void refreshNow() { if (decks[0]) timerCallback(); }
+
+    bool keyPressed(const juce::KeyPress& key) override {
+        if (!overlay || overlay->isVisible() || key.getModifiers().isCommandDown() || key.getModifiers().isAltDown()) return false;
+        const int code = static_cast<int>(juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode())));
+        for (const auto& k : controls::keys) {
+            if (k.code != code) continue;
+            if (held.try_emplace(-code, k.id, k.deck).second) press(k.id, k.deck, true);   // not again while it repeats
+            return true;
+        }
+        return false;
+    }
+    bool keyStateChanged(bool) override {
+        std::vector<std::pair<std::string, int>> released;
+        for (auto it = held.begin(); it != held.end();)
+            if (it->first < 0 && !juce::KeyPress::isKeyCurrentlyDown(-it->first)) { released.push_back(it->second); it = held.erase(it); }
+            else ++it;
+        for (const auto& [id, deck] : released) press(id, deck, false);
+        return false;
+    }
+    // A key let go in another window is never reported here.
+    void focusOfChildComponentChanged(FocusChangeType) override { if (!hasKeyboardFocus(true)) releaseKeys(); }
     void apply(const MidiTap::Event& event) {
         if (event.reset) { releaseHeld(); return; }
         if (overlay && overlay->isVisible()) { if (event.learned) learn(event); return; }   // nothing plays while learning
@@ -228,6 +250,13 @@ public:
     void setStatus(const juce::String& text) override { transientStatus = text; transientUntil = juce::Time::getMillisecondCounter() + 6000; }
 
 private:
+    void releaseKeys() {
+        std::vector<std::pair<std::string, int>> released;
+        for (auto it = held.begin(); it != held.end();)
+            if (it->first < 0) { released.push_back(it->second); it = held.erase(it); }
+            else ++it;
+        for (const auto& [id, deck] : released) press(id, deck, false);
+    }
     void setupLearning() {
         overlay = std::make_unique<detail::LearnOverlay>(registry, bindings);
         overlay->setComponentID("learn");

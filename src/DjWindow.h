@@ -17,6 +17,7 @@ public:
         : juce::DocumentWindow("DJ - Alien Studio", ui::colours::window, juce::DocumentWindow::allButtons) {
         setUsingNativeTitleBar(true);
         ui::applyBrandTitleBar(*this);
+        controls = panel.get();
         setContentOwned(new Fit(std::move(panel)), false);
         setResizable(true, true);
         centreAroundComponent(&owner, Fit::designWidth, Fit::designHeight);
@@ -24,11 +25,18 @@ public:
         layout::apply(*this, {getBounds(), layout::areaFor(getBounds()), false}, limits);
         setVisible(true);
         layout::apply(*this, {getBounds(), layout::areaFor(getBounds()), false}, limits);   // again, now the frame size is known
+        controls->grabKeyboardFocus();
     }
     void visibilityChanged() override { DocumentWindow::visibilityChanged(); ui::applyBrandTitleBar(*this); }
     void closeButtonPressed() override { delete this; }
+    // The DJ keyboard shortcuts work as soon as the window is in front, without a click first.
+    void activeWindowStatusChanged() override {
+        DocumentWindow::activeWindowStatusChanged();
+        if (controls && isActiveWindow() && !controls->hasKeyboardFocus(true)) controls->grabKeyboardFocus();
+    }
 
 private:
+    juce::Component* controls{};   // owned by the content
     // Scales the panel down when the window is smaller than the panel's design
     // size, so nothing is cut off on a small or heavily scaled screen.
     class Fit final : public juce::Component {

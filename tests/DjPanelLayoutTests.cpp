@@ -95,6 +95,15 @@ static void checkControls(alien::dj::DjModulePanel& panel, alien::dj::ModuleLoad
     check(bent < 10100.0, "bend held");
     panel.apply({false, 0, 0, 0, false, true});   // the input was reset with the pad still down
     check(run() > bent + 200.0, "and released by a reset");
+
+    panel.keyPressed(juce::KeyPress('Z'));
+    check(run() < 10100.0, "Z bends deck A");
+    panel.focusOfChildComponentChanged(juce::Component::focusChangedDirectly);
+    check(run() > bent + 200.0, "leaving the window lets go");
+    panel.keyPressed(juce::KeyPress('Q'));
+    panel.keyPressed(juce::KeyPress('Q'));   // the keyboard repeating
+    check(run() == 0.0, "Q pauses deck A, once");
+    check(!panel.keyPressed(juce::KeyPress('Q', juce::ModifierKeys::ctrlModifier, 0)), "Ctrl combinations are not ours");
 }
 
 // DJ-06: Learn binds the next control to the one picked, and it is saved.

@@ -169,3 +169,33 @@ The DJ window uses the app theme and a normal title bar: it can be moved to anot
 ## What exists (DJ-10)
 
 - **Sampler**: 8 pads under the decks, for sounds up to a minute. Click an empty pad or drop a file on it to load; click to play; right-click to loop; Clear then a pad empties it (shift-click too). Hot cues have the same Clear button, and right-click removes one. One level for all pads, mixed in before the master level (and so included in recordings). No beat sync.
+
+## Controllers and keyboard (DJ-06)
+
+**Learn a knob or pad.** Turn the device on in the Devices view, open the DJ window, press **Learn**, click a control,
+then move a knob or hit a pad. Right-click a control (while Learn is on) removes its mapping. Press Learn again to finish.
+A knob does nothing until it reaches the value on screen, so nothing jumps.
+
+While the DJ window is open, mapped knobs and pads work the decks and are not passed to the studio.
+
+**Akai MPK mini IV.** **Controller: MPK mini IV** loads a starter layout for the factory user preset:
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Pads, bank A | Hot cue 1 | Hot cue 2 | Hot cue 3 | Hot cue 4 | Play | Cue | Sync | Deck A / B |
+| Pads, bank B | Sample 1 | Sample 2 | Sample 3 | Sample 4 | Sample 5 | Sample 6 | Sample 7 | Sample 8 |
+| Knobs | EQ low | EQ mid | EQ high | Filter | Gain | Volume | Tempo | Crossfader |
+
+Bank A and knobs 1 to 7 work the deck shown on the **Controls: Deck** button. If your device sends other numbers,
+use Learn. Mappings are saved in `%APPDATA%\Alien Studio\dj-controls.json`, not in the project.
+
+**Keyboard**, while the DJ window is in front:
+
+| | Play | Cue | Sync | Hot cues 1-4 | 4-beat loop | Reloop / exit | Bend - / + | Slip | Brake | Reverse |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Deck A | Q | W | E | 1 2 3 4 | A | S | Z X | D | F | R |
+| Deck B | P | O | I | 7 8 9 0 | L | K | , . | J | H | U |
+
+Bend, brake and reverse act while the key is held. Shortcuts are fixed in this version.
+
+Not yet: layouts for DJ controllers, relative ("endless") knob mode, pad lights.

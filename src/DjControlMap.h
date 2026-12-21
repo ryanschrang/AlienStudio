@@ -91,6 +91,15 @@ inline Map mpkMiniIv() {
     return map;
 }
 
+// Keyboard shortcuts while the DJ window is in front: deck A on the left, deck B on the right.
+struct Key { int code; const char* id; int deck; };
+inline constexpr Key keys[] = {
+    {'Q', "play", 0}, {'W', "cue", 0}, {'E', "sync", 0}, {'1', "hotcue1", 0}, {'2', "hotcue2", 0}, {'3', "hotcue3", 0}, {'4', "hotcue4", 0},
+    {'A', "loop4", 0}, {'S', "reloop", 0}, {'Z', "benddown", 0}, {'X', "bendup", 0}, {'D', "slip", 0}, {'F', "brake", 0}, {'R', "reverse", 0},
+    {'P', "play", 1}, {'O', "cue", 1}, {'I', "sync", 1}, {'7', "hotcue1", 1}, {'8', "hotcue2", 1}, {'9', "hotcue3", 1}, {'0', "hotcue4", 1},
+    {'L', "loop4", 1}, {'K', "reloop", 1}, {',', "benddown", 1}, {'.', "bendup", 1}, {'J', "slip", 1}, {'H', "brake", 1}, {'U', "reverse", 1},
+};
+
 // No jumps: a knob does nothing until it reaches, or crosses, the on-screen value. Values are 0 to 1.
 class Pickup {
 public:

@@ -93,6 +93,9 @@ int main() {
     testPickup();
     testLayout();
     testTap();
+    for (const auto& a : keys)
+        for (const auto& b : keys) check(&a == &b || a.code != b.code, "a key does one thing");
+    check(std::size(keys) == 28, "14 keys for each deck");
     if (failures == 0) std::cout << "DjControlTests passed\n";
     return failures == 0 ? 0 : 1;
 }
