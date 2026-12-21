@@ -712,8 +712,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             writer.reset();
             if (!finiteMaster) { error = "The rendered mix contains invalid audio."; return false; }
             if (normalizing) {
-                const double peakNow = std::max(truePeak[0].peak(), truePeak[1].peak());
-                if (peakNow > 1.0e-9) gain = std::pow(10.0, ExportFileSettings::normalizeTarget / 20.0) / peakNow;
+                gain = options.file.normalizeGain(std::max(truePeak[0].peak(), truePeak[1].peak()), loudness.lufs());
             }
             std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(staging->getFile().createInputStream().release(), true));
             if (!reader || reader->lengthInSamples != written || reader->numChannels != static_cast<unsigned>(channels)) {

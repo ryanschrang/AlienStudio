@@ -1151,6 +1151,12 @@ static void exportSettingsFormatTests() {
         const auto saved = alien::serializeSessionProject(normalized);
         require(saved.contains("\"normalize\"") && alien::parseSessionProject(saved, parsed, error) && parsed.exportSettings.normalize
                 && parsed.exportSettings == normalized.exportSettings, "normalize round-trips");
+        auto loud = normalized; loud.exportSettings.loudnessTarget = -16;   // T2-03 (format 142)
+        const auto loudSaved = alien::serializeSessionProject(loud);
+        require(!saved.contains("loudnessTarget") && alien::parseSessionProject(loudSaved, parsed, error)
+                && parsed.exportSettings == loud.exportSettings, "a loudness target round-trips");
+        auto before = juce::JSON::parse(loudSaved); before.getDynamicObject()->setProperty("version", 141);
+        require(!alien::parseSessionProject(juce::JSON::toString(before), parsed, error), "a format 141 file cannot hold a loudness target");
         auto older = juce::JSON::parse(saved); older.getDynamicObject()->setProperty("version", 63);
         require(!alien::parseSessionProject(juce::JSON::toString(older), parsed, error), "a format 63 file cannot ask for normalizing");
         auto bad = juce::JSON::parse(saved); bad.getDynamicObject()->getProperty("export").getDynamicObject()->setProperty("normalize", 1);
