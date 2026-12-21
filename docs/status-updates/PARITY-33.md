@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: part 1 added thinning, scaling and an LFO stamp (src/AutomationTools.h). Part 2 added a Pencil toggle in the Song automation editor (automation_tools::pencil, one Undo step). Part 3 adds Flip, Reverse and Tilt to the tools menu (automation_tools::flip, reverse, tilt; one Undo step each through WriteAutomationLane), with AutomationToolsTests. Not tried by hand in the app. The extra targets (Master, bus, return, bypass, channel rack) and a time skew are not done.
+status-evidence: draw and transform tools, time skew (#951) and Master, bus and return lanes (#964); AutomationToolsTests, ToneEngineTests. Bypass, tempo and Channel Rack lanes and recording faders into the new lanes are not built.

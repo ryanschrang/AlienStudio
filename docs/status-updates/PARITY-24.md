@@ -1,2 +1,2 @@
 status-state: done
-status-evidence: tempo 20-999 with two decimals, Tap tempo, nudge; a ramp is written as stepped tempo changes (src/TempoRamp.h), one Undo step, no format change, either from "Ramp tempo from the cursor to here..." (Straight, Ease in, Ease out, S-curve; TempoRampTests) or drawn on the Song ruler with Ctrl-drag, along for the range and up or down for the end tempo (straight only; TimelineViewTests). Not tried by hand or heard on Windows.
+status-evidence: tempo 20-999 BPM, Tap tempo, nudge, straight and curved ramps, ramps drawn on the Song ruler (#997); TempoRampTests. Hand check pending.
