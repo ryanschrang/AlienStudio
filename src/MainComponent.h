@@ -4559,6 +4559,9 @@ private:
             for (int r = 0; r < alien::maxReturns; ++r) follow.addItem(700 + alien::maxSessionTracks + r, "Return " + juce::String(r + 1));
             follow.addItem(700 + alien::maxSessionTracks + alien::maxReturns, "Master");
             modulate.addSubMenu("With a follower of", follow);
+            juce::PopupMenu envelope;
+            for (int t = 0; t < document.trackCount(); ++t) envelope.addItem(9200 + t, document.tracks[static_cast<std::size_t>(t)].name);
+            modulate.addSubMenu("With a note envelope from", envelope);
             menu.addSubMenu("Modulate " + touched->second + " (last touched)", modulate);
         } else
             menu.addItem(3, "Modulate a parameter (move one in a plug-in window first)", false);
@@ -4585,7 +4588,9 @@ private:
                 const auto& macro = macros->macros.view()[static_cast<std::size_t>(picked.macro)];
                 const float now = safe->pluginHost.parameterValue(where, instance, parameter);
                 const int slot = id - 700;
-                const auto rest = id == 600
+                const auto rest = id >= 9200
+                    ? alien::macro_modulate::envelopeOnParameter(stage, rack, picked.macro, macro.targets, macro.envelope, id - 9200, instance, parameter, now)
+                    : id == 600
                     ? alien::macro_modulate::lfoOnParameter(stage, rack, picked.macro, macro.targets, macro.lfo, instance, parameter, now)
                     : alien::macro_modulate::followerOnParameter(stage, rack, picked.macro, macro.targets, macro.follower,
                           slot < alien::maxSessionTracks ? slot
@@ -4756,6 +4761,28 @@ private:
             follow.addSubMenu("Threshold (ignore quiet levels)", threshold);
             menu.addSubMenu(f.on ? "Envelope follower (on)" : "Envelope follower", follow);
         }
+        {   // REQ-29: a note envelope, started by the notes of a track (ids 9000 to 9199)
+            static constexpr float attacks[] = {1.0f, 10.0f, 100.0f, 500.0f}, decays[] = {50.0f, 200.0f, 500.0f, 2000.0f}, releases[] = {50.0f, 300.0f, 1000.0f, 3000.0f};
+            static constexpr float sustains[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}, depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f};
+            const auto& v = current.envelope;
+            const auto& document = controller.document();
+            const auto sourceSlot = document.trackSlot(alien::TrackId{v.source}, alien::TrackRole::session);
+            juce::PopupMenu envelope, source, attack, decay, sustain, release, depth;
+            envelope.addItem(9000, "On", v.source != 0 || document.trackCount() > 0, v.on);
+            for (int t = 0; t < document.trackCount(); ++t) source.addItem(9100 + t, document.tracks[static_cast<std::size_t>(t)].name, true, t == sourceSlot);
+            envelope.addSubMenu("Notes from track", source);
+            for (int i = 0; i < 4; ++i) attack.addItem(9010 + i, juce::String(attacks[i]) + " ms", true, std::abs(v.attackMs - attacks[i]) < 0.01f);
+            envelope.addSubMenu("Attack", attack);
+            for (int i = 0; i < 4; ++i) decay.addItem(9020 + i, juce::String(decays[i]) + " ms", true, std::abs(v.decayMs - decays[i]) < 0.01f);
+            envelope.addSubMenu("Decay", decay);
+            for (int i = 0; i < 5; ++i) sustain.addItem(9030 + i, juce::String(juce::roundToInt(sustains[i] * 100.0f)) + "%", true, std::abs(v.sustain - sustains[i]) < 0.001f);
+            envelope.addSubMenu("Sustain", sustain);
+            for (int i = 0; i < 4; ++i) release.addItem(9040 + i, juce::String(releases[i]) + " ms", true, std::abs(v.releaseMs - releases[i]) < 0.01f);
+            envelope.addSubMenu("Release", release);
+            for (int i = 0; i < 5; ++i) depth.addItem(9050 + i, juce::String(juce::roundToInt(depths[i] * 100.0f)) + "%", true, std::abs(v.depth - depths[i]) < 0.001f);
+            envelope.addSubMenu("Depth (negative moves it down)", depth);
+            menu.addSubMenu(v.on ? "Note envelope (on)" : "Note envelope", envelope);
+        }
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroName(macro)),
             [safe, macro, stage, rack, where, choices, current](int id) {
@@ -4815,6 +4842,24 @@ private:
                 window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
                     if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::RenameRackMacro{stage, rack, macro, window->getTextEditorContents("name")}}, "Rename macro");
                 }), true);
+                return;
+            }
+            if (id >= 9000 && id < 9200) {   // REQ-29
+                static constexpr float attacks[] = {1.0f, 10.0f, 100.0f, 500.0f}, decays[] = {50.0f, 200.0f, 500.0f, 2000.0f}, releases[] = {50.0f, 300.0f, 1000.0f, 3000.0f};
+                static constexpr float sustains[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}, depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f};
+                auto v = current.envelope;
+                int track = -1;
+                if (id == 9000) {
+                    v.on = !v.on;
+                    if (v.on && v.source == 0) track = 0;
+                }
+                else if (id >= 9100) { track = id - 9100; v.on = true; }
+                else if (id >= 9050) { v.depth = depths[id - 9050]; }
+                else if (id >= 9040) v.releaseMs = releases[id - 9040];
+                else if (id >= 9030) v.sustain = sustains[id - 9030];
+                else if (id >= 9020) v.decayMs = decays[id - 9020];
+                else if (id >= 9010) v.attackMs = attacks[id - 9010];
+                safe->runMacroCommands({cmd::SetMacroEnvelope{stage, rack, macro, v.on, track, v.attackMs, v.decayMs, v.sustain, v.releaseMs, v.depth}}, "Change macro envelope");
                 return;
             }
             if (id >= 6000) {   // PARITY-34 part 6

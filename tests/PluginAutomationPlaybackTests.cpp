@@ -479,6 +479,84 @@ static void macroLfos() {
     std::puts("PASS: macro LFOs move their mapped parameters without allocating");
 }
 
+// REQ-29: in the engine, a note a track plays starts the envelope that listens to it.
+static void envelopeInEngine() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    host.restore(racks, master, 48000);
+    auto& first = effectAt(*engine->plugins, 0, 0);
+    auto song = std::make_unique<ArrangementPlayback>();
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 0; playback.base = 0.25f; playback.envelopeSource = 0;
+    playback.envelope.on = true; playback.envelope.source = 1; playback.envelope.attackMs = 1.0f; playback.envelope.sustain = 1.0f;
+    playback.envelope.releaseMs = 1.0f; playback.envelope.depth = 0.5f;
+    playback.targets = {{{racks[0].effects[0].instanceId, "cutoff"}, 0.0f, 1.0f}};
+    song->lfos.push_back(playback);
+    require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+    std::array<float, 512> left{}, right{};
+    const auto render = [&](int blocks) {
+        float* outputs[]{left.data(), right.data()};
+        for (int b = 0; b < blocks; ++b) engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+    };
+    render(3);
+    require(std::abs(first.cutoff->get() - 0.25f) < 1e-5f, "with no note the macro sits at its knob");
+    engine->trackAuditions.push(36, 1.0f);
+    render(3);
+    require(std::abs(first.cutoff->get() - 0.75f) < 1e-5f, "a note on the track opens it");
+    engine->trackAuditions.push(36, 0.0f);
+    render(3);
+    require(std::abs(first.cutoff->get() - 0.25f) < 1e-5f, "and letting go closes it");
+    std::puts("PASS: a track's notes start its macro envelope in the engine");
+}
+
+// REQ-29: a note envelope on a macro: its shape per block, the notes that start it, and what it adds to the knob.
+static void macroEnvelopes() {
+    {
+        alien::MacroEnvelope e; e.on = true; e.source = 1; e.attackMs = 100.0f; e.decayMs = 100.0f; e.sustain = 0.5f; e.releaseMs = 100.0f;
+        require(e.valid() && !alien::MacroEnvelope{true, 0}.valid() && alien::MacroEnvelope{}.valid() && alien::MacroEnvelope{}.isDefault(), "an envelope needs a track");
+        alien::MacroEnvelope::State state;
+        alien::NoteGate gate;
+        require(e.advance(state, gate.starts, gate.held(), 0.05) == 0.0f, "no note, no level");
+        gate.note(60, true);
+        require(std::abs(e.advance(state, gate.starts, gate.held(), 0.05) - 0.5f) < 1e-5f, "a note starts the attack");
+        require(std::abs(e.advance(state, gate.starts, gate.held(), 0.05) - 1.0f) < 1e-5f, "which reaches full level");
+        require(std::abs(e.advance(state, gate.starts, gate.held(), 0.05) - 0.75f) < 1e-5f
+                && std::abs(e.advance(state, gate.starts, gate.held(), 1.0) - 0.5f) < 1e-5f, "then decays to the sustain level and holds");
+        gate.note(64, true);
+        require(e.advance(state, gate.starts, gate.held(), 0.025) > 0.7f, "another note starts the attack again from where it is");
+        gate.note(60, false);
+        require(gate.held(), "one key is still down");
+        gate.note(64, false);
+        const float before = state.level;
+        require(e.advance(state, gate.starts, gate.held(), 0.025) < before && e.advance(state, gate.starts, gate.held(), 1.0) == 0.0f, "letting every key go releases to nothing");
+        gate.note(60, true); gate.note(60, false);
+        require(e.advance(state, gate.starts, gate.held(), 0.02) > 0.1f, "a note shorter than a block is still heard by the envelope");
+        gate.note(60, true); gate.clear();
+        require(!gate.held(), "a panic lets every key go");
+    }
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the envelope test effects load");
+    const auto first = racks[0].effects[0].instanceId;
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 1; playback.base = 0.25f; playback.envelopeSource = 0;
+    playback.envelope.on = true; playback.envelope.source = 5; playback.envelope.depth = 0.5f;
+    playback.targets = {{{first, "cutoff"}, 0.0f, 1.0f}};
+    std::vector<automation::MacroLfoPlayback> lfos{playback};
+    const auto never = [](const automation::MacroLfoPlayback&) { return false; };
+    float levels[1] = {1.0f};
+    const auto before = allocations;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, nullptr, 0, levels, 1) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.75f) < 1e-6f, "an envelope at full level adds its depth to the knob");
+    require(allocations == before, "applying an envelope does not allocate");
+    std::puts("PASS: macro note envelopes move their mapped parameters");
+}
+
 // PARITY-34 part 2: an envelope follower adds the level it follows (times its depth) to the knob's value, with or
 // without an LFO; a follower that is off, one with no track, and one past the levels given move nothing.
 static void macroFollowers() {
@@ -739,7 +817,7 @@ int main() {
     macros();
     macroLanes();
     macroLfos();
-    macroFollowers();
+    macroFollowers(); macroEnvelopes(); envelopeInEngine();
     macroEngine();
     engine();
     rackAndMaster();
