@@ -55,6 +55,36 @@ static void linkSongSeekTests() {
     require(first && std::abs(*first - 3.0) < 1.0e-9, "the Song is never moved before its start");
 }
 
+// The output is checked by the input: what MtcOutputScheduler sends, MtcSync must read back as the same position.
+static void mtcOutputTests() {
+    using namespace alien;
+    MtcOutputScheduler out;
+    MtcSync in;
+    SyncCommand last{};
+    int quarters = 0, fulls = 0, reads = 0;
+    double at = 0.0, worst = 0.0;
+    const auto send = [&](const std::uint8_t* bytes, std::size_t size) {
+        if (size == 2) ++quarters; else ++fulls;
+        in.process({bytes, size}, at * 1000.0, 1, 1, [&](const SyncCommand& command) {
+            last = command; ++reads;
+            worst = std::max(worst, std::abs(command.position - at));
+        });
+    };
+    const auto play = [&](double from, double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 48000.0); ++i) { at = from + i / 48000.0; out.process(at, send); }
+    };
+    play(3661.5, 1.0);   // 01:01:01:15
+    require(fulls == 1 && quarters >= 112 && quarters <= 121, "playing sends one locate then 120 quarter frames a second");
+    require(reads > 10 && worst <= 1.0 / 30.0 + 1.0e-3, "quarter frames read back within a frame");
+    require((last.flags & timecodeRolling) != 0, "the receiver sees the timecode rolling");
+    play(10.0, 0.5);
+    require(fulls == 2, "a jump sends a new full-frame locate");
+    require(std::abs(last.position - at) <= 1.0 / 30.0 + 1.0e-3, "timecode follows the jump");
+    out.stop();
+    play(10.5, 0.1);
+    require(fulls == 3, "starting again locates first");
+}
+
 static void mtcTests() {
     using namespace alien;
     MtcSync mtc;
@@ -130,6 +160,7 @@ static void mtcTests() {
 int main() {
     linkTransportTests();
     linkSongSeekTests();
+    mtcOutputTests();
     mtcTests();
     using namespace alien;
     ExternalSyncMailbox<4> mailbox;

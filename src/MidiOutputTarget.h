@@ -14,6 +14,7 @@ struct MidiOutputTarget {
     bool sendClock{};
     bool sendProgramChange{true};
     double offsetMs{};
+    bool sendTimecode{};   // PARITY-19: MIDI Time Code while the transport plays
 
     bool valid() const noexcept {
         return deviceIdentifier.isNotEmpty() && deviceIdentifier.length() <= 255

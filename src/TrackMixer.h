@@ -192,7 +192,7 @@ struct TrackControls {
     static constexpr std::size_t midiDeviceCapacity = 256;
     std::array<std::atomic<char>, midiDeviceCapacity> midiDeviceIdentifier{}, midiDeviceName{};
     std::atomic<int> midiChannel{1};
-    std::atomic<bool> midiOutputActive{false}, midiSendClock{false}, midiSendProgramChange{true};
+    std::atomic<bool> midiOutputActive{false}, midiSendClock{false}, midiSendProgramChange{true}, midiSendTimecode{false};
     std::atomic<float> midiOffsetMs{0.0f};
     TrackSettings snapshot() const noexcept {
         TrackSettings s{preset.load(), gain.load(), pan.load(), mute.load(), solo.load(), instrument.load(),
@@ -215,6 +215,7 @@ struct TrackControls {
         s.midiOut.channel = midiChannel.load(std::memory_order_relaxed);
         s.midiOut.sendClock = midiSendClock.load(std::memory_order_relaxed);
         s.midiOut.sendProgramChange = midiSendProgramChange.load(std::memory_order_relaxed);
+        s.midiOut.sendTimecode = midiSendTimecode.load(std::memory_order_relaxed);
         s.midiOut.offsetMs = midiOffsetMs.load(std::memory_order_relaxed);
         s.drum = sound.drum(); s.strings = sound.strings();
         return s;
@@ -251,6 +252,7 @@ struct TrackControls {
         midiChannel.store(target.channel, std::memory_order_relaxed);
         midiSendClock.store(target.sendClock, std::memory_order_relaxed);
         midiSendProgramChange.store(target.sendProgramChange, std::memory_order_relaxed);
+        midiSendTimecode.store(target.sendTimecode, std::memory_order_relaxed);
         midiOffsetMs.store(static_cast<float>(target.offsetMs), std::memory_order_relaxed);
         midiOutputActive.store(target.valid(), std::memory_order_release);
     }

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ExternalSyncEngine.h"
+#include <array>
+#include <cmath>
 #include <optional>
 #include <span>
 
@@ -98,6 +100,51 @@ private:
     double lastPosition{};
     int nextPart{-1}, direction{};
     bool rolling{};
+};
+
+// PARITY-19: MIDI Time Code output at 30 frames a second (non-drop). Give it the transport's position in seconds
+// for every sample while it plays: a Full Frame on starting and after a jump, then quarter frames. Bounded and
+// allocation-free, so it runs on the audio thread.
+class MtcOutputScheduler {
+public:
+    static constexpr int framesPerSecond = 30, quartersPerSecond = framesPerSecond * 4;
+
+    void stop() noexcept { running = false; }
+
+    // send(bytes, size): a 2-byte quarter frame or a 10-byte Full Frame.
+    template<class Send>
+    void process(double seconds, Send&& send) noexcept {
+        if (!std::isfinite(seconds) || seconds < 0.0) return;
+        const double quarter = seconds * quartersPerSecond;
+        if (!running || seconds < last || seconds - last > 0.05) {
+            running = true;
+            const auto t = fields(static_cast<std::int64_t>(std::floor(seconds * framesPerSecond + 1.0e-6)));
+            const std::array<std::uint8_t, 10> full{0xf0, 0x7f, 0x7f, 1, 1, t[3], t[2], t[1], t[0], 0xf7};
+            send(full.data(), full.size());
+            next = (static_cast<std::int64_t>(std::ceil(quarter - 1.0e-6)) + 7) / 8 * 8;   // part 0 starts a cycle
+        }
+        last = seconds;
+        for (int sent = 0; sent < 4 && quarter + 1.0e-6 >= static_cast<double>(next); ++sent, ++next) {
+            const int part = static_cast<int>(next % 8);
+            const auto t = fields((next - part) / 4);   // all eight parts carry the frame the cycle started on
+            const int value = (t[static_cast<std::size_t>(part / 2)] >> (part % 2 * 4)) & 15;
+            const std::array<std::uint8_t, 2> bytes{0xf1, static_cast<std::uint8_t>((part << 4) | value)};
+            send(bytes.data(), bytes.size());
+        }
+    }
+
+private:
+    // frames, seconds, minutes, hours with the rate code for 30 non-drop.
+    static std::array<std::uint8_t, 4> fields(std::int64_t frame) noexcept {
+        const auto day = frame % (std::int64_t{24} * 3600 * framesPerSecond);
+        const auto second = day / framesPerSecond;
+        return {static_cast<std::uint8_t>(day % framesPerSecond), static_cast<std::uint8_t>(second % 60),
+                static_cast<std::uint8_t>(second / 60 % 60), static_cast<std::uint8_t>(second / 3600 | (3 << 5))};
+    }
+
+    std::int64_t next{};
+    double last{};
+    bool running{};
 };
 
 } // namespace alien

@@ -1,4 +1,5 @@
 #include "MidiOutputDeviceManager.h"
+#include "MtcSync.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -122,8 +123,29 @@ static void deviceManagerTests() {
         "ambiguous same-name ports are left for explicit selection");
 }
 
+// The audio thread schedules timecode into a pipe: every message is accepted and nothing is allocated.
+static void timecodeTests() {
+    alien::MidiOutputPipe pipe;
+    pipe.setEnabled(true);
+    pipe.beginSession();
+    alien::MtcOutputScheduler timecode;
+    const auto before = allocations.load();
+    pipe.beginBlock(48000.0, 1000.0);
+    int sent = 0;
+    bool accepted = true;
+    for (int i = 0; i < 4800; ++i)
+        timecode.process(i / 48000.0, [&](const std::uint8_t* bytes, std::size_t size) {
+            accepted = pipe.pushMtc(bytes, size, i) && accepted; ++sent;
+        });
+    pipe.endBlock();
+    require(accepted && sent >= 12 && allocations.load() == before, "timecode is queued without allocating");
+    alien::MidiOutputPipe::Event event{};
+    require(pipe.popCompleted(event) && event.size == 10 && event.bytes[0] == 0xf0, "timecode starts with a full frame");
+}
+
 int main() {
     pipeTests();
+    timecodeTests();
     deviceManagerTests();
     std::cout << "MidiOutputTests passed\n";
 }

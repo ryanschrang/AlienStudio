@@ -334,7 +334,7 @@ public:
     bool setTrackMidiFx(int track, const midifx::ChainSettings& chain);
     bool setTrackArticulations(int track, const std::vector<Articulation>& list);
     bool setTrackNotes(int track, const juce::String& text);
-    bool setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs);
+    bool setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs, bool timecode = false);
     bool setTrackMidiInput(int track, int source, int channel);
 
     // Writes the key to the document only. The caller commits, and the host rebuilds the plugin racks.

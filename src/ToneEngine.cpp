@@ -403,6 +403,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const auto startStatus = midiClockContinuePending ? std::uint8_t{0xfb} : std::uint8_t{0xfa};
         midiClockContinuePending = false;
         midiClockOutput.startAt(clockStartBeat);
+        midiTimecodeOutput.stop();   // the next sample sends a fresh locate
         for (std::size_t t = 0; t < blockTracks; ++t)
             if (blockSettings[t].midiOut.sendClock) midiOutputs[t].pushRealtime(startStatus);
     } else if (transportStopped) {
@@ -646,6 +647,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool rackTimelineBlock = playNow && modeNow == 2;
     const double beatBase = countingIn ? countInBeats : transportBeat;
     if (!clockRunning) lastClickBeat = -1;
+    bool timecodeWanted = false;
+    for (std::size_t t = 0; t < blockTracks; ++t) timecodeWanted = timecodeWanted || blockSettings[t].midiOut.sendTimecode;
+    if (!timecodeWanted || !playNow) midiTimecodeOutput.stop();
     for (int i = 0; i < samples; ++i) {
         plugins->sampleOffset = i;
         automationTicks[static_cast<std::size_t>(i)] = -1.0;
@@ -667,6 +671,15 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 for (std::size_t t = 0; t < blockTracks; ++t)
                     if (blockSettings[t].midiOut.sendClock) midiOutputs[t].pushRealtime(0xf8, offset);
             });
+            if (timecodeWanted) {
+                const double seconds = modeNow == 2
+                    ? songTempo().secondsBetween(0.0, beat * alien::timeline::ticksPerBeat)
+                    : beat * 60.0 / bpm.load(std::memory_order_relaxed);
+                midiTimecodeOutput.process(seconds, [this, &blockSettings, i](const std::uint8_t* bytes, std::size_t size) noexcept {
+                    for (std::size_t t = 0; t < blockTracks; ++t)
+                        if (blockSettings[t].midiOut.sendTimecode) midiOutputs[t].pushMtc(bytes, size, i);
+                });
+            }
         }
         if (clockRunning) {
             // A playing song clicks on its own beats, so the click follows tempo and time signature

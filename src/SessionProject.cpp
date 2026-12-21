@@ -803,6 +803,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             midi->setProperty("clock", track.midiOut.sendClock);
             midi->setProperty("programChange", track.midiOut.sendProgramChange);
             midi->setProperty("offsetMs", track.midiOut.offsetMs);
+            if (track.midiOut.sendTimecode) midi->setProperty("timecode", true);   // format 144
             object->setProperty("midiOut", midiOut);
         }
         if (track.midiFx.count > 0) object->setProperty("midiFx", midiFxToVar(track.midiFx));   // format 78
@@ -2135,6 +2136,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 }
                 track.midiOut = {device.toString(), deviceName.toString(), static_cast<int>(channel),
                     static_cast<bool>(clock), static_cast<bool>(program), static_cast<double>(offset)};
+                if (midi->hasProperty("timecode")) {
+                    const auto timecode = midi->getProperty("timecode");
+                    if (formatVersion < 144 || !timecode.isBool()) { error = "Invalid track MIDI output target."; return false; }
+                    track.midiOut.sendTimecode = static_cast<bool>(timecode);
+                }
             }
             if (formatVersion >= 78 && object->hasProperty("midiFx") && !midiFxFromVar(object->getProperty("midiFx"), track.midiFx)) {
                 error = "Invalid track MIDI FX chain."; return false;

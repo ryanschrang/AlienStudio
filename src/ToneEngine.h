@@ -27,6 +27,7 @@
 #include "SurroundMonitor.h"
 #include "ExternalSyncEngine.h"
 #include "MidiClockSync.h"
+#include "MtcSync.h"
 #include "ParameterAutomation.h"
 #include <string_view>
 #include "MidiControllerMappings.h"
@@ -277,6 +278,7 @@ public:
     std::atomic<double> linkTempoRequest{0.0};
     alien::LinkTransport linkTransport; // audio thread only
     alien::MidiClockOutputScheduler midiClockOutput;
+    alien::MtcOutputScheduler midiTimecodeOutput;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
