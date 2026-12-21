@@ -42,6 +42,19 @@ static void linkTransportTests() {
     require(!s.commitTempo && !s.commitPlaying && s.tempo == 100.0 && s.playing, "joining adopts the session");
 }
 
+static void linkSongSeekTests() {
+    using alien::linkSongSeek;
+    require(!linkSongSeek(8.0, 100.0, 4.0, 120.0, false), "Song in phase with Link is not moved");
+    require(!linkSongSeek(8.0, 100.02, 4.0, 120.0, false), "10 ms of jitter does not move a playing Song");
+    require(linkSongSeek(8.0, 100.02, 4.0, 120.0, true).has_value(), "starting aligns closely");
+    const auto late = linkSongSeek(8.0, 101.0, 4.0, 120.0, false);
+    require(late && std::abs(*late - 9.0) < 1.0e-9, "a drifted Song moves to the session's phase");
+    const auto early = linkSongSeek(8.0, 103.0, 4.0, 120.0, false);
+    require(early && std::abs(*early - 7.0) < 1.0e-9, "the nearest matching position is used, not the session's beat");
+    const auto first = linkSongSeek(0.0, -1.0, 4.0, 120.0, true);
+    require(first && std::abs(*first - 3.0) < 1.0e-9, "the Song is never moved before its start");
+}
+
 static void mtcTests() {
     using namespace alien;
     MtcSync mtc;
@@ -116,6 +129,7 @@ static void mtcTests() {
 
 int main() {
     linkTransportTests();
+    linkSongSeekTests();
     mtcTests();
     using namespace alien;
     ExternalSyncMailbox<4> mailbox;

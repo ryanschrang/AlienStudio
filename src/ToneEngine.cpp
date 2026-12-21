@@ -291,8 +291,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const auto asked = timelineSeek.exchange(-1);
         const auto request = bounce.load(std::memory_order_relaxed) != nullptr && wasPlaying ? std::int64_t{-1} : asked;
         if (request >= 0) timelineStart = static_cast<double>(std::min<std::int64_t>(request, alien::timeline::maxLength));
-        if (begins) seekTimeline(timelineStart, true);
-        else if (request >= 0 && playNow) seekTimeline(timelineStart, true);
+        // A Link correction moves the playhead only: where the Song starts stays where the user left it.
+        const bool linked = linkSeekTick >= 0.0 && playNow;
+        const double target = linked ? linkSeekTick : timelineStart;
+        if (begins) seekTimeline(target, true);
+        else if (playNow && (request >= 0 || linked)) seekTimeline(target, true);
         else if (request >= 0) setTimelineTick(timelineStart);
     }
     const bool transportStarted = playNow && !previouslyPlaying;
@@ -2230,25 +2233,37 @@ void ToneEngine::consumeExternalSync(double nowMs) noexcept {
 }
 
 void ToneEngine::followLinkSession() noexcept {
+    linkSeekTick = -1.0;
     const double requested = linkTempoRequest.exchange(0.0, std::memory_order_relaxed);
     if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::abletonLink || !linkSession->isEnabled()) {
         linkTransport.reset();
         return;
     }
-    const auto now = linkSession->clock().micros();
+    // What this block produces is heard after the output latency, so the session is read and written for then.
+    const auto latency = sampleRate > 0.0 ? deviceLatencySamples.load(std::memory_order_relaxed) * 1.0e6 / sampleRate : 0.0;
+    const auto heardAt = linkSession->clock().micros() + std::chrono::microseconds(std::llround(latency));
     auto state = linkSession->captureAudioSessionState();
     const auto step = linkTransport.step({bpm.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed)},
         requested, {state.tempo(), state.isPlaying()}, linkSession->numPeers(),
         arrangementPreparing.load(std::memory_order_acquire));
-    if (step.commitTempo) state.setTempo(step.tempo, now);
-    if (step.commitPlaying) state.setIsPlaying(step.playing, now);
+    const bool song = patternMode.load(std::memory_order_relaxed) == 2;
+    const bool running = wasPlaying && wasMode == 2;
+    const auto pending = timelineSeek.load(std::memory_order_relaxed);
+    const double songBeat = (pending >= 0 ? static_cast<double>(pending) : running ? timelineTick : timelineStart)
+        / alien::timeline::ticksPerBeat;
+    if (step.commitTempo) state.setTempo(step.tempo, heardAt);
+    if (step.commitPlaying) state.setIsPlaying(step.playing, heardAt);
+    // Starting here: ask for the Song's own place, so that alone nothing moves.
+    if (step.commitPlaying && step.playing) state.requestBeatAtTime(song ? songBeat : transportBeat, heardAt, 4.0);
     if (step.commitTempo || step.commitPlaying) linkSession->commitAudioSessionState(state);
     bpm.store(step.tempo, std::memory_order_relaxed);
-    const double beat = std::max(0.0, state.beatAtTime(now, 4.0));
-    if (patternMode.load(std::memory_order_relaxed) == 2)
-        timelineSeek.store(static_cast<std::int64_t>(std::llround(beat * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
-    else
-        transportBeat = beat;
+    const double beat = state.beatAtTime(heardAt, 4.0);
+    if (!song)
+        transportBeat = std::max(0.0, beat);
+    else if (step.playing && bounce.load(std::memory_order_relaxed) == nullptr) {
+        if (const auto target = alien::linkSongSeek(songBeat, beat, 4.0, step.tempo, !running))
+            linkSeekTick = *target * alien::timeline::ticksPerBeat;
+    }
     playing.store(step.playing, std::memory_order_relaxed);
 }
 

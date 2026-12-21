@@ -2,7 +2,9 @@
 // PARITY-19: what to send to an Ableton Link session and what to take from it, once per audio block. The engine
 // reads the session, asks step(), and commits what it says. No Link or JUCE types, so it is tested on its own.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace alien {
 
@@ -46,5 +48,16 @@ private:
     static double clampTempo(double tempo) noexcept { return std::clamp(tempo, 30.0, 300.0); }
     bool joined{}, lastPlaying{};
 };
+
+// Where the Song (in beats) has to jump to stay in phase with the session, or nothing while it is close enough: a
+// jump restarts what is sounding, so callback jitter must not cause one. Only the phase within the quantum is
+// shared with peers, so the nearest matching position is used and the Song keeps its own place.
+inline std::optional<double> linkSongSeek(double songBeat, double sessionBeat, double quantum, double tempo,
+                                          bool starting) noexcept {
+    const double error = std::remainder(sessionBeat - songBeat, quantum);
+    if (std::abs(error) * 60.0 / tempo <= (starting ? 0.002 : 0.030)) return std::nullopt;
+    const double target = songBeat + error;
+    return target < 0.0 ? target + quantum : target;
+}
 
 } // namespace alien
