@@ -165,3 +165,7 @@ The DJ window uses the app theme and a normal title bar: it can be moved to anot
 - **Slip**: the track keeps time under loops, hot cues, brake and reverse; letting go returns to it.
 - **Roll**: hold for a loop of 1/8 to 2 beats that always returns on release.
 - **Brake** slows to a stop in about a second; **Reverse** plays backwards while held.
+
+## What exists (DJ-10)
+
+- **Sampler**: 8 pads under the decks, for sounds up to a minute. Click an empty pad or drop a file on it to load; click to play; right-click to loop; Clear then a pad empties it (shift-click too). Hot cues have the same Clear button, and right-click removes one. One level for all pads, mixed in before the master level (and so included in recordings). No beat sync.

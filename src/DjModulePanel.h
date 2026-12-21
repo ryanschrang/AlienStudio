@@ -3,6 +3,7 @@
 // (DJ-02), or, when the module is not running, why and what to do (DJ-01). The window only sends commands and
 // reads the module's state; the audio runs in the module through DjHostAudio.
 #include "DjDeckView.h"
+#include "DjSamplerView.h"
 #include "StudioTheme.h"
 #include <cmath>
 #include <functional>
@@ -50,6 +51,9 @@ public:
         setupSlider(headphoneMix, juce::Slider::LinearHorizontal, 0.0, 1.0, 0.0);
         headphoneMix.setTooltip("Headphones: left is the cued decks, right is the main mix");
         headphoneMix.onValueChange = [this] { send(ALIEN_DJ_CMD_HEADPHONE_MIX, 0, headphoneMix.getValue()); };
+        sampler = std::make_unique<detail::SamplerView>(*this);
+        sampler->setComponentID("sampler");
+        addAndMakeVisible(*sampler);
         recordButton.onClick = [this] { toggleRecording(); };
         if (svc.recorder) addAndMakeVisible(recordButton);
         quantizeButton.setClickingTogglesState(true);
@@ -68,7 +72,7 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
-        setSize(1200, 1000);
+        setSize(1200, 1080);
         startTimerHz(30);
     }
     ~DjModulePanel() override { stopTimer(); }
@@ -107,6 +111,8 @@ public:
         auto mixer = area.removeFromBottom(136);
         area.removeFromBottom(8);
         const int half = (area.getWidth() - 12) / 2;
+        sampler->setBounds(area.removeFromBottom(40));
+        area.removeFromBottom(6);
         decks[0]->setBounds(area.removeFromLeft(half));
         area.removeFromLeft(12);
         decks[1]->setBounds(area);
@@ -175,6 +181,7 @@ private:
         refreshRecording();
         svc.module->api().state(svc.module->instance(), &last);
         for (auto& d : decks) d->refresh(last);
+        sampler->refresh(last);
         juce::String text;
         if (juce::Time::getMillisecondCounter() < transientUntil && transientStatus.isNotEmpty()) text = transientStatus;
         else if (!svc.audio->cueAvailable()) text = "Headphone cue needs a cue output pair (not the main outputs) on the audio device.";
@@ -184,6 +191,7 @@ private:
 
     DjPanelServices svc;
     std::array<std::unique_ptr<detail::DeckView>, ALIEN_DJ_DECKS> decks;
+    std::unique_ptr<detail::SamplerView> sampler;
     juce::Label title, body, crossfaderLabel{{}, "Crossfader"}, masterLabel{{}, "Master"}, headphonesLabel{{}, "Headphone level"}, status;
     juce::Slider crossfader, master, headphones, headphoneMix;
     juce::Label mixLabel{{}, "Cue / Master mix"};
