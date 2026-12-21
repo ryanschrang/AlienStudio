@@ -241,6 +241,7 @@ private:
             for (int k = 0; k < 3; ++k) {
                 auto& slider = eq[static_cast<std::size_t>(k)];
                 panel.setupSlider(slider, juce::Slider::LinearVertical, -26.0, 6.0, 0.0);
+                addAndMakeVisible(slider);   // setupSlider parents to the panel; this deck's layout needs it here
                 slider.onValueChange = [this, k] { panel.send(ALIEN_DJ_CMD_EQ_GAIN, deck, eq[static_cast<std::size_t>(k)].getValue(), k); };
                 auto& button = kill[static_cast<std::size_t>(k)];
                 button.setButtonText("Kill");
@@ -254,6 +255,7 @@ private:
                 addAndMakeVisible(button); addAndMakeVisible(label);
             }
             panel.setupSlider(filter, juce::Slider::LinearHorizontal, -1.0, 1.0, 0.0);
+            addAndMakeVisible(filter);
             filter.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FILTER, deck, filter.getValue()); };
             for (auto* label : {&jumpLabel, &filterLabel}) { label->setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(*label); }
         }
