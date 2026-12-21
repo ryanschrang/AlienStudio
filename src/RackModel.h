@@ -368,6 +368,7 @@ inline bool validKeyZones(const std::vector<KeyZone>& zones) noexcept {
 }
 
 // Where a channel's sound comes from. Message thread only.
+inline constexpr int maxSoundFontPreset = 65535;
 struct ChannelInfo {
     std::string name;
     // "" (silent), "builtin:<id>" (a synthesized drum sound), or the path of an audio file.
@@ -375,6 +376,8 @@ struct ChannelInfo {
     // The part of a file sample the channel plays (T2-01, format 37): source frames, end exclusive. {0, 0} is the whole
     // file. Slices share the file's decoded audio.
     std::int64_t sliceStart{}, sliceEnd{};
+    // Which preset (by its place in the file) a SoundFont sample plays (T2-02, format 135); 0 for anything else.
+    int soundFontPreset{};
     bool wholeSample() const noexcept { return sliceStart == 0 && sliceEnd == 0; }
     // Key zones: parts of the file on keys, so one channel plays several slices from the piano roll. Null when the
     // channel plays its sample on every key. Compared by content.
@@ -397,7 +400,7 @@ struct ChannelInfo {
     const std::string& pluginState() const { return plugin ? plugin->state : none(); }
     std::uint64_t pluginInstance() const { return plugin ? plugin->instance : 0; }
     bool operator==(const ChannelInfo& o) const {
-        return name == o.name && sample == o.sample && sliceStart == o.sliceStart && sliceEnd == o.sliceEnd
+        return name == o.name && sample == o.sample && sliceStart == o.sliceStart && sliceEnd == o.sliceEnd && soundFontPreset == o.soundFontPreset
             && hasZones() == o.hasZones() && (!hasZones() || *zones == *o.zones)
             && (plugin == o.plugin || (plugin && o.plugin && *plugin == *o.plugin)) && layers == o.layers;
     }
@@ -848,8 +851,17 @@ struct Project {
         clearPlugin(c);
         info[c].sample = std::move(sample);
         info[c].sliceStart = info[c].sliceEnd = 0;   // a new sound is played whole
+        info[c].soundFontPreset = 0;
         channels[c].resynthesis = {};                 // and the old sound's measurement no longer describes it
         info[c].zones.reset();
+        return true;
+    }
+    // Chooses which preset of a SoundFont sample plays; whether the file has that many presets is checked where the file is known.
+    bool setSoundFontPreset(int index, int preset) {
+        if (!validChannel(index) || preset < 0 || preset > maxSoundFontPreset) return false;
+        const auto c = static_cast<std::size_t>(index);
+        if (!info[c].isFile() || info[c].soundFontPreset == preset) return false;
+        info[c].soundFontPreset = preset;
         return true;
     }
     // Puts parts of the channel's file on keys, or with no zones plays it on every key again.

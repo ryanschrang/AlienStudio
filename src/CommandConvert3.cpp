@@ -83,5 +83,6 @@ ALIEN_COMMAND_CONVERSION(SetTrackUserPatch)
 ALIEN_COMMAND_CONVERSION(SetTrackGroove)
 ALIEN_COMMAND_CONVERSION(SetSyncSource)
 ALIEN_COMMAND_CONVERSION(EditSessionPlaylist)
-static_assert(std::variant_size_v<CommandVariant> == 235, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetRackChannelSoundFontPreset)
+static_assert(std::variant_size_v<CommandVariant> == 236, "list a new command type above");
 } // namespace alien::command

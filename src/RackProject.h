@@ -118,6 +118,7 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         channel->setProperty("name", detail::text(project.info[i].name));
         if (identities) channel->setProperty("lane", detail::text(library::toHex(project.lanes[i])));
         channel->setProperty("sample", detail::text(project.info[i].sample));
+        if (project.info[i].soundFontPreset != 0) channel->setProperty("soundFontPreset", project.info[i].soundFontPreset);   // format 135
         if (!project.info[i].wholeSample()) {   // a slice of its file (format 37)
             channel->setProperty("sliceStart", static_cast<juce::int64>(project.info[i].sliceStart));
             channel->setProperty("sliceEnd", static_cast<juce::int64>(project.info[i].sliceEnd));
@@ -343,6 +344,12 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
         if (sampleText.size() > maxSampleBytes) return fail("A Channel Rack sample path is too long.");
         if (!parsed.addChannel(Project::clean(name.toString().toStdString()), sampleText)) return fail("The Channel Rack has too many channels.");
         parsed.channels[static_cast<std::size_t>(parsed.channelCount - 1)] = settings;
+        if (channel->hasProperty("soundFontPreset")) {   // format 135
+            const auto preset = channel->getProperty("soundFontPreset");
+            if (!preset.isInt() || static_cast<int>(preset) < 0 || static_cast<int>(preset) > maxSoundFontPreset || sampleText.empty() || sampleText.rfind("builtin:", 0) == 0)
+                return fail("A Channel Rack SoundFont preset is invalid.");
+            parsed.info[static_cast<std::size_t>(parsed.channelCount - 1)].soundFontPreset = static_cast<int>(preset);
+        }
         if (channel->hasProperty("sliceStart") || channel->hasProperty("sliceEnd")) {
             const auto start = channel->getProperty("sliceStart"), end = channel->getProperty("sliceEnd");
             if (!(start.isInt() || start.isInt64()) || !(end.isInt() || end.isInt64())) return fail("A Channel Rack sample slice is invalid.");

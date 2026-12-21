@@ -314,7 +314,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 300, outputBase = 301, chokeNone = 380, chokeBase = 381,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, soundFontBase = 47000, starterBase = 50000 };
     // One id per Session track, so the output block must clear the synth presets before it and the choke block after it.
     static_assert(synthBase + alien::presetCount <= outputMaster && outputBase + rack::maxOutputTrack < chokeNone && chokeBase + rack::maxChokeGroup < pluginBase,
                   "menu ids for output tracks and choke groups must not overlap other ids");
@@ -350,6 +350,7 @@ public:
     static constexpr std::array<float, 7> shapeReleases{5.0f, 15.0f, 30.0f, 100.0f, 300.0f, 1000.0f, 3000.0f};
     static constexpr std::array<float, 8> shapeCutoffs{100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f, 20000.0f};
 
+    static constexpr int maxShownPresets = 2000;   // a SoundFont has at most a few hundred; the menu ids stop short of the starter ones
     // Drum settings (INST-06): Reset, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdResetDrum = drumBase, drumTune = drumBase + 100, drumDecay = drumBase + 200, drumPunch = drumBase + 300,
                          drumNoise = drumBase + 400, drumTone = drumBase + 500;
@@ -600,6 +601,14 @@ public:
             strings.addItem(cmdResetStrings, "Reset to the preset", canString && !s.isDefault());
             menu.addSubMenu("String settings", strings, canString, nullptr, canString && !s.isDefault());
         }
+        // SoundFont (T2-02): a channel playing an .sf2 chooses which of its presets to play.
+        if (const auto font = controller.rackSoundFont(info)) {
+            juce::PopupMenu presets;
+            const auto& list = font->presets;
+            for (std::size_t i = 0; i < list.size() && i < static_cast<std::size_t>(maxShownPresets); ++i)
+                presets.addItem(soundFontBase + static_cast<int>(i), juce::String(list[i].name) + "  (" + juce::String(list[i].bank) + ":" + juce::String(list[i].program) + ")", true, info.soundFontPreset == static_cast<int>(i));
+            menu.addSubMenu("SoundFont preset", presets);
+        }
         // Layer (T2-02): this channel's notes play the ticked channels together instead of a sound of its own.
         {
             const auto members = project().layerRows(row);
@@ -831,6 +840,10 @@ public:
             pick(drumTone, drumTones, d.tone);
             if (runCommands({command::SetRackChannelDrum{row, d.tune, d.decay, d.punch, d.noise, d.tone}},
                             id == cmdResetDrum ? "Reset drum settings" : "Change drum settings")) changed();
+            return;
+        }
+        if (id >= soundFontBase && id < soundFontBase + maxShownPresets) {   // T2-02
+            if (runCommands({command::SetRackChannelSoundFontPreset{row, id - soundFontBase}}, "Choose SoundFont preset")) changed();
             return;
         }
         if (id >= stringBase && id < stringBase + 700) {   // INST-05 part 6

@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 35 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 36 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -106,9 +106,11 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 
 - #971 (2026-12-21) T2-02: SF2 SoundFont reader and polyphonic player (part 1)
 - #969 (2026-12-20) Parity audit: status of PARITY-29, 33, 34, 35, 36
+- #968 (2026-12-21) PARITY-29: apply a Groove Pool groove to a warped audio clip
 - #967 (2026-12-20) PARITY-34: move one parameter with the macro LFO
 - #966 (2026-12-20) PARITY-36: MP3 variable bit rate and a tempo tag
 - #965 (2026-12-20) DJ-03: DJ analysis and sync (beat grid, key, sync, quantize)
+- #964 (2026-12-21) PARITY-33: master, return and bus volume and pan automation lanes
 - #963 (2026-12-20) PARITY-38: ARA2 host design and document model
 - #962 (2026-12-20) PARITY-35: stems for a selected time range
 - #961 (2026-12-20) DJ-02: DJ two-deck core (decks, keylock, crossfader, headphone cue)
@@ -142,17 +144,14 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #933 (2026-12-20) LIVE-04: CI job for a 64-track, 128-scene candidate profile
 - #932 (2026-12-19) MIDI-10: fix MIDI 2.0 program change layout; SysEx7 over UMP codec
 - #931 (2026-12-19) INST-08: star favourite instrument presets
-- #930 (2026-12-19) INST-03: user wavetables imported from WAV or drawn
-- #929 (2026-12-19) PLUGMAN-01: test the unreachable-folder prune guard
 
 ## Open pull requests
 
+- #975 T2-02: a Channel Rack channel plays a loaded SF2 SoundFont (part 2a)
 - #974 T1-07: linked automation stamps (project format 135)
 - #973 REQ-23: hover-to-map MIDI
 - #972 DJ-05: DJ effect slots (stock effects and VST3 on each deck)
 - #970 DJ-04: DJ cues, loops, beat jump, EQ and filter
-- #968 PARITY-29: apply a Groove Pool groove to a warped audio clip
-- #964 PARITY-33: master, return and bus volume and pan automation lanes
 
 ## AI assistant (AI-01, not scheduled)
 
