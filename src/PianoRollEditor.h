@@ -941,6 +941,12 @@ public:
         if (onEditCommitted) onEditCommitted();
     }
 
+    // What the edit now being reported by onChange did beyond the notes; empty at any other time.
+    PianoRollEditDetails editDetails() const noexcept { return details; }
+    // Set by an owner that keeps the controller lanes itself (multi-clip editing): the selected notes' points for
+    // Copy and Duplicate, or nullopt to take them from the pattern as usual.
+    std::function<std::optional<std::vector<MidiControllerPoint>>(const PianoRollSelection&)> selectionControllers;
+
     void setPattern(const PianoRollPattern& replacement) {
         if (!replacement.valid()) return;
         releaseAudition();
@@ -2668,7 +2674,8 @@ private:
     }
     void copyNotes() {
         prepareClipboardAction();
-        const auto result = clipboard.copy(pattern, selection);
+        const auto points = ownerControllers();
+        const auto result = clipboard.copy(pattern, selection, points ? &*points : nullptr);
         if (result.status == ClipboardStatus::copied)
             statusMessage = "Copied " + juce::String(static_cast<int>(clipboard.size()))
                 + " selected notes. Click the ruler or empty grid to choose where Ctrl+V pastes.";
@@ -2678,22 +2685,31 @@ private:
     void pasteNotes() {
         prepareClipboardAction();
         beginEdit();
-        finishClipboardEdit(clipboard.paste(pattern, insertionStep, controllerLanesAvailable));
+        finishClipboardEdit(clipboard.paste(pattern, insertionStep, controllerLanesAvailable), clipboard);
     }
     void duplicateNotes() {
         prepareClipboardAction();
         beginEdit();
-        finishClipboardEdit(duplicatePianoRollSelection(pattern, selection,
-            snapSteps() > 0.0 ? snapSteps() : PianoRollPattern::timeQuantum, controllerLanesAvailable));
+        const auto points = ownerControllers();
+        PianoRollClipboard block;
+        const auto result = duplicatePianoRollSelection(pattern, selection,
+            snapSteps() > 0.0 ? snapSteps() : PianoRollPattern::timeQuantum, controllerLanesAvailable,
+            points ? &*points : nullptr, &block);
+        finishClipboardEdit(result, block);
     }
-    void finishClipboardEdit(const ClipboardResult& result) {
+    std::optional<std::vector<MidiControllerPoint>> ownerControllers() const {
+        return selectionControllers ? selectionControllers(selection) : std::nullopt;
+    }
+    void finishClipboardEdit(const ClipboardResult& result, const PianoRollClipboard& block) {
         if (result.changed()) {
             selection = result.selection;
             activeId = selection.count != 0 ? selection.ids[0] : 0;
             const auto interval = snapSteps();
             insertionStep = juce::jlimit(0.0, static_cast<double>(pattern.loopSteps),
                 interval > 0.0 ? std::ceil(result.endStep / interval) * interval : result.endStep);
+            details = {false, &block, result.startStep};
             changed();
+            details = {};
             endEdit();
         } else {
             endEdit();
@@ -3186,7 +3202,9 @@ private:
         }
         selection = result.selection;
         if (result.changed()) {
+            details.scaleTimes = tools.getSelectedId() == 23 || tools.getSelectedId() == 19;   // Stretch, Time warp
             changed();
+            details = {};
             endEdit();
             closeToolPanel();
         } else {
@@ -3427,6 +3445,7 @@ private:
     juce::Slider euclideanOctave;
     juce::ScrollBar pitchScroll { true };
     PianoRollSelection selection, marqueeBase;
+    PianoRollEditDetails details;
     PianoRollClipboard clipboard;
     std::vector<starterPack::MidiClip> starterClips;   // what the last Starter Pack menu offered
     std::unique_ptr<juce::FileChooser> midiChooser;
