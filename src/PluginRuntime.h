@@ -729,17 +729,23 @@ public:
     // plays them). The knob itself and the document do not change, so this adds no Undo step. No allocation, no lock.
     template <class Skip>
     int applyMacroLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip,
-                       const float* followerLevels = nullptr, std::size_t levelCount = 0) noexcept {
+                       const float* followerLevels = nullptr, std::size_t levelCount = 0,
+                       const float* envelopeLevels = nullptr, std::size_t envelopeCount = 0) noexcept {
         int changed = 0;
-        std::size_t index = 0;
+        std::size_t index = 0, envelopeIndex = 0;
         for (const auto& macro : lfos) {
             const auto at = index++;
             // PARITY-34 part 2: an envelope follower adds the level it follows (0 to 1, smoothed by the caller) times its depth.
             const bool following = macro.follower.on && macro.source >= 0 && followerLevels != nullptr && at < levelCount;
-            if ((!macro.lfo.on && !following) || skip(macro)) continue;
+            // REQ-29: the envelopes are numbered among themselves, in list order.
+            const auto envelopeAt = envelopeIndex;
+            if (macro.envelope.on) ++envelopeIndex;
+            const bool enveloped = macro.envelope.on && macro.envelopeSource >= 0 && envelopeLevels != nullptr && envelopeAt < envelopeCount;
+            if ((!macro.lfo.on && !following && !enveloped) || skip(macro)) continue;
             float value = macro.base;
             if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
             if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
+            if (enveloped) value += envelopeLevels[envelopeAt] * macro.envelope.depth;
             value = std::clamp(value, 0.0f, 1.0f);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });

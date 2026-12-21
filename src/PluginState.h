@@ -1,6 +1,7 @@
 #pragma once
 #include "DrumPadFx.h"
 #include "MacroFollower.h"
+#include "MacroEnvelope.h"
 #include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
@@ -109,11 +110,12 @@ struct RackMacro {
     float value{};
     std::vector<MacroTarget> targets;
     MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
+    MacroEnvelope envelope;   // REQ-29, format 138: also moves the value with each note on a track
     MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault() && envelope.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid()
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid() || !envelope.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -449,6 +451,14 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 fo->setProperty("curve", static_cast<double>(m.follower.curve)); fo->setProperty("threshold", static_cast<double>(m.follower.threshold));   // format 107
                 mo->setProperty("follower", follower);
             }
+            if (!m.envelope.isDefault()) {   // format 138
+                auto envelope = juce::var(new juce::DynamicObject()); auto* eo = envelope.getDynamicObject();
+                eo->setProperty("on", m.envelope.on); eo->setProperty("source", instanceIdString(m.envelope.source));
+                eo->setProperty("attackMs", static_cast<double>(m.envelope.attackMs)); eo->setProperty("decayMs", static_cast<double>(m.envelope.decayMs));
+                eo->setProperty("sustain", static_cast<double>(m.envelope.sustain)); eo->setProperty("releaseMs", static_cast<double>(m.envelope.releaseMs));
+                eo->setProperty("depth", static_cast<double>(m.envelope.depth));
+                mo->setProperty("envelope", envelope);
+            }
             macros.add(macro);
         }
         o->setProperty("macros", macros);
@@ -623,6 +633,15 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
+            }
+            if (mo->hasProperty("envelope")) {   // format 138
+                const auto* eo = mo->getProperty("envelope").getDynamicObject();
+                if (!eo || !eo->getProperty("on").isBool()) return false;
+                auto& e = macro.envelope;
+                e.on = static_cast<bool>(eo->getProperty("on"));
+                if (!parseInstanceId(eo->getProperty("source"), e.source) || !number(eo->getProperty("attackMs"), e.attackMs)
+                    || !number(eo->getProperty("decayMs"), e.decayMs) || !number(eo->getProperty("sustain"), e.sustain)
+                    || !number(eo->getProperty("releaseMs"), e.releaseMs) || !number(eo->getProperty("depth"), e.depth) || !e.valid()) return false;
             }
             if (mo->hasProperty("follower")) {   // format 105
                 const auto* fo = mo->getProperty("follower").getDynamicObject();

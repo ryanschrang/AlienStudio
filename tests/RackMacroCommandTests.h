@@ -248,6 +248,41 @@ static void macroLfoChecks() {
     }
 }
 
+// REQ-29: the note envelope as a command (Preview, Undo, refusals, format) and what the engine is given to play.
+static void macroEnvelopeChecks() {
+    using alien::RackStage;
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "envelope fixture device");
+    const auto filter = c.document().tracks[0].plugins.effects[0].instanceId;
+    require(commands.execute(cmd::MapRackMacro{RackStage::track, 0, 2, filter, "cutoff", 0, 1}).changed, "map the macro");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto envelopeOf = [&]() { return c.document().tracks[0].plugins.macros[2].envelope; };
+    const cmd::Command on = cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 1, 5.0, 100.0, 0.25, 300.0, -0.5};
+    const auto preview = commands.preview(on);
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !c.canUndo(), "SetMacroEnvelope Preview changes no live state");
+    require(commands.execute(on).changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Set macro envelope", "SetMacroEnvelope does what Preview said");
+    require(envelopeOf().on && envelopeOf().source == c.document().trackId(alien::TrackRole::session, 1).value && envelopeOf().attackMs == 5.0f
+            && envelopeOf().decayMs == 100.0f && envelopeOf().sustain == 0.25f && envelopeOf().releaseMs == 300.0f && envelopeOf().depth == -0.5f, "the envelope's settings are kept");
+    const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+    require(played.size() == 1 && played[0].envelope == envelopeOf() && played[0].envelopeSource == 1, "it is played, with the track whose notes start it");
+    require(!commands.execute(cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 99, 5.0, 100.0, 0.25, 300.0, 0.5}).ok
+            && !commands.execute(cmd::SetMacroEnvelope{RackStage::track, 0, 2, true, 1, 5.0, 100.0, 1.5, 300.0, 0.5}).ok, "a missing track and a sustain over 1 are refused");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->plugins[0].macros[2].envelope == envelopeOf(), "the envelope is saved with the project");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 137);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("138"), "an older format cannot hold one");
+    }
+    c.undo();
+    require(alien::sameContent(before, c.document()), "one Undo takes it off");
+    std::puts("PASS: macro note envelopes are commands, saved with the project");
+}
+
 // PARITY-34 part 2: an envelope follower on a rack macro: its smoothing, the command (Preview, Undo, refusals, script
 // form), and what the engine is given to play. PluginAutomationPlaybackTests checks what the audio thread does with it.
 static void macroFollowerChecks() {
