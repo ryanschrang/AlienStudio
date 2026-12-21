@@ -937,6 +937,21 @@ public:
                 if (id >= 1 && id <= 4) cueControls->soloDim.store(juce::Decibels::decibelsToGain(decibels[id - 1], -100.0f));
             };
             addAndMakeVisible(dimSelector);
+            struct Key { juce::TextButton& button; const char* text; const char* name; const char* tooltip; std::atomic<bool>& flag; };
+            for (const auto& key : {Key{monoKey, "Mono", "Monitor mono", "Hear the main speakers in mono. Exports and meters are not affected.", cueControls->monitorMono},
+                                    Key{dimKey, "Dim", "Monitor dim", "Turn the main speakers down 20 dB. Exports and meters are not affected.", cueControls->monitorDim},
+                                    Key{muteKey, "Mute", "Monitor mute", "Silence the main speakers; Cue still plays. Exports and meters are not affected.", cueControls->monitorMute}}) {
+                key.button.setButtonText(key.text);
+                key.button.setName(key.name);
+                key.button.setTooltip(key.tooltip);
+                key.button.setColour(juce::TextButton::buttonColourId, ui::colours::control);
+                key.button.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
+                key.button.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
+                key.button.setClickingTogglesState(true);
+                key.button.setToggleState(key.flag.load(), juce::dontSendNotification);
+                key.button.onClick = [button = &key.button, flag = &key.flag] { flag->store(button->getToggleState()); };
+                addAndMakeVisible(key.button);
+            }
         }
         if (talkback != nullptr) {
             talkbackButton.setButtonText("TB");
@@ -1028,6 +1043,12 @@ public:
             r.removeFromBottom(4);
             dimSelector.setBounds(r.removeFromBottom(24));
             r.removeFromBottom(4);
+            auto keys = r.removeFromBottom(24);
+            const int keyWidth = keys.getWidth() / 3;
+            monoKey.setBounds(keys.removeFromLeft(keyWidth).reduced(1, 0));
+            dimKey.setBounds(keys.removeFromLeft(keyWidth).reduced(1, 0));
+            muteKey.setBounds(keys.reduced(1, 0));
+            r.removeFromBottom(4);
         }
         if (talkback != nullptr) {
             auto row = r.removeFromBottom(24);
@@ -1087,6 +1108,7 @@ private:
     std::function<void()> onTalkbackPrefsChanged;
     juce::Label cueLabel;
     juce::ComboBox cueSelector, dimSelector, talkbackDim;
+    juce::TextButton monoKey, dimKey, muteKey;
     TalkbackHoldButton talkbackButton;
     std::uint64_t shownOutputs{};
     int shownCueTarget{};

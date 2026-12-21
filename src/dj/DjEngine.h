@@ -320,6 +320,7 @@ public:
 
     Engine() { decks[1].assign = 1; }
     ~Engine() {
+        for (auto& pad : pads) delete pad.sample;
         for (auto& deck : decks) delete deck.track;
         Cmd pending;
         while (commands.pop(pending)) if (pending.install) delete pending.track;
@@ -336,6 +337,30 @@ public:
             d.prepare(sampleRate);
             if (d.track && d.track->sampleRate != sampleRate) { delete d.install(nullptr); overviews[static_cast<std::size_t>(&d - decks.data())].clear(); }
         }
+        for (auto& pad : pads)
+            if (pad.sample && pad.sample->sampleRate != sampleRate) { delete pad.sample; pad = Pad{}; }
+        return true;
+    }
+
+    static constexpr double maxSampleSeconds = 60.0;
+
+    // Message thread. A sampler pad's sound, copied; replaces what the pad held.
+    bool loadSample(int pad, const float* left, const float* right, std::int64_t frames, double sampleRate, const char* name) {
+        collect();
+        if (pad < 0 || pad >= ALIEN_DJ_SAMPLE_PADS || !left || !right || frames <= 0 || rate_ <= 0.0 || sampleRate != rate_
+            || static_cast<double>(frames) > maxSampleSeconds * rate_) return false;
+        auto sample = std::make_unique<Track>();
+        sample->left.assign(left, left + frames);
+        sample->right.assign(right, right + frames);
+        sample->frames = frames;
+        sample->sampleRate = sampleRate;
+        if (name) std::strncpy(sample->title, name, ALIEN_DJ_SAMPLE_NAME - 1);
+        Cmd cmd{};
+        cmd.index = pad;
+        cmd.track = sample.get();
+        cmd.install = cmd.sample = true;
+        if (!commands.push(cmd)) return false;
+        sample.release();
         return true;
     }
 
@@ -370,7 +395,7 @@ public:
 
     // Message thread only (single producer).
     bool post(const AlienDjCommand& command) noexcept {
-        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_HOT_CUE_RELEASE) return false;
+        if (command.type < ALIEN_DJ_CMD_PLAY || command.type > ALIEN_DJ_CMD_SAMPLER_LEVEL) return false;
         Cmd cmd{};
         cmd.type = command.type; cmd.deck = command.deck; cmd.value = command.value; cmd.index = command.index;
         return commands.push(cmd);
@@ -414,13 +439,38 @@ public:
     }
 
 private:
-    struct Cmd { int type{}; int deck{}; double value{}; int index{}; Track* track{}; bool install{}; };
+    struct Cmd { int type{}; int deck{}; double value{}; int index{}; Track* track{}; bool install{}, sample{}; };
+    struct Pad { Track* sample{}; std::int64_t at{}; bool playing{}, loop{}; };
+
+    void retire(Track* old) noexcept { if (old && !retired.push(old)) { /* queue full: leak rather than free on the audio thread */ } }
+    void mixSampler(float* l, float* r, int n) noexcept {
+        for (auto& pad : pads) {
+            if (!pad.playing || !pad.sample) continue;
+            for (int i = 0; i < n; ++i) {
+                if (pad.at >= pad.sample->frames) {
+                    pad.at = 0;
+                    if (!pad.loop) { pad.playing = false; break; }
+                }
+                const auto at = static_cast<std::size_t>(pad.at++);
+                l[i] += pad.sample->left[at] * samplerLevel;
+                r[i] += pad.sample->right[at] * samplerLevel;
+            }
+            if (!pad.loop && pad.at >= pad.sample->frames) { pad.at = 0; pad.playing = false; }
+        }
+    }
 
     void applyCommands() noexcept {
         Cmd c;
         while (commands.pop(c)) {
             const bool deckOk = c.deck >= 0 && c.deck < ALIEN_DJ_DECKS;
             Deck* d = deckOk ? &decks[static_cast<std::size_t>(c.deck)] : nullptr;
+            if (c.install && c.sample) {
+                auto& pad = pads[static_cast<std::size_t>(c.index)];
+                retire(pad.sample);
+                pad.sample = c.track;
+                pad.at = 0; pad.playing = false;
+                continue;
+            }
             if (c.install) {
                 if (!d) { retired.push(c.track); continue; }
                 Track* old = d->install(c.track);
@@ -535,6 +585,24 @@ private:
                 case ALIEN_DJ_CMD_BRAKE: if (d) d->brake(c.value >= 0.5); break;
                 case ALIEN_DJ_CMD_REVERSE: if (d && d->track) { d->reversing = c.value >= 0.5 && d->playing; } break;
                 case ALIEN_DJ_CMD_HOT_CUE_RELEASE: if (d) d->cueHeld = false; break;
+                case ALIEN_DJ_CMD_SAMPLE_TRIGGER:
+                    if (c.index >= 0 && c.index < ALIEN_DJ_SAMPLE_PADS) {
+                        auto& pad = pads[static_cast<std::size_t>(c.index)];
+                        pad.playing = c.value >= 0.5 && pad.sample && !(pad.loop && pad.playing);
+                        pad.at = 0;
+                    }
+                    break;
+                case ALIEN_DJ_CMD_SAMPLE_LOOP:
+                    if (c.index >= 0 && c.index < ALIEN_DJ_SAMPLE_PADS) pads[static_cast<std::size_t>(c.index)].loop = c.value >= 0.5;
+                    break;
+                case ALIEN_DJ_CMD_SAMPLE_CLEAR:
+                    if (c.index >= 0 && c.index < ALIEN_DJ_SAMPLE_PADS) {
+                        auto& pad = pads[static_cast<std::size_t>(c.index)];
+                        retire(pad.sample);
+                        pad = Pad{};
+                    }
+                    break;
+                case ALIEN_DJ_CMD_SAMPLER_LEVEL: samplerLevel = static_cast<float>(std::clamp(c.value, 0.0, 1.5)); break;
                 case ALIEN_DJ_CMD_UNLOAD:
                     if (d) { Track* old = d->install(nullptr); if (old) retired.push(old); }
                     break;
@@ -640,6 +708,7 @@ private:
             valid = deck.playing;
             deck.peak = deckPeak;
         }
+        mixSampler(mainL, mainR, n);
         float pl = 0.0f, pr = 0.0f, pc = 0.0f;
         for (int i = 0; i < n; ++i) {
             if (cueL && cueR) {   // the headphone blend takes the mix before the master level
@@ -686,12 +755,23 @@ private:
         }
         s.crossfader = crossfader; s.master = master; s.cueLevel = cueLevel;
         s.mainPeakL = peakL; s.mainPeakR = peakR; s.cuePeak = peakCue; s.curve = curve; s.quantize = quantize; s.headphoneMix = headphoneMix;
+        s.samplerLevel = samplerLevel;
+        for (int k = 0; k < ALIEN_DJ_SAMPLE_PADS; ++k) {
+            const auto& pad = pads[static_cast<std::size_t>(k)];
+            if (!pad.sample) continue;
+            s.sampleLoaded |= 1u << k;
+            if (pad.playing) s.samplePlaying |= 1u << k;
+            if (pad.loop) s.sampleLoop |= 1u << k;
+            std::memcpy(s.sampleName[k], pad.sample->title, ALIEN_DJ_SAMPLE_NAME);
+        }
         published.write(s);
     }
 
     std::array<Deck, ALIEN_DJ_DECKS> decks;
     std::array<std::vector<float>, 2> scratch;
     std::array<std::vector<float>, ALIEN_DJ_DECKS> overviews;
+    std::array<Pad, ALIEN_DJ_SAMPLE_PADS> pads;
+    float samplerLevel{1.0f};
     SpscQueue<Cmd, 256> commands;
     SpscQueue<Track*, 16> retired;
     Seqlock<AlienDjState> published;

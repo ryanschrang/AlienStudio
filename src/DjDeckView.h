@@ -8,6 +8,7 @@
 #include "DjRecorder.h"
 #include "DjTrackDecoder.h"
 #include "StudioTheme.h"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -46,6 +47,11 @@ class HoldButton final : public juce::TextButton {
 public:
     using juce::TextButton::TextButton;
     std::function<void(bool)> onHold;
+    std::function<void()> onRightClick;
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
+        juce::TextButton::mouseDown(e);
+    }
 private:
     void buttonStateChanged() override {
         if (const bool down = isDown(); down != held) { held = down; if (onHold) onHold(down); }
@@ -160,15 +166,22 @@ public:
         for (int k = 0; k < ALIEN_DJ_HOT_CUES; ++k) {
             auto& pad = pads[static_cast<std::size_t>(k)];
             pad.setButtonText(juce::String(k + 1));
-            pad.setTooltip("Set or jump to hot cue " + juce::String(k + 1) + ". Shift-click clears it.");
+            pad.setTooltip("Set or jump to hot cue " + juce::String(k + 1) + ". To remove it, right-click, or press Clear first.");
             pad.onClick = [this, k] {
-                const bool clear = juce::ModifierKeys::getCurrentModifiers().isShiftDown();
+                const bool clear = clearCues.getToggleState() || juce::ModifierKeys::getCurrentModifiers().isShiftDown();
+                clearCues.setToggleState(false, juce::dontSendNotification);
                 panel.send(clear ? ALIEN_DJ_CMD_HOT_CUE_CLEAR : ALIEN_DJ_CMD_HOT_CUE, deck, 0.0, k);
             };
+            pad.onRightClick = [this, k] { panel.send(ALIEN_DJ_CMD_HOT_CUE_CLEAR, deck, 0.0, k); };
             pad.setTriggeredOnMouseDown(true);   // a hot cue fires as it is pressed
             pad.onHold = [this, k](bool down) { if (!down) panel.send(ALIEN_DJ_CMD_HOT_CUE_RELEASE, deck, 0.0, k); };
             addAndMakeVisible(pad);
         }
+        clearCues.setClickingTogglesState(true);
+        clearCues.setColour(juce::TextButton::buttonOnColourId, ui::colours::danger);
+        clearCues.setTooltip("Remove a hot cue: press this, then the pad");
+        clearCues.onClick = [this] { if (clearCues.getToggleState()) panel.setStatus("Click a hot cue pad to remove it"); };
+        addAndMakeVisible(clearCues);
         for (std::size_t k = 0; k < loopSizes.size(); ++k) {
             auto& b = loopSize[k];
             const int beats = loopSizes[k];
@@ -310,7 +323,8 @@ public:
         headphone.setBounds(row2.reduced(2));
         area.removeFromTop(6);
         auto padRow = area.removeFromTop(30);
-        const int pw = padRow.getWidth() / ALIEN_DJ_HOT_CUES;
+        const int pw = (padRow.getWidth() - 56) / ALIEN_DJ_HOT_CUES;
+        clearCues.setBounds(padRow.removeFromRight(56).reduced(2));
         for (auto& pad : pads) pad.setBounds(padRow.removeFromLeft(pw).reduced(2));
         area.removeFromTop(4);
         auto sizeRow = area.removeFromTop(30);
@@ -484,6 +498,8 @@ public:
             pads[k].setColour(juce::TextButton::textColourOffId, set ? juce::Colours::black : ui::colours::textDim);
             pads[k].setEnabled(loaded);
         }
+        clearCues.setEnabled(loaded && std::any_of(std::begin(d.hotCueFrames), std::end(d.hotCueFrames), [](double f) { return f >= 0.0; }));
+        if (!clearCues.isEnabled()) clearCues.setToggleState(false, juce::dontSendNotification);
         reloop.setButtonText(d.loopActive ? "Exit" : "Reloop");
         reloop.setColour(juce::TextButton::buttonColourId, d.loopActive ? ui::colours::accent : ui::colours::control);
         for (auto* b : {&loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8, &keyDown, &keyUp}) b->setEnabled(loaded);
@@ -581,6 +597,7 @@ private:
     juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
     juce::TextButton keylock{"Keylock"}, headphone{"Headphones"}, sync{"Sync"};
     std::array<HoldButton, ALIEN_DJ_HOT_CUES> pads;
+    juce::TextButton clearCues{"Clear"};
     static constexpr std::array<int, 5> loopSizes{1, 2, 4, 8, 16};
     std::array<juce::TextButton, 5> loopSize;
     juce::Label loopLabel{{}, "Loop beats"};
