@@ -61,6 +61,7 @@ struct Api {
     AlienDjStateFn state{};
     AlienDjOverviewFn overview{};
     AlienDjRenderFn render{};
+    AlienDjLoadSampleFn loadSample{};
     AlienDjSetInsertFn setInsert{};
 };
 
@@ -103,8 +104,9 @@ public:
         functions.overview = reinterpret_cast<AlienDjOverviewFn>(symbol(library, ALIEN_DJ_FN_OVERVIEW));
         functions.render = reinterpret_cast<AlienDjRenderFn>(symbol(library, ALIEN_DJ_FN_RENDER));
         functions.setInsert = reinterpret_cast<AlienDjSetInsertFn>(symbol(library, ALIEN_DJ_FN_SET_INSERT));
+        functions.loadSample = reinterpret_cast<AlienDjLoadSampleFn>(symbol(library, ALIEN_DJ_FN_LOAD_SAMPLE));
         const bool haveAll = functions.prepare && functions.loadTrack && functions.command && functions.state
-                          && functions.overview && functions.render && functions.setInsert;
+                          && functions.overview && functions.render && functions.setInsert && functions.loadSample;
         if (!versionFn || !createFn || !destroyFn || !infoFn) {
             close(library);
             result.status = LoadStatus::missingFunctions;

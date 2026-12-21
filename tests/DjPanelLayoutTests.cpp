@@ -54,11 +54,15 @@ int main(int argc, char** argv) {
     services.recorder = &recorder;
     alien::dj::DjModulePanel panel(loaded, services);
 
-    for (const auto size : {juce::Point<int>{panel.getWidth(), panel.getHeight()}, juce::Point<int>{1700, 1100}}) {
+    for (const auto size : {juce::Point<int>{panel.getWidth(), panel.getHeight()}, juce::Point<int>{1700, 1200}}) {
         panel.setSize(size.x, size.y);
         const auto at = juce::String(size.x) + "x" + juce::String(size.y);
         checkChildren(panel, "window " + at);
         check(sliders(panel) == 4, "window " + at + ": crossfader, master, headphone level and mix only, found " + juce::String(sliders(panel)));
+        if (auto* strip = panel.findChildWithID("sampler")) {
+            checkChildren(*strip, "sampler " + at);
+            check(sliders(*strip) == 1, "sampler: one level slider");
+        } else check(false, "no sampler");
         for (const char* id : {"deck0", "deck1"}) {
             auto* deck = panel.findChildWithID(id);
             check(deck != nullptr, juce::String("no ") + id);
@@ -71,7 +75,7 @@ int main(int argc, char** argv) {
     if (argc > 2) {   // optional: save a picture of the window, to look at it without the app
         alien::ui::StudioLookAndFeel look;
         panel.setLookAndFeel(&look);
-        panel.setSize(1200, 920);
+        panel.setSize(1200, 1080);
         juce::File out(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
         out.deleteFile();
         juce::FileOutputStream stream(out);

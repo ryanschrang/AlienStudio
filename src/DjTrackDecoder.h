@@ -58,6 +58,28 @@ public:
         });
     }
 
+    // Message thread. The same, into a sampler pad (no analysis; up to a minute).
+    void loadSample(const ModuleLoader& module, int pad, const juce::File& file, double deviceRate,
+                    std::function<void(bool, juce::String)> done) {
+        if (!module.loaded() || !(deviceRate > 0.0)) { done(false, "The DJ module is not running or the audio device is not ready."); return; }
+        const auto api = module.api();
+        void* instance = module.instance();
+        auto token = alive;
+        pool.addJob([=] {
+            auto result = std::make_shared<Decoded>();
+            result->message = decode(file, deviceRate, *result);
+            if (result->message.isEmpty() && static_cast<double>(result->left.size()) > 60.0 * deviceRate)
+                result->message = "Sampler pads take sounds up to a minute. This one is longer.";
+            juce::MessageManager::callAsync([=] {
+                if (!*token) return;
+                if (result->message.isNotEmpty()) { done(false, result->message); return; }
+                const bool ok = api.loadSample(instance, pad, result->left.data(), result->right.data(),
+                    static_cast<std::int64_t>(result->left.size()), deviceRate, file.getFileNameWithoutExtension().toRawUTF8()) == 1;
+                done(ok, ok ? juce::String() : juce::String("The DJ module could not load this sample."));
+            });
+        });
+    }
+
 private:
     struct Decoded { std::vector<float> left, right; juce::String message; TrackAnalysis analysis; };
 
