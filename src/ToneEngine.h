@@ -838,6 +838,7 @@ private:
     std::array<std::array<bool, alien::maxReturns>, sessionTracks> sendPre{};
     std::array<bool, alien::maxReturns> returnActive{};   // this block: which returns exist
     float masterRamp{1.0f}, masterRampCoefficient{1.0f};
+    float monitorRamp{1.0f};   // Control Room Dim/Mute level, glided as the master fader is
     // PARITY-33 part 5: this block's Song tick (or -1 when the Song is not playing) and the Song's mixer lanes, so the master's,
     // the returns' and the buses' volume and pan can follow a lane once per block (their own smoothing glides between blocks).
     double mixAutomationTick{-1.0};

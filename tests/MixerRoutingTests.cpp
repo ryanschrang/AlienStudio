@@ -646,6 +646,25 @@ static void directOutputMenuAndProject() {
     engine->cueOutput.activeChannels.store(0b1111);
     alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls,
                                 engine->buses, nullptr, &engine->cueOutput);
+    // REQ-27: the Control Room keys under the master fader drive the monitor flags.
+    const std::function<juce::Button*(juce::Component&, const juce::String&)> button =
+        [&button](juce::Component& parent, const juce::String& name) -> juce::Button* {
+        for (auto* child : parent.getChildren()) {
+            if (child->getName() == name) return dynamic_cast<juce::Button*>(child);
+            if (auto* found = button(*child, name)) return found;
+        }
+        return nullptr;
+    };
+    for (const auto& [name, flag] : {std::pair{"Monitor mono", &engine->cueOutput.monitorMono},
+                                     std::pair{"Monitor dim", &engine->cueOutput.monitorDim},
+                                     std::pair{"Monitor mute", &engine->cueOutput.monitorMute}}) {
+        auto* key = button(panel, name);
+        require(key != nullptr && !key->getToggleState() && !flag->load(), "the Mixer has the monitor keys, off");
+        key->setToggleState(true, juce::sendNotificationSync);
+        require(flag->load(), "a monitor key turns its flag on");
+        key->setToggleState(false, juce::sendNotificationSync);
+        require(!flag->load(), "and off again");
+    }
     constexpr int destination = -2;
     const int menuId = alien::trackOutputMenuId(destination);
     auto& menu = panel.trackStrip(0)->outputBox();
