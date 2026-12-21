@@ -2,6 +2,7 @@
 #include <charconv>
 #include <array>
 #include "FlLook.h"
+#include "UserSynthPatchControls.h"
 #include "AudioImportFormats.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
@@ -1890,11 +1891,21 @@ public:
     static constexpr int crossfaderTargetId = 10;
     // The chooser item of track `track`'s clip in scene `scene` (part 4), in the track's Clip submenu.
     static constexpr int clipTargetId(int track, int scene) noexcept { return clipTargetBase + track * maxSessionScenes + scene; }
+    // The chooser item of synth setting `control` (its place in user_synth::controls) of track `track`.
+    static constexpr int synthTargetId(int track, int control) noexcept { return synthTargetBase + track * synthTargetStride + control; }
 private:
     static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7,
-        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
+        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000,
+        synthTargetBase = 20000, synthTargetStride = 100;
     static_assert(trackTargetBase + maxSessionTracks * trackTargetStride <= clipTargetBase, "clip items must not overlap track items");
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
+    static_assert(clipTargetBase + maxSessionTracks * maxSessionScenes <= synthTargetBase, "synth items must not overlap clip items");
+    static_assert(user_synth::controls.size() <= synthTargetStride);
+    // The patch a track's built-in synth plays, or none for a track that plays something else.
+    static std::optional<Patch> synthPatchOf(const TrackSettings& s) {
+        if (s.instrument != 0 || s.preset < 0 || s.preset >= presetCount) return std::nullopt;
+        return s.usesCustomPatch ? s.customPatch : presets[static_cast<std::size_t>(s.preset)];
+    }
     std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
         return lastTouchedParameter ? lastTouchedParameter() : std::nullopt;
     }
@@ -1908,6 +1919,8 @@ private:
         for (const auto& t : d.tracks) {
             signature << "|" << t.name;
             for (const auto& macro : t.plugins.macros) signature << "/" << macro.name;
+            if (const auto patch = synthPatchOf(t.settings))
+                signature << "/y" << static_cast<int>(patch->waveform) << (patch->stringBow ? "b" : "");
         }
         for (int r = 0; r < maxReturns; ++r) signature << "|" << (d.returns[static_cast<std::size_t>(r)].used ? d.returns[static_cast<std::size_t>(r)].name : juce::String("-"));
         if (signature == controllerTargetSignature) return;
@@ -1941,6 +1954,13 @@ private:
             }
             menu.addSeparator();
             menu.addSubMenu("Clip", clips);
+            if (const auto patch = synthPatchOf(d.tracks[static_cast<std::size_t>(t)].settings)) {
+                juce::PopupMenu synth;
+                for (int i = 0; i < static_cast<int>(user_synth::controls.size()); ++i)
+                    if (const auto& control = user_synth::controls[static_cast<std::size_t>(i)]; control.appliesTo(*patch))
+                        synth.addItem(synthTargetBase + t * synthTargetStride + i, control.label);
+                menu.addSubMenu("Synth", synth);
+            }
             const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
             controllerTarget.getRootMenu()->addSubMenu(name.isNotEmpty() ? name : "Track " + juce::String(t + 1), menu);
         }
@@ -1960,6 +1980,11 @@ private:
             const auto touched = touchedParameter();
             if (!touched) return std::nullopt;
             return command::MapController{Kind::pluginParameter, -1, -1, 0, 0, touched->first.instance, touched->first.parameterId};
+        }
+        if (id >= synthTargetBase) {
+            const int synthTrack = (id - synthTargetBase) / synthTargetStride, item = (id - synthTargetBase) % synthTargetStride;
+            if (synthTrack >= d.trackCount() || item >= static_cast<int>(user_synth::controls.size())) return std::nullopt;
+            return command::MapController{Kind::synth, synthTrack, -1, 0, 0, 0, user_synth::controls[static_cast<std::size_t>(item)].key};
         }
         if (id >= clipTargetBase) {
             const int clipTrack = (id - clipTargetBase) / maxSessionScenes, clipScene = (id - clipTargetBase) % maxSessionScenes;

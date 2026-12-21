@@ -1823,6 +1823,16 @@ static void controllerMappingChecks() {
     const auto* nextKnob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 5 * 128 + 71);
     require(nextKnob != nullptr && nextKnob->target.instance == 0x43 && nextKnob->target.parameterId == "tone",
             "learn binds the exact parameter from the first gesture");
+    // PARITY-15: a setting of the track's synth, from its Synth submenu.
+    const int synthItem = SessionView::synthTargetId(1, 4);
+    target->setSelectedId(synthItem, juce::sendNotificationSync);
+    require(target->getSelectedId() == synthItem && target->getText() == "Cutoff (Hz)", "a synth setting can be chosen");
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.processCC(0, 31, 10), "the synth knob is learned");
+    v.tick();
+    const auto* synthKnob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 31);
+    require(synthKnob != nullptr && synthKnob->target.kind == alien::controller_map::Kind::synth && synthKnob->target.parameterId == "cutoff"
+            && shown->getText() == "CC 31  |  Ch 1", "Learn binds it to the synth's cutoff");
     // One clip, from the track's Clip submenu: track 1, scene 2.
     const int clipItem = SessionView::clipTargetId(0, 1);
     target->setSelectedId(clipItem, juce::sendNotificationSync);

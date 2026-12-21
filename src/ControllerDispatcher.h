@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandEngine.h"
+#include "UserSynthPatchControls.h"
 #include "ControllerMapping.h"
 #include "MidiControllerMappings.h"
 #include "MidiInputEngine.h"
@@ -206,6 +207,18 @@ private:
                 if (!commands.execute(command::SetRackMacro{RackStage::track, track, slot, next}, key).ok) return {};
                 if (macrosChanged) macrosChanged();
                 return next;
+            });
+        }
+        case Kind::synth: {
+            // PARITY-15: the move edits the track's patch, starting from its factory sound if it has no user patch yet.
+            if (settings.instrument != 0 || settings.preset < 0 || settings.preset >= presetCount) return 0;
+            const auto* control = user_synth::controlFor(target.parameterId);
+            auto patch = settings.usesCustomPatch ? settings.customPatch : presets[static_cast<std::size_t>(settings.preset)];
+            if (!control || !control->appliesTo(patch)) return 0;
+            const int base = settings.preset;
+            return applyContinuous(mapping, event, user_synth::controlPosition(*control, patch), [&](float next) -> std::optional<float> {
+                user_synth::setControlPosition(*control, patch, next);
+                return commands.execute(command::SetTrackUserPatch{track, base, patch}, key).ok ? std::optional{next} : std::nullopt;
             });
         }
         case Kind::trackMute: return commands.execute(command::SetTrackMute{track, !settings.mute}).ok ? 1 : 0;

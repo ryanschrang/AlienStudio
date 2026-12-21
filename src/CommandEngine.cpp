@@ -45,6 +45,7 @@ controller_map::Target controllerTarget(const ProjectDocument& d, const MapContr
     if (controller_map::needsTrack(c.target)) t.track = d.trackId(TrackRole::session, c.track).value;
     if (controller_map::takesSlot(c.target)) t.slot = c.slot;
     if (c.target == Kind::pluginParameter) { t.instance = c.instance; t.parameterId = c.parameterId; }
+    if (c.target == Kind::synth) t.parameterId = c.parameterId;
     return t;
 }
 juce::String controlName(int channel, int controller, controller_map::Source source = controller_map::Source::cc) {
@@ -53,12 +54,14 @@ juce::String controlName(int channel, int controller, controller_map::Source sou
 juce::String controllerRefusal(const ProjectDocument& d, const MapController& c) {
     using controller_map::Kind;
     if (!controller_map::validControl(c.channel, c.controller)) return "A MIDI control is a channel from 0 to 15 and a CC from 0 to 127.";
-    if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter, clip or crossfader.";
+    if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter, clip, crossfader or synth.";
     if (c.source != controller_map::Source::cc && c.source != controller_map::Source::note) return "A MIDI control source must be a CC or a note.";
     if (c.source == controller_map::Source::note && controller_map::continuous(c.target)) return "A note can only press: choose a clip, scene, Stop all, Play, Stop, mute or solo.";
     if (c.target == Kind::pluginParameter) {
         if (c.track != -1 || c.slot != -1) return "A plugin parameter target takes an instance and parameter ID, not a track or slot.";
         if (!controller_map::validParameter(c.instance, c.parameterId)) return "A plugin parameter target needs a plugin instance and a parameter ID.";
+    } else if (c.target == Kind::synth) {
+        if (c.instance != 0 || !user_synth::controlFor(c.parameterId)) return "A synth target takes a track and the patch key of a synth setting as its parameter ID.";
     } else if (c.instance != 0 || !c.parameterId.empty()) return "Only a plugin parameter target takes an instance and parameter ID.";
     if (controller_map::needsTrack(c.target)) {
         if (c.track < 0 || c.track >= d.trackCount()) return "There is no track " + juce::String(c.track) + ".";
@@ -70,7 +73,7 @@ juce::String controllerRefusal(const ProjectDocument& d, const MapController& c)
             if (c.slot < 0 || c.slot >= d.sceneCount()) return "There is no scene " + juce::String(c.slot) + ".";
         } else if (c.slot != -1) return "Only a scene, clip, send or macro target takes a slot.";
     } else {
-        if (c.track != -1) return "Only a track's volume, pan, mute, solo, send, macro or clip takes a track.";
+        if (c.track != -1) return "Only a track's volume, pan, mute, solo, send, macro, clip or synth setting takes a track.";
         if (c.target == Kind::scene) { if (c.slot < 0 || c.slot >= d.sceneCount()) return "There is no scene " + juce::String(c.slot) + "."; }
         else if (c.slot != -1) return "Only a scene, clip, send or macro target takes a slot.";
     }
@@ -387,6 +390,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
                         : c->target == Kind::send ? "set " + detail::trackTitle(d, c->track) + "'s send to " + returnName(c->slot)
                         : c->target == Kind::macro ? "turn " + detail::trackTitle(d, c->track) + "'s macro " + juce::String(c->slot + 1)
                         : c->target == Kind::pluginParameter ? "turn plugin parameter " + juce::String::fromUTF8(c->parameterId.c_str())
+                        : c->target == Kind::synth ? "turn " + detail::trackTitle(d, c->track) + "'s synth " + (user_synth::controlFor(c->parameterId)
+                            ? juce::String(user_synth::controlFor(c->parameterId)->label) : juce::String::fromUTF8(c->parameterId.c_str()))
                         : "set " + detail::trackTitle(d, c->track) + "'s " + juce::String(controller_map::kindName(c->target));
         return "Map MIDI " + controlName(c->channel, c->controller, c->source) + " to " + what;
     }
