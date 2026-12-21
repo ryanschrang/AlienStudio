@@ -29,6 +29,7 @@
 #include "DjHostAudio.h"
 #include "DjTrackDecoder.h"
 #include "DjModulePanel.h"
+#include "DjWindow.h"
 #include "AppearancePanel.h"
 #include "WindowChrome.h"
 #include "CommandPalette.h"
@@ -2922,7 +2923,6 @@ private:
     }
     void openDjModule() {
         if (djModuleWindow) { djModuleWindow->toFront(true); return; }
-        juce::DialogWindow::LaunchOptions options;
         alien::dj::DjPanelServices services{&djModule, djAudio.get(), &djDecoder};
         services.fx = &djFx;
         services.hostedEffects = [this] {
@@ -2937,13 +2937,7 @@ private:
             const double rate = djAudio ? djAudio->sampleRate() : 48000.0;
             return alien::instantiatePlugin(state, false, rate, error);   // in this process, behind the fault guard
         };
-        options.content.setOwned(new alien::dj::DjModulePanel(djLoad, services));
-        options.dialogTitle = "DJ module";
-        options.dialogBackgroundColour = alien::ui::colours::surface;
-        options.componentToCentreAround = this;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
-        djModuleWindow = options.launchAsync();
+        djModuleWindow = new alien::dj::DjWindow(std::make_unique<alien::dj::DjModulePanel>(djLoad, services), *this);
     }
 
     void openScriptConsole() {
@@ -4602,6 +4596,7 @@ private:
     }
     // A macro's menu: rename it, and choose the rack's parameters it moves (each over its whole range, or reversed).
     // The first parameter a macro takes keeps its sound: the macro starts at that parameter's current value.
+    static constexpr int followerIdBase = 100000;   // REQ-29: menu ids from here name a follower source and a parameter
     void showMacroMenu(int macro) {
         const auto [stage, rack] = pluginRackAddress();
         const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
@@ -4626,18 +4621,31 @@ private:
         if (pluginName.isNotEmpty()) map.addSubMenu(pluginName, plugin);
         if (choices.empty()) map.addItem(-1, "No loaded plugin in this rack has automatable parameters", false);
         menu.addSubMenu("Move a parameter", map);
-        {   // PARITY-34 part 6: the macro's LFO retargeted to one parameter in a single step
-            juce::PopupMenu lfoMap, lfoPlugin;
-            juce::String lfoPluginName;
-            for (std::size_t i = 0; i < choices.size(); ++i) {
-                if (choices[i].plugin != lfoPluginName) {
-                    if (lfoPluginName.isNotEmpty()) lfoMap.addSubMenu(lfoPluginName, lfoPlugin);
-                    lfoPlugin = {}; lfoPluginName = choices[i].plugin;
+        {   // PARITY-34 part 6 and REQ-29: the macro's LFO or envelope follower retargeted to one parameter in a single step
+            const auto parameterMenu = [&](int baseId) {
+                juce::PopupMenu all, one;
+                juce::String name;
+                for (std::size_t i = 0; i < choices.size(); ++i) {
+                    if (choices[i].plugin != name) {
+                        if (name.isNotEmpty()) all.addSubMenu(name, one);
+                        one = {}; name = choices[i].plugin;
+                    }
+                    one.addItem(baseId + static_cast<int>(i), choices[i].parameter);
                 }
-                lfoPlugin.addItem(6000 + static_cast<int>(i), choices[i].parameter);
+                if (name.isNotEmpty()) all.addSubMenu(name, one);
+                return all;
+            };
+            if (!choices.empty()) {
+                menu.addSubMenu("Move one parameter with the LFO", parameterMenu(6000));
+                juce::PopupMenu sources;
+                const auto& document = controller.document();
+                for (int t = 0; t < document.trackCount(); ++t)
+                    sources.addSubMenu("Following " + document.tracks[static_cast<std::size_t>(t)].name, parameterMenu(followerIdBase * (1 + t)));
+                for (int r = 0; r < alien::maxReturns; ++r)
+                    sources.addSubMenu("Following Return " + juce::String(r + 1), parameterMenu(followerIdBase * (1 + alien::maxSessionTracks + r)));
+                sources.addSubMenu("Following Master", parameterMenu(followerIdBase * (1 + alien::maxSessionTracks + alien::maxReturns)));
+                menu.addSubMenu("Move one parameter with a follower", sources);
             }
-            if (lfoPluginName.isNotEmpty()) lfoMap.addSubMenu(lfoPluginName, lfoPlugin);
-            if (!choices.empty()) menu.addSubMenu("Move one parameter with the LFO", lfoMap);
         }
         if (!current.targets.empty()) {
             juce::PopupMenu reverse, stop;
@@ -4707,6 +4715,17 @@ private:
             [safe, macro, stage, rack, where, choices, current](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= followerIdBase) {   // REQ-29: id = followerIdBase * (1 + source) + parameter
+                const int slot = id / followerIdBase - 1;
+                const auto& choice = choices[static_cast<std::size_t>(id % followerIdBase)];
+                const int source = slot < alien::maxSessionTracks ? slot
+                    : slot < alien::maxSessionTracks + alien::maxReturns ? alien::returnFollowBase + slot - alien::maxSessionTracks : alien::masterFollow;
+                const auto parameter = juce::String(choice.target.parameterId);
+                const float now = safe->pluginHost.parameterValue(where, choice.target.instance, parameter);
+                safe->runMacroCommands(alien::macro_modulate::followerOnParameter(stage, rack, macro, current.targets, current.follower, source,
+                                                                                  choice.target.instance, parameter, now), "Move a parameter with a follower");
+                return;
+            }
             if (id >= 5000 && id <= 5100) {
                 auto f = current.follower;
                 const int track = id == 5100 ? alien::masterFollow : alien::returnFollowBase + (id - 5000);
@@ -5695,7 +5714,8 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, djModuleWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
+    juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
     bool djModuleFound{};
