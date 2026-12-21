@@ -95,9 +95,9 @@ inline Map mpkMiniIv() {
 class Pickup {
 public:
     bool accept(double incoming, double current) {
-        constexpr double near = 2.0 / 127.0;
-        if (engaged && std::abs(current - accepted) > near) engaged = false;   // moved by the mouse or another deck
-        if (!engaged) engaged = std::abs(incoming - current) <= near || (seen && (previous - current) * (incoming - current) <= 0.0);
+        constexpr double reach = 2.0 / 127.0;
+        if (engaged && std::abs(current - accepted) > reach) engaged = false;   // moved by the mouse or another deck
+        if (!engaged) engaged = std::abs(incoming - current) <= reach || (seen && (previous - current) * (incoming - current) <= 0.0);
         previous = incoming;
         seen = true;
         if (engaged) accepted = incoming;

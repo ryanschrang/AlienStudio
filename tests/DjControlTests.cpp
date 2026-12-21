@@ -1,5 +1,6 @@
 // DJ-06: the mapping rules (one source, one control), saving, the no-jump pickup and the MPK layout.
 #include "DjControlMap.h"
+#include "DjMidiTap.h"
 #include <iostream>
 
 static int failures = 0;
@@ -50,10 +51,48 @@ static void testLayout() {
     check(map.all().size() == 24, "16 pads and 8 knobs");
 }
 
+static void testTap() {
+    using alien::dj::MidiTap;
+    auto tap = std::make_unique<MidiTap>();
+    Map map;
+    map.bind({true, 9, 36}, "benddown", 0);
+    map.bind({false, -1, 24}, "eqlow", 0);
+    tap->publish(map);
+    MidiTap::Event e;
+    check(!tap->takeNote(9, 36, true) && !tap->takeControl(0, 24, 5), "closed: the studio keeps everything");
+    tap->setOpen(true);
+    check(!tap->takeNote(0, 60, true) && !tap->takeControl(0, 1, 5) && !tap->takeControl(0, 128, 5), "unmapped is left alone");
+    check(tap->takeNote(9, 36, true) && tap->pop(e) && e.note && e.number == 36 && e.value == 127 && !e.learned, "mapped pad");
+    check(tap->takeControl(3, 24, 64) && tap->pop(e) && !e.note && e.channel == 3 && e.value == 64, "mapped knob on any channel");
+    tap->setOpen(false);
+    check(tap->takeNote(9, 36, false), "the note-off of a taken pad is taken after closing");
+    check(!tap->takeNote(9, 36, false), "once");
+    tap->setOpen(true);
+    check(!tap->pop(e), "nothing stale on reopen");
+    check(!tap->takeNote(0, 60, false), "an unmapped note-off is left alone");
+
+    tap->beginLearn();
+    check(tap->takeNote(0, 70, true) && tap->pop(e) && e.learned && e.number == 70, "learn reports the pad and takes it");
+    check(tap->takeNote(0, 70, false) && tap->pop(e) && e.value == 0, "and its release");
+    tap->beginLearn();
+    check(tap->takeControl(0, 9, 1) && tap->pop(e) && e.learned, "learn reports a knob");
+    check(tap->takeControl(0, 9, 2) && tap->pop(e) && !e.learned, "and keeps taking it until published");
+    tap->beginLearn();
+    tap->cancelLearn();
+    check(!tap->takeControl(0, 11, 1), "cancelled");
+
+    tap->takeNote(9, 36, true);
+    while (tap->pop(e)) {}
+    tap->reset();
+    check(tap->pop(e) && e.reset, "a device reset is reported");
+    check(!tap->takeNote(9, 36, false), "and forgets held pads");
+}
+
 int main() {
     testMap();
     testPickup();
     testLayout();
+    testTap();
     if (failures == 0) std::cout << "DjControlTests passed\n";
     return failures == 0 ? 0 : 1;
 }
