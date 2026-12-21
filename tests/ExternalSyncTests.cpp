@@ -83,6 +83,13 @@ static void mtcOutputTests() {
     out.stop();
     play(10.5, 0.1);
     require(fulls == 3, "starting again locates first");
+    // PARITY-19: a move while stopped is one Full Frame the receiver takes as a position that is not rolling.
+    out.stop();
+    at = 125.0; clockMs += 10.0;
+    const int before = quarters;
+    out.locate(at, send);
+    require(fulls == 4 && quarters == before, "a stopped locate is one full frame and no quarter frames");
+    require(std::abs(last.position - at) <= 1.0e-6 && last.flags == 0, "the receiver moves there without rolling");
 }
 
 static void mtcTests() {

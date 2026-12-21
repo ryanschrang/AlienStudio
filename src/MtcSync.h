@@ -111,6 +111,15 @@ public:
 
     void stop() noexcept { running = false; }
 
+    // One Full Frame: where the transport now stands, without running.
+    template<class Send>
+    void locate(double seconds, Send&& send) noexcept {
+        if (!std::isfinite(seconds) || seconds < 0.0) return;
+        const auto t = fields(static_cast<std::int64_t>(std::floor(seconds * framesPerSecond + 1.0e-6)));
+        const std::array<std::uint8_t, 10> full{0xf0, 0x7f, 0x7f, 1, 1, t[3], t[2], t[1], t[0], 0xf7};
+        send(full.data(), full.size());
+    }
+
     // send(bytes, size): a 2-byte quarter frame or a 10-byte Full Frame.
     template<class Send>
     void process(double seconds, Send&& send) noexcept {
@@ -118,9 +127,7 @@ public:
         const double quarter = seconds * quartersPerSecond;
         if (!running || seconds < last || seconds - last > 0.05) {
             running = true;
-            const auto t = fields(static_cast<std::int64_t>(std::floor(seconds * framesPerSecond + 1.0e-6)));
-            const std::array<std::uint8_t, 10> full{0xf0, 0x7f, 0x7f, 1, 1, t[3], t[2], t[1], t[0], 0xf7};
-            send(full.data(), full.size());
+            locate(seconds, send);
             next = (static_cast<std::int64_t>(std::ceil(quarter - 1.0e-6)) + 7) / 8 * 8;   // part 0 starts a cycle
         }
         last = seconds;

@@ -600,6 +600,32 @@ static void hardwareMidiOutputTests() {
     require(song.midiOutputs[0].epoch() > epoch, "transport stop requests an output panic to prevent stuck hardware notes");
 }
 
+// PARITY-19: moving the Song while stopped sends a timecode Full Frame to the outputs that ask for timecode.
+static void stoppedTimecodeLocateTests() {
+    OfflineEngine stopped;
+    auto& engine = stopped.engine;
+    alien::MidiOutputTarget target{"tc-device", "Video", 1};
+    target.sendTimecode = true;
+    engine.tracks[0].setMidiOutput(target);
+    engine.midiOutputs[0].setEnabled(true);
+    engine.tracks[1].setMidiOutput({"plain-device", "Synth", 1});
+    engine.midiOutputs[1].setEnabled(true);
+    engine.patternMode.store(2);
+    engine.bpm.store(120.0f);
+    stopped.render(256);
+    alien::MidiOutputPipe::Event event;
+    require(!engine.midiOutputs[0].popCompleted(event), "a stopped Song sends no timecode by itself");
+    engine.timelineSeek.store(static_cast<std::int64_t>(4 * alien::timeline::ticksPerBeat));   // 2 s at 120 BPM
+    allocationCount = 0;
+    stopped.render(256);
+    require(allocationCount == 0, "a stopped locate does not allocate");
+    require(engine.midiOutputs[0].popCompleted(event) && event.size == 10 && event.bytes[0] == 0xf0
+        && event.bytes[5] == 0x60 && event.bytes[6] == 0 && event.bytes[7] == 2 && event.bytes[8] == 0,
+        "the locate is a full frame for the new position");
+    require(!engine.midiOutputs[0].popCompleted(event), "one locate per move");
+    require(!engine.midiOutputs[1].popCompleted(event), "an output without timecode hears nothing");
+}
+
 // PARITY-09: a track's MIDI FX chain changes what its clips play, track by track, and never strands a note. The notes
 // are read where the track sends them on (its MIDI output), which is after the chain.
 struct FxNote { int pitch; bool on; };
@@ -1902,5 +1928,6 @@ int main() {
     clipboardPlaybackTests();
     hardwareMidiTests();
     hardwareMidiOutputTests();
+    stoppedTimecodeLocateTests();
     std::cout << "Offline audio callback playback, edits, panic, transport, source switching and keyboard isolation passed\n";
 }

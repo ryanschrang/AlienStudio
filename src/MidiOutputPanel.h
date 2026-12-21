@@ -255,6 +255,10 @@ public:
         addAndMakeVisible(refresh); refresh.setButtonText("Refresh"); refresh.setName("Refresh and retry MIDI output");
         refresh.onClick = [this] { refreshDevices(true); };
         addAndMakeVisible(status); status.setName("MIDI output status");
+        addOption(clock, "Clock", "Send MIDI clock",
+            "Send MIDI clock and start/stop to this track's output, so external gear follows the project tempo.");
+        addOption(timecode, "Timecode", "Send MIDI Time Code",
+            "Send MIDI Time Code (30 frames a second) to this track's output, so video or tape gear follows the position.");
         // The managers already hold the ports found at startup, so refreshDevices would see no change and leave the
         // list empty: fill it here.
         rebuild();
@@ -262,6 +266,7 @@ public:
     }
 
     std::function<void(int, const MidiOutputTarget&)> onTargetChanged;
+    std::function<void(int, const MidiOutputTarget&)> onOptionsChanged;   // PARITY-19: clock or timecode switched
 
     void setTrackTargets(const std::array<MidiOutputTarget, midiOutputTracks>& next) {
         bool rebuildCurrent = false;
@@ -277,6 +282,7 @@ public:
         if (rebuildCurrent) { rebuild(); updateStatus(); }
         else if (channels.getSelectedId() != targets[static_cast<std::size_t>(currentTrack)].channel)
             channels.setSelectedId(targets[static_cast<std::size_t>(currentTrack)].channel, juce::dontSendNotification);
+        showOptions();
     }
 
     void tick() {
@@ -294,9 +300,27 @@ public:
         umpMidi2.setBounds(416, 2, 62, 28);
         refresh.setBounds(482, 2, 60, 28);
         status.setBounds(546, 2, juce::jmax(1, getWidth() - 546), 28);
+        clock.setBounds(60, 34, 90, 28);
+        timecode.setBounds(154, 34, 110, 28);
     }
 
 private:
+    void addOption(juce::ToggleButton& toggle, const char* text, const char* name, const char* tip) {
+        addAndMakeVisible(toggle); toggle.setButtonText(text); toggle.setName(name); toggle.setTooltip(tip);
+        toggle.onClick = [this] {
+            auto target = targets[static_cast<std::size_t>(currentTrack)];
+            target.sendClock = clock.getToggleState();
+            target.sendTimecode = timecode.getToggleState();
+            if (onOptionsChanged) onOptionsChanged(currentTrack, target);
+        };
+    }
+    void showOptions() {
+        const auto& target = targets[static_cast<std::size_t>(currentTrack)];
+        const bool on = target.deviceIdentifier.isNotEmpty();
+        clock.setEnabled(on); timecode.setEnabled(on);
+        clock.setToggleState(target.sendClock, juce::dontSendNotification);
+        timecode.setToggleState(target.sendTimecode, juce::dontSendNotification);
+    }
     MidiOutputDeviceManager& manager() { return *managers[static_cast<std::size_t>(currentTrack)]; }
     void refreshDevices(bool retry) {
         bool changed = false;
@@ -333,6 +357,7 @@ private:
         }
         outputs.setSelectedId(selected, juce::dontSendNotification);
         channels.setSelectedId(targets[static_cast<std::size_t>(currentTrack)].channel, juce::dontSendNotification);
+        showOptions();
     }
     void updateStatus() {
         using State = MidiOutputDeviceManager::State;
@@ -381,7 +406,7 @@ private:
     std::vector<MidiOutputDevice> listed;
     juce::Label label, status;
     juce::ComboBox track, outputs, channels;
-    juce::ToggleButton umpMidi2;
+    juce::ToggleButton umpMidi2, clock, timecode;
     juce::TextButton refresh;
     int currentTrack{};
     unsigned ticks{};

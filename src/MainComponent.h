@@ -117,6 +117,12 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             syncMidiOutputTargets();
         };
+        devicesView.midiOut().onOptionsChanged = [this](int track, const alien::MidiOutputTarget& target) {
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiOutputOptions{
+                track, target.sendClock, target.sendProgramChange, target.offsetMs, target.sendTimecode});
+            if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
+            syncMidiOutputTargets();
+        };
         devicesView.midiEffects().onChainChanged = [this](int track, const alien::midifx::ChainSettings& chain) {
             const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiFx{track, chain});
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
