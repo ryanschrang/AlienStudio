@@ -563,6 +563,15 @@ public:
 
     // Live side of SetRecordSettings. CommandEngine owns the history entry.
     bool applyRecordSettings(const RecordSettings& settings);
+    // REQ-24: live side of SetFileNaming (the document only; the next file made reads it).
+    bool applyFileNaming(const FileNaming& naming) { if (doc.fileNaming == naming) return false; doc.fileNaming = naming; return true; }
+    // The values naming patterns are filled from.
+    file_naming::Values namingValues() const {
+        file_naming::Values v;
+        v.project = projectFile == juce::File{} ? juce::String("Untitled") : projectFile.getFileNameWithoutExtension();
+        v.bpm = doc.bpm;
+        return v;
+    }
     // P0-04: live side of SetExportSettings (the document only; an export reads it when it starts).
     bool applyExportSettings(const ExportFileSettings& settings);
     // P0 WS-2: the document side of SetSyncSource; the app switches the live clock.

@@ -167,6 +167,7 @@ struct ProjectDocument {
     ProjectMusicalScale musicalScale;
     ProjectTuning tuning;   // MIDI-09
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
+    FileNaming fileNaming;               // REQ-24: names and folders of the files the project makes
     SyncSettings sync;                   // P0 WS-2: the external clock the project follows
     automation_links::Links automationLinks;   // T1-07: pooled automation clips and where they were stamped
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
@@ -690,7 +691,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.sync == b.sync) || !(a.automationLinks == b.automationLinks) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.fileNaming == b.fileNaming) || !(a.sync == b.sync) || !(a.automationLinks == b.automationLinks) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
         || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
         || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
@@ -772,6 +773,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
     data.exportSettings = doc.exportSettings;
+    data.fileNaming = doc.fileNaming;
     data.sync = doc.sync;
     data.automationLinks = doc.automationLinks;
     data.trackFolders = doc.trackFolders;
@@ -880,6 +882,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
     doc.exportSettings = data.exportSettings;
+    doc.fileNaming = data.fileNaming;
     doc.sync = data.sync;
     doc.automationLinks = data.automationLinks;
     doc.trackFolders = data.trackFolders;

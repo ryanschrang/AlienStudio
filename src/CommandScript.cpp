@@ -483,6 +483,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("next", folders.getProperty("next", 1)); object->setProperty("folders", folders.getProperty("folders", juce::var()));
         return result;
     }
+    if (const auto* c = std::get_if<SetFileNaming>(&command)) {
+        const auto& n = c->naming;
+        object->setProperty("take", n.take); object->setProperty("loop", n.loop); object->setProperty("render", n.render);
+        object->setProperty("export", n.exportName); object->setProperty("stem", n.stem);
+        object->setProperty("stemsFolder", n.stemsFolder); object->setProperty("takesFolder", n.takesFolder);
+        return result;
+    }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) {
         const auto& e = c->settings;
         object->setProperty("format", juce::String(e.formatId())); object->setProperty("bitDepth", e.bitDepth);
@@ -736,6 +743,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[238] = juce::StringArray{"channel", "preset"};
     allowed[239] = juce::StringArray{"stage", "rack", "count"};
     allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
+    allowed[241] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1336,6 +1344,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 241: {
+            FileNaming n;
+            n.take = text("take"); n.loop = text("loop"); n.render = text("render"); n.exportName = text("export");
+            n.stem = text("stem"); n.stemsFolder = text("stemsFolder"); n.takesFolder = text("takesFolder");
+            if (!ok) break;
+            command = SetFileNaming{n}; break;
+        }
         case 240: {
             const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), track = integer("track");
             const bool on = boolean("on");
