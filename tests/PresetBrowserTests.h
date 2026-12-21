@@ -239,6 +239,50 @@ static void presetBrowserChecks() {
         require(comboBox(sawEditor, "Material") == nullptr, "a saw has no material choice");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // PARITY-15: filter settings are saved once changed, and a patch without them writes none.
+        alien::user_synth::Preset shaped{"Shaped", 0, alien::presets[0]};
+        shaped.patch.resonance = 0.75; shaped.patch.filterEnv = 2.5; shaped.patch.filterRelease = 0.125;
+        alien::user_synth::Preset untouched{"Plain", 0, alien::presets[0]};
+        require(alien::user_synth::save(patchFile, {untouched, shaped}), "writes a filtered patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.resonance == 0.75 && both->back().patch.filterEnv == 2.5
+                && both->back().patch.filterRelease == 0.125 && both->front().patch.filterEnv == 0.0, "round trips the filter settings");
+        require(!alien::user_synth::toVar(0, untouched.patch).hasProperty("resonance")
+                && alien::user_synth::toVar(0, shaped.patch).hasProperty("resonance")
+                && !alien::user_synth::sameEditable(untouched.patch, shaped.patch), "only a changed filter is written, and it counts as an edit");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
+    {   // PARITY-15: the LFOs and matrix are edited in the synth editor, saved and loaded.
+        alien::user_synth::Preset moving{"Moving", 0, alien::presets[0]};
+        alien::Patch heard{}; alien::user_synth::Preset saved;
+        alien::SynthPatchEditor editor(moving, [&](alien::Patch patch, bool) { heard = patch; },
+                                       [&](alien::user_synth::Preset preset) { saved = std::move(preset); return true; }, {});
+        const auto named = [&](const juce::String& name) -> juce::Component* {
+            for (auto* child : editor.getChildren()) if (child->getName() == name) return child;
+            return nullptr;
+        };
+        auto* source = dynamic_cast<juce::ComboBox*>(named("Mod 1 source"));
+        auto* target = dynamic_cast<juce::ComboBox*>(named("Mod 1 target"));
+        auto* amount = dynamic_cast<juce::Slider*>(named("Mod 1 amount"));
+        require(source != nullptr && target != nullptr && amount != nullptr && named("LFO 1 shape") != nullptr && named("LFO 2 rate (Hz)") != nullptr,
+                "the editor shows the LFOs and matrix");
+        if (source && target && amount) {
+            source->setSelectedId(2, juce::sendNotificationSync);
+            target->setSelectedId(3, juce::sendNotificationSync);
+            amount->setValue(0.5, juce::sendNotificationSync);
+            require(heard.modSource1 == 1 && heard.modTarget1 == 2 && heard.modAmount1 == 0.5, "a matrix slot auditions");
+            require(!source->getBounds().isEmpty() && !source->getBounds().intersects(target->getBounds())
+                    && !target->getBounds().intersects(amount->getBounds()), "a matrix slot lies on one row");
+        }
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(alien::user_synth::save(patchFile, {saved}), "writes a modulated patch");
+        const auto loaded = alien::user_synth::load(patchFile);
+        require(loaded && loaded->size() == 1 && loaded->front().patch.modSource1 == 1 && loaded->front().patch.modAmount1 == 0.5, "round trips the matrix");
+        require(!alien::user_synth::toVar(0, alien::presets[0]).hasProperty("modSource1")
+                && alien::user_synth::toVar(0, heard).hasProperty("modSource1"), "only a changed matrix is written");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-09: a patch's second layer (wave, pitch, detune, mix, pressure) is editable, saved and loaded.
         int layered = 0;
         while (alien::presets[static_cast<std::size_t>(layered)].layerWave == 0) ++layered;

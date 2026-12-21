@@ -3,6 +3,7 @@
 #include "LaunchpadX.h"
 #include "MackieControl.h"
 #include "MackieHui.h"
+#include "Push2.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
@@ -40,6 +41,7 @@ public:
         profile.addItem("Mackie Control (MCU)", static_cast<int>(Profile::mackie));
         profile.addItem("Mackie HUI", static_cast<int>(Profile::hui));
         profile.addItem("FLkey 2 (HUI)", static_cast<int>(Profile::flkey));
+        profile.addItem("Ableton Push 2", static_cast<int>(Profile::push));
         profile.setTooltip("FLkey 2 (HUI) also supports the FLkey 2 Mini 25.");
         profile.setSelectedId(static_cast<int>(Profile::off), juce::dontSendNotification);
         profile.onChange = [this] {
@@ -85,7 +87,7 @@ public:
         }
         if (useHui(activeProfile) && juce::Time::getMillisecondCounter() - lastHuiPing >= 1000)
             sendHuiPing();
-        if (activeProfile == Profile::launchpad) session.resize(trackCount, sceneCount);
+        if (useSession(activeProfile)) session.resize(trackCount, sceneCount);
         else mixer.resize(trackCount);
         mcu::ActionBatch mcuActions;
         for (int n = 0; n < queueCapacity; ++n) {
@@ -93,9 +95,12 @@ public:
             if (index == written.load(std::memory_order_acquire)) break;
             const auto packet = queue[static_cast<std::size_t>(index)];
             read.store((index + 1) % queueCapacity, std::memory_order_release);
-            if (activeProfile == Profile::launchpad) {
+            if (useSession(activeProfile)) {
                 if (packet.size != 3) continue;
-                const auto action = session.handle({packet.bytes[0], packet.bytes[1], packet.bytes[2]});
+                std::optional<launchpad_x::Midi> midi{{packet.bytes[0], packet.bytes[1], packet.bytes[2]}};
+                if (activeProfile == Profile::push) midi = push2::toSession(*midi);
+                if (!midi) continue;
+                const auto action = session.handle(*midi);
                 if (!action) continue;
                 if (action->kind == launchpad_x::Action::clip && launchClip) launchClip(action->track, action->row);
                 if (action->kind == launchpad_x::Action::scene && launchScene) launchScene(action->row);
@@ -115,8 +120,10 @@ public:
             }
         }
         if (performMcuAction) mcuActions.flush(performMcuAction);
-        if (activeProfile == Profile::launchpad) {
-            if (readClip) session.refresh(readClip, [this](const auto& message) { send(message); });
+        if (useSession(activeProfile)) {
+            if (readClip) session.refresh(readClip, [this](const auto& message) {
+                send(activeProfile == Profile::push ? push2::toDevice(message) : message);
+            });
             status.setText("Tracks " + range(session.trackOffset(), trackCount, launchpad_x::bankSize)
                 + " | Scenes " + range(session.sceneOffset(), sceneCount, launchpad_x::bankSize), juce::dontSendNotification);
         } else {
@@ -142,7 +149,8 @@ public:
     }
 
 private:
-    enum class Profile { off = 1, launchpad, mackie, hui, flkey };
+    enum class Profile { off = 1, launchpad, mackie, hui, flkey, push };
+    static bool useSession(Profile current) { return current == Profile::launchpad || current == Profile::push; }
     static bool useHui(Profile current) { return current == Profile::hui || current == Profile::flkey; }
     enum class Handshake { optional, challenged, confirmed, rejected };
     struct MidiPacket { std::array<std::uint8_t, 18> bytes{}; std::uint8_t size{}; };
@@ -156,6 +164,7 @@ private:
         case static_cast<int>(Profile::mackie): return Profile::mackie;
         case static_cast<int>(Profile::hui): return Profile::hui;
         case static_cast<int>(Profile::flkey): return Profile::flkey;
+        case static_cast<int>(Profile::push): return Profile::push;
         default: return Profile::off;
         }
     }
@@ -226,6 +235,7 @@ private:
         if (input) { input->stop(); input.reset(); }
         if (output) {
             if (activeProfile == Profile::launchpad) send(launchpad_x::dawMode(false));
+            if (activeProfile == Profile::push) send(push2::userMode(false));
             output.reset();
         }
         read.store(0, std::memory_order_relaxed);
@@ -249,7 +259,8 @@ private:
             }
             const auto name = device.name.toStdString();
             const bool matches = useHui(current) ? hui::isPortName(name, current == Profile::flkey)
-                : current == Profile::launchpad ? launchpad_x::isDawPortName(name) : mcu::isPortName(name);
+                : current == Profile::launchpad ? launchpad_x::isDawPortName(name)
+                : current == Profile::push ? push2::isUserPortName(name) : mcu::isPortName(name);
             if (!matches) continue;
             if (candidate.isNotEmpty()) return {}; // A name alone cannot distinguish two devices.
             candidate = device.identifier;
@@ -296,6 +307,8 @@ private:
         if (current == Profile::launchpad) {
             send(launchpad_x::dawMode(true));
             send(launchpad_x::sessionLayout);
+        } else if (current == Profile::push) {
+            send(push2::userMode(true));
         } else if (useHui(current)) {
             sendHuiPing();
         } else {
@@ -347,7 +360,7 @@ private:
     std::unique_ptr<juce::MidiInput> input;
     std::unique_ptr<juce::MidiOutput> output;
     juce::Array<juce::MidiDeviceInfo> inputs, outputs;
-    std::array<PortSelection, static_cast<std::size_t>(Profile::flkey)> selectedPorts;
+    std::array<PortSelection, static_cast<std::size_t>(Profile::push)> selectedPorts;
     juce::String activeInput, activeOutput;
     unsigned ticks{};
     std::uint32_t lastHuiPing{};

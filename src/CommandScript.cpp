@@ -1105,7 +1105,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
-                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\") in range."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\", LFO shapes, mod sources and targets) in range."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
             break;
@@ -1159,7 +1159,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
-                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\") in range."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\", LFO shapes, mod sources and targets) in range."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};
             break;
@@ -1284,7 +1284,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 200: {   // P0 WS-3: "target" by name; "track" and "slot" are optional (-1)
             const auto name = text("target");
             const auto kind = controller_map::kindNamed(name);
-            if (ok && !kind) { error = commandName + " needs \"target\" to be scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter or clip."; ok = false; }
+            if (ok && !kind) { error = commandName + " needs \"target\" to be scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter, clip, crossfader or synth."; ok = false; }
             const int channel = integer("channel"), control = integer("controller");
             const int track = object != nullptr && object->hasProperty("track") ? integer("track") : -1;
             const int slot = object != nullptr && object->hasProperty("slot") ? integer("slot") : -1;

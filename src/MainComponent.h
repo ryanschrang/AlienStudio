@@ -117,6 +117,12 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             syncMidiOutputTargets();
         };
+        devicesView.midiOut().onOptionsChanged = [this](int track, const alien::MidiOutputTarget& target) {
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiOutputOptions{
+                track, target.sendClock, target.sendProgramChange, target.offsetMs, target.sendTimecode});
+            if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
+            syncMidiOutputTargets();
+        };
         devicesView.midiEffects().onChainChanged = [this](int track, const alien::midifx::ChainSettings& chain) {
             const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiFx{track, chain});
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
@@ -1372,6 +1378,7 @@ private:
         };
         pianoRoll.onEditCommitted = [this] {
             if (suppressPianoRollCommit) return;
+            multiClip.commit();   // controller lanes follow the next gesture from here
             if (rollTarget.rack) {
                 // The stored note sequence is authoritative; do not reload a lossy step conversion.
                 ++rollGesture;
@@ -1394,6 +1401,10 @@ private:
                 : groove.on() ? "Every MIDI clip on track " + juce::String(track + 1) + " now plays the groove (from its next start); its notes are as written."
                               : "Track " + juce::String(track + 1) + " no longer has a groove.";
             statusBar.setProjectStatus(note, note);
+        };
+        pianoRoll.selectionControllers = [this](const alien::PianoRollSelection& s) -> std::optional<std::vector<alien::MidiControllerPoint>> {
+            if (!multiClip.active()) return std::nullopt;
+            return multiClip.selectionControllers(s);
         };
         pianoRoll.onGhostSourceChanged = [this](alien::GhostNoteSource) {
             if (pianoRoll.isMultiClipEditing() || multiClip.active()) loadSelectedClip();   // a different set of clips to edit
@@ -1837,7 +1848,7 @@ private:
     // so the whole edit, across every clip, is one Undo step. A clip whose notes did not change is left as it is.
     void writeMultiClipEdit() {
         std::vector<std::shared_ptr<const alien::PianoRollPattern>> parts;
-        if (!multiClip.split(pianoRoll.getPattern(), parts)) { loadSelectedClip(); return; }   // could not split: show what is there
+        if (!multiClip.split(pianoRoll.getPattern(), parts, pianoRoll.editDetails())) { loadSelectedClip(); return; }   // could not split: show what is there
         const auto& sources = multiClip.sources();
         std::vector<alien::command::Command> changes;
         for (std::size_t i = 0; i < sources.size() && i < parts.size(); ++i)

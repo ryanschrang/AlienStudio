@@ -39,6 +39,29 @@ static void checkMidiOutputPanel() {
     outputs->setSelectedId(3, juce::sendNotificationSync);
     require(changes == 1, "choosing a port reports it once");
 
+    // PARITY-19: the Clock and Timecode toggles show the track's output options and report a change once.
+    juce::ToggleButton* clock = nullptr;
+    juce::ToggleButton* timecode = nullptr;
+    for (auto* c : panel.getChildren()) {
+        if (c->getName() == "Send MIDI clock") clock = dynamic_cast<juce::ToggleButton*>(c);
+        if (c->getName() == "Send MIDI Time Code") timecode = dynamic_cast<juce::ToggleButton*>(c);
+    }
+    require(clock != nullptr && timecode != nullptr, "the clock and timecode toggles are there");
+    std::array<alien::MidiOutputTarget, alien::midiOutputTracks> targets{};
+    panel.setTrackTargets(targets);
+    require(!clock->isEnabled() && !timecode->isEnabled(), "a track with no output cannot send clock or timecode");
+    targets[0] = {"mpk", "MPK mini IV", 1};
+    targets[0].sendTimecode = true;
+    panel.setTrackTargets(targets);
+    require(clock->isEnabled() && !clock->getToggleState() && timecode->getToggleState(), "the toggles follow the track");
+    int optionChanges = 0;
+    panel.onOptionsChanged = [&](int track, const alien::MidiOutputTarget& target) {
+        ++optionChanges;
+        require(track == 0 && target.sendClock && target.sendTimecode, "a click keeps the other option");
+    };
+    clock->setToggleState(true, juce::sendNotificationSync);
+    require(optionChanges == 1, "a toggle reports once");
+
     // UMP-capable fixture endpoints appear alongside MIDI 1.0 ports; open refuses cleanly when not UMP-capable.
     alien::midi2::FixtureUmpOutputBackend ump;
     ump.setEndpoints({{"ump-synth", "Fixture UMP", true}, {"no-ump", "Plain", false}});

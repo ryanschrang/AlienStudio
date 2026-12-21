@@ -731,6 +731,9 @@ static void rackQueueTests() {
             // PARITY-06: every SynthEngine holds per-channel volume, expression and sustain-pedal state.
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * alien::SynthEngine::controllerStateBytes
+            // PARITY-15: every SynthEngine holds its chorus delay line.
+            + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
+                * (2048 * sizeof(float) + 64)
             // PARITY-15: each track's user-patch slot (three patches) is made with the engine.
             + static_cast<std::size_t>(alien::maxSessionTracks) * (sizeof(alien::user_synth::LivePatchSlot) + 64)
             // T2-02: the rack makes a small SoundFont player for each of its voices with the engine.

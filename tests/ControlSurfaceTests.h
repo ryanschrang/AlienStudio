@@ -12,7 +12,8 @@ static void controlSurfaceChecks() {
         if (auto* button = dynamic_cast<juce::TextButton*>(child)) portsButton = button;
         if (child->getName() == "Control surface profile") profiles = dynamic_cast<juce::ComboBox*>(child);
     }
-    require(profiles && profiles->getItemText(3) == "Mackie HUI" && profiles->getItemText(4) == "FLkey 2 (HUI)",
+    require(profiles && profiles->getItemText(3) == "Mackie HUI" && profiles->getItemText(4) == "FLkey 2 (HUI)"
+                && profiles->getItemText(5) == "Ableton Push 2",
             "the control surface picker offers native HUI and FLkey 2 with separate profiles");
     require(portsButton != nullptr && portsButton->getButtonText() == "Ports...", "control surface port button label is readable");
     namespace cm = alien::controller_map;
@@ -105,7 +106,7 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::clip, 1, -1, 0, 1}, "no scene -1");
         says(cmd::MapController{cm::Kind::clip, -1, 0, 0, 1}, "no track -1");
         says(cmd::MapController{cm::Kind::clip, 99, 0, 0, 1}, "no track 99");
-        says(cmd::MapController{static_cast<cm::Kind>(13), -1, -1, 0, 1}, "target is scene");
+        says(cmd::MapController{static_cast<cm::Kind>(cm::kindCount), -1, -1, 0, 1}, "target is scene");
         says(cmd::MapController{cm::Kind::crossfader, 1, -1, 0, 1}, "takes a track");
         says(cmd::MapController{cm::Kind::crossfader, -1, -1, 9, 50, 0, "", cm::Source::note}, "note can only press");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");

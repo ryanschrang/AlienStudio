@@ -137,6 +137,60 @@ static void projectSettingCommandChecks() {
             require(!cmd::parse(cmd::name(withLayer), broken, error) && error.contains("layerWave"), "a layer wave out of range is refused");
         }
 
+        {   // PARITY-15: filter resonance and envelope travel in the script form and need project format 145.
+            auto shaped = alien::presets[3]; shaped.resonance = 0.5; shaped.filterEnv = -2.0; shaped.filterDecay = 0.75; shaped.filterSustain = 0.25;
+            const cmd::Command withFilter{cmd::SetLiveUserPatch{3, shaped}};
+            const auto again = cmd::parse(cmd::name(withFilter), juce::JSON::parse(juce::JSON::toString(cmd::arguments(withFilter))), error);
+            const auto* back = again ? std::get_if<cmd::SetLiveUserPatch>(&*again) : nullptr;
+            require(back != nullptr && back->patch.resonance == 0.5 && back->patch.filterEnv == -2.0 && back->patch.filterDecay == 0.75
+                    && back->patch.filterSustain == 0.25, "SetLiveUserPatch keeps the filter settings through JSON");
+            require(commands.execute(withFilter).changed, "apply the filtered patch");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.resonance == 0.5 && parsed.synthPatch.filterEnv == -2.0,
+                    "the project keeps the filter settings");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 144);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("145"),
+                    "filter settings before format 145 are refused");
+            require(c.undo(), "undo the filtered patch");
+        }
+
+        {   // PARITY-15: the LFOs and matrix travel in the script form and need project format 146.
+            auto moving = alien::presets[3]; moving.modSource1 = 1; moving.modTarget1 = 2; moving.modAmount1 = -0.25; moving.lfo1Rate = 7.0;
+            const cmd::Command withMatrix{cmd::SetLiveUserPatch{3, moving}};
+            const auto again = cmd::parse(cmd::name(withMatrix), juce::JSON::parse(juce::JSON::toString(cmd::arguments(withMatrix))), error);
+            const auto* back = again ? std::get_if<cmd::SetLiveUserPatch>(&*again) : nullptr;
+            require(back != nullptr && back->patch.modSource1 == 1 && back->patch.modAmount1 == -0.25 && back->patch.lfo1Rate == 7.0,
+                    "SetLiveUserPatch keeps the matrix through JSON");
+            require(commands.execute(withMatrix).changed, "apply the modulated patch");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.modTarget1 == 2, "the project keeps the matrix");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 145);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("146"),
+                    "a matrix before format 146 is refused");
+            require(c.undo(), "undo the modulated patch");
+        }
+
+        {   // PARITY-15: the synth's effects travel with the patch and need project format 147.
+            auto wet = alien::presets[3]; wet.fxDrive = 0.5; wet.fxChorus = 0.25;
+            require(commands.execute(cmd::SetLiveUserPatch{3, wet}).changed, "apply the patch with effects");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.fxDrive == 0.5 && parsed.synthPatch.fxChorus == 0.25,
+                    "the project keeps the effects");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 146);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("147"),
+                    "effects before format 147 are refused");
+            require(c.undo(), "undo the patch with effects");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));

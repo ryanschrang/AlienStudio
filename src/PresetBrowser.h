@@ -169,6 +169,7 @@ private:
         }
         return !currentCustom && selected != currentPreset;
     }
+    static constexpr int maxEditorHeight = 640;
     void showPatchEditor() {
         const int selected = selectedPreset();
         if (selected < 0) return;
@@ -182,10 +183,19 @@ private:
         dialog.componentToCentreAround = this;
         dialog.useNativeTitleBar = true;
         dialog.resizable = false;
-        dialog.content.setOwned(new SynthPatchEditor(initial,
+        auto editor = std::make_unique<SynthPatchEditor>(initial,
             [safe](Patch patch, bool retrigger) { if (safe && safe->onPatchAudition) safe->onPatchAudition(patch, retrigger); },
             [safe](user_synth::Preset preset) { return safe && safe->saveUserPatch(std::move(preset)); },
-            [safe] { if (safe) safe->stop(); }));
+            [safe] { if (safe) safe->stop(); });
+        if (const int tall = editor->getHeight(); tall > maxEditorHeight) {   // PARITY-15: a long editor scrolls
+            auto view = std::make_unique<juce::Viewport>();
+            view->setScrollBarsShown(true, false);
+            view->setSize(editor->getWidth() + view->getScrollBarThickness(), maxEditorHeight);
+            view->setViewedComponent(editor.release(), true);
+            dialog.content.setOwned(view.release());
+        } else {
+            dialog.content.setOwned(editor.release());
+        }
         ui::launchThemedDialog(dialog);
     }
     bool saveUserPatch(user_synth::Preset preset) {

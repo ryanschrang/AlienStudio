@@ -51,7 +51,7 @@ public:
         for (std::size_t i = 0; i < sliders.size(); ++i) {
             const auto& control = user_synth::controls[i];
             if (!control.appliesTo(preset.patch)) continue;
-            ++visibleRows;
+            if (!user_synth::isModulationKey(control.key)) ++visibleRows;   // the LFOs and matrix share rows below
             auto& slider = sliders[i];
             labels[i].setText(control.label, juce::dontSendNotification);
             slider.setName(control.label);
@@ -66,13 +66,14 @@ public:
                 preset.patch.*edited.field = sliders[i].getValue();
                 if (onAudition) onAudition(preset.patch, edited.retrigger);
             };
-            addAndMakeVisible(labels[i]);
+            if (!user_synth::isModulationKey(control.key)) addAndMakeVisible(labels[i]);
             addAndMakeVisible(slider);
         }
         for (std::size_t i = 0; i < choices.size(); ++i) {   // INST-05: whole-number choices, such as the struck material
             const auto& control = user_synth::intControls[i];
             if (!control.appliesTo(preset.patch)) continue;
-            ++visibleRows;
+            const bool inMatrix = user_synth::isModulationKey(control.key);
+            if (!inMatrix) ++visibleRows;
             choiceLabels[i].setText(control.label, juce::dontSendNotification);
             auto& box = choices[i];
             box.setName(control.label);
@@ -84,8 +85,13 @@ public:
                 preset.patch.*edited.field = choices[i].getSelectedId() - 1 + edited.min;
                 if (onAudition) onAudition(preset.patch, true);
             };
-            addAndMakeVisible(choiceLabels[i]);
+            if (!inMatrix) addAndMakeVisible(choiceLabels[i]);
             addAndMakeVisible(box);
+        }
+        for (std::size_t row = 0; row < matrixLabels.size(); ++row) {   // PARITY-15: two LFO rows and four matrix rows
+            ++visibleRows;
+            matrixLabels[row].setText(row < 2 ? "LFO " + juce::String(row + 1) : "Mod " + juce::String(row - 1), juce::dontSendNotification);
+            addAndMakeVisible(matrixLabels[row]);
         }
         if (user_synth::usesLevels(preset.patch)) {   // INST-04: drawbar levels of the first eight harmonics
             for (std::size_t k = 0; k < levelSliders.size(); ++k) {
@@ -150,13 +156,13 @@ public:
     void resized() override {
         auto area = getLocalBounds().reduced(12);
         for (std::size_t i = 0; i < sliders.size(); ++i) {
-            if (!sliders[i].isVisible()) continue;
+            if (!sliders[i].isVisible() || user_synth::isModulationKey(user_synth::controls[i].key)) continue;
             auto row = area.removeFromTop(34);
             labels[i].setBounds(row.removeFromLeft(150));
             sliders[i].setBounds(row);
         }
         for (std::size_t i = 0; i < choices.size(); ++i) {
-            if (!choices[i].isVisible()) continue;
+            if (!choices[i].isVisible() || user_synth::isModulationKey(user_synth::intControls[i].key)) continue;
             auto row = area.removeFromTop(34);
             choiceLabels[i].setBounds(row.removeFromLeft(150));
             choices[i].setBounds(row.reduced(0, 3));
@@ -166,6 +172,22 @@ public:
             auto levelRow = area.removeFromTop(34);
             levelLabels[k].setBounds(levelRow.removeFromLeft(150));
             levelSliders[k].setBounds(levelRow);
+        }
+        for (std::size_t n = 0; n < matrixLabels.size(); ++n) {
+            auto row = area.removeFromTop(34);
+            matrixLabels[n].setBounds(row.removeFromLeft(56));
+            const auto number = juce::String(n < 2 ? n + 1 : n - 1);
+            if (n < 2) {   // shape, then rate
+                choiceFor("lfo" + number + "Shape").setBounds(row.removeFromLeft(110).reduced(0, 3));
+                row.removeFromLeft(6);
+                sliderFor("lfo" + number + "Rate").setBounds(row);
+            } else {   // source, target, then amount
+                choiceFor("modSource" + number).setBounds(row.removeFromLeft(100).reduced(0, 3));
+                row.removeFromLeft(6);
+                choiceFor("modTarget" + number).setBounds(row.removeFromLeft(110).reduced(0, 3));
+                row.removeFromLeft(6);
+                sliderFor("modAmount" + number).setBounds(row);
+            }
         }
         if (tableHeight > 0) {
             auto tableRow = area.removeFromTop(34);
@@ -276,11 +298,24 @@ private:
         tableLabel.setText(preset.patch.wtUser == 0 ? "Wavetable: built-in" : "Wavetable: custom, " + juce::String(workingFrames) + (workingFrames == 1 ? " frame" : " frames"),
                            juce::dontSendNotification);
     }
+    juce::Slider& sliderFor(const juce::String& key) {
+        std::size_t i = 0;
+        while (i + 1 < sliders.size() && key != user_synth::controls[i].key) ++i;
+        return sliders[i];
+    }
+    juce::ComboBox& choiceFor(const juce::String& key) {
+        std::size_t i = 0;
+        while (i + 1 < choices.size() && key != user_synth::intControls[i].key) ++i;
+        return choices[i];
+    }
     // The name shown for option `option` of whole-number choice `i`.
     static juce::String choiceName(std::size_t i, int option) {
         const std::string_view key = user_synth::intControls[i].key;
         if (key == "material") return modal::materials[static_cast<std::size_t>(option)].name;
         if (key == "layerWave") { static constexpr const char* names[]{"Off", "Sine", "Saw", "Square"}; return names[option]; }
+        if (key.substr(0, 3) == "lfo") { static constexpr const char* names[]{"Sine", "Triangle", "Saw", "Square"}; return names[option]; }
+        if (key.substr(0, 9) == "modSource") { static constexpr const char* names[]{"Off", "LFO 1", "LFO 2", "Filter env", "Velocity", "Mod wheel"}; return names[option]; }
+        if (key.substr(0, 9) == "modTarget") { static constexpr const char* names[]{"Off", "Pitch", "Cutoff", "Level", "Wave / FM", "Resonance", "Pulse width"}; return names[option]; }
         return juce::String(option);
     }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
@@ -293,6 +328,7 @@ private:
     std::array<juce::Label, user_synth::controls.size()> labels;
     std::array<juce::ComboBox, user_synth::intControls.size()> choices;
     std::array<juce::Label, user_synth::intControls.size()> choiceLabels;
+    std::array<juce::Label, 6> matrixLabels;
     std::array<juce::Slider, 8> levelSliders;
     std::array<juce::Label, 8> levelLabels;
     wavetable::Harmonics working{};

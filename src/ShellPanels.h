@@ -197,9 +197,9 @@ public:
         auto samplesArea = r.removeFromRight(juce::jmax(280, r.getWidth() / 2));
         sampleBrowser.setBounds(samplesArea.reduced(12, 0));
         const int cardWidth = r.getWidth();
-        synthCard = r.removeFromTop(juce::jlimit(200, 320, r.getHeight() - 220)).withWidth(cardWidth);
+        synthCard = r.removeFromTop(juce::jlimit(200, 320, r.getHeight() - 252)).withWidth(cardWidth);
         r.removeFromTop(14);
-        midiCard = r.removeFromTop(juce::jmin(206, r.getHeight())).withWidth(cardWidth);
+        midiCard = r.removeFromTop(juce::jmin(238, r.getHeight())).withWidth(cardWidth);
         r.removeFromTop(14);
         fxCard = r.withWidth(cardWidth);
         auto synth = synthCard.reduced(18, 14).withTrimmedLeft(4);
@@ -211,7 +211,7 @@ public:
         midi.removeFromTop(10);
         midiInput.setBounds(midi.removeFromTop(72));
         midi.removeFromTop(4);
-        midiOutput.setBounds(midi.removeFromTop(32));
+        midiOutput.setBounds(midi.removeFromTop(64));
         midi.removeFromTop(6);
         surface.setBounds(midi.removeFromTop(32));
         auto fx = fxCard.reduced(18, 14).withTrimmedLeft(4);
