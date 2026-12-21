@@ -1901,11 +1901,6 @@ private:
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     static_assert(clipTargetBase + maxSessionTracks * maxSessionScenes <= synthTargetBase, "synth items must not overlap clip items");
     static_assert(user_synth::controls.size() <= synthTargetStride);
-    // The patch a track's built-in synth plays, or none for a track that plays something else.
-    static std::optional<Patch> synthPatchOf(const TrackSettings& s) {
-        if (s.instrument != 0 || s.preset < 0 || s.preset >= presetCount) return std::nullopt;
-        return s.usesCustomPatch ? s.customPatch : presets[static_cast<std::size_t>(s.preset)];
-    }
     std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
         return lastTouchedParameter ? lastTouchedParameter() : std::nullopt;
     }
@@ -1919,7 +1914,7 @@ private:
         for (const auto& t : d.tracks) {
             signature << "|" << t.name;
             for (const auto& macro : t.plugins.macros) signature << "/" << macro.name;
-            if (const auto patch = synthPatchOf(t.settings))
+            if (const auto patch = user_synth::synthPatchOf(t.settings))
                 signature << "/y" << static_cast<int>(patch->waveform) << (patch->stringBow ? "b" : "");
         }
         for (int r = 0; r < maxReturns; ++r) signature << "|" << (d.returns[static_cast<std::size_t>(r)].used ? d.returns[static_cast<std::size_t>(r)].name : juce::String("-"));
@@ -1954,7 +1949,7 @@ private:
             }
             menu.addSeparator();
             menu.addSubMenu("Clip", clips);
-            if (const auto patch = synthPatchOf(d.tracks[static_cast<std::size_t>(t)].settings)) {
+            if (const auto patch = user_synth::synthPatchOf(d.tracks[static_cast<std::size_t>(t)].settings)) {
                 juce::PopupMenu synth;
                 for (int i = 0; i < static_cast<int>(user_synth::controls.size()); ++i)
                     if (const auto& control = user_synth::controls[static_cast<std::size_t>(i)]; control.appliesTo(*patch))

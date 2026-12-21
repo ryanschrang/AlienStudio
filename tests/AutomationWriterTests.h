@@ -144,4 +144,23 @@ static void automationWriterChecks() {
     setMode(macro, au::WriteMode::read);
     require(play(0, 9500) == 0 && writer.macrosWriting().empty() && stop(9550) == 0, "a lane set back to Off records nothing");
     std::cout << "Recorded automation (WriteAutomationLane; write, latch, touch, loop wrap, macro lanes) passed\n";
+    // PARITY-15: a synth setting's lane records its knob, and the knob is put back.
+    {
+        const auto cutoff = lane(0, au::Parameter::synthCutoff);
+        require(au::sendIndex(au::Parameter::synthCutoff) == -1, "a synth lane is no send");
+        setMode(cutoff, au::WriteMode::write);
+        const auto settings = [&] { return c.document().tracks[0].settings; };
+        auto patch = *alien::user_synth::synthPatchOf(settings());
+        const int base = settings().preset;
+        patch.cutoff = 20.0f;
+        require(commands.execute(cmd::SetTrackUserPatch{0, base, patch}).ok && play(0, 20000) == 0, "a write pass on the cutoff");
+        require((writer.writingMask(0) & (1u << static_cast<unsigned>(au::Parameter::synthCutoff))) != 0, "the engine is told");
+        patch.cutoff = 20000.0f;
+        require(commands.execute(cmd::SetTrackUserPatch{0, base, patch}).ok && play(480, 20050) == 0 && stop(20100) == 1, "the knob moves and is recorded");
+        const auto written = points(0, au::Parameter::synthCutoff);
+        require(written.size() == 2 && written[0].value == 0.0f && written[1].value == 1.0f, "as knob positions");
+        require(settings().customPatch.cutoff == 20.0f, "the cutoff is put back");
+        setMode(cutoff, au::WriteMode::read);
+    }
+
 }

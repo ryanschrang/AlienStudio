@@ -117,7 +117,7 @@ struct TrackSettings {
     float stereoWidth{1.0f};  // 0 mono, 1 original stereo, 2 double side level.
     bool invertPolarity{};
     SplitPanSettings splitPan;
-    float delayMs{};     // format 149: -maxTrackDelayMs to +maxTrackDelayMs
+    float delayMs{};     // format 150: -maxTrackDelayMs to +maxTrackDelayMs
     CrossfadeSide crossfade{CrossfadeSide::off}; // Session mixer A/B assignment (T2-05, format 101)
     // PARITY-15 (format 125): the track's synth plays a saved user patch based on `preset`, not the factory preset.
     // The engine keeps it in a patch slot, not in atomics, so snapshot() leaves these at their defaults.

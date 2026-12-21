@@ -777,7 +777,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             splitObject->setProperty("enabled", track.splitPan.enabled);
             object->setProperty("splitPan", split);
         }
-        if (track.delayMs != 0.0f) object->setProperty("delayMs", track.delayMs);   // format 149 (PARITY-26)
+        if (track.delayMs != 0.0f) object->setProperty("delayMs", track.delayMs);   // format 150 (PARITY-26)
         if (track.crossfade != CrossfadeSide::off) object->setProperty("crossfade", juce::String(crossfadeSideName(track.crossfade))); // format 101
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
@@ -2631,6 +2631,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             || parsed.trackSettings[static_cast<std::size_t>(lane.track)].midiFx.indexOfId(lane.device) < 0) {
             error = "MIDI FX automation names a device that does not exist."; return false;
         }
+    }
+    if (formatVersion < 149) {   // PARITY-15: synth setting lanes
+        const bool lanes = std::any_of(parsed.timeline.automationLanes.begin(), parsed.timeline.automationLanes.end(),
+            [](const auto& lane) { return *automation::synthKey(lane.parameter) != 0; });
+        const bool stamps = std::any_of(parsed.automationLinks.stamps.begin(), parsed.automationLinks.stamps.end(),
+            [](const auto& stamp) { return stamp.parameterId.empty() && *automation::synthKey(stamp.parameter) != 0; });
+        if (lanes || stamps) { error = "Synth setting automation requires format 150."; return false; }
     }
     if (formatVersion >= 88) {   // the VCA faders: all of them, each a level and a mute
         const auto* values = rootObject->getProperty("vcas").getArray();
