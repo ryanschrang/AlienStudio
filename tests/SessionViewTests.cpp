@@ -894,6 +894,19 @@ static void notePitchRows() {
     require(std::abs(rows.sliders[0]->getValue()) <= alien::pitch_notes::maxSemitones, "a slider stops at twelve semitones");
 }
 
+// PARITY-39: the note rows of the Edit note timing dialog report only the sliders that moved, as frames.
+static void noteTimingRows() {
+    const std::vector<alien::pitch_notes::Note> notes{{0, 24000, 69.0}, {30000, 60000, 64.4}, {70000, 90000, 60.0}};
+    SessionView::NoteTimingRows rows(notes, 48000.0);
+    require(rows.sliders.size() == 3 && rows.labels.size() == 3 && rows.getHeight() == 3 * SessionView::NoteTimingRows::rowHeight, "one timing row per note");
+    require(rows.edits().empty(), "nothing moved, nothing to apply");
+    rows.sliders[1]->setValue(-250.0, juce::dontSendNotification);
+    const auto edits = rows.edits();
+    require(edits.size() == 1 && edits[0].start == 30000 && edits[0].end == 60000 && edits[0].shift == -12000, "only the moved note is an edit, in frames");
+    rows.sliders[0]->setValue(5000.0, juce::dontSendNotification);
+    require(rows.sliders[0]->getValue() <= alien::pitch_notes::maxShiftSeconds * 1000.0, "a slider stops at one second");
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -2034,6 +2047,7 @@ int main() {
     followsMixer();
     headerLook();
     notePitchRows();
+    noteTimingRows();
     tileLook();
     sceneAndTrackLook();
     linkMenu();

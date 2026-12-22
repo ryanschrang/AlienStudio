@@ -2183,6 +2183,37 @@ PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, i
     return out;
 }
 
+PitchCorrectClipResult editNoteTiming(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::TimingEdit>& edits) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Note timing editing needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > pitch_notes::maxSeconds) return refuse("Note timing editing reads at most one minute of audio.");
+    if (!pitch_notes::validTimingEdits(edits, clip.audio->frames, clip.audio->sampleRate))
+        return refuse("Each note can move up to one second either way, stay inside the clip, and not cross another moved note.");
+    // A moved note may not land on a note that stays where it is.
+    for (const auto& note : pitch_notes::detect(*clip.audio)) {
+        if (std::any_of(edits.begin(), edits.end(), [&](const auto& e) { return e.start < note.end && note.start < e.end; })) continue;
+        for (const auto& e : edits) {
+            const auto movedStart = static_cast<std::int64_t>(e.start) + e.shift, movedEnd = static_cast<std::int64_t>(e.end) + e.shift;
+            if (movedStart < static_cast<std::int64_t>(note.end) && static_cast<std::int64_t>(note.start) < movedEnd)
+                return refuse("A moved note would land on another note. Move that note too, or move this one less.");
+        }
+    }
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the edited clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " timing",
+                                         pitch_notes::renderTiming(*clip.audio, edits), "Edit note timing");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
 TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int scene, const juce::File& folder) {
     TempoMatchResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
