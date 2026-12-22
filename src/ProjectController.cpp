@@ -1003,6 +1003,18 @@ bool ProjectController::editTrackSplitPan(int track, SplitPanSettings splitPan, 
     return true;
 }
 
+bool ProjectController::editTrackDelay(int track, float delayMs, const juce::String& gesture) {
+    if (busy || track < 0 || track >= doc.trackCount() || !std::isfinite(delayMs) || delayMs < -maxTrackDelayMs || delayMs > maxTrackDelayMs)
+        return false;
+    const auto index = static_cast<std::size_t>(track);
+    auto& settings = doc.tracks[index].settings;
+    if (settings.delayMs == delayMs) return false;
+    settings.delayMs = delayMs;
+    engine.tracks[index].delayMs.store(delayMs, std::memory_order_relaxed);
+    commit("Change track delay", -1, -1, gesture, gesture.isNotEmpty());
+    return true;
+}
+
 bool ProjectController::editTrackCrossfade(int track, CrossfadeSide side) {
     if (busy || track < 0 || track >= doc.trackCount()
         || (side != CrossfadeSide::off && side != CrossfadeSide::a && side != CrossfadeSide::b))

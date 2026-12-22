@@ -120,7 +120,7 @@ void ToneEngine::prepare(double rate) {
     for (auto& voice : trackSynths) voice.prepare(sampleRate);
     for (auto& sampler : drumSamplers) sampler.prepare(sampleRate);
     rackPlayer.prepare(sampleRate); rackStep.store(-1);
-    for (auto& mixer : trackMixers) mixer.prepare(sampleRate);
+    for (auto& mixer : trackMixers) mixer.prepare(sampleRate, true);   // PARITY-26: tracks have a delay line
     for (auto& mixer : returnMixers) mixer.prepare(sampleRate);
     for (auto& mixer : busMixers) mixer.prepare(sampleRate);
     for (auto& trackSends : sendRamps) for (auto& ramp : trackSends) ramp.prepare(sampleRate);
@@ -364,6 +364,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float soloDim = std::clamp(cueOutput.soloDim.load(std::memory_order_relaxed), 0.0f, 1.0f);
     std::array<float, sessionTracks> trackDim;
     trackDim.fill(1.0f);
+    double earliestDelayMs = 0.0;
+    for (std::size_t t = 0; t < blockTracks; ++t)
+        earliestDelayMs = std::min(earliestDelayMs, static_cast<double>(tracks[t].delayMs.load(std::memory_order_relaxed)));
     for (std::size_t t = 0; t < blockTracks; ++t) {
         auto& settings = blockSettings[t];
         settings = tracks[t].snapshot();
@@ -401,6 +404,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (synthLanes) trackSynths[t].updateAuditionPatch(shaped);   // held notes follow too
         else trackSynths[t].setPatch(shaped);
         trackMixers[t].setTarget(settings, anySolo);
+        // PARITY-26: a negative delay holds every other track back by the earliest one, so the mix stays aligned.
+        trackMixers[t].setDelay(static_cast<int>(std::lround((static_cast<double>(settings.delayMs) - earliestDelayMs) * 0.001 * sampleRate)));
         // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
         const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];
         for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {

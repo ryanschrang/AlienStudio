@@ -369,6 +369,7 @@ public:
     bool setTrackSendMode(int track, int r, bool preFader);
     bool setTrackPan(int track, double pan);
     bool editTrackStereo(int track, float width, bool invert, const juce::String& gesture = {});
+    bool editTrackDelay(int track, float delayMs, const juce::String& gesture = {});   // PARITY-26
     bool editTrackSplitPan(int track, SplitPanSettings splitPan, const juce::String& gesture = {});
     // Session crossfader (T2-05): track A/B assignment and the live blend position, both saved with the project.
     bool editTrackCrossfade(int track, CrossfadeSide side);

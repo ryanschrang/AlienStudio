@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Not built: per-track delay in ms or samples (polarity, width and split pan are in). Windows hand check pending.
+status-state: done
+status-evidence: #770 polarity, width, split pan and Cue/PFL; per-track delay of ±500 ms in ms or samples on each Session strip, a negative delay holding the other Session tracks back (format 150; MixerRoutingTests, SessionProjectTests). Delay by ear not yet checked.

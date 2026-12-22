@@ -675,7 +675,7 @@ private:
 inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
     auto sameSettings = [](const TrackSettings& x, const TrackSettings& y) {
         return x.preset == y.preset && x.gain == y.gain && x.pan == y.pan
-            && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity && x.splitPan == y.splitPan
+            && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity && x.splitPan == y.splitPan && x.delayMs == y.delayMs
             && x.crossfade == y.crossfade
             && x.mute == y.mute && x.solo == y.solo && x.instrument == y.instrument
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
