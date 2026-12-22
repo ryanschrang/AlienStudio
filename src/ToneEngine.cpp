@@ -2705,6 +2705,9 @@ void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int
         pipe.push(static_cast<std::uint8_t>(0xd0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
     else if (controller == 130 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xc0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
+    else if (alien::MidiControllerPoint::isPolyPressure(controller) && value >= 0 && value <= 127)   // PARITY-41
+        pipe.push(static_cast<std::uint8_t>(0xa0 | (channel - 1)), static_cast<std::uint8_t>(alien::MidiControllerPoint::polyKey(controller)),
+                  static_cast<std::uint8_t>(value), sampleOffset, offset);
     else if (controller >= 0 && controller <= 127 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xb0 | (channel - 1)), static_cast<std::uint8_t>(controller),
                   static_cast<std::uint8_t>(value), sampleOffset, offset);
@@ -2850,6 +2853,9 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
             else if (controller == 129) plugins->channelPressure(track, pluginChannel, value);
             else if (controller == 130)
                 plugins->shortMidiMessage(track, juce::MidiMessage::programChange(pluginChannel, std::clamp(value, 0, 127)));
+            else if (alien::MidiControllerPoint::isPolyPressure(controller))   // PARITY-41: a plug-in takes key pressure as it is
+                plugins->shortMidiMessage(track, juce::MidiMessage::aftertouchChange(pluginChannel, alien::MidiControllerPoint::polyKey(controller),
+                                                                                     std::clamp(value, 0, 127)));
             else plugins->controller(track, pluginChannel, controller, value);
         }
     }

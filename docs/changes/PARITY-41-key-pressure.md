@@ -1,0 +1,2 @@
+checklist-id: MIDI-10
+checklist: PARITY-41: a clip's controller lanes can hold key pressure (polyphonic aftertouch) points, one controller number per key (project format 156). They play to plug-in instruments and the track's MIDI output, release when the clip stops, and round-trip through clip MIDI files and project save; an older format refuses them. No Piano Roll lane to draw them yet, and the built-in synth ignores them (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests).
