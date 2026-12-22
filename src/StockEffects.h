@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 31> catalog{{
+inline constexpr std::array<Info, 32> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -63,6 +63,8 @@ inline constexpr std::array<Info, 31> catalog{{
     {"drumbus", "Alien Drum Bus", "Saturation, compression, transient control and low-end boost for drums"},
     // Stock effect: Alien Echo (append-only).
     {"echo", "Alien Echo", "Super-delay with feedback filtering, modulation and stereo spread"},
+    // Stock effects batch 1: frequency shifter (append-only).
+    {"freqshift", "Alien Frequency Shifter", "Bode-style frequency shifter with fine tune, stereo spread and mix"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -184,6 +186,9 @@ inline constexpr const char *drive = "drive", *crunch = "crunch", *threshold = "
 namespace echo {
 inline constexpr const char *time = "time", *feedback = "feedback", *hpHz = "hpHz", *lpHz = "lpHz",
     *modRate = "modRate", *modDepth = "modDepth", *spread = "spread", *mix = "mix";
+}
+namespace freqshift {
+inline constexpr const char *shift = "fs_shift", *fine = "fs_fine", *spread = "fs_spread", *mix = "fs_mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1538,6 +1543,41 @@ private:
     dsp::Echo engine;
 };
 
+// ---- Frequency Shifter -------------------------------------------------------
+class FrequencyShifterEffect final : public Effect {
+public:
+    FrequencyShifterEffect() : Effect(catalog[31], layout()) {
+        shiftSrc = source(freqshift::shift); fineSrc = source(freqshift::fine);
+        spreadSrc = source(freqshift::spread); mixSrc = source(freqshift::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override { return 0.01; }
+    dsp::FrequencyShifter::Settings settings() const noexcept {
+        dsp::FrequencyShifter::Settings s;
+        s.shiftHz = value(shiftSrc); s.fineHz = value(fineSrc);
+        s.spread = value(spreadSrc); s.mix = value(mixSrc);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(freqshift::shift, "Shift", {-5000, 5000, 0}, 0, plainFormat(" Hz", 1)));
+        l.add(floatParameter(freqshift::fine, "Fine", {-10, 10, 0}, 0, plainFormat(" Hz", 2)));
+        l.add(floatParameter(freqshift::spread, "Spread", {0, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(freqshift::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    Source shiftSrc, fineSrc, spreadSrc, mixSrc;
+    dsp::FrequencyShifter engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1579,6 +1619,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
     if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
     if (id == catalog[30].id) return std::make_unique<EchoEffect>();
+    if (id == catalog[31].id) return std::make_unique<FrequencyShifterEffect>();
     return {};
 }
 
