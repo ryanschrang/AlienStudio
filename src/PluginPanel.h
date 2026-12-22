@@ -254,14 +254,14 @@ public:
     // A layer's row: its number, keys, level and plugin.
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
     // Parallel effect chains: the rack's chain count, selector and each chain's level, pan and mute, and the chain an FX slot is in.
-    std::function<void(int,bool,double)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1
+    std::function<void(int,bool,double,bool)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1, mid/side split
     std::function<void(int,double,double,bool)> onParallelChain;   // chain, level 0 to 4, pan -1 to 1, mute
     std::function<void(juce::Component&)> onInstrumentOutputs;
     std::function<void(int,int,std::uint64_t,float,bool)> onEffectMix;
     std::function<void(int,int)> onEffectChain;              // FX slot, chain
     std::function<void(int)> onPostFader;                    // how many of the last FX run after the fader (REQ-27)
     juce::Button& parallelButton() noexcept { return parallel; }
-    static juce::String chainName(int chain) { return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
+    juce::String chainName(int chain) const { if(parallelRack.midSide&&chain<2)return chain==0?"Mid":"Side"; return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
     static constexpr std::array<double,7> chainLevelsDb{-12.0, -6.0, -3.0, 0.0, 3.0, 6.0, 12.0};
     static constexpr std::array<double,5> chainPans{-1.0, -0.5, 0.0, 0.5, 1.0};
     // Menu choice ids: 1 to 4 set 1 (serial) to 4 chains; 10 switches the selector, 11 to 15 put it at 0 to 100%; 20 + c moves the
@@ -270,7 +270,8 @@ public:
         juce::PopupMenu menu;
         const auto& p=parallelRack;
         menu.addItem(1,"No parallel chains (series)",true,!p.active());
-        for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,juce::String(n)+" parallel chains",true,p.chains==n);
+        for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,juce::String(n)+" parallel chains",true,p.chains==n&&!p.midSide);
+        menu.addItem(40,"Mid / Side chains (2)",true,p.midSide);
         if(!p.active()){
             const int fx=selectedEffect();
             if(!shownTrack)return menu;
@@ -280,8 +281,8 @@ public:
             return menu;
         }
         menu.addSeparator();
-        menu.addItem(10,"Chain selector",true,p.selectorOn);
-        if(p.selectorOn){
+        if(!p.midSide)menu.addItem(10,"Chain selector",true,p.selectorOn);
+        if(p.selectorOn&&!p.midSide){
             juce::PopupMenu position;
             for(int k=0;k<5;++k)position.addItem(11+k,juce::String(k*25)+"%",true,std::abs(p.selector-static_cast<float>(k)*0.25f)<0.01f);
             menu.addSubMenu("Selector position",position);
@@ -315,11 +316,13 @@ public:
     void chooseParallel(int id) {
         const auto& p=parallelRack;
         if(id>=1&&id<=maxParallelChains){
-            if(onParallelRack)onParallelRack(id==1?0:id,id>=2&&p.selectorOn,id>=2&&p.selectorOn?p.selector:0.0);
+            if(onParallelRack)onParallelRack(id==1?0:id,id>=2&&p.selectorOn,id>=2&&p.selectorOn?p.selector:0.0,false);
+        } else if(id==40){
+            if(onParallelRack)onParallelRack(2,false,0.0,true);
         } else if(id==10){
-            if(onParallelRack&&p.active())onParallelRack(p.chains,!p.selectorOn,p.selectorOn?0.0:static_cast<double>(p.selector));
+            if(onParallelRack&&p.active())onParallelRack(p.chains,!p.selectorOn,p.selectorOn?0.0:static_cast<double>(p.selector),false);
         } else if(id>=11&&id<=15){
-            if(onParallelRack&&p.active())onParallelRack(p.chains,true,(id-11)*0.25);
+            if(onParallelRack&&p.active())onParallelRack(p.chains,true,(id-11)*0.25,false);
         } else if(id==30){
             const int fx=selectedEffect();
             if(onPostFader&&shownTrack&&!p.active()&&fx>=0)onPostFader(static_cast<int>(effectChains.size())-fx);

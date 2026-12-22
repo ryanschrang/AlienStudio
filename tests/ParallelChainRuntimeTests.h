@@ -106,5 +106,29 @@ static void parallelChainRuntimeChecks() {
         run(*rt, 1.0f, true);
         require(rt->reportedLatency(0) == 0 && std::abs(at(*rt, 0) - 2.0f) < 1e-6f, "a bypassed effect leaves its chain as dry");
     }
+    // PARITY-37: a mid/side rack hears the mid in chain 0 and the side in chain 1, and passes back to the original.
+    {
+        const auto feed = [&](R& rt, float left, float right) {
+            rt.begin(n, 120, true, 0);
+            for (int i = 0; i < n; ++i) { rt.tracks[0].setSample(0, i, left); rt.tracks[0].setSample(1, i, right); }
+            const auto before = allocations;
+            rt.effectsAndAlign(n);
+            require(allocations == before, "a mid/side split allocates nothing in the callback");
+        };
+        auto pass = make({}, {}, 2); pass->racks[0].parallel.midSide = true; pass->prepare(48000);
+        feed(*pass, 0.8f, 0.2f);
+        require(std::abs(at(*pass, 5, 0) - 0.8f) < 1e-6f && std::abs(at(*pass, 5, 1) - 0.2f) < 1e-6f, "a mid/side split with no effects is transparent");
+        // Gain 0 on the side chain keeps only the mid: both channels read (0.8 + 0.2) / 2.
+        auto mid = make({0.0f}, {1}, 2); mid->racks[0].parallel.midSide = true; mid->prepare(48000);
+        feed(*mid, 0.8f, 0.2f);
+        require(std::abs(at(*mid, 5, 0) - 0.5f) < 1e-6f && std::abs(at(*mid, 5, 1) - 0.5f) < 1e-6f, "silencing the side chain leaves the mid");
+        // Gain 0 on the mid chain keeps only the side: (0.3, -0.3).
+        auto side = make({0.0f}, {0}, 2); side->racks[0].parallel.midSide = true; side->prepare(48000);
+        feed(*side, 0.8f, 0.2f);
+        require(std::abs(at(*side, 5, 0) - 0.3f) < 1e-6f && std::abs(at(*side, 5, 1) + 0.3f) < 1e-6f, "silencing the mid chain leaves the side");
+        // A latent effect on the side chain delays the mid to meet it.
+        auto late = make({1.0f}, {1}, 2, {4}); late->racks[0].parallel.midSide = true; late->prepare(48000);
+        require(late->reportedLatency(0) == 4, "a mid/side rack's latency is the slower chain's");
+    }
     std::puts("PASS: parallel effect chains in the runtime");
 }

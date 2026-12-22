@@ -495,10 +495,10 @@ int main() {
         check(chains && chains->isVisible() && chains->getWidth() > 0, "the rack has a Chains... button");
         check(slotTexts(*combos(chainPanel)[1])[1] == "FX 1: Dry", "a serial rack's rows show no chain");
         int rackCalls = 0, chainCalls = 0, moves = 0, lastChains = -1, lastChain = -1, lastSlot = -1, lastTo = -1; bool lastOn = false, lastMute = false; double lastGain = 0, lastPan = 0, lastSel = -1;
-        chainPanel.onParallelRack = [&](int n, bool on, double sel) { ++rackCalls; lastChains = n; lastOn = on; lastSel = sel; };
+        chainPanel.onParallelRack = [&](int n, bool on, double sel, bool) { ++rackCalls; lastChains = n; lastOn = on; lastSel = sel; };
         chainPanel.onParallelChain = [&](int c, double g, double p, bool m) { ++chainCalls; lastChain = c; lastGain = g; lastPan = p; lastMute = m; };
         chainPanel.onEffectChain = [&](int slot, int to) { ++moves; lastSlot = slot; lastTo = to; };
-        check(chainPanel.parallelMenu().getNumItems() == 4, "a serial rack's menu offers series and 2 to 4 chains only");
+        check(chainPanel.parallelMenu().getNumItems() == 5, "a serial rack's menu offers series, 2 to 4 chains and a mid/side split only");
         chainPanel.chooseParallel(2);
         check(rackCalls == 1 && lastChains == 2 && !lastOn, "choosing two chains asks for two chains, no selector");
         chainPanel.chooseParallel(10); chainPanel.chooseParallel(101); chainPanel.chooseParallel(20);

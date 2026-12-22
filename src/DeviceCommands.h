@@ -34,6 +34,7 @@ struct Edit {
     bool mute{false};                        // setChainMix
     bool selectorOn{false};                  // setChains
     float selector{0.0f};                    // setChains
+    bool midSide{false};                     // setChains: two chains that hear the mid and the side (PARITY-37)
     juce::String label;                      // label: the new name, empty to go back to the plugin's own
 };
 inline bool chainKind(Kind k) noexcept { return k == Kind::setChains || k == Kind::setChainMix || k == Kind::setChain; }
@@ -78,6 +79,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             if (e.chains != 0 && (e.chains < 2 || e.chains > maxParallelChains)) return "A rack has 0 (no parallel chains) or 2 to " + juce::String(maxParallelChains) + " chains.";
             if (!std::isfinite(e.selector) || e.selector < 0.0f || e.selector > 1.0f) return "The chain selector goes from 0 to 1.";
             if (e.selectorOn && e.chains == 0) return "The chain selector needs parallel chains.";
+            if (e.midSide && (e.chains != 2 || e.selectorOn)) return "A mid/side split is exactly two chains, without the chain selector.";
             return {};
         }
         if (!rack->parallel.active()) return "Turn on parallel chains first.";
@@ -196,6 +198,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         par.chains = e.chains;
         for (int c = e.chains; c < maxParallelChains; ++c) par.mix[static_cast<std::size_t>(c)] = {};
         par.selectorOn = e.chains >= 2 && e.selectorOn; par.selector = par.selectorOn ? e.selector : 0.0f;
+        par.midSide = e.chains == 2 && e.midSide;
         for (auto& fx : rack.effects) fx.chain = e.chains == 0 ? 0 : std::min(fx.chain, e.chains - 1);
         (void) before;
         if (e.chains != 0) rack.postFader = 0;
