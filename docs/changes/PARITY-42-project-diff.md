@@ -1,0 +1,2 @@
+checklist-id: CLOUD-01
+checklist: PARITY-42: project diff. The Script Console has a Compare... button: choose a saved project and it lists what differs from the open project by path (- only in the file, + only in the open project, ~ changed), with a count per section and the first 40 differences; no project format change (src/ProjectDiff.h, ProjectDiffTests). Compiled in the console, not tried in the app. Merging and collaboration sync are not built.
