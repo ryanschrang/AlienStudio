@@ -2523,6 +2523,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             for (const auto& clip : row)
                 if (static_cast<const PianoRollPattern&>(clip.pattern).groove.on()) { error = "A clip groove requires format 106."; return false; }
     }
+    if (formatVersion < 155) {   // before 154 a macro had no Shaper or formula
+        const auto hasNew = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.shaper.isDefault() || !m.formula.isDefault(); });
+        };
+        if (hasNew(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasNew)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasNew) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasNew)) {
+            error = "A macro Shaper or formula requires format 155.";
+            return false;
+        }
+    }
     if (formatVersion < 138) {   // before 138 a macro had no note envelope
         const auto hasEnvelope = [](const PluginRackState& rack) {
             return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.envelope.isDefault(); });

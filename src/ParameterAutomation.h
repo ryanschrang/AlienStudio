@@ -2,6 +2,8 @@
 #include "Automation.h"
 #include "MacroFollower.h"
 #include "MacroEnvelope.h"
+#include "MacroFormula.h"
+#include "MacroShaper.h"
 #include "MacroLfo.h"
 #include <string>
 #include <string_view>
@@ -192,6 +194,9 @@ struct MacroLfoPlayback {
     int source{-1};           // the Session track the follower listens to now, or -1 when it is gone
     MacroEnvelope envelope;   // REQ-29
     int envelopeSource{-1};   // the Session track whose notes start the envelope, or -1 when it is gone
+    MacroShaper shaper;       // PARITY-34, format 153
+    MacroFormula formula;     // PARITY-34, format 153
+    MacroFormula::Program formulaProgram;   // the formula, compiled off the audio thread
     std::vector<MacroPlayback::Target> targets;
     bool operator==(const MacroLfoPlayback&) const = default;
 };
