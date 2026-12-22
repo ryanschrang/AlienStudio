@@ -238,7 +238,7 @@ struct SetSceneTrigger { int scene{-1}; double tempo{}; int numerator{}; int den
 // PARITY-34 part 2: a rack macro's envelope follower: it follows the level of Session track `track` (-1 keeps the one it has).
 struct SetMacroFollower { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, releaseMs{200}, depth{0.5}, gain{1}, curve{0}, threshold{0}; };
 struct SetMacroEnvelope { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, decayMs{200}, sustain{0.5}, releaseMs{300}, depth{0.5}; };
-// PARITY-34 (format 153): a rack macro's Shaper (a drawn row of 2 to 16 steps from -1 to 1, as comma-separated text, repeating once per division) and its formula remapper (an expression of x, t, s that bends the macro's value).
+// PARITY-34 (format 154): a rack macro's Shaper (a drawn row of 2 to 16 steps from -1 to 1, as comma-separated text, repeating once per division) and its formula remapper (an expression of x, t, s that bends the macro's value).
 struct SetMacroShaper { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; juce::String steps; int division{2}; double depth{0.5}, smooth{0}, phase{0}; };
 struct SetMacroFormula { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; juce::String text{"x"}; };
 struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int shape{}; bool sync{true}; double rate{1}; int division{2}; double depth{0.5}, phase{}; };
