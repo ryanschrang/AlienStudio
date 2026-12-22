@@ -54,7 +54,7 @@ static void detectorTests() {
 }
 
 static void effectTests() {
-    constexpr std::size_t vocoderIndex = 31;
+    constexpr std::size_t vocoderIndex = 32;
     require(juce::String(alien::stock::catalog[vocoderIndex].id) == "vocoder"
             && alien::stock::create("vocoder")->getBusCount(true) == 2, "the vocoder takes a modulator on its sidechain");
     auto compressor = alien::stock::create(alien::stock::catalog[1].id);

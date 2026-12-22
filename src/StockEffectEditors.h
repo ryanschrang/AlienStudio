@@ -1118,6 +1118,16 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 8, area.getWidth() / 8); }
 };
 
+class FrequencyShifterEditor final : public EffectEditor {
+public:
+    explicit FrequencyShifterEditor(FrequencyShifterEffect& e) : EffectEditor(e, juce::Colour(0xffb090e0), 480, 220) {
+        addKnob(freqshift::shift, "Shift"); addKnob(freqshift::fine, "Fine");
+        addKnob(freqshift::spread, "Spread"); addKnob(freqshift::mix, "Mix");
+        finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
 class VocoderEditor final : public EffectEditor {
 public:
     explicit VocoderEditor(VocoderEffect& e) : EffectEditor(e, juce::Colour(0xffb05fe0), 640, 300) {
@@ -1301,7 +1311,8 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
     if (id == catalog[30].id) return new EchoEditor(static_cast<EchoEffect&>(effect));
-    if (id == catalog[31].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    if (id == catalog[32].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
