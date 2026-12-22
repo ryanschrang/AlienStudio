@@ -1,6 +1,6 @@
 # FX-GAP: Alien Looper
 
-A new stock effect (catalog index 29) for looping live on a track: four lanes on one cycle, overdub with
+A new stock effect (catalog index 31) for looping live on a track: four lanes on one cycle, overdub with
 feedback, undo, mute, stop all and bar snap. Buttons are ordinary parameters, so plug-in MIDI learn covers a
 momentary CC footswitch (a note footswitch cannot be learned: notes do not move plug-in parameters).
 

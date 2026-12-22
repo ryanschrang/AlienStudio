@@ -25,7 +25,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 30> catalog{{
+inline constexpr std::array<Info, 32> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -60,6 +60,10 @@ inline constexpr std::array<Info, 30> catalog{{
     {"beatrepeat", "Alien Beat Repeat", "Tempo-synced grid capture and gated looping with variation and mix"},
     // T2-02 residual: Grain Delay after Beat Repeat (append-only).
     {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
+    // Stock effect: Alien Drum Bus (append-only).
+    {"drumbus", "Alien Drum Bus", "Saturation, compression, transient control and low-end boost for drums"},
+    // Stock effect: Alien Echo (append-only).
+    {"echo", "Alien Echo", "Super-delay with feedback filtering, modulation and stereo spread"},
     // FX-GAP: live looper (append-only).
     {"looper", "Alien Looper", "Four-lane live looper with overdub, undo and footswitch control, saved in the project"},
 }};
@@ -180,6 +184,15 @@ inline const juce::StringArray& snapNames() { static const juce::StringArray n{"
 }
 namespace graindelay {
 inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";
+}
+namespace drumbus {
+inline constexpr const char *drive = "drive", *crunch = "crunch", *threshold = "threshold", *ratio = "ratio",
+    *attack = "attack", *release = "release", *transients = "transients", *boomHz = "boomHz",
+    *boomDb = "boomDb", *mix = "mix", *output = "output";
+}
+namespace echo {
+inline constexpr const char *time = "time", *feedback = "feedback", *hpHz = "hpHz", *lpHz = "lpHz",
+    *modRate = "modRate", *modDepth = "modDepth", *spread = "spread", *mix = "mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1439,11 +1452,106 @@ private:
     dsp::GrainDelay engine;
 };
 
+// ---- Drum Bus --------------------------------------------------------
+class DrumBusEffect final : public Effect {
+public:
+    DrumBusEffect() : Effect(catalog[29], layout()) {
+        drive = parameter(drumbus::drive); crunch = parameter(drumbus::crunch);
+        threshold = parameter(drumbus::threshold); ratio = parameter(drumbus::ratio);
+        attack = parameter(drumbus::attack); release = parameter(drumbus::release);
+        transients = parameter(drumbus::transients); boomHz = parameter(drumbus::boomHz);
+        boomDb = parameter(drumbus::boomDb); mix = parameter(drumbus::mix); output = parameter(drumbus::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::DrumBus::Settings settings() const noexcept {
+        return {drive->get(), crunch->get(), threshold->get(), ratio->get(),
+                attack->get(), release->get(), transients->get(),
+                boomHz->get(), boomDb->get(), mix->get(), output->get()};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(drumbus::drive, "Drive", {0, 24, 6}, 6, dbFormat()));
+        l.add(floatParameter(drumbus::crunch, "Crunch", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(drumbus::threshold, "Threshold", {-40, 0, -18}, -12, dbFormat()));
+        l.add(floatParameter(drumbus::ratio, "Ratio", {1, 20, 4}, 3,
+            Format{[](float v, int) { return juce::String(v, 1) + ":1"; },
+                   [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(drumbus::attack, "Attack", {0.1f, 100, 10}, 10, millisecondsFormat()));
+        l.add(floatParameter(drumbus::release, "Release", {10, 500, 80}, 80, millisecondsFormat()));
+        l.add(floatParameter(drumbus::transients, "Transients", {-1, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(drumbus::boomHz, "Boom Freq", {30, 200, 80}, 80, frequencyFormat()));
+        l.add(floatParameter(drumbus::boomDb, "Boom", {-12, 12, 0}, 0, dbFormat()));
+        l.add(floatParameter(drumbus::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(drumbus::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *crunch{}, *threshold{}, *ratio{}, *attack{}, *release{},
+        *transients{}, *boomHz{}, *boomDb{}, *mix{}, *output{};
+    dsp::DrumBus engine;
+};
+
+// ---- Echo --------------------------------------------------------
+class EchoEffect final : public Effect {
+public:
+    EchoEffect() : Effect(catalog[30], layout()) {
+        time = source(echo::time); feedback = source(echo::feedback);
+        hp = source(echo::hpHz); lp = source(echo::lpHz);
+        modR = source(echo::modRate); modD = source(echo::modDepth);
+        spread = source(echo::spread); mix = source(echo::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        const auto s = settings();
+        lastTimeMs.store(s.timeMs, std::memory_order_relaxed);
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s);
+    }
+    double getTailLengthSeconds() const override {
+        return dsp::delayTailSeconds(lastTimeMs.load(std::memory_order_relaxed), value(feedback));
+    }
+    dsp::Echo::Settings settings() const noexcept {
+        return {value(time), value(feedback), value(hp), value(lp),
+                value(modR), value(modD), value(spread), value(mix)};
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(echo::time, "Time", {1, 2000, 300}, 350, millisecondsFormat()));
+        l.add(floatParameter(echo::feedback, "Feedback", {0, 0.95f, 0}, 0.4f, percentFormat()));
+        l.add(floatParameter(echo::hpHz, "HP", {20, 2000, 200}, 80, frequencyFormat()));
+        l.add(floatParameter(echo::lpHz, "LP", {200, 20000, 4000}, 12000,
+            Format{[](float v, int) { return v >= 19999.0f ? juce::String("Open") : formatFrequency(v); },
+                   [](const juce::String& t) { return t.containsIgnoreCase("open") ? 20000.0f : parseFrequency(t); }}));
+        l.add(floatParameter(echo::modRate, "Mod Rate", {0.01f, 20, 1}, 0.5f,
+            Format{[](float v, int) { return juce::String(v, 2) + " Hz"; }, [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(echo::modDepth, "Mod Depth", {0, 1, 0}, 0.3f, percentFormat()));
+        l.add(floatParameter(echo::spread, "Spread", {0, 1, 0}, 0.5f, percentFormat()));
+        l.add(floatParameter(echo::mix, "Mix", {0, 1, 0}, 0.3f, percentFormat()));
+        return l;
+    }
+    Source time, feedback, hp, lp, modR, modD, spread, mix;
+    std::atomic<double> lastTimeMs{350.0};
+    dsp::Echo engine;
+};
+
 // ---- Looper ---------------------------------------------------------------------
 
 class LooperEffect final : public Effect {
 public:
-    LooperEffect() : Effect(catalog[29], layout()) {
+    LooperEffect() : Effect(catalog[31], layout()) {
         for (std::size_t l = 0; l < lanes.size(); ++l)
             lanes[l] = {source(looper::record[l]), source(looper::mute[l]), source(looper::undo[l]), source(looper::clear[l]), source(looper::level[l])};
         stop = source(looper::stop); snap = source(looper::snap); feedback = source(looper::feedback); dry = source(looper::dry);
@@ -1631,7 +1739,9 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[26].id) return std::make_unique<CabinetAmpEffect>();
     if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
     if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
-    if (id == catalog[29].id) return std::make_unique<LooperEffect>();
+    if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
+    if (id == catalog[30].id) return std::make_unique<EchoEffect>();
+    if (id == catalog[31].id) return std::make_unique<LooperEffect>();
     return {};
 }
 
