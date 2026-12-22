@@ -2625,6 +2625,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "MIDI FX automation names a device that does not exist."; return false;
         }
     }
+    if (formatVersion < 149) {   // PARITY-15: synth setting lanes
+        const bool lanes = std::any_of(parsed.timeline.automationLanes.begin(), parsed.timeline.automationLanes.end(),
+            [](const auto& lane) { return *automation::synthKey(lane.parameter) != 0; });
+        const bool stamps = std::any_of(parsed.automationLinks.stamps.begin(), parsed.automationLinks.stamps.end(),
+            [](const auto& stamp) { return stamp.parameterId.empty() && *automation::synthKey(stamp.parameter) != 0; });
+        if (lanes || stamps) { error = "Synth setting automation requires format 149."; return false; }
+    }
     if (formatVersion >= 88) {   // the VCA faders: all of them, each a level and a mute
         const auto* values = rootObject->getProperty("vcas").getArray();
         if (values == nullptr || values->size() != maxVcas) { error = "Invalid VCA faders."; return false; }

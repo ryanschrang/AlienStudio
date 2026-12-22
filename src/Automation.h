@@ -7,11 +7,23 @@
 
 namespace alien::automation {
 // A send's lane follows its return's slot (sendA is always return A), so removing a return never moves another's curve.
-enum class Parameter : int { volume = 0, pan = 1, sendA = 2, sendB = 3, sendC = 4, sendD = 5, sendE = 6, sendF = 7, sendG = 8, sendH = 9 };
-inline constexpr int parametersPerTrack = 2 + maxReturns;
-static_assert(static_cast<int>(Parameter::sendH) == parametersPerTrack - 1, "one send lane per return slot");
+enum class Parameter : int { volume = 0, pan = 1, sendA = 2, sendB = 3, sendC = 4, sendD = 5, sendE = 6, sendF = 7, sendG = 8, sendH = 9,
+    // PARITY-15: settings of the track's built-in synth; a value is the setting's knob position, 0 to 1.
+    synthCutoff = 10, synthResonance = 11, synthFilterEnv = 12, synthDrive = 13, synthCrush = 14, synthChorus = 15 };
+inline constexpr int synthParameterCount = 6;
+inline constexpr int parametersPerTrack = 2 + maxReturns + synthParameterCount;
+static_assert(static_cast<int>(Parameter::synthChorus) == parametersPerTrack - 1, "one send lane per return slot, then the synth's");
 inline bool validParameter(Parameter p) noexcept { return static_cast<int>(p) >= 0 && static_cast<int>(p) < parametersPerTrack; }
-inline int sendIndex(Parameter p) noexcept { return static_cast<int>(p) >= 2 && validParameter(p) ? static_cast<int>(p) - 2 : -1; }
+inline int sendIndex(Parameter p) noexcept { return static_cast<int>(p) >= 2 && static_cast<int>(p) < 2 + maxReturns ? static_cast<int>(p) - 2 : -1; }
+// The patch key a synth lane moves; empty for a mixer lane.
+inline const char* synthKey(Parameter p) noexcept {
+    switch (p) {
+    case Parameter::synthCutoff: return "cutoff"; case Parameter::synthResonance: return "resonance";
+    case Parameter::synthFilterEnv: return "filterEnv"; case Parameter::synthDrive: return "fxDrive";
+    case Parameter::synthCrush: return "fxCrush"; case Parameter::synthChorus: return "fxChorus";
+    default: return "";
+    }
+}
 inline float minimum(Parameter p) noexcept { return p == Parameter::pan ? -1.0f : 0.0f; }
 inline float maximum(Parameter p) noexcept { return p == Parameter::volume ? 2.0f : 1.0f; }
 // How a point moves to the next. Exponential (P0 WS-5, format 63) starts slowly and speeds up, either way.

@@ -320,7 +320,7 @@ static void editor() {
     editor.refresh();
     require(parameter->getSelectedId() == TrackAutomationEditor::macroBase + 3 && read->getToggleState(), "the macro stays chosen, its lane playing");
     track->setSelectedId(2, juce::sendNotificationSync);
-    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4 + 8, "a track without plugins offers its own lanes and its macros");
+    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4 + 6 + 8, "a track without plugins offers its own lanes, its synth settings and its macros");
 
     // The master and the Channel Rack (T1-09 part 5): only their plugins' parameters, and no track lane is ever made.
     editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{PluginRuntime::masterIndex, "Master"}, {PluginHost::channelRackChoices, "Channel Rack"}}; };

@@ -7,6 +7,7 @@
 // this file; a drag is previewed on a copy and committed once, so each gesture is
 // one undo step.
 #include "AudioGrooveExtract.h"
+#include "UserSynthPatchControls.h"
 #include "AudioGrooveWarp.h"
 #include "ClipBin.h"
 #include "ChordDetect.h"
@@ -4665,6 +4666,15 @@ private:
             items.add("Send " + letter + (ret.name != defaultReturnName(r) ? " (" + ret.name + ")" : juce::String{}));
             ids.add(3 + r);
         }
+        // PARITY-15: a lane per synth setting the track's patch uses; the id is the parameter plus one, as for the others.
+        if (trackChosen() && selectedTrack() < controller.document().trackCount())
+            if (const auto patch = user_synth::synthPatchOf(controller.document().tracks[static_cast<std::size_t>(selectedTrack())].settings))
+                for (int p = 2 + maxReturns; p < automation::parametersPerTrack; ++p)
+                    if (const auto* control = user_synth::controlFor(automation::synthKey(static_cast<automation::Parameter>(p)));
+                        control != nullptr && control->appliesTo(*patch)) {
+                        items.add("Synth " + juce::String(control->label).toLowerCase());
+                        ids.add(p + 1);
+                    }
         auto plugins = pluginParameters ? pluginParameters(selectedRack()) : std::vector<PluginParameter>{};
         juce::StringArray macros;
         if (const auto rack = macroRack())
