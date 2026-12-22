@@ -116,6 +116,14 @@ static void songWarpCommandChecks() {
         require(flat[1].tick == 240 && flat[2].tick == 480, "with no timing the transients still land on their sixteenths");
         require(alien::groove::applyToWarp({{0, 0.0}, {250, 0.26}, {262, 0.27}, {bar, 2.0}}, swing, {}, 0).size() == 3, "a marker that would land on its neighbour is dropped");
         require(alien::groove::applyToWarp({{0, 0.0}, {bar, 2.0}}, swing, {}, 0).size() == 2 && alien::groove::applyToWarp(found, swing, {101}, 0) == found, "no transients or a bad setting leaves the markers alone");
+        const auto weak = alien::groove::applyToWarp(found, swing, {}, 0, 50);
+        require(weak[1].tick == 260 && weak[2].tick == 467 && alien::groove::applyToWarp(found, swing, {}, 0, 0) == found && alien::groove::applyToWarp(found, swing, {}, 0, 100) == full,
+                "strength moves each transient part of the way from where it was to the groove, 0 leaves it and 100 is the full groove");
+        const auto loose = alien::groove::applyToWarp(found, swing, {}, 0, 100, 100);
+        require(loose == alien::groove::applyToWarp(found, swing, {}, 0, 100, 100) && loose != full && tl::validWarp(loose) && loose.size() == 4
+                && std::abs(loose[1].tick - 270) <= 30 && std::abs(loose[2].tick - 460) <= 30 && loose.front() == found.front() && loose.back() == found.back(),
+                "humanize shifts markers by at most 30 ticks, the same way every time, and the ends stay");
+        require(alien::groove::applyToWarp(found, swing, {}, 0, 101) == found && alien::groove::applyToWarp(found, swing, {}, 0, 100, -1) == found, "a strength or humanize outside 0..100 leaves the markers alone");
         require(alien::groove::applyToWarp(found, swing, {}, bar)[1].tick == 270 && alien::groove::applyToWarp(found, swing, {}, 240)[1].tick == 220,
                 "the sixteenth is counted from the Song's grid, where the clip's content starts");
     }
