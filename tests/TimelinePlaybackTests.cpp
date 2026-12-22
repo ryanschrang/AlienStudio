@@ -1678,13 +1678,13 @@ static void liveRepitchChecks() {
     require(allocationCount == allocations, "live Re-Pitch does not allocate on the callback");
 }
 
-static void liveStretchChecks() {   // WARP-04
+static void liveStretchChecks(WarpMode mode = WarpMode::stretch) {   // WARP-04, and PARITY-16's Beats and Texture
     const auto input = makeSine(4, 400);
     auto song = newSong(2);
     song->clips[0][0].audio = &input;
     auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
     region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};   // 4 beats play the first 2 seconds: the source runs at 1x at 120 BPM
-    region.warpMode = WarpMode::stretch;
+    region.warpMode = mode;
     const auto id = place(*song, region);
     require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveStretch() && !song->timeline.find(id)->needsWarpCache(),
             "a Live Stretch region publishes without a cache");
@@ -1718,6 +1718,56 @@ static void liveStretchChecks() {   // WARP-04
     const auto allocations = allocationCount;
     rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
     require(allocationCount == allocations, "Live Stretch does not allocate on the callback");
+}
+
+// PARITY-16: Live Stretch reads a streamed (disk) clip through a window the engine keeps loaded.
+struct SineFile final : alien::DiskAudioFile {
+    SineFile(std::int64_t frameCount) : DiskAudioFile(48000.0, 1, frameCount) {}
+    struct Reader final : alien::DiskAudioReader {
+        explicit Reader(const SineFile& f) : file(f) {}
+        bool read(std::int64_t start, float* left, float* right, int count) override {
+            for (int n = 0; n < count; ++n) {
+                const auto at = start + n;
+                const float v = at >= 0 && at < file.frames ? static_cast<float>(0.8 * std::sin(2.0 * 3.14159265358979323846 * 400.0 * static_cast<double>(at) / 48000.0)) : 0.0f;
+                left[n] = v;
+                if (right != nullptr) right[n] = v;
+            }
+            return true;
+        }
+        const SineFile& file;
+    };
+    std::unique_ptr<alien::DiskAudioReader> open() const override { return std::make_unique<Reader>(*this); }
+};
+
+static void streamedLiveStretchChecks() {
+    alien::SessionAudioClip streamed;
+    streamed.sampleRate = 48000; streamed.channels = 1; streamed.frames = 48000 * 4;
+    streamed.streamSource = std::make_shared<SineFile>(static_cast<std::int64_t>(streamed.frames));
+    require(streamed.streamed() && streamed.valid(), "a streamed test clip");
+    auto song = newSong(2);
+    song->clips[0][0].audio = &streamed;
+    auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
+    region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};
+    region.warpMode = WarpMode::beats;
+    const auto id = place(*song, region);
+    require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveStretch(), "a streamed Live Stretch region publishes");
+
+    Rig rig;
+    rig.publish(song);
+    require(song->windowFor(id) != nullptr, "publishing opens a disk window for the streamed region");
+    for (int i = 0; i < 400 && !song->windowFor(id)->ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    require(song->windowFor(id)->ready(), "the disk window loads");
+    rig.seek(0); rig.play(); rig.render(9600);
+    double energy = 0.0; int crossings = 0;
+    for (int i = 4801; i < 9600; ++i) { if (rig.out[static_cast<std::size_t>(i - 1)] <= 0 && rig.out[static_cast<std::size_t>(i)] > 0) ++crossings; energy += rig.out[static_cast<std::size_t>(i)] * rig.out[static_cast<std::size_t>(i)]; }
+    require(std::sqrt(energy / 4799.0) > 0.1, "a streamed Live Stretch region plays");
+    // 400 Hz over 0.1 s is 40 rising crossings: the pitch is kept.
+    require(std::abs(crossings - 40) <= 3, "the streamed stretch keeps the pitch");
+
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "streamed Live Stretch does not allocate on the callback");
 }
 
 static void warpedPlaybackChecks() {
@@ -1789,7 +1839,10 @@ static void denseSongPlaybackTests() {
 int main() {
     timed("dense Song", denseSongPlaybackTests);
     timed("live Re-Pitch", liveRepitchChecks);
-    timed("live Stretch", liveStretchChecks);
+    timed("live Stretch", [] { liveStretchChecks(); });
+    timed("live Stretch (Beats)", [] { liveStretchChecks(WarpMode::beats); });
+    timed("live Stretch (Texture)", [] { liveStretchChecks(WarpMode::texture); });
+    timed("live Stretch (streamed)", streamedLiveStretchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("track playlists", playlistPlaybackTests);
