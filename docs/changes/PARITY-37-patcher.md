@@ -1,0 +1,2 @@
+checklist-id: RACK-01
+checklist: PARITY-37: a rack has a Patcher (Parallel menu > Patcher): each FX and the rack's input and output are nodes, connections carry a level, loops are refused, and paths of different latency are lined up before they meet; project format 154 (PatcherGraphTests, PluginRuntime and ParallelChainCommand tests; edited from a menu, no drawn node view yet; not heard in the app).

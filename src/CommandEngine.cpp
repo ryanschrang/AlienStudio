@@ -427,6 +427,13 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
                               : c->freqSplit ? "Split " + detail::rackTitle(d, c->stage, c->rack) + " into " + juce::String(c->chains) + " frequency bands"
                               : c->midSide ? "Split " + detail::rackTitle(d, c->stage, c->rack) + " into mid and side chains"
                               : "Split " + detail::rackTitle(d, c->stage, c->rack) + " into " + juce::String(c->chains) + " parallel chains";
+    if (const auto* c = std::get_if<SetPatcher>(&command)) {
+        const auto node = [](int n) { return n == -1 ? juce::String("the input") : n == -2 ? juce::String("the output") : "FX " + juce::String(n + 1); };
+        const auto rack = detail::rackTitle(d, c->stage, c->rack);
+        return c->op == 0 ? "Turn off the Patcher on " + rack : c->op == 1 ? "Turn on the Patcher on " + rack
+             : c->op == 2 ? "Patch " + node(c->from) + " to " + node(c->to) + " on " + rack + " at level " + juce::String(c->gain, 2)
+                          : "Unpatch " + node(c->from) + " from " + node(c->to) + " on " + rack;
+    }
     if (const auto* c = std::get_if<SetParallelChain>(&command))
         return "Set chain " + juce::String(c->chain + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to level " + juce::String(c->gain, 2)
              + ", pan " + juce::String(c->pan, 2) + (c->mute ? ", muted" : "") + (c->crossover > 0.0 ? ", crossover " + juce::String(c->crossover, 0) + " Hz" : juce::String());
@@ -1464,6 +1471,9 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { device_edit::Edit e{Kind::label, c->stage, c->rack, c->slot}; e.label = c->label; return e; }
     if (const auto* c = std::get_if<SetParallelRack>(&command)) {
         device_edit::Edit e{Kind::setChains, c->stage, c->rack}; e.chains = c->chains; e.selectorOn = c->selectorOn; e.selector = static_cast<float>(c->selector); e.midSide = c->midSide; e.freqSplit = c->freqSplit; return e;
+    }
+    if (const auto* c = std::get_if<SetPatcher>(&command)) {
+        device_edit::Edit e{Kind::setPatcher, c->stage, c->rack}; e.patchOp = c->op; e.slot = c->from; e.to = c->to; e.gain = static_cast<float>(c->gain); return e;
     }
     if (const auto* c = std::get_if<SetParallelChain>(&command)) {
         device_edit::Edit e{Kind::setChainMix, c->stage, c->rack}; e.chain = c->chain; e.gain = static_cast<float>(c->gain); e.pan = static_cast<float>(c->pan); e.mute = c->mute; e.crossover = static_cast<float>(c->crossover); return e;

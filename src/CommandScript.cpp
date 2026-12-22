@@ -119,6 +119,10 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chain", c->chain);
         object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); object->setProperty("crossover", c->crossover); return result;
     }
+    if (const auto* c = std::get_if<SetPatcher>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("op", c->op);
+        object->setProperty("from", c->from); object->setProperty("to", c->to); object->setProperty("gain", c->gain); return result;
+    }
     if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("count", c->count); return result;
     }
@@ -746,6 +750,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[239] = juce::StringArray{"stage", "rack", "count"};
     allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
     allowed[241] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
+    allowed[243] = juce::StringArray{"stage", "rack", "op", "from", "to", "gain"};
     allowed[242] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1351,6 +1356,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 243: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), op = integer("op"), from = integer("from"), to = integer("to"); const double gain = number("gain");
+            const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
+            if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (ok) command = SetPatcher{*stage, rack, op, from, to, gain};
+            break;
+        }
         case 242: {
             FileNaming n;
             n.take = text("take"); n.loop = text("loop"); n.render = text("render"); n.exportName = text("export");
