@@ -209,7 +209,7 @@ inline juce::String preparePluginPreset(const PluginState& source, bool instrume
     if (!fault::guarded([&] { delete raw; }, fault))
         return "The plugin failed while closing the preset preview. Its previous sound is kept.";
     if (why.isNotEmpty()) return why;
-    if (bytes.getSize() > static_cast<std::size_t>(maxPluginStateChars / 4 * 3))
+    if (bytes.getSize() > static_cast<std::size_t>(maxStateCharsFor(source.descriptionXml) / 4 * 3))
         return "The preset exceeds the saved plugin state limit.";
     state = bytes.toBase64Encoding();
     return {};
@@ -970,7 +970,7 @@ public:
             runtime.markFaulted(*entry, rack, slot, PluginPhase::saveState, fault);
             return "The plugin failed while capturing its previous sound.";
         }
-        if (bytes.getSize() > static_cast<std::size_t>(maxPluginStateChars / 4 * 3))
+        if (bytes.getSize() > static_cast<std::size_t>(maxStateCharsFor(saved.descriptionXml) / 4 * 3))
             return "The current plugin state exceeds the saved state limit.";
         before = saved;
         before.stateBase64 = bytes.toBase64Encoding();

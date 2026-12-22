@@ -58,7 +58,7 @@ inline juce::String refusal(const ProjectDocument& d, const Prepared& edit, bool
     if (beforeCapture) expected.stateBase64 = edit.before.stateBase64;
     if (expected != edit.before) return "The plugin changed while preparing the preset. Try again.";
     juce::MemoryBlock bytes;
-    if (edit.state.length() > maxPluginStateChars || !bytes.fromBase64Encoding(edit.state))
+    if (!stateFits(device.descriptionXml, edit.state) || !bytes.fromBase64Encoding(edit.state))
         return "The preset has invalid or oversized plugin state.";
     return {};
 }
