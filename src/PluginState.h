@@ -221,6 +221,7 @@ struct ParallelRack {
     std::array<ChainMix, maxParallelChains> mix{};
     bool selectorOn{false};
     float selector{0.0f};
+    bool midSide{false};   // PARITY-37 (format 152): two chains, the first hearing the mid (L+R)/2 and the second the side (L-R)/2
     bool operator==(const ParallelRack&) const = default;
     bool active() const noexcept { return chains >= 2; }
     bool isDefault() const { return *this == ParallelRack{}; }
@@ -231,6 +232,7 @@ struct ParallelRack {
             const auto& m = mix[static_cast<std::size_t>(c)];
             if (!m.valid() || (c >= chains && !m.isDefault())) return false;
         }
+        if (midSide && (chains != 2 || selectorOn)) return false;
         return chains >= 2 || (!selectorOn && selector == 0.0f);
     }
     // How loud chain `c` is from the selector alone: 1 on the chain, falling to 0 a whole chain away.
@@ -421,6 +423,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
         }
         po->setProperty("mix", mix);
         if (rack.parallel.selectorOn) { po->setProperty("selector", static_cast<double>(rack.parallel.selector)); }
+        if (rack.parallel.midSide) po->setProperty("midSide", true);   // format 152
         o->setProperty("parallel", par);
     }
     // Format 40: written only when a macro is named, moved or mapped.
@@ -598,6 +601,10 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
         if (po->hasProperty("selector")) {
             if (!number(po->getProperty("selector"), rack.parallel.selector)) return false;
             rack.parallel.selectorOn = true;
+        }
+        if (po->hasProperty("midSide")) {
+            if (!po->getProperty("midSide").isBool()) return false;
+            rack.parallel.midSide = static_cast<bool>(po->getProperty("midSide"));
         }
     }
     if (o->hasProperty("macros")) {   // absent before format 40, and when every macro is untouched

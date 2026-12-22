@@ -359,9 +359,9 @@ public:
             if (state && std::any_of(state->effects.begin(), state->effects.end(), [instance](const auto& fx) { return fx.instanceId == instance; }))
                 pluginHost.setParameterFromControl({instance, parameter.toStdString()}, value);
         };
-        pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector) {
+        pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector, bool midSide) {
             const auto [stage, rack] = pluginRackAddress();
-            runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector});
+            runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, midSide});
         };
         pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute) {
             const auto [stage, rack] = pluginRackAddress();

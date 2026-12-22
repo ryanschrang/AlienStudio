@@ -659,6 +659,15 @@ public:
         if(rack.frozen)return 0;
         return std::clamp(instrumentLatency(rack) + effectsLatency(rack),0,maxDelay);
     }
+    // PARITY-37: chain 0 of a mid/side rack hears the mid (L+R)/2 on both channels, chain 1 the side (L-R)/2 as (S, -S), so
+    // two chains that pass their input through sum back to the original: L = M + S, R = M - S.
+    static void encodeMidSide(juce::AudioBuffer<float>& b, int chain, int samples) noexcept {
+        auto* l = b.getWritePointer(0); auto* r = b.getWritePointer(1);
+        for (int i = 0; i < samples; ++i) {
+            const float mid = 0.5f * (l[i] + r[i]), side = 0.5f * (l[i] - r[i]);
+            l[i] = chain == 0 ? mid : side; r[i] = chain == 0 ? mid : -side;
+        }
+    }
     // Runs a rack's FX on `buffer`: one after the other, or (parallel chains) each chain on its own copy of the input,
     // lined up behind the slowest chain, then mixed by level and pan. A muted or faded-out chain still runs, so its
     // tail is there when it comes back. Level changes ramp across the block. No allocation, no lock.
@@ -674,6 +683,7 @@ public:
         chainMix.clear(0, samples);
         for (int c = 0; c < rack.parallel.chains; ++c) {
             for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
+            if (rack.parallel.midSide) encodeMidSide(chainScratch, c, samples);
             for (int i = 0; i < rack.effectCount; ++i)
                 if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), chainScratch, emptyMidi, samples); }
             align(lines[static_cast<std::size_t>(c)], chainScratch, samples, slowest - chainLatency(rack, c));

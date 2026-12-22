@@ -424,6 +424,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
              + " at level " + juce::String(c->gain, 2);
     if (const auto* c = std::get_if<SetParallelRack>(&command))
         return c->chains == 0 ? "Turn off parallel chains on " + detail::rackTitle(d, c->stage, c->rack)
+                              : c->midSide ? "Split " + detail::rackTitle(d, c->stage, c->rack) + " into mid and side chains"
                               : "Split " + detail::rackTitle(d, c->stage, c->rack) + " into " + juce::String(c->chains) + " parallel chains";
     if (const auto* c = std::get_if<SetParallelChain>(&command))
         return "Set chain " + juce::String(c->chain + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to level " + juce::String(c->gain, 2)
@@ -1461,7 +1462,7 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return device_edit::Edit{Kind::bypass, c->stage, c->rack, c->slot, -1, c->bypassed};
     if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { device_edit::Edit e{Kind::label, c->stage, c->rack, c->slot}; e.label = c->label; return e; }
     if (const auto* c = std::get_if<SetParallelRack>(&command)) {
-        device_edit::Edit e{Kind::setChains, c->stage, c->rack}; e.chains = c->chains; e.selectorOn = c->selectorOn; e.selector = static_cast<float>(c->selector); return e;
+        device_edit::Edit e{Kind::setChains, c->stage, c->rack}; e.chains = c->chains; e.selectorOn = c->selectorOn; e.selector = static_cast<float>(c->selector); e.midSide = c->midSide; return e;
     }
     if (const auto* c = std::get_if<SetParallelChain>(&command)) {
         device_edit::Edit e{Kind::setChainMix, c->stage, c->rack}; e.chain = c->chain; e.gain = static_cast<float>(c->gain); e.pan = static_cast<float>(c->pan); e.mute = c->mute; return e;

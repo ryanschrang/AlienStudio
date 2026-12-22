@@ -46,6 +46,11 @@ static void parallelChainCommandChecks() {
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 0}, capture, rebuild).changed && !rack.parallel.active() && rack.parallel.isDefault()
             && rack.effects[0].chain == 0 && rack.effects[1].chain == 0, "turning chains off returns to a serial rack");
 
+    // PARITY-37: a mid/side split is two chains; any other chain count turns it off.
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0, true}, capture, rebuild).changed && rack.parallel.midSide && rack.parallel.chains == 2 && rack.valid(), "a mid/side split is on");
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 3}, capture, rebuild).changed && !rack.parallel.midSide, "three chains turn the mid/side split off");
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 0}, capture, rebuild).changed || rack.parallel.isDefault(), "fixture: serial again");
+
     // Refusals change nothing.
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2}, capture, rebuild).changed, "fixture: chains on again");
     auto before = d;
@@ -58,6 +63,7 @@ static void parallelChainCommandChecks() {
     refusedWith(cmd::SetParallelRack{RackStage::track, 0, 5}, "2 to 4", "five chains is too many");
     refusedWith(cmd::SetParallelRack{RackStage::track, 0, 2, true, 1.5}, "selector", "a selector past 1 is refused");
     refusedWith(cmd::SetParallelRack{RackStage::track, 0, 0, true}, "needs parallel chains", "a selector with no chains is refused");
+    refusedWith(cmd::SetParallelRack{RackStage::track, 0, 3, false, 0.0, true}, "exactly two chains", "a mid/side split of three chains is refused");
     refusedWith(cmd::SetParallelRack{RackStage::track, 9, 2}, "no plugin rack", "a rack that does not exist is refused");
     refusedWith(cmd::SetParallelChain{RackStage::track, 0, 2, 1, 0, false}, "no chain 3", "a chain that does not exist is refused");
     refusedWith(cmd::SetParallelChain{RackStage::track, 0, 0, 5.0, 0, false}, "level", "a level past +12 dB is refused");
@@ -82,6 +88,9 @@ static void parallelChainCommandChecks() {
     const auto parsedRack = cmd::parse("SetParallelRack", cmd::arguments(cmd::SetParallelRack{RackStage::bus, 1, 3, true, 0.75}), error);
     const auto* pr = parsedRack ? std::get_if<cmd::SetParallelRack>(&*parsedRack) : nullptr;
     require(pr && pr->stage == RackStage::bus && pr->rack == 1 && pr->chains == 3 && pr->selectorOn && pr->selector == 0.75, "SetParallelRack arguments round-trip");
+    const auto parsedMs = cmd::parse("SetParallelRack", cmd::arguments(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0, true}), error);
+    const auto* pm = parsedMs ? std::get_if<cmd::SetParallelRack>(&*parsedMs) : nullptr;
+    require(pm && pm->chains == 2 && pm->midSide, "a mid/side SetParallelRack round-trips");
     const auto parsedChain = cmd::parse("SetParallelChain", cmd::arguments(cmd::SetParallelChain{RackStage::track, 2, 1, 1.5, -0.5, true}), error);
     const auto* pc = parsedChain ? std::get_if<cmd::SetParallelChain>(&*parsedChain) : nullptr;
     require(pc && pc->rack == 2 && pc->chain == 1 && pc->gain == 1.5 && pc->pan == -0.5 && pc->mute, "SetParallelChain arguments round-trip");
@@ -102,6 +111,13 @@ static void parallelChainCommandChecks() {
         require(saved.valid(), "fixture: a valid parallel rack");
         alien::PluginRackState loaded;
         require(alien::rackFromVar(alien::rackToVar(saved), loaded) && loaded == saved && loaded.effects[1].chain == 1 && loaded.parallel.mix[1].mute, "a rack with chains round-trips");
+        auto ms = saved; ms.parallel.selectorOn = false; ms.parallel.selector = 0.0f; ms.parallel.midSide = true;
+        alien::PluginRackState msLoaded;
+        require(ms.valid() && alien::rackFromVar(alien::rackToVar(ms), msLoaded) && msLoaded == ms && msLoaded.parallel.midSide, "a mid/side rack round-trips");
+        auto msBad = ms; msBad.parallel.selectorOn = true; msBad.parallel.selector = 0.5f;
+        require(!msBad.valid(), "a mid/side rack has no selector");
+        msBad = ms; msBad.parallel.chains = 3;
+        require(!msBad.valid(), "a mid/side rack has exactly two chains");
         auto bad = saved; bad.effects[0].chain = 2;
         require(!bad.valid(), "an FX in a chain the rack does not have is invalid");
         bad = saved; bad.parallel.mix[3].gain = 2.0f;
