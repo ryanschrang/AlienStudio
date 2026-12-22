@@ -135,6 +135,8 @@ public:
         ParallelRack parallel;
         std::array<float,maxParallelChains> chainLevel{};
         bool chainLevelKnown{};
+        std::array<float,patcher::maxEdges> patchGain{};   // PARITY-37: each Patcher edge's level as the last block ended, to ramp from
+        bool patchGainKnown{};
         Slot& slotAt(int index) noexcept {   // the instrument, an FX slot, a layer or a layer's effect
             if (index < 0) return instrument;
             if (index == midiEffectSlot) return midiEffect;
@@ -241,7 +243,7 @@ public:
     }
     // The count that applies now: never more than the rack holds, and none with parallel chains.
     static int postFaderCount(const Rack& rack) noexcept {
-        return rack.parallel.active() ? 0 : std::clamp(rack.postFader, 0, rack.effectCount);
+        return rack.parallel.routed() ? 0 : std::clamp(rack.postFader, 0, rack.effectCount);
     }
     // Audio thread: the FX after the fader, on the track's faded block. They run on a frozen track too, whose
     // audio was captured before the fader.
@@ -338,6 +340,7 @@ public:
         layerScratch.setSize(2, blockSize);
         chainScratch.setSize(2, blockSize); chainMix.setSize(2, blockSize);
         for (auto& b : bandBuffers) b.setSize(2, blockSize);
+        for (auto& b : patchNodes) b.setSize(2, blockSize);
         for (auto& m : channelMidi) m.ensureSize(rackChannelMidiBytes);
         channelScratch.setSize(2, blockSize);
         emptyMidi.ensureSize(65536);
@@ -499,6 +502,12 @@ public:
             for (int e = 0; e < chain.layerEffectCount[static_cast<std::size_t>(l)]; ++e) path += raw(chain.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]);
             latency = std::max(latency, path);
         }
+        if (chain.parallel.patch.on) {
+            int order[patcher::maxFx]{};
+            const int n = chain.parallel.patch.order(chain.effectCount, order);
+            const auto timing = patchTiming(chain, order, n, [&](const Slot& s) { return raw(s); });
+            return latency + timing.total;
+        }
         if (!chain.parallel.active()) {
             for (int i = 0; i < chain.effectCount; ++i) latency += raw(chain.effects[static_cast<std::size_t>(i)]);
             return latency;
@@ -637,6 +646,29 @@ public:
             latency += slotLatency(rack.layerEffects[static_cast<std::size_t>(layer)][static_cast<std::size_t>(e)]);
         return std::clamp(latency, 0, maxDelay);
     }
+    // PARITY-37, the Patcher: when each FX hears its input and puts out its output, in samples (the slowest path into it, then
+    // its own latency), and the latency of the rack's output. `order` is the graph's FX order; `latencyOf` gives a slot's latency.
+    struct PatchTiming { std::array<std::int64_t, patcher::maxFx> in{}, out{}; std::int64_t total{}; };
+    template <class LatencyOf>
+    static PatchTiming patchTiming(const Rack& rack, const int* order, int ordered, LatencyOf&& latencyOf) noexcept {
+        PatchTiming t;
+        const auto& patch = rack.parallel.patch;
+        const auto sourceOut = [&](int from) { return from == patcher::inputNode ? std::int64_t{0} : t.out[static_cast<std::size_t>(from)]; };
+        for (int k = 0; k < ordered; ++k) {
+            const int n = order[k];
+            std::int64_t arrival = 0;
+            for (int i = 0; i < patch.count; ++i) { const auto& e = patch.edges[static_cast<std::size_t>(i)]; if (e.to == n) arrival = std::max(arrival, sourceOut(e.from)); }
+            t.in[static_cast<std::size_t>(n)] = arrival;
+            t.out[static_cast<std::size_t>(n)] = arrival + latencyOf(rack.effects[static_cast<std::size_t>(n)]);
+        }
+        for (int i = 0; i < patch.count; ++i) { const auto& e = patch.edges[static_cast<std::size_t>(i)]; if (e.to == patcher::outputNode) t.total = std::max(t.total, sourceOut(e.from)); }
+        return t;
+    }
+    static int patchLatency(const Rack& rack) noexcept {
+        int order[patcher::maxFx]{};
+        const int n = rack.parallel.patch.order(rack.effectCount, order);
+        return static_cast<int>(std::clamp<std::int64_t>(patchTiming(rack, order, n, [](const Slot& s) { return static_cast<std::int64_t>(slotLatency(s)); }).total, 0, maxDelay));
+    }
     // One parallel chain's FX, one after the other (in slot order).
     static int chainLatency(const Rack& rack, int chain) noexcept {
         int latency = 0;
@@ -645,14 +677,16 @@ public:
     }
     // The slowest parallel chain: how long the faster ones wait for it. 0 for a serial rack.
     static int chainsLatency(const Rack& rack) noexcept {
-        if (rack.frozen || !rack.parallel.active()) return 0;
+        if (rack.frozen) return 0;
+        if (rack.parallel.patch.on) return patchLatency(rack);
+        if (!rack.parallel.active()) return 0;
         int slowest = 0;
         for (int c = 0; c < rack.parallel.chains; ++c) slowest = std::max(slowest, chainLatency(rack, c));
         return slowest;
     }
     // The FX stage of a rack: its slots one after the other, or its parallel chains side by side (the slowest).
     static int effectsLatency(const Rack& rack) noexcept {
-        if (rack.parallel.active()) return chainsLatency(rack);
+        if (rack.parallel.routed()) return chainsLatency(rack);
         int latency = 0;
         for (int i = 0; i < rack.effectCount; ++i) latency += slotLatency(rack.effects[i]);
         return std::clamp(latency, 0, maxDelay);
@@ -660,6 +694,47 @@ public:
     int rackLatency(const Rack& rack) const noexcept {
         if(rack.frozen)return 0;
         return std::clamp(instrumentLatency(rack) + effectsLatency(rack),0,maxDelay);
+    }
+    // PARITY-37, the Patcher: each FX hears the sum of the edges into it (lined up with the slowest, each at its level), the
+    // rack's output is the sum of the edges into it, and the FX run in an order where each has heard everything that feeds it.
+    // An edge's level ramps across the block. No allocation, no lock.
+    void runPatcher(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
+        samples = std::min(samples, blockSize);
+        const auto& patch = rack.parallel.patch;
+        int order[patcher::maxFx]{};
+        const int ordered = patch.order(rack.effectCount, order);
+        const auto timing = patchTiming(rack, order, ordered, [](const Slot& s) { return static_cast<std::int64_t>(slotLatency(s)); });
+        auto& lines = parallelDelays[static_cast<std::size_t>(rackIndex)];
+        int lineUsed = 0;
+        const auto feed = [&](int edgeIndex, juce::AudioBuffer<float>& into, std::int64_t arrival) {
+            const auto& e = patch.edges[static_cast<std::size_t>(edgeIndex)];
+            auto& source = e.from == patcher::inputNode ? buffer : patchNodes[static_cast<std::size_t>(e.from)];
+            const std::int64_t made = e.from == patcher::inputNode ? 0 : timing.out[static_cast<std::size_t>(e.from)];
+            const int wait = static_cast<int>(std::clamp<std::int64_t>(arrival - made, 0, maxDelay));
+            const juce::AudioBuffer<float>* heard = &source;
+            if (wait > 0) {
+                for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, source, ch, 0, samples);
+                if (lineUsed < static_cast<int>(lines.size())) align(lines[static_cast<std::size_t>(lineUsed++)], chainScratch, samples, wait);
+                else if (!shortBlock) { shortBlock = true; shortfalls.fetch_add(1, std::memory_order_acq_rel); }
+                heard = &chainScratch;
+            }
+            const float target = e.gain, from = rack.patchGainKnown ? rack.patchGain[static_cast<std::size_t>(edgeIndex)] : target;
+            rack.patchGain[static_cast<std::size_t>(edgeIndex)] = target;
+            if (from == 0.0f && target == 0.0f) return;
+            for (int ch = 0; ch < 2; ++ch) into.addFromWithRamp(ch, 0, heard->getReadPointer(ch), samples, from, target);
+        };
+        for (int k = 0; k < ordered; ++k) {
+            const int node = order[k];
+            auto& nodeBuffer = patchNodes[static_cast<std::size_t>(node)];
+            nodeBuffer.clear(0, samples);
+            for (int i = 0; i < patch.count; ++i) if (patch.edges[static_cast<std::size_t>(i)].to == node) feed(i, nodeBuffer, timing.in[static_cast<std::size_t>(node)]);
+            emptyMidi.clear();
+            process(rack.effects[static_cast<std::size_t>(node)], rackIndex, fxSlot(node), nodeBuffer, emptyMidi, samples);
+        }
+        chainMix.clear(0, samples);
+        for (int i = 0; i < patch.count; ++i) if (patch.edges[static_cast<std::size_t>(i)].to == patcher::outputNode) feed(i, chainMix, timing.total);
+        rack.patchGainKnown = true;
+        for (int ch = 0; ch < 2; ++ch) buffer.copyFrom(ch, 0, chainMix, ch, 0, samples);
     }
     // PARITY-37: chain 0 of a mid/side rack hears the mid (L+R)/2 on both channels, chain 1 the side (L-R)/2 as (S, -S), so
     // two chains that pass their input through sum back to the original: L = M + S, R = M - S.
@@ -675,6 +750,7 @@ public:
     // tail is there when it comes back. Level changes ramp across the block. No allocation, no lock.
     void runEffects(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
         if (rack.frozen) return;
+        if (rack.parallel.patch.on) { runPatcher(rack, rackIndex, buffer, samples); return; }
         if (!rack.parallel.active()) {
             for (int i = 0; i < rack.effectCount - postFaderCount(rack); ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), buffer, emptyMidi, samples); }
             return;
@@ -1220,7 +1296,7 @@ private:
         switch (stage) {
         case trackAlignment: case sourceAlignment: return maxSessionTracks + 1;    // the tracks and `live`
         case layerAlignment: return maxSessionTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
-        case parallelAlignment: return rackCount * maxParallelChains;             // each rack's parallel chains
+        case parallelAlignment: return rackCount * maxAlignLines;                 // each rack's parallel chains or Patcher waits
         case busAlignment: return 2 * maxBuses + maxReturns + 1;                   // bus chains, the tracks waiting for buses feeding a bus, sends, direct mix
         case returnAlignment: return maxReturns + 1;                               // return chains, dry mix
         case alignmentStageCount: break;
@@ -1408,7 +1484,9 @@ private:
     std::array<std::array<float,blockSize>,maxPluginChannels-2> wideScratch{};   // an instrument's channels past two
     std::array<Delay,maxSessionTracks+1> delays;
     std::array<std::array<Delay,1+maxInstrumentLayers>,maxSessionTracks> layerDelays;   // each track's instrument, then its layers
-    std::array<std::array<Delay,maxParallelChains>,rackCount> parallelDelays;   // each rack's parallel chains, waiting for the slowest
+    static constexpr int maxAlignLines = maxParallelChains;   // a rack's alignment lines: its parallel chains, or the Patcher's connections that must wait (4 at most; a fifth is not lined up and counts as a shortfall)
+    std::array<std::array<Delay,maxAlignLines>,rackCount> parallelDelays;   // each rack's parallel chains, waiting for the slowest
+    std::array<juce::AudioBuffer<float>, patcher::maxFx> patchNodes;   // PARITY-37: each FX's block in the Patcher
     std::array<juce::AudioBuffer<float>, alien::crossover::maxBands> bandBuffers;   // PARITY-37: one band per chain of a frequency split
     std::array<alien::crossover::BandSplitter, rackCount> bandSplitters;
     juce::AudioBuffer<float> chainScratch, chainMix;   // one parallel chain's audio, and the chains mixed so far

@@ -5,6 +5,7 @@
 #include "MacroFormula.h"
 #include "MacroShaper.h"
 #include "MacroLfo.h"
+#include "PatcherGraph.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -116,8 +117,8 @@ struct RackMacro {
     MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
     MacroEnvelope envelope;   // REQ-29, format 138: also moves the value with each note on a track
     MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
-    MacroShaper shaper;     // PARITY-34, format 154: a drawn row of steps that repeats with the tempo
-    MacroFormula formula;   // PARITY-34, format 154: an expression that bends the finished value
+    MacroShaper shaper;     // PARITY-34, format 155: a drawn row of steps that repeats with the tempo
+    MacroFormula formula;   // PARITY-34, format 155: an expression that bends the finished value
     bool operator==(const RackMacro&) const = default;
     bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault() && envelope.isDefault() && shaper.isDefault() && formula.isDefault(); }
     bool valid() const {
@@ -227,10 +228,13 @@ struct ParallelRack {
     std::array<ChainMix, maxParallelChains> mix{};
     bool selectorOn{false};
     float selector{0.0f};
+    patcher::Graph patch;   // PARITY-37 (format 154): the Patcher; when on, the rack has no parallel chains
     bool freqSplit{false};   // PARITY-37 (format 153): 2 to 4 chains, each hearing one band of a Linkwitz-Riley split; edges in ChainMix::crossover
     bool midSide{false};   // PARITY-37 (format 152): two chains, the first hearing the mid (L+R)/2 and the second the side (L-R)/2
     bool operator==(const ParallelRack&) const = default;
     bool active() const noexcept { return chains >= 2; }
+    // Parallel chains or a Patcher graph: the FX are not simply one after the other, and no FX runs after the fader.
+    bool routed() const noexcept { return chains >= 2 || patch.on; }
     bool isDefault() const { return *this == ParallelRack{}; }
     bool valid() const {
         if (chains != 0 && (chains < 2 || chains > maxParallelChains)) return false;
@@ -239,6 +243,7 @@ struct ParallelRack {
             const auto& m = mix[static_cast<std::size_t>(c)];
             if (!m.valid() || (c >= chains && !m.isDefault())) return false;
         }
+        if (patch.on && (chains != 0 || midSide || freqSplit)) return false;
         if (midSide && (chains != 2 || selectorOn || freqSplit)) return false;
         if (freqSplit) {
             if (chains < 2 || selectorOn || mix[static_cast<std::size_t>(chains - 1)].crossover != 0.0f) return false;
@@ -329,7 +334,8 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
-        if (postFader < 0 || postFader > static_cast<int>(effects.size()) || (postFader != 0 && parallel.active())) return false;
+        if (postFader < 0 || postFader > static_cast<int>(effects.size()) || (postFader != 0 && parallel.routed())) return false;
+        if (!parallel.patch.valid(static_cast<int>(effects.size()))) return false;
         if (midiEffect.size() > 1) return false;
         for (const auto& midi : midiEffect)
             if (midi.descriptionXml.isEmpty() || !midi.valid() || midi.sidechain != -1 || midi.chain != 0) return false;
@@ -431,7 +437,8 @@ inline juce::var rackToVar(const PluginRackState& rack) {
     }
     if (rack.postFader != 0) o->setProperty("postFader", rack.postFader);   // format 137
     // Format 81: written only when the rack has parallel chains.
-    if (!rack.parallel.isDefault()) {
+    const auto chainsOnly = [&] { auto c = rack.parallel; c.patch = {}; return c; }();
+    if (!chainsOnly.isDefault()) {
         auto par = juce::var(new juce::DynamicObject()); auto* po = par.getDynamicObject();
         po->setProperty("chains", rack.parallel.chains);
         juce::Array<juce::var> mix;
@@ -447,6 +454,16 @@ inline juce::var rackToVar(const PluginRackState& rack) {
         if (rack.parallel.midSide) po->setProperty("midSide", true);   // format 152
         if (rack.parallel.freqSplit) po->setProperty("freqSplit", true);   // format 153
         o->setProperty("parallel", par);
+    }
+    if (rack.parallel.patch.on) {   // format 154: the Patcher's edges (an empty list is a Patcher with nothing connected)
+        juce::Array<juce::var> edges;
+        for (int i = 0; i < rack.parallel.patch.count; ++i) {
+            const auto& e = rack.parallel.patch.edges[static_cast<std::size_t>(i)];
+            auto entry = juce::var(new juce::DynamicObject()); auto* eo = entry.getDynamicObject();
+            eo->setProperty("from", e.from); eo->setProperty("to", e.to); eo->setProperty("gain", static_cast<double>(e.gain));
+            edges.add(entry);
+        }
+        o->setProperty("patcher", edges);
     }
     // Format 40: written only when a macro is named, moved or mapped.
     if (rack.macros.touched()) {
@@ -486,7 +503,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 eo->setProperty("depth", static_cast<double>(m.envelope.depth));
                 mo->setProperty("envelope", envelope);
             }
-            if (!m.shaper.isDefault()) {   // format 154
+            if (!m.shaper.isDefault()) {   // format 155
                 auto shaper = juce::var(new juce::DynamicObject()); auto* so = shaper.getDynamicObject();
                 so->setProperty("on", m.shaper.on); so->setProperty("count", m.shaper.count); so->setProperty("division", m.shaper.division);
                 so->setProperty("depth", static_cast<double>(m.shaper.depth)); so->setProperty("smooth", static_cast<double>(m.shaper.smooth));
@@ -496,7 +513,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 so->setProperty("steps", steps);
                 mo->setProperty("shaper", shaper);
             }
-            if (!m.formula.isDefault()) {   // format 154
+            if (!m.formula.isDefault()) {   // format 155
                 auto formula = juce::var(new juce::DynamicObject()); auto* fo = formula.getDynamicObject();
                 fo->setProperty("on", m.formula.on); fo->setProperty("text", juce::String(m.formula.text));
                 mo->setProperty("formula", formula);
@@ -619,6 +636,18 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
             rack.layers.push_back(std::move(layer));
         }
     }
+    if (o->hasProperty("patcher")) {   // absent before format 154, and when the Patcher is off
+        const auto* edges = o->getProperty("patcher").getArray();
+        if (!edges || edges->size() > patcher::maxEdges) return false;
+        rack.parallel.patch.on = true;
+        for (const auto& value : *edges) {
+            const auto* eo = value.getDynamicObject();
+            if (!eo || !eo->getProperty("from").isInt() || !eo->getProperty("to").isInt()) return false;
+            const auto gain = eo->getProperty("gain");
+            if (!(gain.isDouble() || gain.isInt() || gain.isInt64())) return false;
+            rack.parallel.patch.edges[static_cast<std::size_t>(rack.parallel.patch.count++)] = {static_cast<int>(eo->getProperty("from")), static_cast<int>(eo->getProperty("to")), static_cast<float>(static_cast<double>(gain))};
+        }
+    }
     if (o->hasProperty("parallel")) {   // absent before format 81, and on a serial rack
         const auto* po = o->getProperty("parallel").getDynamicObject();
         if (!po || !po->getProperty("chains").isInt()) return false;
@@ -685,7 +714,7 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
             }
-            if (mo->hasProperty("shaper")) {   // format 154
+            if (mo->hasProperty("shaper")) {   // format 155
                 const auto* so = mo->getProperty("shaper").getDynamicObject();
                 if (!so || !so->getProperty("on").isBool() || !so->getProperty("count").isInt() || !so->getProperty("division").isInt()) return false;
                 auto& sh = macro.shaper;
@@ -698,7 +727,7 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 if (!number(so->getProperty("depth"), sh.depth) || !number(so->getProperty("smooth"), sh.smooth)
                     || !number(so->getProperty("phase"), sh.phase) || !sh.valid()) return false;
             }
-            if (mo->hasProperty("formula")) {   // format 154
+            if (mo->hasProperty("formula")) {   // format 155
                 const auto* fo = mo->getProperty("formula").getDynamicObject();
                 if (!fo || !fo->getProperty("on").isBool() || !fo->getProperty("text").isString()) return false;
                 macro.formula.on = static_cast<bool>(fo->getProperty("on"));

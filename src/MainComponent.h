@@ -363,6 +363,10 @@ public:
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, split == 1, split == 2});
         };
+        pluginPanel.onPatcher = [this](int op, int from, int to, double gain) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetPatcher{stage, rack, op, from, to, gain});
+        };
         pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute, double crossover) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute, crossover});

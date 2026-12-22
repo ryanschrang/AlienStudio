@@ -498,7 +498,7 @@ int main() {
         chainPanel.onParallelRack = [&](int n, bool on, double sel, int) { ++rackCalls; lastChains = n; lastOn = on; lastSel = sel; };
         chainPanel.onParallelChain = [&](int c, double g, double p, bool m, double) { ++chainCalls; lastChain = c; lastGain = g; lastPan = p; lastMute = m; };
         chainPanel.onEffectChain = [&](int slot, int to) { ++moves; lastSlot = slot; lastTo = to; };
-        check(chainPanel.parallelMenu().getNumItems() == 8, "a serial rack's menu offers series, 2 to 4 chains, a mid/side split and 2 to 4 band splits only");
+        check(chainPanel.parallelMenu().getNumItems() == 9, "a serial rack's menu offers series, 2 to 4 chains, a mid/side split, 2 to 4 band splits and the Patcher only");
         chainPanel.chooseParallel(2);
         check(rackCalls == 1 && lastChains == 2 && !lastOn, "choosing two chains asks for two chains, no selector");
         chainPanel.chooseParallel(10); chainPanel.chooseParallel(101); chainPanel.chooseParallel(20);

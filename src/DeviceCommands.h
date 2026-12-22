@@ -14,8 +14,9 @@ inline constexpr int maxEffects = maxEffectSlots;
 // addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
 // addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
 // setChains, setChainMix and setChain edit the rack's parallel chains (ROADMAP 6.3): setChains turns the chains on (2 to 4) or off
+// setPatcher (PARITY-37) edits the rack's Patcher graph: `patchOp` 0 turns it off, 1 on (wired in series), 2 connects `slot` to `to` at level `gain`, 3 disconnects them (-1 is the rack's input, -2 its output).
 // (0) and sets the selector; setChainMix sets one chain's level, pan and mute; setChain moves an FX slot to a chain.
-enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain, label, setPostFader };   // label (REQ-16): give a device a name of the user's
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain, label, setPostFader, setPatcher };   // label (REQ-16): give a device a name of the user's
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
@@ -36,9 +37,11 @@ struct Edit {
     float selector{0.0f};                    // setChains
     float crossover{0.0f};                   // setChainMix: the edge above the chain in a frequency split, Hz (0 = default)
     bool freqSplit{false};                   // setChains: each chain hears one band of the signal (PARITY-37)
+    int patchOp{0};                          // setPatcher
     bool midSide{false};                     // setChains: two chains that hear the mid and the side (PARITY-37)
     juce::String label;                      // label: the new name, empty to go back to the plugin's own
 };
+inline bool patchKind(Kind k) noexcept { return k == Kind::setPatcher; }
 inline bool chainKind(Kind k) noexcept { return k == Kind::setChains || k == Kind::setChainMix || k == Kind::setChain; }
 inline bool layerKind(Kind k) noexcept {
     return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer || k == Kind::addLayerEffect || k == Kind::removeLayerEffect;
@@ -73,11 +76,30 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before editing its instrument or effects.";
     if (e.kind == Kind::setPostFader) {
         if (e.stage != RackStage::track) return "Only a track has post-fader effects.";
-        if (rack->parallel.active() && e.to != 0) return "Turn off parallel chains first.";
+        if (rack->parallel.routed() && e.to != 0) return "Turn off parallel chains or the Patcher first.";
         return e.to >= 0 && e.to <= static_cast<int>(rack->effects.size()) ? juce::String{} : "This track has " + juce::String(static_cast<int>(rack->effects.size())) + " FX.";
+    }
+    if (patchKind(e.kind)) {
+        const int fx = static_cast<int>(rack->effects.size());
+        const auto& patch = rack->parallel.patch;
+        if (e.patchOp < 0 || e.patchOp > 3) return "The Patcher is turned off (0), on (1), or connects (2) or disconnects (3) two nodes.";
+        if (e.patchOp == 0) return {};
+        if (e.patchOp == 1) {
+            if (rack->parallel.active()) return "Turn off parallel chains first.";
+            if (fx > patcher::maxFx) return "A patched rack holds at most " + juce::String(patcher::maxFx) + " FX.";
+            return rack->postFader != 0 ? "Run every FX pre-fader before turning on the Patcher." : juce::String{};
+        }
+        if (!patch.on) return "Turn on the Patcher first.";
+        if (e.patchOp == 3) return patch.find(e.slot, e.to) >= 0 ? juce::String{} : "Those two are not connected.";
+        if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > patcher::maxGain) return "A connection's level goes from 0 to +12 dB (0 to 4).";
+        auto trial = patch;
+        if (!trial.connect(e.slot, e.to, e.gain, fx)) return patch.count >= patcher::maxEdges && patch.find(e.slot, e.to) < 0 ? "The Patcher holds at most " + juce::String(patcher::maxEdges) + " connections."
+            : "That connection is not allowed: it would make a loop, or one end is not a node of this rack.";
+        return {};
     }
     if (chainKind(e.kind)) {
         if (e.kind == Kind::setChains) {
+            if (rack->parallel.patch.on && e.chains != 0) return "Turn off the Patcher first.";
             if (e.chains != 0 && (e.chains < 2 || e.chains > maxParallelChains)) return "A rack has 0 (no parallel chains) or 2 to " + juce::String(maxParallelChains) + " chains.";
             if (!std::isfinite(e.selector) || e.selector < 0.0f || e.selector > 1.0f) return "The chain selector goes from 0 to 1.";
             if (e.selectorOn && e.chains == 0) return "The chain selector needs parallel chains.";
@@ -144,6 +166,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         } else {
             if (instrument) return "Select an instrument for the instrument slot, or an FX plugin for Add FX.";
             if (count >= maxEffects) return "Each rack supports 32 FX slots.";
+            if (rack->parallel.patch.on && count >= patcher::maxFx) return "A patched rack holds at most " + juce::String(patcher::maxFx) + " FX.";
             if (e.slot < 0 || e.slot > count) return "An effect goes in FX slot 1 to " + juce::String(count + 1) + " of this rack.";
         }
         return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
@@ -170,6 +193,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             // An FX put among the post-fader ones, or after them, runs after the fader too.
             if (rack.postFader > 0 && e.slot > static_cast<int>(rack.effects.size()) - rack.postFader) ++rack.postFader;
             rack.effects.insert(at(e.slot), e.device);
+            if (rack.parallel.patch.on) rack.parallel.patch.fxInserted(e.slot);
         }
         break;
     case Kind::remove:
@@ -178,12 +202,14 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else {
             if (e.slot >= static_cast<int>(rack.effects.size()) - rack.postFader) --rack.postFader;
             rack.effects.erase(at(e.slot));
+            if (rack.parallel.patch.on) rack.parallel.patch.fxRemoved(e.slot);
         }
         break;
     case Kind::move: {
         auto moving = rack.effects[static_cast<std::size_t>(e.slot)];
         rack.effects.erase(at(e.slot));
         rack.effects.insert(at(e.to), std::move(moving));
+        if (rack.parallel.patch.on) rack.parallel.patch.fxMoved(e.slot, e.to);
         break;
     }
     case Kind::bypass:
@@ -201,6 +227,12 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         fx.erase(fx.begin() + e.to);
         break;
     }
+    case Kind::setPatcher:
+        if (e.patchOp == 0) rack.parallel.patch = {};
+        else if (e.patchOp == 1) { if (!rack.parallel.patch.on) rack.parallel.patch = patcher::Graph::serial(static_cast<int>(rack.effects.size())); }
+        else if (e.patchOp == 2) rack.parallel.patch.connect(e.slot, e.to, e.gain, static_cast<int>(rack.effects.size()));
+        else rack.parallel.patch.disconnect(e.slot, e.to);
+        break;
     case Kind::setChains: {
         // Slots in a chain that no longer exists fold into the last one; with no chains every slot is in the one serial chain.
         auto& par = rack.parallel;
