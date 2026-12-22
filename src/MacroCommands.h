@@ -6,7 +6,7 @@
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo, follower, envelope };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo, follower, envelope, shaper, formula };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -20,6 +20,8 @@ struct Edit {
     MacroFollower follower;   // follower: the new settings (its source is set from followerTrack)
     int followerTrack{-1}; // follower: the Session track listened to; -1 keeps the one it has
     MacroEnvelope envelope;   // envelope: the new settings (its source is set from followerTrack)
+    MacroShaper shaper;       // shaper: the new settings
+    MacroFormula formula;     // formula: the new expression
 };
 
 // How many macros have their envelope follower on, in every rack.
@@ -119,6 +121,16 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "A project runs at most " + juce::String(maxMacroEnvelopes) + " note envelopes; turn one off first.";
         break;
     }
+    case Kind::shaper:
+        if (!e.shaper.valid())
+            return "A Shaper needs 2 to 16 steps, each from -1 to 1, a division, and a depth, smoothing and phase from 0 to 1.";
+        break;
+    case Kind::formula: {
+        std::string why;
+        if (e.formula.text.empty() || static_cast<int>(e.formula.text.size()) > maxFormulaChars) return "A formula is 1 to " + juce::String(maxFormulaChars) + " characters.";
+        if (!MacroFormula::compile(e.formula.text, &why).ok) return juce::String(why);
+        break;
+    }
     case Kind::unmap:
         if (std::none_of(macro.targets.begin(), macro.targets.end(), [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; }))
             return macroDisplayName(macro, e.macro) + " does not move that parameter.";
@@ -167,6 +179,8 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         macro.envelope = v;
         break;
     }
+    case Kind::shaper: macro.shaper = e.shaper; break;
+    case Kind::formula: macro.formula = e.formula; break;
     case Kind::storeVariation: case Kind::removeVariation: case Kind::renameVariation: break;   // handled above
     }
     return {};

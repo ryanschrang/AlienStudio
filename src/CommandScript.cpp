@@ -346,6 +346,11 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(edit->stage)); object->setProperty("rack", edit->rack); object->setProperty("macro", edit->macro);
         if (const auto* c = std::get_if<SetRackMacro>(&command)) object->setProperty("value", c->value);
         if (const auto* c = std::get_if<RenameRackMacro>(&command)) object->setProperty("name", c->name);
+        if (const auto* c = std::get_if<SetMacroShaper>(&command)) {
+            object->setProperty("on", c->on); object->setProperty("steps", c->steps); object->setProperty("division", c->division);
+            object->setProperty("depth", c->depth); object->setProperty("smooth", c->smooth); object->setProperty("phase", c->phase);
+        }
+        if (const auto* c = std::get_if<SetMacroFormula>(&command)) { object->setProperty("on", c->on); object->setProperty("text", c->text); }
         if (const auto* c = std::get_if<SetMacroEnvelope>(&command)) {
             object->setProperty("on", c->on); object->setProperty("track", c->track); object->setProperty("attackMs", c->attackMs);
             object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
@@ -747,6 +752,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[240] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "decayMs", "sustain", "releaseMs", "depth"};
     allowed[241] = juce::StringArray{"target", "customLufs", "customTilt", "customLow", "strength", "character", "referenceLevel", "reference"};
     allowed[242] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
+    allowed[243] = juce::StringArray{"stage", "rack", "macro", "on", "steps", "division", "depth", "smooth", "phase"};
+    allowed[244] = juce::StringArray{"stage", "rack", "macro", "on", "text"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1351,6 +1358,27 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 243: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), division = integer("division");
+            const bool on = boolean("on");
+            const auto steps = text("steps");
+            const double depth = number("depth"), smooth = number("smooth"), phase = number("phase");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroShaper{*stage, rack, macro, on, steps, division, depth, smooth, phase};
+            break;
+        }
+        case 244: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro");
+            const bool on = boolean("on");
+            const auto formula = text("text");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroFormula{*stage, rack, macro, on, formula};
+            break;
+        }
         case 242: {
             FileNaming n;
             n.take = text("take"); n.loop = text("loop"); n.render = text("render"); n.exportName = text("export");

@@ -488,3 +488,83 @@ static void macroFollowerChecks() {
         require(alien::parseSessionProject(alien::serializeSessionProject(*data), *restored, error) && restored->plugins[0].macros[2].follower == followerOf(), "the follower is saved with the project");
     }
 }
+
+// PARITY-34 (format 153): the formula remapper and the Shaper on a rack macro: the maths, the commands (Preview, Undo,
+// refusals), what is saved, and what the engine is given to play.
+static void macroShaperFormulaChecks() {
+    using alien::MacroFormula;
+    using alien::RackStage;
+    const auto run = [](const char* text, float x, double t = 0.0, double s = 0.0) {
+        const auto program = MacroFormula::compile(text);
+        require(program.ok, text);
+        return MacroFormula::run(program, x, t, s);
+    };
+    require(std::abs(run("x*x", 0.5f) - 0.25f) < 1e-6f && std::abs(run("1-x", 0.25f) - 0.75f) < 1e-6f, "a formula bends the value");
+    require(std::abs(run("1+2*3-4/2", 0.0f) - 1.0f) < 1e-6f && std::abs(run("2^3^2/512", 0.0f) - 1.0f) < 1e-6f && std::abs(run("-x+1", 0.25f) - 0.75f) < 1e-6f,
+            "operators keep their usual order; ^ binds right to left; minus negates");
+    require(std::abs(run("abs(x*2-1)", 0.25f) - 0.5f) < 1e-6f && std::abs(run("clamp(x*2,0.2,0.6)", 0.5f) - 0.6f) < 1e-6f
+            && std::abs(run("max(x,min(0.9,t))", 0.1f, 0.5) - 0.5f) < 1e-6f && std::abs(run("fract(t)", 0.0f, 2.25) - 0.25f) < 1e-6f
+            && std::abs(run("floor(x*4)/4", 0.6f) - 0.5f) < 1e-6f && std::abs(run("s/10", 0.0f, 0.0, 5.0) - 0.5f) < 1e-6f, "functions and the beat and seconds clocks work");
+    require(run("x*5", 0.5f) == 1.0f && run("x-5", 0.5f) == 0.0f && run("1/0", 0.7f) == 0.7f && run("sqrt(x-1)", 0.7f) == 0.7f, "the result stays in 0 to 1, and a result that is not a number leaves the value");
+    for (const char* bad : {"", "x+", "(x", "x)", "foo(x)", "sin(x,1)", "min(x)", "y", "x $ 1", "1..2", "x x"})
+        require(!MacroFormula::compile(bad).ok, "a broken formula is not compiled");
+    require(!MacroFormula::compile(std::string(121, 'x')).ok && !MacroFormula::compile("((((((((((((((((((((x))))))))))))))))))))").ok == false, "length is limited; brackets alone do not use the stack");
+    {
+        std::string deep = "x";
+        for (int i = 0; i < alien::maxFormulaStack + 2; ++i) deep = "x+(" + deep + ")";
+        require(!MacroFormula::compile(deep).ok, "a formula that would nest past the stack is refused");
+    }
+    {
+        alien::MacroShaper sh; sh.on = true; sh.count = 4; sh.steps = {-1.0f, 0.0f, 0.5f, 1.0f}; sh.division = 4; sh.depth = 1.0f;   // 4 beats a pass
+        require(sh.valid() && sh.level(0.0) == -1.0f && sh.level(1.0) == 0.0f && sh.level(2.5) == 0.5f && sh.level(3.9) == 1.0f && sh.level(4.0) == -1.0f && sh.level(-0.5) == 1.0f,
+                "each step holds for its share of a pass, and the pass repeats (also before the start)");
+        sh.smooth = 1.0f;
+        require(std::abs(sh.level(0.5) - -0.5f) < 1e-5f && std::abs(sh.level(3.5) - 0.0f) < 1e-5f, "smoothing glides to the next step, round to the first at the end");
+        sh.smooth = 0.0f; sh.phase = 0.25f;
+        require(sh.level(0.0) == 0.0f, "the phase shifts where the pass starts");
+        sh.depth = 0.5f; sh.phase = 0.0f;
+        require(std::abs(sh.apply(0.5f, 3.9) - 1.0f) < 1e-6f && sh.apply(0.5f, 0.0) == 0.0f, "it adds to the knob, kept in 0 to 1");
+        sh.count = 1;
+        require(!sh.valid(), "one step is not a shape");
+        sh.count = 4; sh.steps[2] = 2.0f;
+        require(!sh.valid(), "a step over 1 is not valid");
+    }
+
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "shaper fixture device");
+    const auto filter = c.document().tracks[0].plugins.effects[0].instanceId;
+    require(commands.execute(cmd::MapRackMacro{RackStage::track, 0, 4, filter, "cutoff", 0, 1}).changed, "map the macro");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto& macro = [&]() -> const alien::RackMacro& { return c.document().tracks[0].plugins.macros[4]; };
+    const cmd::Command shaper = cmd::SetMacroShaper{RackStage::track, 0, 4, true, "1,-1,0.5,-0.5", 3, 0.75, 0.5, 0.25};
+    const auto preview = commands.preview(shaper);
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !c.canUndo(), "SetMacroShaper Preview changes no live state");
+    require(commands.execute(shaper).changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Set macro Shaper", "SetMacroShaper does what Preview said");
+    require(macro().shaper.on && macro().shaper.count == 4 && macro().shaper.steps[0] == 1.0f && macro().shaper.steps[3] == -0.5f && macro().shaper.division == 3
+            && macro().shaper.depth == 0.75f && macro().shaper.smooth == 0.5f && macro().shaper.phase == 0.25f, "the Shaper's settings are kept");
+    require(!commands.execute(cmd::SetMacroShaper{RackStage::track, 0, 4, true, "1", 3, 0.5, 0, 0}).ok && !commands.execute(cmd::SetMacroShaper{RackStage::track, 0, 4, true, "1,x", 3, 0.5, 0, 0}).ok
+            && !commands.execute(cmd::SetMacroShaper{RackStage::track, 0, 4, true, "1,2", 3, 0.5, 0, 0}).ok && !commands.execute(cmd::SetMacroShaper{RackStage::track, 0, 4, true, "1,0", 9, 0.5, 0, 0}).ok
+            && !commands.execute(cmd::SetMacroShaper{RackStage::track, 0, 4, true, "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0", 3, 0.5, 0, 0}).ok, "one step, a word, a step over 1, a division past 7 and 17 steps are refused");
+    const cmd::Command formula = cmd::SetMacroFormula{RackStage::track, 0, 4, true, "1-x"};
+    require(commands.execute(formula).changed && c.undoLabel() == "Set macro formula" && macro().formula.on && macro().formula.text == "1-x", "SetMacroFormula keeps the text");
+    require(!commands.execute(cmd::SetMacroFormula{RackStage::track, 0, 4, true, "x+"}).ok && !commands.execute(cmd::SetMacroFormula{RackStage::track, 0, 4, true, ""}).ok, "a broken formula is refused");
+    const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+    require(played.size() == 1 && played[0].shaper == macro().shaper && played[0].formula == macro().formula && played[0].formulaProgram.ok, "both are played, the formula already compiled");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->plugins[0].macros[4].shaper == macro().shaper && restored->plugins[0].macros[4].formula == macro().formula,
+                "the Shaper and formula are saved with the project");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 153);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("154"), "an older format cannot hold them");
+    }
+    c.undo();
+    require(!macro().formula.on && macro().shaper.on, "Undo takes the formula off first");
+    c.undo();
+    require(alien::sameContent(before, c.document()), "and the Shaper off");
+    std::puts("PASS: macro Shaper and formula remapper are commands, saved with the project");
+}

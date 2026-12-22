@@ -513,6 +513,35 @@ static void envelopeInEngine() {
 }
 
 // REQ-29: a note envelope on a macro: its shape per block, the notes that start it, and what it adds to the knob.
+// PARITY-34 (format 153): the Shaper adds its step to the macro, then the formula bends the sum; neither allocates.
+static void macroShapersAndFormulas() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the Shaper test effect loads");
+    const auto first = racks[0].effects[0].instanceId;
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 1; playback.base = 0.5f;
+    playback.shaper.on = true; playback.shaper.count = 2; playback.shaper.steps = {1.0f, -1.0f}; playback.shaper.division = 2; playback.shaper.depth = 0.25f;   // a beat a pass
+    playback.targets = {{{first, "cutoff"}, 0.0f, 1.0f}};
+    std::vector<automation::MacroLfoPlayback> lfos{playback};
+    const auto never = [](const automation::MacroLfoPlayback&) { return false; };
+    require(rt->applyMacroLfos(lfos, 0.0, 0.1, never) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.75f) < 1e-6f, "the Shaper's first step lifts the knob");
+    require(rt->applyMacroLfos(lfos, 0.0, 0.6, never) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.25f) < 1e-6f, "its second step lowers it");
+    lfos[0].formula.on = true; lfos[0].formula.text = "1-x"; lfos[0].formulaProgram = MacroFormula::compile("1-x");
+    require(rt->applyMacroLfos(lfos, 0.0, 0.6, never) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.75f) < 1e-6f, "the formula bends what the Shaper made");
+    lfos[0].shaper.on = false; lfos[0].formula.text = "x*x"; lfos[0].formulaProgram = MacroFormula::compile("x*x");
+    require(rt->applyMacroLfos(lfos, 0.0, 0.6, never) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.25f) < 1e-6f, "a formula alone remaps the knob (0.5 squared)");
+    lfos[0].formulaProgram = {};   // not compiled: the value is left as it was
+    require(rt->applyMacroLfos(lfos, 0.0, 0.6, never) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.5f) < 1e-6f, "a formula that did not compile changes nothing");
+    lfos[0].shaper.on = true; lfos[0].formula.on = true; lfos[0].formulaProgram = MacroFormula::compile("1-x");
+    const auto before = allocations;   // text and programs are made above, off the audio thread; applying only reads them
+    for (int i = 0; i < 8; ++i) rt->applyMacroLfos(lfos, 0.0, 0.1 + 0.3 * i, never);
+    require(allocations == before, "applying the Shaper and the formula does not allocate");
+}
+
 static void macroEnvelopes() {
     {
         alien::MacroEnvelope e; e.on = true; e.source = 1; e.attackMs = 100.0f; e.decayMs = 100.0f; e.sustain = 0.5f; e.releaseMs = 100.0f;
@@ -817,7 +846,7 @@ int main() {
     macros();
     macroLanes();
     macroLfos();
-    macroFollowers(); macroEnvelopes(); envelopeInEngine();
+    macroFollowers(); macroEnvelopes(); envelopeInEngine(); macroShapersAndFormulas();
     macroEngine();
     engine();
     rackAndMaster();

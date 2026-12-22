@@ -2,6 +2,8 @@
 #include "DrumPadFx.h"
 #include "MacroFollower.h"
 #include "MacroEnvelope.h"
+#include "MacroFormula.h"
+#include "MacroShaper.h"
 #include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
@@ -114,10 +116,12 @@ struct RackMacro {
     MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
     MacroEnvelope envelope;   // REQ-29, format 138: also moves the value with each note on a track
     MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
+    MacroShaper shaper;     // PARITY-34, format 154: a drawn row of steps that repeats with the tempo
+    MacroFormula formula;   // PARITY-34, format 154: an expression that bends the finished value
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault() && envelope.isDefault(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault() && envelope.isDefault() && shaper.isDefault() && formula.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid() || !envelope.valid()
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid() || !envelope.valid() || !shaper.valid() || !formula.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -482,6 +486,21 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 eo->setProperty("depth", static_cast<double>(m.envelope.depth));
                 mo->setProperty("envelope", envelope);
             }
+            if (!m.shaper.isDefault()) {   // format 154
+                auto shaper = juce::var(new juce::DynamicObject()); auto* so = shaper.getDynamicObject();
+                so->setProperty("on", m.shaper.on); so->setProperty("count", m.shaper.count); so->setProperty("division", m.shaper.division);
+                so->setProperty("depth", static_cast<double>(m.shaper.depth)); so->setProperty("smooth", static_cast<double>(m.shaper.smooth));
+                so->setProperty("phase", static_cast<double>(m.shaper.phase));
+                juce::Array<juce::var> steps;
+                for (const auto v : m.shaper.steps) steps.add(static_cast<double>(v));
+                so->setProperty("steps", steps);
+                mo->setProperty("shaper", shaper);
+            }
+            if (!m.formula.isDefault()) {   // format 154
+                auto formula = juce::var(new juce::DynamicObject()); auto* fo = formula.getDynamicObject();
+                fo->setProperty("on", m.formula.on); fo->setProperty("text", juce::String(m.formula.text));
+                mo->setProperty("formula", formula);
+            }
             macros.add(macro);
         }
         o->setProperty("macros", macros);
@@ -665,6 +684,26 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
+            }
+            if (mo->hasProperty("shaper")) {   // format 154
+                const auto* so = mo->getProperty("shaper").getDynamicObject();
+                if (!so || !so->getProperty("on").isBool() || !so->getProperty("count").isInt() || !so->getProperty("division").isInt()) return false;
+                auto& sh = macro.shaper;
+                sh.on = static_cast<bool>(so->getProperty("on")); sh.count = static_cast<int>(so->getProperty("count"));
+                sh.division = static_cast<int>(so->getProperty("division"));
+                const auto* steps = so->getProperty("steps").getArray();
+                if (!steps || steps->size() != maxShaperSteps) return false;
+                for (int i = 0; i < maxShaperSteps; ++i)
+                    if (!number((*steps)[i], sh.steps[static_cast<std::size_t>(i)])) return false;
+                if (!number(so->getProperty("depth"), sh.depth) || !number(so->getProperty("smooth"), sh.smooth)
+                    || !number(so->getProperty("phase"), sh.phase) || !sh.valid()) return false;
+            }
+            if (mo->hasProperty("formula")) {   // format 154
+                const auto* fo = mo->getProperty("formula").getDynamicObject();
+                if (!fo || !fo->getProperty("on").isBool() || !fo->getProperty("text").isString()) return false;
+                macro.formula.on = static_cast<bool>(fo->getProperty("on"));
+                macro.formula.text = fo->getProperty("text").toString().toStdString();
+                if (!macro.formula.valid()) return false;
             }
             if (mo->hasProperty("envelope")) {   // format 138
                 const auto* eo = mo->getProperty("envelope").getDynamicObject();
