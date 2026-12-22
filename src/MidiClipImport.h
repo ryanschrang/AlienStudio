@@ -103,6 +103,7 @@ inline ImportedClip fromMidiFile(const juce::MidiFile& file) {
             else if (m.isPitchWheel()) controllers[{tick, MidiControllerPoint::pitchBend}] = m.getPitchWheelValue();
             else if (m.isChannelPressure()) controllers[{tick, MidiControllerPoint::channelPressure}] = m.getChannelPressureValue();
             else if (m.isProgramChange()) controllers[{tick, MidiControllerPoint::programChange}] = m.getProgramChangeNumber();
+            else if (m.isAftertouch()) controllers[{tick, MidiControllerPoint::polyPressure(m.getNoteNumber())}] = m.getAfterTouchValue();   // PARITY-41
             if (!m.isNoteOnOrOff()) continue;
             const int key = m.getChannel() * 128 + m.getNoteNumber();
             const auto end = [&](const Open& open) {

@@ -2506,6 +2506,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 155) {   // PARITY-41: before 155 a controller lane held no key pressure
+        const auto newer = [](const auto& clip) {
+            for (const auto& point : static_cast<const PianoRollPattern&>(clip.pattern).controllers)
+                if (MidiControllerPoint::isPolyPressure(point.controller)) return true;
+            return false;
+        };
+        bool found = false;
+        for (const auto& row : parsed.clips)
+            for (const auto& clip : row) found = found || newer(clip);
+        for (const auto& [id, clip] : parsed.placementClips) found = found || newer(clip);
+        if (found) { error = "Key pressure points require format 155."; return false; }
+    }
     if (formatVersion < 114) {   // before 114 a controller lane held CC and pitch bend only
         const auto newer = [](const auto& clip) {
             for (const auto& point : static_cast<const PianoRollPattern&>(clip.pattern).controllers)

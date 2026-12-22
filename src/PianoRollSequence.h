@@ -204,8 +204,14 @@ struct ClipControl {
 // scheduler copies the notes into storage of its own.
 struct MidiControllerPoint {
     static constexpr int pitchBend = 128, channelPressure = 129, programChange = 130;   // beyond the CC numbers
+    // PARITY-41: polyphonic aftertouch (key pressure) is one controller number per key, polyPressureFirst + key, so a
+    // point stays (tick, controller, value) and the points of different keys keep their own place in the order.
+    static constexpr int polyPressureFirst = 131, polyPressureLast = polyPressureFirst + 127;
+    static constexpr int polyPressure(int key) noexcept { return polyPressureFirst + key; }
+    static constexpr bool isPolyPressure(int controller) noexcept { return controller >= polyPressureFirst && controller <= polyPressureLast; }
+    static constexpr int polyKey(int controller) noexcept { return controller - polyPressureFirst; }
     int tick{};
-    int controller{}; // CC 0..127, channel pitch bend, channel pressure or program change
+    int controller{}; // CC 0..127, channel pitch bend, channel pressure, program change or one key's pressure
     int value{};
     static constexpr int maxValue(int controller) noexcept { return controller == pitchBend ? 16383 : 127; }
     auto key() const noexcept { return std::pair{tick, controller}; }
@@ -284,7 +290,7 @@ struct PianoRollPattern {
     bool hasModulation() const noexcept { return !velocityEnvelope.points.empty() || !ccEnvelope.points.empty(); }
     bool validControllerPoint(MidiControllerPoint point) const noexcept {
         return point.tick >= 0 && point.tick < loopSteps * ticksPerStep
-            && point.controller >= 0 && point.controller <= MidiControllerPoint::programChange
+            && point.controller >= 0 && point.controller <= MidiControllerPoint::polyPressureLast
             && point.value >= 0 && point.value <= MidiControllerPoint::maxValue(point.controller);
     }
     bool setControllerPoint(MidiControllerPoint point) {
@@ -984,7 +990,7 @@ private:
         send(note.pitch, velocity, on);
     }
     void clearVoices() noexcept { voiceNote.fill(-1); voicesInUse = 0; }
-    static constexpr std::size_t controllerCount = MidiControllerPoint::programChange + 1;
+    static constexpr std::size_t controllerCount = MidiControllerPoint::polyPressureLast + 1;
     template<class Send>
     static constexpr bool sendsControls = std::is_invocable_v<Send&, ClipControl>;
     template<class Send>
@@ -999,6 +1005,7 @@ public:
     static constexpr int restValue(int controller) noexcept {
         if (controller == MidiControllerPoint::pitchBend) return 8192;
         if (controller == 7 || controller == 11) return 127;   // PARITY-06: volume and expression come back to full
+        if (MidiControllerPoint::isPolyPressure(controller)) return 0;   // PARITY-41: a key's pressure lets go
         return controller == 1 || controller == 64 || controller == MidiControllerPoint::channelPressure ? 0 : -1;
     }
 private:
@@ -1013,6 +1020,9 @@ private:
     void restoreControls(Send&& send) noexcept {
         if constexpr (sendsControls<Send>)
             for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure})
+                restoreControl(controller, send);
+        if constexpr (sendsControls<Send>)
+            for (int controller = MidiControllerPoint::polyPressureFirst; controller <= MidiControllerPoint::polyPressureLast; ++controller)
                 restoreControl(controller, send);
         sent.fill(-1);
     }

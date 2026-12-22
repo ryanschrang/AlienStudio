@@ -239,6 +239,8 @@ inline TimedEvent controllerEvent(MidiControllerPoint point, std::int64_t tick, 
             ? juce::MidiMessage::channelPressureChange(channel, point.value)
         : point.controller == MidiControllerPoint::programChange
             ? juce::MidiMessage::programChange(channel, point.value)
+        : MidiControllerPoint::isPolyPressure(point.controller)
+            ? juce::MidiMessage::aftertouchChange(channel, MidiControllerPoint::polyKey(point.controller), point.value)
             : juce::MidiMessage::controllerEvent(channel, point.controller, point.value);
     return {tick, 5, point.controller, message};
 }

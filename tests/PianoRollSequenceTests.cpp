@@ -993,7 +993,8 @@ static void controllerPlaybackTests() {
     constexpr int pressure = MidiControllerPoint::channelPressure, program = MidiControllerPoint::programChange;
     auto lanes = std::make_unique<PianoRollPattern>(*pattern);
     require(lanes->setControllerPoint({0, program, 5}) && lanes->setControllerPoint({0, pressure, 80}), "new lanes");
-    require(!lanes->setControllerPoint({0, program + 1, 0}) && !lanes->setControllerPoint({0, program, 128}), "lane limits");
+    require(!lanes->setControllerPoint({0, MidiControllerPoint::polyPressureLast + 1, 0}) && !lanes->setControllerPoint({0, program, 128})
+            && !lanes->setControllerPoint({0, MidiControllerPoint::polyPressure(60), 128}), "lane limits");
     log.events.clear();
     require(scheduler->startAt(*lanes, 0, 0.0, log), "start a clip with a program");
     run(1);
@@ -1001,6 +1002,20 @@ static void controllerPlaybackTests() {
     log.events.clear();
     scheduler->stop(log);
     require(log.has(pressure, 0) && !log.has(program, 0), "stopping releases pressure and leaves the program");
+
+    // PARITY-41: key pressure is its own lane per key; it plays as set and stopping lets each pressed key go.
+    const int keyC = MidiControllerPoint::polyPressure(60), keyD = MidiControllerPoint::polyPressure(62);
+    auto keys = std::make_unique<PianoRollPattern>(*pattern);
+    require(keys->setControllerPoint({0, keyC, 90}) && keys->setControllerPoint({0, keyD, 40})
+            && keys->setControllerPoint({0, keyC, 10}) && keys->controllers.size() >= 2, "key pressure points, one lane per key");
+    log.events.clear();
+    require(scheduler->startAt(*keys, 0, 0.0, log), "start a clip with key pressure");
+    run(1);
+    require(log.has(keyC, 10) && log.has(keyD, 40), "each key's pressure plays");
+    log.events.clear();
+    scheduler->stop(log);
+    require(log.has(keyC, 0) && log.has(keyD, 0) && !log.has(MidiControllerPoint::polyPressure(61), 0),
+            "stopping lets go of the keys that were pressed, and only those");
 }
 
 static void controllerPointTests() {
