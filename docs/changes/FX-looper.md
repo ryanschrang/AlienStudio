@@ -1,4 +1,4 @@
-# Alien Looper, stock effect at catalog index 31 (no format change). Buttons answer a momentary CC
+# Alien Looper, stock effect at catalog index 32 (no format change). Buttons answer a momentary CC
 # footswitch through plug-in MIDI learn; a note footswitch cannot be learned. Loops save as FLAC, and the
 # Looper alone may save up to 64 Mi characters of state.
 roadmap-id: T2-02
