@@ -1563,8 +1563,8 @@ public:
         auto* left = buffer.getWritePointer(0);
         auto* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
-        const float* modL = nullptr; const float* modR = nullptr;
-        if (auto key = sidechainKey(buffer)) { modL = key->getReadPointer(0); modR = key->getNumChannels() > 1 ? key->getReadPointer(1) : modL; }
+        const auto key = sidechainKey(buffer);
+        const float* modL = key.first; const float* modR = key.second;
         engine.process(left, right, buffer.getNumSamples(),
             {static_cast<int>(value(bands)), value(depth), value(formant),
              value(attack), value(release), value(rangeLo), value(rangeHi),
@@ -1583,7 +1583,7 @@ private:
         l.add(floatParameter(vocoder::rangeLo, "Range Lo", {20, 2000, 80}, 80, frequencyFormat()));
         l.add(floatParameter(vocoder::rangeHi, "Range Hi", {500, 20000, 12000}, 12000, frequencyFormat()));
         l.add(floatParameter(vocoder::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
-        l.add(floatParameter(vocoder::output, "Output", {-24, 12, 0}, 0, decibelFormat()));
+        l.add(floatParameter(vocoder::output, "Output", {-24, 12, 0}, 0, dbFormat()));
         return l;
     }
     Source bands, depth, formant, attack, release, rangeLo, rangeHi, mix, output;
