@@ -56,9 +56,9 @@ public:
     MixerChannelStrip(ProjectController& projectController, int trackIndex, TrackControls& trackControls)
         : controller(projectController), track(trackIndex), owner(controller.document().tracks[static_cast<std::size_t>(track)].id),
           controls(trackControls) {
-        for (auto* c : std::array<juce::Component*, 15>{&title, &loadLabel, &preset, &gainLabel, &gain, &panMode, &pan,
+        for (auto* c : std::array<juce::Component*, 17>{&title, &loadLabel, &preset, &gainLabel, &gain, &panMode, &pan,
                                                         &splitLeft, &splitRight, &widthLabel, &width,
-                                                        &polarity, &mute, &solo, &meter})
+                                                        &delay, &delayUnit, &polarity, &mute, &solo, &meter})
             addAndMakeVisible(c);
         title.setFont(ui::font(13.0f, true));
         title.setJustificationType(juce::Justification::centred);
@@ -148,6 +148,31 @@ public:
         polarity.setClickingTogglesState(true);
         polarity.setTooltip("Invert polarity on both channels.");
         polarity.onClick = [this] { stereoValue({}); };
+
+        delay.setSliderStyle(juce::Slider::LinearBar);
+        delay.setRange(-maxTrackDelayMs, maxTrackDelayMs, 0.01);
+        delay.setDoubleClickReturnValue(true, 0.0);
+        delay.setTooltip("Track delay. Positive plays the track late; negative plays it early by holding every other track back. Double-click to reset.");
+        delay.textFromValueFunction = [this](double v) {
+            if (delayInSamples) return juce::String(juce::roundToInt(v * 0.001 * rate())) + " smp";
+            return juce::String(v, 2) + " ms";
+        };
+        delay.valueFromTextFunction = [this](const juce::String& t) {
+            const auto number = t.retainCharacters("-+.0123456789").getDoubleValue();
+            const bool samples = t.containsIgnoreCase("smp") || t.containsIgnoreCase("sample") || (delayInSamples && !t.containsIgnoreCase("ms"));
+            return samples ? number * 1000.0 / rate() : number;
+        };
+        delay.onDragStart = [this] { delayGesture = "mixer-delay-drag-" + juce::String(++nextMixGesture); };
+        delay.onValueChange = [this] { delayValue(delayGesture); };
+        delay.onDragEnd = [this] { delayGesture.clear(); };
+        delayUnit.setButtonText("ms");
+        delayUnit.setClickingTogglesState(true);
+        delayUnit.setTooltip("Show and type the delay in milliseconds or samples.");
+        delayUnit.onClick = [this] {
+            delayInSamples = delayUnit.getToggleState();
+            delayUnit.setButtonText(delayInSamples ? "smp" : "ms");
+            delay.updateText();
+        };
 
         for (auto* label : {&gainLabel, &widthLabel}) {
             label->setFont(ui::font(10.0f, true));
@@ -268,6 +293,8 @@ public:
         splitLeft.setName(name + " left channel pan");
         splitRight.setName(name + " right channel pan");
         width.setName(name + " stereo width");
+        delay.setName(name + " delay");
+        delayUnit.setName(name + " delay unit");
         polarity.setName(name + " invert polarity");
         cueButton.setName(name + " pre-fader cue");
         mute.setName(name + " mute");
@@ -300,6 +327,7 @@ public:
         splitRight.setValue(s.splitPan.right * 100, juce::dontSendNotification);
         if (relayout) resized();
         width.setValue(s.stereoWidth * 100, juce::dontSendNotification);
+        delay.setValue(s.delayMs, juce::dontSendNotification);
         polarity.setToggleState(s.invertPolarity, juce::dontSendNotification);
         mute.setToggleState(s.mute, juce::dontSendNotification);
         solo.setToggleState(s.solo, juce::dontSendNotification);
@@ -314,6 +342,7 @@ public:
 
     // REQ-17: "CPU 3%  12 ms" above the volume fader; hidden while the track has no plugins.
     std::function<double(int)> latencyMs;
+    std::function<double()> sampleRate;   // the device's rate, for showing the delay in samples
     // REQ-22: click the readout to list what each plugin of the track costs, dearest first.
     std::function<std::vector<track_load::PluginCost>(int)> pluginCosts;
     // REQ-23: the pointer entered or left this strip's volume, pan, mute or solo (hover-to-map MIDI).
@@ -389,7 +418,11 @@ public:
         splitLeft.setBounds(panArea.removeFromLeft(panArea.getWidth() / 2));
         splitRight.setBounds(panArea);
         width.setBounds(knobsRow);
-        r.removeFromTop(8);
+        r.removeFromTop(4);
+        auto delayRow = r.removeFromTop(20);
+        delayUnit.setBounds(delayRow.removeFromRight(34));
+        delay.setBounds(delayRow.withTrimmedRight(2));
+        r.removeFromTop(6);
         auto buttons = r.removeFromTop(24);
         polarity.setBounds(buttons.removeFromLeft(26));
         buttons.removeFromLeft(4);
@@ -464,6 +497,13 @@ private:
         refreshSettings();
         if (changed && onMixCommandExecuted) onMixCommandExecuted();
     }
+    double rate() const { const auto value = sampleRate ? sampleRate() : 0.0; return value >= 8000.0 ? value : 48000.0; }
+    void delayValue(const juce::String& gesture) {
+        if (!ownsTrack()) { delayGesture.clear(); return; }
+        const bool changed = controller.editTrackDelay(track, static_cast<float>(delay.getValue()), gesture);
+        refreshSettings();
+        if (changed && onMixCommandExecuted) onMixCommandExecuted();
+    }
     void splitPanValue(const juce::String& gesture) {
         if (!ownsTrack()) { splitPanGesture.clear(); return; }
         const SplitPanSettings settings{static_cast<float>(splitLeft.getValue() / 100),
@@ -490,7 +530,8 @@ private:
     ProjectController& controller;
     int track;
     std::uint32_t owner;
-    juce::String gainGesture, panGesture, sendGesture, widthGesture, splitPanGesture;
+    juce::String gainGesture, panGesture, sendGesture, widthGesture, splitPanGesture, delayGesture;
+    bool delayInSamples{};
     inline static juce::uint64 nextMixGesture{}; // message thread, unique across rebuilt strips
     void updateSendTooltip(int r) {
         const auto i = static_cast<std::size_t>(r);
@@ -508,7 +549,8 @@ private:
     juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel, loadLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
 
-    juce::Slider gain, pan, splitLeft, splitRight, width;
+    juce::Slider gain, pan, splitLeft, splitRight, width, delay;
+    juce::TextButton delayUnit;
     static constexpr int sendsPerRow = 4;
     std::array<juce::Slider, maxReturns> sends;
     std::array<juce::TextButton, maxReturns> sendModes;
@@ -1302,6 +1344,7 @@ public:
     bool hoverMapOn() const { return hoverMapButton.getToggleState(); }
     void setHoverMap(bool on) { hoverMapButton.setToggleState(on, juce::dontSendNotification); }
     std::function<std::vector<track_load::PluginCost>(int)> trackPluginCosts;   // REQ-22
+    std::function<double()> deviceSampleRate;
     std::function<double(int)> trackLatencyMs;   // REQ-17: the milliseconds a track's plugins delay it (the owner knows the rate)
     // Master edits are already committed by CommandEngine; refresh only.
     std::function<void()> onMasterCommandExecuted;
@@ -1343,6 +1386,7 @@ public:
         for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
             strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
+            strip->sampleRate = [this] { return deviceSampleRate ? deviceSampleRate() : 0.0; };
             strip->pluginCosts = [this](int index) { return trackPluginCosts ? trackPluginCosts(index) : std::vector<track_load::PluginCost>{}; };
             strip->onHover = [this, t](controller_map::Kind kind, bool inside) { if (onTrackControlHover) onTrackControlHover(kind, t, inside); };
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };

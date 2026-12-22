@@ -6,6 +6,7 @@
 #include <cmath>
 #include <optional>
 #include <string_view>
+#include <vector>
 #include "BusRouting.h"
 #include "InternalInput.h"
 #include "SessionCapacity.h"
@@ -50,6 +51,10 @@ struct SplitPanSettings {
     bool valid() const noexcept { return validPan(left) && validPan(right); }
     bool operator==(const SplitPanSettings&) const = default;
 };
+
+// PARITY-26: a track's delay, in milliseconds either side of the timeline. A negative delay plays the track early by
+// holding every other track back (see ToneEngine), so the mix's alignment stays sample-exact.
+inline constexpr float maxTrackDelayMs = 500.0f;
 
 enum class CrossfadeSide { off, a, b };
 
@@ -112,6 +117,7 @@ struct TrackSettings {
     float stereoWidth{1.0f};  // 0 mono, 1 original stereo, 2 double side level.
     bool invertPolarity{};
     SplitPanSettings splitPan;
+    float delayMs{};     // format 150: -maxTrackDelayMs to +maxTrackDelayMs
     CrossfadeSide crossfade{CrossfadeSide::off}; // Session mixer A/B assignment (T2-05, format 101)
     // PARITY-15 (format 125): the track's synth plays a saved user patch based on `preset`, not the factory preset.
     // The engine keeps it in a patch slot, not in atomics, so snapshot() leaves these at their defaults.
@@ -133,6 +139,7 @@ struct TrackSettings {
         return ((output >= -1 && output < maxBuses) || isHardwareTrackOutput(output)) && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
             && std::isfinite(stereoWidth) && stereoWidth >= 0 && stereoWidth <= 2 && splitPan.valid()
+            && std::isfinite(delayMs) && delayMs >= -maxTrackDelayMs && delayMs <= maxTrackDelayMs
             && (crossfade == CrossfadeSide::off || crossfade == CrossfadeSide::a || crossfade == CrossfadeSide::b)
             && validTrackInput(input, stereoInput, maxTrackInputs) && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
@@ -179,7 +186,7 @@ struct TrackControls {
     std::unique_ptr<user_synth::LivePatchSlot> customPatch = std::make_unique<user_synth::LivePatchSlot>();
     std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1}, midiInputSource{-1}, midiInputChannel{0}, vca{-1};
-    std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f}, stereoWidth{1.0f};
+    std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f}, stereoWidth{1.0f}, delayMs{0.0f};
     std::atomic<bool> invertPolarity{false};
     std::atomic<float> splitLeft{-1.0f}, splitRight{1.0f};
     std::atomic<bool> splitPanEnabled{false};
@@ -205,6 +212,7 @@ struct TrackControls {
         s.invertPolarity = invertPolarity.load(std::memory_order_relaxed);
         s.splitPan = {splitLeft.load(std::memory_order_relaxed), splitRight.load(std::memory_order_relaxed),
                       splitPanEnabled.load(std::memory_order_relaxed)};
+        s.delayMs = delayMs.load(std::memory_order_relaxed);
         s.crossfade = crossfadeSide.load(std::memory_order_relaxed);
         s.midiInputSource = midiInputSource.load(std::memory_order_relaxed);
         s.midiInputChannel = midiInputChannel.load(std::memory_order_relaxed);
@@ -229,6 +237,7 @@ struct TrackControls {
         stereoWidth.store(s.stereoWidth, std::memory_order_relaxed);
         invertPolarity.store(s.invertPolarity, std::memory_order_relaxed);
         setSplitPan(s.splitPan);
+        delayMs.store(s.delayMs, std::memory_order_relaxed);
         crossfadeSide.store(s.crossfade, std::memory_order_relaxed);
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
@@ -407,10 +416,27 @@ inline float softLimit(float x) noexcept {
 // Audio-thread-owned stereo utilities, balance and gain. Neutral controls preserve the signal.
 class TrackMixer {
 public:
-    void prepare(double sampleRate) noexcept {
+    // Message/prepare thread: sizes the delay line for the longest delay a track can be given (its own plus the
+    // hold-back a negative delay on another track causes). The audio thread never allocates.
+    void prepare(double sampleRate, bool withDelay = false) {
         coefficient = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate * 0.005)));
         left = right = 1.0f;
         stereoInitialized = false;
+        if (!withDelay) { delayLeft.clear(); delayRight.clear(); delayMask = delayWrite = 0; delaySamples = 0; return; }
+        const auto needed = static_cast<std::size_t>(std::max(1.0, 2.0 * maxTrackDelayMs * 0.001 * sampleRate)) + 4u;
+        std::size_t size = 1024;
+        while (size < needed) size *= 2;
+        delayLeft.assign(size, 0.0f); delayRight.assign(size, 0.0f);
+        delayMask = size - 1; delayWrite = 0; delaySamples = 0;
+    }
+    // Samples this track plays late. Audio thread, once per block. Going from none to some clears the line so the
+    // audio it held while the track was skipped as silent does not come back.
+    void setDelay(int samples) noexcept {
+        const int limit = static_cast<int>(delayMask);
+        samples = std::clamp(samples, 0, limit);
+        if (samples == delaySamples) return;
+        if (delaySamples == 0) { std::fill(delayLeft.begin(), delayLeft.end(), 0.0f); std::fill(delayRight.begin(), delayRight.end(), 0.0f); }
+        delaySamples = samples;
     }
     void setTarget(const TrackSettings& s, bool anySolo) noexcept {
         const float gain = std::isfinite(s.gain) ? std::clamp(s.gain, 0.0f, 2.0f) : 0.0f;
@@ -438,10 +464,11 @@ public:
         left = targetLeft; right = targetRight;
         processStereo(l, r);
         l *= left; r *= right;
+        delayFrame(l, r);
     }
     // Silent tracks can skip per-sample processing when all controls have reached their targets.
     bool settled() const noexcept {
-        return left == targetLeft && right == targetRight && width == targetWidth && polarity == targetPolarity
+        return delaySamples == 0 && left == targetLeft && right == targetRight && width == targetWidth && polarity == targetPolarity
             && leftToRight == targetLeftToRight && rightToLeft == targetRightToLeft;
     }
     void process(float& l, float& r) noexcept {
@@ -451,8 +478,21 @@ public:
         if (std::abs(right - targetRight) < 1.0e-7f) right = targetRight;
         processStereo(l, r);
         l *= left; r *= right;
+        delayFrame(l, r);
     }
 private:
+    void delayFrame(float& l, float& r) noexcept {
+        if (delayLeft.empty()) return;
+        delayLeft[delayWrite] = l; delayRight[delayWrite] = r;
+        if (delaySamples > 0) {
+            const auto at = (delayWrite - static_cast<std::size_t>(delaySamples)) & delayMask;
+            l = delayLeft[at]; r = delayRight[at];
+        }
+        delayWrite = (delayWrite + 1) & delayMask;
+    }
+    std::vector<float> delayLeft, delayRight;
+    std::size_t delayMask{}, delayWrite{};
+    int delaySamples{};
     void glide(float& value, float target) const noexcept {
         if (value == target) return;
         value += coefficient * (target - value);

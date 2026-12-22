@@ -86,7 +86,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-23` | Tier 4 | Persistent Contextual Hint Bar & Global Command Palette (`Ctrl+K`) | Workspace UX & Discovery | Medium | Low | None | Done |
 | `PARITY-24` | Tier 4 | Expanded Tempo Range (20–999 BPM, Fractional), Ramps, Tap Tempo & Nudge | Transport & Tempo | Medium | Low–Medium | Yes (ramps) | Done |
 | `PARITY-25` | Tier 4 | Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (`>8` Slots) | Mixing & Racks | Medium | Low–Medium | Yes | Done |
-| `PARITY-26` | Tier 4 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Mixing & Routing | Medium | Low–Medium | Yes | Partial: left: per-track delay in ms or samples (polarity, width and split pan are in) |
+| `PARITY-26` | Tier 4 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Mixing & Routing | Medium | Low–Medium | Yes | Done |
 | `PARITY-27` | Tier 4 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Hardware Integration | Medium | Medium | Yes | Done |
 | `PARITY-28` | Tier 4 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Channel Rack & Drums | Medium | Medium | Yes | Done |
 | `PARITY-29` | Tier 4 | Groove Pool, Groove Extraction & Non-Destructive Humanization | MIDI & Timing | Medium | Medium | Yes | Partial: left: strength and random amount for grooves on audio clips |
@@ -331,7 +331,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** Delay-compensated wet/dry null/summing tests with simulated plugin latency, Mix parameter automation/undo tests, and >8 slot save/load/processing stress tests.
 
 ### `PARITY-26` — Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan / Width, Track Delay)
-- **Area:** Mixing & Routing | **Priority:** Medium | **Effort:** Low–Medium | **Format Bump:** Yes | **Status:** Partial: left: per-track delay in ms or samples (polarity, width and split pan are in)
+- **Area:** Mixing & Routing | **Priority:** Medium | **Effort:** Low–Medium | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Inferred` (only single `pan` scalar present in `src/TrackMixer.h:17-45`)
 - **What it does:** Adds essential mixing console utilities per strip: **Phase / Polarity Invert (`Ø`)**, **Stereo Width + Dual-Pan / Balance mode switch**, and positive/negative **Track Delay (`ms` / samples)** for manual phase/pocket nudging.
 - **Trigger / Inputs / Expected Output:** Engineer flips polarity on Bottom Snare, switches a wide synth pad from Balance to Split Dual-Pan (`L60 / R30`), or nudges a shaker track `+8 ms` behind the beat. Expected output: phase cancels cleanly on identical summed signals, dual-pan preserves discrete L/R levels, and negative track delay integrates cleanly with PDC pre-roll.

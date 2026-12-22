@@ -2,7 +2,7 @@
 
 *Generated 2026-12-21 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 32 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 34 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -11,7 +11,7 @@
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
 | Feature checklist (116) | 100 | 11 | 5 |
-| FL / Ableton parity backlog (43) | 30 | 12 | 1 |
+| FL / Ableton parity backlog (43) | 32 | 10 | 1 |
 
 ## Tier 1: DAW foundation
 
@@ -68,7 +68,7 @@
 | PARITY-12 | Sample Library Collections, Tags, Multi-Folder Watch & Similarity | High | Medium–High | #727 |
 | PARITY-13 | Multi-Output Audio Interface Routing & Cue / Headphone Bus | High | Medium | #725, #726 |
 | PARITY-14 | Raising Project Caps (16 Tracks, 32 Scenes, 1,024 Notes, 1,024 Regions) | High | Medium–High | #752 (32 tracks, 64 scenes), #748 (4,096 regions); notes capped at 2,048 in source |
-| PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, and MIDI learn of synth settings are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests). Not built: automation of synth settings. Windows hand check pending. |
+| PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, MIDI learn and automation of synth settings (cutoff, resonance, filter envelope, drive, bit crush, chorus) are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests, AutomationWriterTests, TimelineViewTests). Not heard in the app or tried with hardware; Windows hand check pending. |
 | PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #834 drag a Song clip's edge to stretch it; #921 Live Stretch (WARP-04, format 128) plays decoded audio pitch-preserving in real time, following tempo and marker edits; this change adds the Beats (short windows) and Texture (long windows) modes beside Tones, and Live Stretch of streamed audio through a disk window the engine keeps loaded (LiveStretchTests, StreamWindowTests, SessionProjectTests, TimelinePlaybackTests, CommandEngineTests). How each mode sounds, and long streamed files at full load, are not yet checked by ear. |
 | PARITY-17 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | High | High | #750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open |
 | PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | reusable automation clips, Song and Session clip envelopes, linked stamps with a clip pool (#974), CC envelope controller picker (#992); CommandEngineTests, SessionProjectTests. Hand check pending. |
@@ -79,7 +79,7 @@
 | PARITY-23 | Persistent Contextual Hint Bar & Global Command Palette (Ctrl+K) | Medium | Low | #719, #729 |
 | PARITY-24 | Expanded Tempo Range (20–999 BPM, Fractional), Ramps, Tap Tempo & Nudge | Medium | Low–Medium | tempo 20-999 BPM, Tap tempo, nudge, straight and curved ramps, ramps drawn on the Song ruler (#997); TempoRampTests. Hand check pending. |
 | PARITY-25 | Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (>8 Slots) | Medium | Low–Medium | #753 host Dry/Wet; this PR lifts the eight-slot ceiling to 32 per rack (project format 103, slot numbers 23 to 46 for FX 9 to 32 so older bindings keep their numbers) with PluginRuntimeTests (slot mapping, a twelve-effect rack processes without allocating), SessionProjectTests (32 FX round-trip, format 102 refuses more than eight) and the DeviceCommand limit test. Windows listening and CPU checks with a long chain not run. |
-| PARITY-26 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Medium | Low–Medium | Not built: per-track delay in ms or samples (polarity, width and split pan are in). Windows hand check pending. |
+| PARITY-26 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Medium | Low–Medium | #770 polarity, width, split pan and Cue/PFL; per-track delay of ±500 ms in ms or samples on each Session strip, a negative delay holding the other Session tracks back (format 150; MixerRoutingTests, SessionProjectTests). Delay by ear not yet checked. |
 | PARITY-27 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Medium | Medium | #713, #715 |
 | PARITY-28 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Medium | Medium | #743, #744, #749 |
 | PARITY-29 | Groove Pool, Groove Extraction & Non-Destructive Humanization | Medium | Medium | groove pool from MIDI, .agr and audio, live clip groove and groove on warped audio clips (#968); AudioGrooveExtractTests, CommandEngineTests. Strength and humanize controls for audio are not built. |
@@ -104,6 +104,8 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1032 (2026-12-22) PARITY-26: per-track delay in ms or samples
+- #1030 (2026-12-21) PARITY-15: automation of built-in synth settings
 - #1029 (2026-12-21) PARITY-15: MIDI learn of built-in synth settings
 - #1028 (2026-12-21) PARITY-15: drive, bit crush and chorus on the built-in synth
 - #1027 (2026-12-21) CI-DJ-INSTALLER: Restore Windows Release test grouping
@@ -142,14 +144,11 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #994 (2026-12-21) REQ-27: post-fader inserts on tracks (part 2)
 - #993 (2026-12-21) DJ-06: controllers and keyboard for the DJ window
 - #992 (2026-12-21) PARITY-18: choose the controller a clip's CC envelope drives
-- #991 (2026-12-21) Docs: mark T2-02 finished in code
-- #990 (2026-12-21) T2-03: replace the mastering assistant's chain on a re-run; strength and compressor choices
 
 ## Open pull requests
 
-- #1032 PARITY-26: per-track delay in ms or samples
+- #1033 PARITY-16: Beats and Texture stretch modes, and Live Stretch of streamed audio
 - #1031 UI: theme the title bar of every pop-up window
-- #1030 PARITY-15: automation of built-in synth settings
 
 ## AI assistant (AI-01, not scheduled)
 
