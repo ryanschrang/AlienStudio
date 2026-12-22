@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 30> catalog{{
+inline constexpr std::array<Info, 31> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -61,6 +61,8 @@ inline constexpr std::array<Info, 30> catalog{{
     {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
     // Stock effect: Alien Drum Bus (append-only).
     {"drumbus", "Alien Drum Bus", "Saturation, compression, transient control and low-end boost for drums"},
+    // Stock effect: Alien Echo (append-only).
+    {"echo", "Alien Echo", "Super-delay with feedback filtering, modulation and stereo spread"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -178,6 +180,10 @@ namespace drumbus {
 inline constexpr const char *drive = "drive", *crunch = "crunch", *threshold = "threshold", *ratio = "ratio",
     *attack = "attack", *release = "release", *transients = "transients", *boomHz = "boomHz",
     *boomDb = "boomDb", *mix = "mix", *output = "output";
+}
+namespace echo {
+inline constexpr const char *time = "time", *feedback = "feedback", *hpHz = "hpHz", *lpHz = "lpHz",
+    *modRate = "modRate", *modDepth = "modDepth", *spread = "spread", *mix = "mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1485,6 +1491,53 @@ private:
     dsp::DrumBus engine;
 };
 
+// ---- Echo --------------------------------------------------------
+class EchoEffect final : public Effect {
+public:
+    EchoEffect() : Effect(catalog[30], layout()) {
+        time = source(echo::time); feedback = source(echo::feedback);
+        hp = source(echo::hpHz); lp = source(echo::lpHz);
+        modR = source(echo::modRate); modD = source(echo::modDepth);
+        spread = source(echo::spread); mix = source(echo::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        const auto s = settings();
+        lastTimeMs.store(s.timeMs, std::memory_order_relaxed);
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s);
+    }
+    double getTailLengthSeconds() const override {
+        return dsp::delayTailSeconds(lastTimeMs.load(std::memory_order_relaxed), value(feedback));
+    }
+    dsp::Echo::Settings settings() const noexcept {
+        return {value(time), value(feedback), value(hp), value(lp),
+                value(modR), value(modD), value(spread), value(mix)};
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(echo::time, "Time", {1, 2000, 300}, 350, millisecondsFormat()));
+        l.add(floatParameter(echo::feedback, "Feedback", {0, 0.95f, 0}, 0.4f, percentFormat()));
+        l.add(floatParameter(echo::hpHz, "HP", {20, 2000, 200}, 80, frequencyFormat()));
+        l.add(floatParameter(echo::lpHz, "LP", {200, 20000, 4000}, 12000,
+            Format{[](float v, int) { return v >= 19999.0f ? juce::String("Open") : formatFrequency(v); },
+                   [](const juce::String& t) { return t.containsIgnoreCase("open") ? 20000.0f : parseFrequency(t); }}));
+        l.add(floatParameter(echo::modRate, "Mod Rate", {0.01f, 20, 1}, 0.5f,
+            Format{[](float v, int) { return juce::String(v, 2) + " Hz"; }, [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(echo::modDepth, "Mod Depth", {0, 1, 0}, 0.3f, percentFormat()));
+        l.add(floatParameter(echo::spread, "Spread", {0, 1, 0}, 0.5f, percentFormat()));
+        l.add(floatParameter(echo::mix, "Mix", {0, 1, 0}, 0.3f, percentFormat()));
+        return l;
+    }
+    Source time, feedback, hp, lp, modR, modD, spread, mix;
+    std::atomic<double> lastTimeMs{350.0};
+    dsp::Echo engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1525,6 +1578,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
     if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
     if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
+    if (id == catalog[30].id) return std::make_unique<EchoEffect>();
     return {};
 }
 
