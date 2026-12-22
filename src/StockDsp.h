@@ -1934,4 +1934,103 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// ---- Frequency Shifter -----------------------------------------------------
+
+// Bode-style frequency shifter: a Hilbert transform via paired first-order
+// allpass chains (Schroeder network, 4 stages each) produces in-phase and
+// quadrature components, then single-sideband modulation shifts the spectrum
+// up or down by the shift amount. Stereo spread offsets the right channel's
+// shift frequency for a widening effect.
+class FrequencyShifter {
+public:
+    struct Settings {
+        double shiftHz{0};  // -5000 .. +5000
+        double fineHz{0};   // -10 .. +10
+        double spread{0};   // 0 .. 1
+        double mix{0.5};    // 0 .. 1
+    };
+
+    void prepare(double sampleRate) {
+        rate = sampleRate;
+        shiftSm.configure(rate, 20);
+        spreadSm.configure(rate, 10);
+        mixSm.configure(rate, 10);
+        reset();
+    }
+    void reset() noexcept {
+        for (auto& s : apReal) s = {};
+        for (auto& s : apImag) s = {};
+        phaseL = phaseR = 0;
+        snapNext = true;
+    }
+
+    void process(float* left, float* right, int count, const Settings& s) noexcept {
+        const double totalShift = std::clamp(s.shiftHz + s.fineHz, -5000.0, 5000.0);
+        shiftSm.setTarget(totalShift);
+        spreadSm.setTarget(std::clamp(s.spread, 0.0, 1.0));
+        mixSm.setTarget(std::clamp(s.mix, 0.0, 1.0));
+        if (snapNext) {
+            shiftSm.reset(totalShift); shiftSm.setTarget(totalShift); shiftSm.advance(1);
+            spreadSm.reset(s.spread); spreadSm.setTarget(std::clamp(s.spread, 0.0, 1.0)); spreadSm.advance(1);
+            mixSm.reset(s.mix); mixSm.setTarget(std::clamp(s.mix, 0.0, 1.0)); mixSm.advance(1);
+            snapNext = false;
+        }
+
+        for (int i = 0; i < count; ++i) {
+            const double sh = shiftSm.advance(1);
+            const double spread = spreadSm.advance(1);
+            const double amount = mixSm.advance(1);
+
+            const double dryL = finite(left[i]) ? static_cast<double>(left[i]) : 0.0;
+            const double dryR = finite(right[i]) ? static_cast<double>(right[i]) : 0.0;
+
+            double reL = dryL, imL = dryL;
+            double reR = dryR, imR = dryR;
+            for (int k = 0; k < stages; ++k) {
+                reL = apStep(reL, apReal[k * 2],     realCoeffs[k]);
+                imL = apStep(imL, apImag[k * 2],     imagCoeffs[k]);
+                reR = apStep(reR, apReal[k * 2 + 1], realCoeffs[k]);
+                imR = apStep(imR, apImag[k * 2 + 1], imagCoeffs[k]);
+            }
+
+            const double freqR = sh + spread * 10.0;
+            const double cL = std::cos(2.0 * pi * phaseL);
+            const double sL = std::sin(2.0 * pi * phaseL);
+            const double cR = std::cos(2.0 * pi * phaseR);
+            const double sR = std::sin(2.0 * pi * phaseR);
+
+            const double wetL = reL * cL - imL * sL;
+            const double wetR = reR * cR - imR * sR;
+
+            phaseL += sh / rate;
+            phaseR += freqR / rate;
+            phaseL -= std::floor(phaseL);
+            phaseR -= std::floor(phaseR);
+
+            left[i]  = static_cast<float>(dryL * (1.0 - amount) + wetL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + wetR * amount);
+        }
+    }
+private:
+    static constexpr int stages = 4;
+    static constexpr double realCoeffs[stages] = {
+        0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737
+    };
+    static constexpr double imagCoeffs[stages] = {
+        0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278
+    };
+    struct APState { double x1{}, y1{}; };
+    static double apStep(double x, APState& s, double a) noexcept {
+        const double y = a * (x - s.y1) + s.x1;
+        s.x1 = x; s.y1 = y;
+        return y;
+    }
+
+    double rate{44100}, phaseL{}, phaseR{};
+    Smoother shiftSm, spreadSm, mixSm;
+    APState apReal[stages * 2]{};
+    APState apImag[stages * 2]{};
+    bool snapNext{true};
+};
+
 } // namespace alien::dsp
