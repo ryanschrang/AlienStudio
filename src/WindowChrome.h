@@ -12,6 +12,10 @@
  #include <windows.h>
  #include <dwmapi.h>
  #pragma comment(lib, "dwmapi.lib")
+ // windows.h defines `small` (rpcndr.h); keep it from breaking any file that includes this header.
+ #ifdef small
+  #undef small
+ #endif
 #endif
 
 // Paints the native title bar of an Alien Studio window in the logo blue.
@@ -32,5 +36,13 @@ inline void applyBrandTitleBar([[maybe_unused]] juce::Component& window) {
     DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
     DwmSetWindowAttribute(hwnd, 36, &text, sizeof(text));
    #endif
+}
+
+// A dialog is its own native window, so it needs the colours applied when it opens;
+// theme changes afterwards are handled by MainComponent::applyUserAppearance.
+inline juce::DialogWindow* launchThemedDialog(juce::DialogWindow::LaunchOptions& options) {
+    auto* window = options.launchAsync();
+    if (window != nullptr) applyBrandTitleBar(*window);
+    return window;
 }
 } // namespace alien::ui

@@ -10,6 +10,7 @@
 #include "DjRecorder.h"
 #include "DjTrackDecoder.h"
 #include "StudioTheme.h"
+#include "WindowChrome.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -667,6 +668,7 @@ private:
             setResizable(false, false);
             centreWithSize(getWidth(), getHeight());
             setVisible(true);
+            ui::applyBrandTitleBar(*this);
         }
         void closeButtonPressed() override { setVisible(false); }
     };

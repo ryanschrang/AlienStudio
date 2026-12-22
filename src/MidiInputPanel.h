@@ -10,6 +10,7 @@
 #include "StepInput.h"
 #include "DrumSampler.h"
 #include "SysExPanel.h"
+#include "WindowChrome.h"
 
 namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
@@ -282,7 +283,7 @@ private:
         options.dialogBackgroundColour = juce::Colour(0xff17242c);
         options.useNativeTitleBar = true;
         options.resizable = true;
-        sysexWindow = options.launchAsync();
+        sysexWindow = ui::launchThemedDialog(options);
     }
     void refreshAssignments() {
         const int pads = profile.numPads(), knobs = profile.numKnobs();
