@@ -176,7 +176,7 @@ namespace looper {
 inline constexpr std::array<const char*, 4> record{"record1", "record2", "record3", "record4"}, mute{"mute1", "mute2", "mute3", "mute4"},
     undo{"undo1", "undo2", "undo3", "undo4"}, clear{"clear1", "clear2", "clear3", "clear4"}, level{"level1", "level2", "level3", "level4"};
 inline constexpr const char *stop = "stop", *snap = "snap", *feedback = "feedback", *dry = "dry";
-inline const juce::StringArray& snapNames() { static const juce::StringArray n{"Off", "Bar"}; return n; }
+inline const juce::StringArray& snapNames() { static const juce::StringArray n{"Snap off", "Snap to bar"}; return n; }
 }
 namespace graindelay {
 inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";

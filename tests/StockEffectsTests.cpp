@@ -1147,6 +1147,23 @@ static void looperTriggerTests() {
     checkNear(loop.run(48000)[20000], 0.5, 1.0e-4, "looper: and it plays back");
 }
 
+static void looperButtonTests() {
+    Loop loop;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorIfNeeded());
+    juce::Button* record = nullptr;
+    for (auto* child : editor->getChildren())
+        if (child->getTitle() == "Record 1") record = dynamic_cast<juce::Button*>(child);
+    check(record != nullptr, "looper: the editor has a record button for lane 1");
+    if (record == nullptr) return;
+    record->setState(juce::Button::buttonDown);
+    check(getParam(*loop.effect, stock::looper::record[0]) == 1, "looper: holding a button holds its parameter");
+    loop.run(4800, 0.5f);
+    record->setState(juce::Button::buttonNormal);
+    check(getParam(*loop.effect, stock::looper::record[0]) == 0, "looper: letting go releases it");
+    loop.run(4800, 0.5f);
+    check(loop.looper.engine().state(0) == dsp::Looper::State::recording, "looper: one click is one press");
+}
+
 struct ChangeCounter final : juce::AudioProcessorListener {
     void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
     void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override { if (d.nonParameterStateChanged) ++count; }
@@ -1258,6 +1275,7 @@ int main() {
     editorTests();
     pitchCorrectTests();
     looperTriggerTests();
+    looperButtonTests();
     looperStateTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: stock effects (parameters, state, racks, latency compensation, real-time safety, editors)");
