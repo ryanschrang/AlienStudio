@@ -448,7 +448,8 @@ static void commandKeyTests() {
 static void deviceHostTests() {
     namespace cmd = alien::command;
     using alien::RackStage;
-    ToneEngine engine;
+    const auto engineOwner = std::make_unique<ToneEngine>();   // an engine is too large for the stack
+    auto& engine = *engineOwner;
     alien::PluginHost host(*engine.plugins);
     alien::ProjectController c(engine);
     c.pushDocumentToEngine();

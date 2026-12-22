@@ -68,6 +68,30 @@ static void parallelChainCommandChecks() {
     }
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 0}, capture, rebuild).changed || rack.parallel.isDefault(), "fixture: serial again");
 
+    // PARITY-37: the Patcher.
+    {
+        using alien::patcher::inputNode; using alien::patcher::outputNode;
+        require(commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 1}, capture, rebuild).changed && rack.parallel.patch.on && rack.parallel.patch.count == 3 && rack.valid(), "the Patcher turns on wired in series");
+        require(!commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 1}, capture, rebuild).changed, "turning it on again changes nothing");
+        require(commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 2, inputNode, 1, 0.5}, capture, rebuild).changed && rack.parallel.patch.find(inputNode, 1) >= 0 && rack.valid(), "a connection is added");
+        require(commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 2, inputNode, 1, 0.25}, capture, rebuild).changed && rack.parallel.patch.edges[static_cast<std::size_t>(rack.parallel.patch.find(inputNode, 1))].gain == 0.25f, "connecting again sets its level");
+        const auto loop = commands.execute(cmd::SetPatcher{RackStage::track, 0, 2, 1, 0, 1.0});
+        require(!loop.ok && loop.error.contains("loop"), "a connection that makes a loop is refused");
+        const auto level = commands.execute(cmd::SetPatcher{RackStage::track, 0, 2, 0, 1, 9.0});
+        require(!level.ok && level.error.contains("level"), "a level past +12 dB is refused");
+        const auto missing = commands.execute(cmd::SetPatcher{RackStage::track, 0, 3, 1, 0});
+        require(!missing.ok && missing.error.contains("not connected"), "disconnecting two nodes that are not connected is refused");
+        const auto chainsOn = commands.execute(cmd::SetParallelRack{RackStage::track, 0, 2});
+        require(!chainsOn.ok && chainsOn.error.contains("Turn off the Patcher"), "parallel chains need the Patcher off");
+        require(commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 3, inputNode, 1}, capture, rebuild).changed && rack.parallel.patch.find(inputNode, 1) < 0, "a connection is removed");
+        require(commands.executeWithPlugins(cmd::SetPatcher{RackStage::track, 0, 0}, capture, rebuild).changed && !rack.parallel.patch.on && rack.parallel.isDefault(), "the Patcher turns off and clears");
+        const auto off = commands.execute(cmd::SetPatcher{RackStage::track, 0, 2, inputNode, 0, 1.0});
+        require(!off.ok && off.error.contains("Turn on the Patcher"), "connections need the Patcher on");
+        require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2}, capture, rebuild).changed, "fixture: chains on");
+        const auto chained = commands.execute(cmd::SetPatcher{RackStage::track, 0, 1});
+        require(!chained.ok && chained.error.contains("parallel chains first"), "the Patcher needs the parallel chains off");
+        require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 0}, capture, rebuild).changed, "fixture: chains off again");
+    }
     // Refusals change nothing.
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2}, capture, rebuild).changed, "fixture: chains on again");
     auto before = d;
@@ -109,6 +133,9 @@ static void parallelChainCommandChecks() {
     const auto parsedFs = cmd::parse("SetParallelChain", cmd::arguments(cmd::SetParallelChain{RackStage::track, 0, 0, 1, 0, false, 440.0}), error);
     const auto* pfs = parsedFs ? std::get_if<cmd::SetParallelChain>(&*parsedFs) : nullptr;
     require(pfs && pfs->crossover == 440.0, "a crossover round-trips");
+    const auto parsedPatch = cmd::parse("SetPatcher", cmd::arguments(cmd::SetPatcher{RackStage::master, 0, 2, -1, 3, 0.5}), error);
+    const auto* pp = parsedPatch ? std::get_if<cmd::SetPatcher>(&*parsedPatch) : nullptr;
+    require(pp && pp->stage == RackStage::master && pp->op == 2 && pp->from == -1 && pp->to == 3 && pp->gain == 0.5, "SetPatcher arguments round-trip");
     const auto* pm = parsedMs ? std::get_if<cmd::SetParallelRack>(&*parsedMs) : nullptr;
     require(pm && pm->chains == 2 && pm->midSide, "a mid/side SetParallelRack round-trips");
     const auto parsedChain = cmd::parse("SetParallelChain", cmd::arguments(cmd::SetParallelChain{RackStage::track, 2, 1, 1.5, -0.5, true}), error);
@@ -134,6 +161,15 @@ static void parallelChainCommandChecks() {
         auto ms = saved; ms.parallel.selectorOn = false; ms.parallel.selector = 0.0f; ms.parallel.midSide = true;
         alien::PluginRackState msLoaded;
         require(ms.valid() && alien::rackFromVar(alien::rackToVar(ms), msLoaded) && msLoaded == ms && msLoaded.parallel.midSide, "a mid/side rack round-trips");
+        auto pt = saved; pt.parallel = {}; pt.effects[1].chain = 0; pt.parallel.patch = alien::patcher::Graph::serial(2); pt.parallel.patch.connect(alien::patcher::inputNode, 1, 0.5f, 2);
+        alien::PluginRackState ptLoaded;
+        require(pt.valid() && alien::rackFromVar(alien::rackToVar(pt), ptLoaded) && ptLoaded == pt && ptLoaded.parallel.patch.on && ptLoaded.parallel.patch.count == 4, "a Patcher rack round-trips");
+        auto ptBad = pt; ptBad.parallel.patch.edges[0].to = 7;
+        require(!ptBad.valid(), "a Patcher edge to an FX the rack does not have is invalid");
+        ptBad = pt; ptBad.postFader = 1;
+        require(!ptBad.valid(), "a Patcher rack has no post-fader FX");
+        ptBad = pt; ptBad.parallel.chains = 2;
+        require(!ptBad.valid(), "a Patcher rack has no parallel chains");
         auto fs = saved; fs.parallel.selectorOn = false; fs.parallel.selector = 0.0f; fs.parallel.freqSplit = true; fs.parallel.mix[0].crossover = 700.0f;
         alien::PluginRackState fsLoaded;
         require(fs.valid() && alien::rackFromVar(alien::rackToVar(fs), fsLoaded) && fsLoaded == fs && fsLoaded.parallel.freqSplit && fsLoaded.parallel.mix[0].crossover == 700.0f, "a frequency-split rack round-trips");

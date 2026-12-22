@@ -91,5 +91,6 @@ ALIEN_COMMAND_CONVERSION(SetPostFaderInserts)
 ALIEN_COMMAND_CONVERSION(SetMacroEnvelope)
 ALIEN_COMMAND_CONVERSION(SetMasteringSettings)
 ALIEN_COMMAND_CONVERSION(SetFileNaming)
-static_assert(std::variant_size_v<CommandVariant> == 243, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetPatcher)
+static_assert(std::variant_size_v<CommandVariant> == 244, "list a new command type above");
 } // namespace alien::command
