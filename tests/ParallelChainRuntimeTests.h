@@ -151,5 +151,47 @@ static void parallelChainRuntimeChecks() {
         auto highMuted = make({}, {}, 3); highMuted->racks[0].parallel.freqSplit = true; highMuted->racks[0].parallel.mix[2].mute = true; highMuted->prepare(48000);
         require(std::abs(dc(*highMuted) - 0.5f) < 2e-3f, "muting the high chain leaves the low band");
     }
+    // PARITY-37: the Patcher. FX gains are 0.5 unless noted; a graph is wired with Graph::serial/connect.
+    {
+        using G = alien::patcher::Graph;
+        constexpr int in = alien::patcher::inputNode, out = alien::patcher::outputNode;
+        auto serial = make({0.5f, 0.5f}, {0, 0}, 0); serial->racks[0].parallel.patch = G::serial(2); serial->prepare(48000);
+        run(*serial, 0.5f);
+        require(std::abs(at(*serial, 5) - 0.125f) < 1e-6f, "a serial Patcher plays like a serial rack");
+        auto two = make({0.5f, 1.0f}, {0, 0}, 0);
+        { G g; g.on = true; g.connect(in, 0, 1.0f, 2); g.connect(in, 1, 1.0f, 2); g.connect(0, out, 1.0f, 2); g.connect(1, out, 1.0f, 2); two->racks[0].parallel.patch = g; }
+        two->prepare(48000);
+        run(*two, 0.5f);
+        require(std::abs(at(*two, 5) - 0.75f) < 1e-6f && std::abs(at(*two, 5, 1) - 0.75f) < 1e-6f, "two paths from the input sum at the output");
+        auto tap = make({0.5f, 0.5f}, {0, 0}, 0);
+        { G g = G::serial(2); g.connect(0, out, 1.0f, 2); tap->racks[0].parallel.patch = g; }
+        tap->prepare(48000);
+        run(*tap, 0.5f);
+        require(std::abs(at(*tap, 5) - 0.375f) < 1e-6f, "an FX can feed the next one and the output");
+        auto level = make({1.0f}, {0}, 0);
+        { G g = G::serial(1); g.connect(0, out, 2.0f, 1); level->racks[0].parallel.patch = g; }
+        level->prepare(48000);
+        run(*level, 0.5f);
+        require(std::abs(at(*level, 5) - 1.0f) < 1e-6f, "an edge's level scales what it carries");
+        auto none = make({0.5f}, {0}, 0);
+        { G g; g.on = true; none->racks[0].parallel.patch = g; }
+        none->prepare(48000);
+        run(*none, 0.5f);
+        require(std::abs(at(*none, 5)) < 1e-6f, "a Patcher with nothing connected to the output is silent");
+        // Latency: FX 0 (4 samples, gain 1) and FX 1 (none, gain 0.5) in parallel from the input meet at sample 4.
+        auto late = make({1.0f, 0.5f}, {0, 0}, 0, {4, 0});
+        { G g; g.on = true; g.connect(in, 0, 1.0f, 2); g.connect(in, 1, 1.0f, 2); g.connect(0, out, 1.0f, 2); g.connect(1, out, 1.0f, 2); late->racks[0].parallel.patch = g; }
+        late->prepare(48000);
+        require(late->reportedLatency(0) == 4 && late->rackLatency(late->racks[0]) == 4, "the Patcher's latency is its slowest path");
+        run(*late, 1.0f, true);
+        require(std::abs(at(*late, 4) - 1.5f) < 1e-6f && std::abs(at(*late, 0)) < 1e-6f && std::abs(at(*late, 3)) < 1e-6f && std::abs(at(*late, 5)) < 1e-6f, "paths of different latency are lined up before they meet");
+        // A path through two latent FX (4 then 3) against a direct path from the input: the direct one waits 7.
+        auto chain = make({1.0f, 1.0f}, {0, 0}, 0, {4, 3});
+        { G g = G::serial(2); g.connect(in, out, 0.5f, 2); chain->racks[0].parallel.patch = g; }
+        chain->prepare(48000);
+        require(chain->reportedLatency(0) == 7, "latencies along a path add up");
+        run(*chain, 1.0f, true);
+        require(std::abs(at(*chain, 7) - 1.5f) < 1e-6f && std::abs(at(*chain, 0)) < 1e-6f, "the direct path waits for the long one");
+    }
     std::puts("PASS: parallel effect chains in the runtime");
 }

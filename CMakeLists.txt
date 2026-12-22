@@ -852,6 +852,10 @@ if(BUILD_TESTING)
     target_include_directories(CrossoverTests PRIVATE src)
     add_test(NAME CrossoverTests COMMAND CrossoverTests)
 
+    add_executable(PatcherGraphTests tests/PatcherGraphTests.cpp)
+    target_include_directories(PatcherGraphTests PRIVATE src)
+    add_test(NAME PatcherGraphTests COMMAND PatcherGraphTests)
+
     add_executable(TakeCompTests tests/TakeCompTests.cpp)
     target_include_directories(TakeCompTests PRIVATE src)
     add_test(NAME TakeCompTests COMMAND TakeCompTests)

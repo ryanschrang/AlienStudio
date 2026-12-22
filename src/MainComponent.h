@@ -363,6 +363,10 @@ public:
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, split == 1, split == 2});
         };
+        pluginPanel.onPatcher = [this](int op, int from, int to, double gain) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetPatcher{stage, rack, op, from, to, gain});
+        };
         pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute, double crossover) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute, crossover});
@@ -3359,7 +3363,7 @@ private:
         window->addComboBox("copies", {"Lossless only", "Lossless + Ogg", "Lossless + MP3", "Lossless + Ogg + MP3",
                                       "Lossless + M4A", "Lossless + Ogg + M4A", "Lossless + MP3 + M4A",
                                       "Lossless + Ogg + MP3 + M4A"}, "Deliverables");
-        window->addComboBox("channels", {"Stereo", "Mono"}, "Channels");
+        window->addComboBox("channels", {"Stereo", "Mono", "Split mono (left and right files)"}, "Channels");
         window->addComboBox("mp3rate", {"320 kbps", "256 kbps", "192 kbps", "128 kbps", "Variable, V0 (best)", "Variable, V2", "Variable, V4"}, "MP3 bit rate");
         window->addComboBox("bpmtag", {"No tempo tag", "Write the project tempo (MP3, M4A)"}, "Tempo tag");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
@@ -3442,6 +3446,7 @@ private:
             delivery.mp3Copy = (copies & 2) != 0;
             delivery.aacCopy = (copies & 4) != 0;
             delivery.mono = window->getComboBoxComponent("channels")->getSelectedItemIndex() == 1;
+            delivery.splitMono = window->getComboBoxComponent("channels")->getSelectedItemIndex() == 2;
             delivery.title = window->getTextEditorContents("title").trim();
             delivery.artist = window->getTextEditorContents("artist").trim();
             delivery.album = window->getTextEditorContents("album").trim();
