@@ -49,6 +49,23 @@ static void parallelChainCommandChecks() {
     // PARITY-37: a mid/side split is two chains; any other chain count turns it off.
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0, true}, capture, rebuild).changed && rack.parallel.midSide && rack.parallel.chains == 2 && rack.valid(), "a mid/side split is on");
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 3}, capture, rebuild).changed && !rack.parallel.midSide, "three chains turn the mid/side split off");
+    // PARITY-37: a frequency split of three bands with crossovers.
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 3, false, 0.0, false, true}, capture, rebuild).changed && rack.parallel.freqSplit && rack.valid(), "a frequency split is on");
+    require(commands.executeWithPlugins(cmd::SetParallelChain{RackStage::track, 0, 0, 1, 0, false, 300.0}, capture, rebuild).changed && rack.parallel.mix[0].crossover == 300.0f && rack.valid(), "a crossover is set");
+    {
+        const auto tooLow = commands.execute(cmd::SetParallelChain{RackStage::track, 0, 1, 1, 0, false, 250.0});
+        require(!tooLow.ok && tooLow.error.contains("above the one before"), "a crossover below the one before is refused");
+        const auto last = commands.execute(cmd::SetParallelChain{RackStage::track, 0, 2, 1, 0, false, 5000.0});
+        require(!last.ok && last.error.contains("last band"), "the last band has no crossover");
+        const auto range = commands.execute(cmd::SetParallelChain{RackStage::track, 0, 1, 1, 0, false, 30000.0});
+        require(!range.ok && range.error.contains("20 Hz to 20 kHz"), "a crossover outside 20 Hz to 20 kHz is refused");
+    }
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0, false, true}, capture, rebuild).changed && rack.parallel.freqSplit && rack.parallel.chains == 2 && rack.parallel.mix[1].crossover == 0.0f && rack.valid(), "two bands keep the first crossover and clear the last");
+    require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 2}, capture, rebuild).changed && !rack.parallel.freqSplit && rack.parallel.mix[0].crossover == 0.0f, "plain chains clear the crossovers");
+    {
+        const auto plain = commands.execute(cmd::SetParallelChain{RackStage::track, 0, 0, 1, 0, false, 300.0});
+        require(!plain.ok && plain.error.contains("Only a frequency split"), "a crossover needs a frequency split");
+    }
     require(commands.executeWithPlugins(cmd::SetParallelRack{RackStage::track, 0, 0}, capture, rebuild).changed || rack.parallel.isDefault(), "fixture: serial again");
 
     // Refusals change nothing.
@@ -89,6 +106,9 @@ static void parallelChainCommandChecks() {
     const auto* pr = parsedRack ? std::get_if<cmd::SetParallelRack>(&*parsedRack) : nullptr;
     require(pr && pr->stage == RackStage::bus && pr->rack == 1 && pr->chains == 3 && pr->selectorOn && pr->selector == 0.75, "SetParallelRack arguments round-trip");
     const auto parsedMs = cmd::parse("SetParallelRack", cmd::arguments(cmd::SetParallelRack{RackStage::track, 0, 2, false, 0.0, true}), error);
+    const auto parsedFs = cmd::parse("SetParallelChain", cmd::arguments(cmd::SetParallelChain{RackStage::track, 0, 0, 1, 0, false, 440.0}), error);
+    const auto* pfs = parsedFs ? std::get_if<cmd::SetParallelChain>(&*parsedFs) : nullptr;
+    require(pfs && pfs->crossover == 440.0, "a crossover round-trips");
     const auto* pm = parsedMs ? std::get_if<cmd::SetParallelRack>(&*parsedMs) : nullptr;
     require(pm && pm->chains == 2 && pm->midSide, "a mid/side SetParallelRack round-trips");
     const auto parsedChain = cmd::parse("SetParallelChain", cmd::arguments(cmd::SetParallelChain{RackStage::track, 2, 1, 1.5, -0.5, true}), error);
@@ -114,6 +134,13 @@ static void parallelChainCommandChecks() {
         auto ms = saved; ms.parallel.selectorOn = false; ms.parallel.selector = 0.0f; ms.parallel.midSide = true;
         alien::PluginRackState msLoaded;
         require(ms.valid() && alien::rackFromVar(alien::rackToVar(ms), msLoaded) && msLoaded == ms && msLoaded.parallel.midSide, "a mid/side rack round-trips");
+        auto fs = saved; fs.parallel.selectorOn = false; fs.parallel.selector = 0.0f; fs.parallel.freqSplit = true; fs.parallel.mix[0].crossover = 700.0f;
+        alien::PluginRackState fsLoaded;
+        require(fs.valid() && alien::rackFromVar(alien::rackToVar(fs), fsLoaded) && fsLoaded == fs && fsLoaded.parallel.freqSplit && fsLoaded.parallel.mix[0].crossover == 700.0f, "a frequency-split rack round-trips");
+        auto fsBad = fs; fsBad.parallel.mix[1].crossover = 900.0f;
+        require(!fsBad.valid(), "the last band has no crossover");
+        fsBad = fs; fsBad.parallel.freqSplit = false;
+        require(!fsBad.valid(), "a crossover without a frequency split is invalid");
         auto msBad = ms; msBad.parallel.selectorOn = true; msBad.parallel.selector = 0.5f;
         require(!msBad.valid(), "a mid/side rack has no selector");
         msBad = ms; msBad.parallel.chains = 3;

@@ -130,5 +130,26 @@ static void parallelChainRuntimeChecks() {
         auto late = make({1.0f}, {1}, 2, {4}); late->racks[0].parallel.midSide = true; late->prepare(48000);
         require(late->reportedLatency(0) == 4, "a mid/side rack's latency is the slower chain's");
     }
+    // PARITY-37: a frequency split sends the lows to chain 0 and the highs to the last chain (DC is all low band).
+    {
+        const auto dc = [&](R& rt) {
+            float last = 0.0f;
+            for (int block = 0; block < 120; ++block) {
+                rt.begin(n, 120, true, 0);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) rt.tracks[0].setSample(c, i, 0.5f);
+                const auto before = allocations;
+                rt.effectsAndAlign(n);
+                require(allocations == before, "a frequency split allocates nothing in the callback");
+                last = rt.tracks[0].getSample(0, n - 1);
+            }
+            return last;
+        };
+        auto both = make({}, {}, 2); both->racks[0].parallel.freqSplit = true; both->prepare(48000);
+        require(std::abs(dc(*both) - 0.5f) < 2e-3f, "a frequency split with no effects keeps the low band's level");
+        auto lowMuted = make({}, {}, 2); lowMuted->racks[0].parallel.freqSplit = true; lowMuted->racks[0].parallel.mix[0].mute = true; lowMuted->prepare(48000);
+        require(std::abs(dc(*lowMuted)) < 2e-3f, "muting the low chain removes the low band");
+        auto highMuted = make({}, {}, 3); highMuted->racks[0].parallel.freqSplit = true; highMuted->racks[0].parallel.mix[2].mute = true; highMuted->prepare(48000);
+        require(std::abs(dc(*highMuted) - 0.5f) < 2e-3f, "muting the high chain leaves the low band");
+    }
     std::puts("PASS: parallel effect chains in the runtime");
 }

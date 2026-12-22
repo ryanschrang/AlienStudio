@@ -848,6 +848,10 @@ if(BUILD_TESTING)
     target_include_directories(StockDspTests PRIVATE src)
     add_test(NAME StockDspTests COMMAND StockDspTests)
 
+    add_executable(CrossoverTests tests/CrossoverTests.cpp)
+    target_include_directories(CrossoverTests PRIVATE src)
+    add_test(NAME CrossoverTests COMMAND CrossoverTests)
+
     add_executable(TakeCompTests tests/TakeCompTests.cpp)
     target_include_directories(TakeCompTests PRIVATE src)
     add_test(NAME TakeCompTests COMMAND TakeCompTests)

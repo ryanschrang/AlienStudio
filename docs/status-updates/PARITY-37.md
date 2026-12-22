@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: Parallel chains and a Mid / Side split of two chains are in (PluginRuntime mid/side and ParallelChainCommandTests). Not built: frequency-split chains and a modular patcher. Not heard in the app; Windows hand check pending.
+status-evidence: Parallel chains, a Mid / Side split and a 2 to 4 band frequency split with crossovers are in (CrossoverTests, ParallelChainRuntimeTests, ParallelChainCommandTests). Not built: the modular patcher. Not heard in the app; Windows hand check pending.
