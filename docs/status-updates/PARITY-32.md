@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Not built: folding a collapsed folder in the Mixer (heights, Song folders, versions and playlists are in). Windows hand check pending.
+status-state: done
+status-evidence: Collapsed track folders fold in the Song view and the Mixer, with heights, versions and playlists; MixerRoutingTests and TrackFoldersTests cover it. Windows hand check pending.

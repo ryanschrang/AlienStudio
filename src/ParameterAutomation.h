@@ -131,6 +131,12 @@ inline float mixMinimum(Parameter parameter) noexcept { return parameter == Para
 inline float mixMaximum(MixStage stage, Parameter parameter) noexcept {
     return parameter == Parameter::pan ? 1.0f : stage == MixStage::master ? maxMasterVolume : 2.0f;
 }
+// The bit a mixer lane has in the mask of lanes being written (AutomationWriter::mixWriting): the master 0, then each return's volume
+// and pan, then each bus's.
+inline int mixSlot(MixStage stage, int index, Parameter parameter) noexcept {
+    const int base = stage == MixStage::master ? 0 : stage == MixStage::returnTrack ? 1 : 1 + 2 * maxReturns;
+    return base + (stage == MixStage::master ? 0 : 2 * index + (parameter == Parameter::pan ? 1 : 0));
+}
 struct MixLane {
     MixStage stage{MixStage::master};
     int index{0};

@@ -83,6 +83,10 @@ An envelope follower turns the level of an audio signal into a modulation source
 
 A track folder can link the parameters of its tracks. When you change a plugin parameter on one track in the folder, the same parameter changes on the matching plugin of every linked track. Automation, bypass, presets and controller mappings stay independent.
 
+## Collapsed folders
+
+When a track folder is collapsed in the Song view, the Mixer shows only the folder's first track and the other strips fold away. Those tracks keep playing. Expand the folder and the strips come back.
+
 ## CPU and latency readouts
 
 When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Use these readouts to find tracks to freeze (see Section 13.6).

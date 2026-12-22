@@ -1070,6 +1070,37 @@ static void trackCuePfl() {
     require(engine->cueOutput.pflTracks.load() == 0, "replacing the project clears track cues");
 }
 
+// PARITY-32: a collapsed track folder folds its other members' strips away in the Mixer; the first member stays.
+static void mixerFoldsCollapsedFolders() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    alien::command::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    while (c.document().trackCount() < 4) c.addTrack();
+    alien::TrackMixerPanel panel(c, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    panel.setSize(1400, 640);
+    const auto& d = c.document();
+    require(!panel.trackStripHidden(1) && panel.trackStrip(1)->isVisible(), "without a folder every strip shows");
+    const auto widthBefore = panel.trackStrip(0)->getWidth();
+    alien::TrackFolders folders;
+    const auto id = folders.create("Strings", {d.trackId(alien::TrackRole::session, 1), d.trackId(alien::TrackRole::session, 2)});
+    require(id != 0 && commands.execute(alien::command::SetTrackFolders{folders}).changed, "a folder is set");
+    panel.refreshSettings();
+    require(!panel.trackStripHidden(1) && !panel.trackStripHidden(2), "an expanded folder hides nothing");
+    folders.setCollapsed(id, true);
+    require(commands.execute(alien::command::SetTrackFolders{folders}).changed, "the folder collapses");
+    panel.refreshSettings();
+    require(!panel.trackStripHidden(1) && panel.trackStripHidden(2) && !panel.trackStripHidden(3), "a collapsed folder keeps its first member only");
+    require(panel.trackStrip(1)->isVisible() && !panel.trackStrip(2)->isVisible() && panel.trackStrip(3)->isVisible(), "the folded strip is not shown");
+    require(panel.trackStrip(3)->getX() == panel.trackStrip(2)->getX() && panel.trackStrip(3)->getX() > panel.trackStrip(1)->getX(),
+            "the next strip closes the gap");
+    require(panel.trackStrip(0)->getWidth() >= widthBefore, "the freed room is shared out");
+    require(c.undo(), "undo");
+    panel.refreshSettings();
+    require(!panel.trackStripHidden(2) && panel.trackStrip(2)->isVisible(), "undoing the collapse brings the strip back");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     trackCuePfl();
@@ -1093,6 +1124,7 @@ int main() {
     realTimeSafety();
     projectFormat();
     undoAndPanels();
+    mixerFoldsCollapsedFolders();
     std::cout << "PASS: sends (pre/post, mute, solo), return strips and FX, return delay compensation, no allocation, format, undo, panels, Session crossfader persist\n";
     return 0;
 }

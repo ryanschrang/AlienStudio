@@ -191,6 +191,8 @@ public:
     // P0 WS-5: the track automation lanes being written now, one mask per track (bit `parameter`: volume 0, pan 1,
     // sends from 2). The Song plays the control, not the lane, while it is written. Set by the message thread.
     std::array<std::atomic<std::uint32_t>, sessionTracks> automationWriting{};
+    // PARITY-33 part 6: the mixer lanes (master, returns, buses) being written now, bit automation::mixSlot; the Song plays their faders.
+    std::atomic<std::uint64_t> mixWriting{0};
     // The macro lanes being written now, by their rack's track identity (bit `macro` set); a slot with mask 0 is free.
     // The message thread clears a slot's mask before it changes the slot's rack, so a reader sees at worst one block
     // of a stale or missing entry. The audio thread only reads, with no lock.
@@ -861,6 +863,7 @@ private:
     const std::vector<alien::automation::MixLane>* mixAutomationLanes{nullptr};
     float mixAutomated(alien::automation::MixStage stage, int index, alien::automation::Parameter parameter, float manual) const noexcept {
         if (mixAutomationTick < 0.0 || mixAutomationLanes == nullptr) return manual;
+        if ((mixWriting.load(std::memory_order_relaxed) >> static_cast<unsigned>(alien::automation::mixSlot(stage, index, parameter))) & 1u) return manual;
         for (const auto& lane : *mixAutomationLanes)
             if (lane.stage == stage && lane.index == index && lane.parameter == parameter && lane.enabled && !lane.points.empty())
                 return std::clamp(lane.valueAt(mixAutomationTick, manual), alien::automation::mixMinimum(parameter), alien::automation::mixMaximum(stage, parameter));
