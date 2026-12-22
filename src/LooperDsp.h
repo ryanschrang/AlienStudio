@@ -109,6 +109,11 @@ public:
     bool stopped() const noexcept { return isStopped.load(); }
     int base() const noexcept { return base_.load(); }
     double sampleRate() const noexcept { return rate; }
+    // For loading: not to be called while process() runs.
+    void setStopped(bool stop) noexcept {
+        isStopped = stop;
+        if (stop) for (auto& lane : lane_) lane.outGain = 0.0f;
+    }
     std::uint32_t revision(int l) const noexcept { return lane_[static_cast<std::size_t>(l)].revision.load(); }
     // Counts every change to what read() and muted() would report.
     std::uint32_t edits() const noexcept { return edits_.load(); }
@@ -298,7 +303,9 @@ private:
     }
 
     void presses(const Settings& s) noexcept {
-        if (s.stop && !stopHeld) {
+        bool anyLane = false;
+        for (const auto& lane : lane_) anyLane |= lane.state != State::empty;
+        if (s.stop && !stopHeld && anyLane) {
             if (isStopped) restart();
             else {
                 for (auto& lane : lane_) {
@@ -320,6 +327,12 @@ private:
             lane.pending.clear |= now.clear && !lane.held.clear;
             if (now.mute && !lane.held.mute && lane.state != State::empty) { lane.muted = !lane.muted; ++edits_; }
             lane.held = {now.record, now.mute, now.undo, now.clear};
+            // There is nothing to clear or take back in an empty lane, so nothing changes.
+            if (lane.state == State::empty) {
+                lane.pending.clear = lane.pending.undo = false;
+                // Until the first take closes there is no cycle for another lane to record against.
+                if (base_ == 0 && anyRecording()) lane.pending.record = false;
+            }
             if ((lane.pending.record || lane.pending.undo || lane.pending.clear) && claim(lane)) {
                 if (lane.pending.clear) clear(lane);
                 else {
@@ -330,12 +343,15 @@ private:
             }
         }
     }
+    bool anyRecording() const noexcept {
+        for (const auto& lane : lane_) if (lane.state == State::recording) return true;
+        return false;
+    }
     void record(Lane& lane, const Settings& s) noexcept {
         if (isStopped) restart();
         switch (lane.state) {
         case State::empty:
             if (base_ == 0) {
-                for (const auto& other : lane_) if (other.state == State::recording) return;
                 lane.origin = 0;
             } else {
                 const std::int64_t cycle = base_, phase = clock % cycle;

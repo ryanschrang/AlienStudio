@@ -236,7 +236,28 @@ static void badInputStaysBounded() {
     for (float v : rig.run(1000)) check(std::isfinite(v), "nonsense settings stay finite");
 }
 
+static void pressesOnAnEmptyLooperChangeNothing() {
+    Rig rig;
+    rig.press(&Looper::LaneControls::clear, 0);
+    rig.press(&Looper::LaneControls::mute, 1);
+    rig.press(&Looper::LaneControls::undo, 2);
+    rig.stopAll();
+    rig.run(64);
+    check(rig.looper.edits() == 0 && !rig.looper.stopped(), "buttons on an empty looper do nothing");
+}
+
+static void ignoredRecordChangesNothing() {
+    Rig rig;
+    rig.record(0, 0.5f);
+    rig.run(100, 0.5f);
+    rig.record(1);
+    rig.run(100);
+    check(rig.looper.state(1) == State::empty && rig.looper.edits() == 0, "a second record waits for the first cycle");
+}
+
 int main() {
+    ignoredRecordChangesNothing();
+    pressesOnAnEmptyLooperChangeNothing();
     firstTakeLoops();
     dryPassesInput();
     overdubUndoRedo();
