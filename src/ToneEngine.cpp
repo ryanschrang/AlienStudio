@@ -55,13 +55,23 @@ void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) 
     for (const auto& region : snapshot.timeline.regions) {
         if (!region.liveStretch() || region.row < 0 || static_cast<std::size_t>(region.row) >= sessionTracks) continue;
         const auto row = static_cast<std::size_t>(region.row);
+        const auto flavour = stretchFlavourOf(region.warpMode);
         for (auto* slots : {&laneStretch, &tailStretch}) {
-            if ((*slots)[row].load(std::memory_order_acquire) != nullptr) continue;
+            if ((*slots)[flavour][row].load(std::memory_order_acquire) != nullptr) continue;
             auto made = std::make_unique<alien::LiveStretcher>();
-            made->prepare(sampleRate);
+            made->prepare(sampleRate, static_cast<alien::StretchFlavour>(flavour));
             if (!made->prepared()) continue;
-            (*slots)[row].store(made.get(), std::memory_order_release);
+            (*slots)[flavour][row].store(made.get(), std::memory_order_release);
             stretchStore.push_back(std::move(made));
+        }
+        // A streamed clip is read through a window the service keeps loaded around the stretcher's position.
+        const auto& content = snapshot.clipFor(region, row);
+        if (content.audio != nullptr && content.audio->streamed() && snapshot.windowFor(region.id) == nullptr) {
+            if (auto window = streamWindows.open(content.audio->streamSource)) {
+                const auto at = std::lower_bound(snapshot.streamWindows.begin(), snapshot.streamWindows.end(), region.id,
+                                                 [](const auto& entry, std::uint32_t id) { return entry.first < id; });
+                snapshot.streamWindows.insert(at, {region.id, std::move(window)});
+            }
         }
     }
 }
@@ -70,9 +80,14 @@ void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) 
 std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
                                             const alien::timeline::Region& region, double tick) noexcept {
     if (!region.liveStretch()) return alien::liveRepitchSample(clip, region, tick);
-    if (clip.streamed() || clip.frames == 0 || track >= sessionTracks) return {};
-    auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire);
+    if (clip.frames == 0 || track >= sessionTracks) return {};
+    auto* stretcher = (tail ? tailStretch : laneStretch)[stretchFlavourOf(region.warpMode)][track].load(std::memory_order_acquire);
     if (stretcher == nullptr) return {};
+    if (clip.streamed()) {
+        auto* window = song->windowFor(region.id);
+        if (window == nullptr) return {};
+        return stretcher->pullFrom(*window, tick, [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); });
+    }
     const float* left = clip.left.data();
     const float* right = clip.channels == 2 ? clip.right.data() : left;
     return stretcher->pull(left, right, static_cast<std::int64_t>(clip.frames), tick,
@@ -81,7 +96,8 @@ std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const 
 
 void ToneEngine::resetLiveStretch(std::size_t track, bool tail) noexcept {
     if (track >= sessionTracks) return;
-    if (auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire)) stretcher->reset();
+    for (std::size_t f = 0; f < stretchFlavours; ++f)
+        if (auto* stretcher = (tail ? tailStretch : laneStretch)[f][track].load(std::memory_order_acquire)) stretcher->reset();
 }
 
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
@@ -248,7 +264,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 tail.liveWarp = region;
                 tail.offset = region->offset; tail.volume.set(region->volumeEnvelope, region->volumeLoop); tail.pan.set(region->panEnvelope, region->panLoop);
                 tail.audio = song->clipFor(*region, track).audio;
-                if (tail.audio == nullptr || tail.audio->streamed()) endTail(track, true);
+                if (tail.audio == nullptr) endTail(track, true);
             }
             resyncTimeline();
         }
@@ -1766,7 +1782,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         startTail(track, region);
     if (region.liveWarp()) {
         audioPlayers[track].stop();
-        if (clip.audio != nullptr && !clip.audio->streamed()) {
+        if (clip.audio != nullptr && (!clip.audio->streamed() || (region.liveStretch() && song->windowFor(region.id) != nullptr))) {
             lane.liveWarp = &region;
             lane.liveFadeLeft = timelineFadeSamples;
             resetLiveStretch(track, false);

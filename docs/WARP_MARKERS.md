@@ -69,3 +69,14 @@ compare Song playback and WAV/stems at 60/120/200 BPM with changes inside a clip
 Exercise trim, split, slip, reverse, looping, fades, crossfades and freeze, then
 save/reopen a portable project after moving it. Check long mono/stereo sources,
 192 kHz material, cache disk use, low disk space, cancellation, shutdown and reopen.
+
+## Live Stretch modes and streamed audio (PARITY-16)
+
+Right-click a warped clip > Warp mode > Live Stretch offers three flavours of the same real-time stretcher:
+**Tones** (the default, for vocals and instruments), **Beats** (short analysis windows, so attacks stay sharp on
+drums and percussion) and **Texture** (long windows that blend material into a smooth wash, for pads and ambience).
+They share every limit: forward play only, no reverse or transpose, local ratios between 1/8 and 8x.
+Live Stretch also plays streamed (long, read-from-disk) clips: the engine keeps about four seconds of the file
+loaded around the playhead on a background thread, and a stretch that outruns the disk plays silence for the
+missing frames instead of waiting. Which flavour suits a clip is a matter of hearing it; none of the three has been
+checked by ear yet.

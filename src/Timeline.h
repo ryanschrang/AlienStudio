@@ -263,7 +263,10 @@ enum class FadeEdge { in, out, crossfade };
 // advance Region::offset, so markers remain attached to the same source audio.
 // stretch (WARP-04): pitch-preserving like pitchPreserving, but stretched live in the audio callback (LiveStretch.h), so it
 // follows tempo and marker edits at once and never waits for a cache. repitch is the same live read by resampling.
-enum class WarpMode { pitchPreserving, repitch, stretch };
+// PARITY-16: stretch is Live Stretch tuned for tonal material (Tones); beats keeps attacks sharp with short windows; texture
+// smooths them away with long ones. All three are the same live stretcher, so they share every limit below.
+enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture };
+inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture; }
 
 struct WarpMarker {
     std::int64_t tick{};
@@ -327,13 +330,13 @@ struct Region {
     bool liveRepitch() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
     // Live Stretch plays forward and untransposed only (the stretcher reads the source ahead of the playhead); a stretch
     // region that is reversed or transposed falls back to the cached pitch-preserving warp, so it still plays.
-    bool liveStretch() const noexcept { return warpMode == WarpMode::stretch && !warp.empty() && !reversed && !pitchShifted(); }
+    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty() && !reversed && !pitchShifted(); }
     // Read from the source in the audio callback (either way) instead of from a worker's cache.
     bool liveWarp() const noexcept { return liveRepitch() || liveStretch(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
     // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
     bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && !liveWarp()); }
-    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || warpMode == WarpMode::stretch || liveRepitch(); }
+    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || liveRepitch(); }
     bool muted{};
     // Non-destructive audio edits. The source file is immutable; playback and export
     // interpret these values when reading it.
@@ -1047,7 +1050,7 @@ struct Timeline {
         auto* r = find(id);
         if (!r || r->isPattern() || !validWarp(markers)) return false;
         const auto mode = markers.empty() ? WarpMode::pitchPreserving : requested.value_or(r->warpMode);
-        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch && mode != WarpMode::stretch) || (r->warp == markers && r->warpMode == mode)) return false;
+        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch && !isLiveStretchMode(mode)) || (r->warp == markers && r->warpMode == mode)) return false;
         r->warp = std::move(markers);
         r->warpMode = mode;
         return true;

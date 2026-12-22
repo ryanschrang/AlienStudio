@@ -10,7 +10,7 @@ namespace alien {
 // Live Stretch (LiveStretch.h) feeds it to the stretcher as its map, so tempo and marker edits change the source
 // cursor without rebuilding a clip or accumulating cursor error.
 inline double liveSourceFrame(const SessionAudioClip& clip, const timeline::Region& region, double tick) noexcept {
-    if (clip.streamed() || clip.frames == 0 || !region.liveWarp()) return std::numeric_limits<double>::quiet_NaN();
+    if (clip.frames == 0 || !region.liveWarp()) return std::numeric_limits<double>::quiet_NaN();   // streamed clips included: Live Stretch reads them through a window (PARITY-16)
     const double frames = static_cast<double>(clip.frames);
     double frame = timeline::warpSeconds(region.warp, region.offset + tick - region.start) * clip.sampleRate;
     if (!std::isfinite(frame)) return std::numeric_limits<double>::quiet_NaN();

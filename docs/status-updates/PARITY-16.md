@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Not built: Beats, Tones and Texture stretch modes, edge-drag stretching, live stretch of streamed audio. Windows hand check pending.
+status-state: done
+status-evidence: #834 drag a Song clip's edge to stretch it; #921 Live Stretch (WARP-04, format 128) plays decoded audio pitch-preserving in real time, following tempo and marker edits; this change adds the Beats (short windows) and Texture (long windows) modes beside Tones, and Live Stretch of streamed audio through a disk window the engine keeps loaded (LiveStretchTests, StreamWindowTests, SessionProjectTests, TimelinePlaybackTests, CommandEngineTests). How each mode sounds, and long streamed files at full load, are not yet checked by ear.

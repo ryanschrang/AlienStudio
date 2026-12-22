@@ -800,7 +800,13 @@ private:
     // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
     // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
     // uses it; a row without one plays silence for its stretch regions.
-    std::array<std::atomic<alien::LiveStretcher*>, sessionTracks> laneStretch{}, tailStretch{};
+    // PARITY-16: one per flavour (Tones, Beats, Texture), since a row's regions may use different ones.
+    static constexpr std::size_t stretchFlavours = 3;
+    std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
+    alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed Live Stretch regions filled
+    static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
+        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
+    }
     std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
     void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);
     std::array<float, 2> liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,

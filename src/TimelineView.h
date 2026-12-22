@@ -1437,7 +1437,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -2425,7 +2425,10 @@ private:
                     juce::PopupMenu warpMode;
                     warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
                     warpMode.addItem(cmdLiveRepitch, "Live Re-Pitch", source.audio != nullptr && !source.audio->streamed(), r->liveRepitch());
-                    warpMode.addItem(cmdLiveStretch, "Live Stretch (keeps pitch, follows tempo live)", source.audio != nullptr && !source.audio->streamed() && !r->reversed && !r->pitchShifted(), r->liveStretch());
+                    const bool canStretch = source.audio != nullptr && !r->reversed && !r->pitchShifted();
+                    warpMode.addItem(cmdLiveStretch, "Live Stretch: Tones (keeps pitch, follows tempo live)", canStretch, r->liveStretch() && r->warpMode == timeline::WarpMode::stretch);
+                    warpMode.addItem(cmdLiveBeats, "Live Stretch: Beats (keeps attacks sharp)", canStretch, r->warpMode == timeline::WarpMode::beats && r->liveStretch());
+                    warpMode.addItem(cmdLiveTexture, "Live Stretch: Texture (smooth, for pads and ambience)", canStretch, r->warpMode == timeline::WarpMode::texture && r->liveStretch());
                     menu.addSubMenu("Warp mode", warpMode);
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
@@ -2532,8 +2535,10 @@ private:
                 case cmdCachedWarp:
                 case cmdLiveRepitch:
                 case cmdLiveStretch:
+                case cmdLiveBeats:
+                case cmdLiveTexture:
                     if (const auto* r = committed().find(region)) {
-                        const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : timeline::WarpMode::pitchPreserving;
+                        const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveTexture ? timeline::WarpMode::texture : timeline::WarpMode::pitchPreserving;
                         auto markers = r->warp.empty() ? controller.fittedWarp(region) : std::optional{r->warp};
                         if (markers) clipCommand(command::SetSongClipWarp{region, std::move(*markers), mode}, "Change warp mode");
                     }
@@ -3527,7 +3532,7 @@ private:
             if (box.getWidth() > 24.0f) {
                 g.setColour(col::text.withAlpha(r.muted ? 0.5f : 0.95f));
                 g.setFont(ui::font(11.0f, true));
-                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? "Stretch: " : r.liveRepitch() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? (r.warpMode == timeline::WarpMode::beats ? "Beats: " : r.warpMode == timeline::WarpMode::texture ? "Texture: " : "Stretch: ") : r.liveRepitch() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
             }
             if (r.group != 0 && box.getWidth() > 16.0f) {
                 g.setColour(col::text.withAlpha(0.8f));
