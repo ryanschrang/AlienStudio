@@ -1557,6 +1557,7 @@ public:
     }
     void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
     void reset() override { engine.reset(); }
+    double getTailLengthSeconds() const override { return 0; }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (!prepared || buffer.getNumChannels() < 2) return;
