@@ -12,6 +12,10 @@
  #include <windows.h>
  #include <dwmapi.h>
  #pragma comment(lib, "dwmapi.lib")
+ // windows.h defines `small` (rpcndr.h); keep it from breaking any file that includes this header.
+ #ifdef small
+  #undef small
+ #endif
 #endif
 
 // Paints the native title bar of an Alien Studio window in the logo blue.
