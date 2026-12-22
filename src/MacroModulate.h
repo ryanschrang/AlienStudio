@@ -63,7 +63,7 @@ inline Picked macroFor(RackStage stage, int rack, const std::array<RackMacro, ra
                 if (macro.targets.size() == 1) return {m, {}};
                 shared = m;
             }
-        if (free < 0 && macro.targets.empty() && !macro.lfo.on && !macro.follower.on) free = m;
+        if (free < 0 && macro.targets.empty() && !macro.lfo.on && !macro.follower.on && !macro.envelope.on && !macro.shaper.on && !macro.formula.on) free = m;
     }
     picked.macro = free;
     if (free >= 0 && shared >= 0) picked.release.push_back(command::UnmapRackMacro{stage, rack, shared, instance, parameterId});

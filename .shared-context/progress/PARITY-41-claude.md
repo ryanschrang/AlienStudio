@@ -6,7 +6,7 @@ status: in-progress
 pr: 
 cloud-agent: 
 files: src/PianoRollSequence.h, src/SessionProject.h, src/SessionProject.cpp, src/ToneEngine.cpp, src/MidiClipExport.h, src/MidiClipImport.h, tests/, docs/changes/, docs/status-updates/
-format-bump: 155 (154 is claimed by the open PARITY-34 PR, 1042)
+format-bump: 156
 depends-on: none
 blocked-by: none
 next: a Piano Roll lane to draw key pressure; built-in synth key pressure

@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: macro LFO and envelope follower with curve and threshold, following tracks, returns or the master (#954), or moving one parameter (#967, #981); RackMacroCommandTests. Formula remapper, Shaper and Peak Ctrl are not built.
+status-evidence: Macro LFO, envelope follower with curve and threshold (track, return or master), note envelope, one-parameter retargeting, plus a Shaper (drawn steps on the tempo) and a formula remapper (format 155; RackMacroCommandTests, PluginAutomationPlaybackTests). Peak Ctrl is not built yet.

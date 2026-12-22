@@ -840,12 +840,14 @@ public:
             const auto envelopeAt = envelopeIndex;
             if (macro.envelope.on) ++envelopeIndex;
             const bool enveloped = macro.envelope.on && macro.envelopeSource >= 0 && envelopeLevels != nullptr && envelopeAt < envelopeCount;
-            if ((!macro.lfo.on && !following && !enveloped) || skip(macro)) continue;
+            if ((!macro.lfo.on && !following && !enveloped && !macro.shaper.on && !macro.formula.on) || skip(macro)) continue;
             float value = macro.base;
             if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
             if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
             if (enveloped) value += envelopeLevels[envelopeAt] * macro.envelope.depth;
+            if (macro.shaper.on) value += macro.shaper.level(beats) * macro.shaper.depth;   // PARITY-34, format 153
             value = std::clamp(value, 0.0f, 1.0f);
+            if (macro.formula.on) value = MacroFormula::run(macro.formulaProgram, value, beats, seconds);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
         }

@@ -2506,7 +2506,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
-    if (formatVersion < 155) {   // PARITY-41: before 155 a controller lane held no key pressure
+    if (formatVersion < 156) {   // PARITY-41: before 156 a controller lane held no key pressure
         const auto newer = [](const auto& clip) {
             for (const auto& point : static_cast<const PianoRollPattern&>(clip.pattern).controllers)
                 if (MidiControllerPoint::isPolyPressure(point.controller)) return true;
@@ -2516,7 +2516,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (const auto& row : parsed.clips)
             for (const auto& clip : row) found = found || newer(clip);
         for (const auto& [id, clip] : parsed.placementClips) found = found || newer(clip);
-        if (found) { error = "Key pressure points require format 155."; return false; }
+        if (found) { error = "Key pressure points require format 156."; return false; }
     }
     if (formatVersion < 114) {   // before 114 a controller lane held CC and pitch bend only
         const auto newer = [](const auto& clip) {
@@ -2534,6 +2534,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (const auto& row : parsed.clips)
             for (const auto& clip : row)
                 if (static_cast<const PianoRollPattern&>(clip.pattern).groove.on()) { error = "A clip groove requires format 106."; return false; }
+    }
+    if (formatVersion < 155) {   // before 154 a macro had no Shaper or formula
+        const auto hasNew = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.shaper.isDefault() || !m.formula.isDefault(); });
+        };
+        if (hasNew(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasNew)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasNew) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasNew)) {
+            error = "A macro Shaper or formula requires format 155.";
+            return false;
+        }
     }
     if (formatVersion < 138) {   // before 138 a macro had no note envelope
         const auto hasEnvelope = [](const PluginRackState& rack) {

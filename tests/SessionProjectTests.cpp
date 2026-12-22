@@ -1507,7 +1507,7 @@ static void clipPressureProgramProjectTests() {
     require(old != json && !alien::parseSessionProject(old, refused, error), "format 113 refuses the new lane points");
 }
 
-// Format 155: key pressure points survive save and load, and an older format refuses them.
+// Format 156: key pressure points survive save and load, and an older format refuses them.
 static void clipKeyPressureProjectTests() {
     alien::SessionProjectData source, loaded;
     auto pattern = std::make_shared<alien::PianoRollPattern>();
@@ -1520,9 +1520,9 @@ static void clipKeyPressureProjectTests() {
     require(alien::parseSessionProject(json, loaded, error) && loaded.clips[0][0].pattern->controllers == pattern->controllers,
             "key pressure points survive save and load");
     const juce::String current(alien::sessionProjectFormatVersion);
-    auto old = json.replace("\"version\": " + current, "\"version\": 154").replace("\"version\":" + current, "\"version\":154");
+    auto old = json.replace("\"version\": " + current, "\"version\": 155").replace("\"version\":" + current, "\"version\":155");
     alien::SessionProjectData refused;
-    require(old != json && !alien::parseSessionProject(old, refused, error), "format 154 refuses key pressure points");
+    require(old != json && !alien::parseSessionProject(old, refused, error), "format 155 refuses key pressure points");
 }
 
 // PARITY-32 part 3 (format 108): track folders survive save and load; damage and older formats are refused.

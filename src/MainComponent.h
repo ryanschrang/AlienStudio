@@ -4973,6 +4973,28 @@ private:
             envelope.addSubMenu("Depth (negative moves it down)", depth);
             menu.addSubMenu(v.on ? "Note envelope (on)" : "Note envelope", envelope);
         }
+        {   // PARITY-34 (format 155): the Shaper, a drawn row of steps that repeats with the tempo (ids 9300 to 9399)
+            const auto& sh = current.shaper;
+            juce::PopupMenu shaper, pattern, division, depth, smooth;
+            shaper.addItem(9300, "On", true, sh.on);
+            for (int i = 0; i < alien::shaperPatternCount; ++i) pattern.addItem(9310 + i, alien::shaperPatterns[i].name);
+            shaper.addSubMenu("Pattern", pattern);
+            for (int i = 0; i < alien::lfoDivisionCount; ++i) division.addItem(9330 + i, alien::shaperDivisionNames[i], true, sh.division == i);
+            shaper.addSubMenu("One pass lasts", division);
+            for (int i = 0; i < 5; ++i) depth.addItem(9340 + i, juce::String(juce::roundToInt(alien::shaperDepths[i] * 100.0f)) + "%", true, std::abs(sh.depth - alien::shaperDepths[i]) < 0.001f);
+            shaper.addSubMenu("Depth", depth);
+            for (int i = 0; i < 3; ++i) smooth.addItem(9350 + i, juce::String(juce::roundToInt(alien::shaperSmooths[i] * 100.0f)) + "%", true, std::abs(sh.smooth - alien::shaperSmooths[i]) < 0.001f);
+            shaper.addSubMenu("Smoothing", smooth);
+            menu.addSubMenu(sh.on ? "Shaper (on)" : "Shaper", shaper);
+        }
+        {   // PARITY-34 (format 155): the formula remapper (ids 9400 to 9499)
+            const auto& fm = current.formula;
+            juce::PopupMenu formula;
+            formula.addItem(9400, "On", true, fm.on);
+            for (int i = 0; i < alien::formulaPresetCount; ++i) formula.addItem(9410 + i, juce::String(alien::formulaPresets[i].name) + "   " + alien::formulaPresets[i].text, true, fm.text == alien::formulaPresets[i].text);
+            formula.addItem(9490, "Write a formula...");
+            menu.addSubMenu(fm.on ? "Formula (on)" : "Formula", formula);
+        }
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(place.anchor),
             [safe, macro, stage, rack, where, choices, current, place](int id) {
@@ -5032,6 +5054,35 @@ private:
                 window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
                     if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::RenameRackMacro{stage, rack, macro, window->getTextEditorContents("name")}}, "Rename macro");
                 }), true);
+                return;
+            }
+            if (id >= 9300 && id < 9400) {   // PARITY-34 (format 155): the Shaper
+                auto sh = current.shaper;
+                if (id == 9300) sh.on = !sh.on;
+                else if (id >= 9310 && id < 9330) { sh.steps = {}; sh.count = alien::shaperPatterns[id - 9310].count; for (int i = 0; i < sh.count; ++i) sh.steps[static_cast<std::size_t>(i)] = alien::shaperPatterns[id - 9310].steps[i]; sh.on = true; }
+                else if (id >= 9330 && id < 9340) sh.division = id - 9330;
+                else if (id >= 9340 && id < 9350) { sh.depth = alien::shaperDepths[id - 9340]; sh.on = true; }
+                else if (id >= 9350 && id < 9360) sh.smooth = alien::shaperSmooths[id - 9350];
+                juce::StringArray steps;
+                for (int i = 0; i < sh.count; ++i) steps.add(juce::String(sh.steps[static_cast<std::size_t>(i)], 3));
+                safe->runMacroCommands({cmd::SetMacroShaper{stage, rack, macro, sh.on, steps.joinIntoString(","), sh.division, sh.depth, sh.smooth, sh.phase}}, "Change macro Shaper");
+                return;
+            }
+            if (id >= 9400 && id < 9500) {   // PARITY-34 (format 155): the formula remapper
+                auto fm = current.formula;
+                if (id == 9490) {
+                    auto* window = new juce::AlertWindow("Macro formula", "Use x (the macro's value), t (beats), s (seconds), pi, e, + - * / ^, sin cos abs sqrt floor fract exp log min max pow clamp. Example: abs(sin(t*pi/2))*x", juce::MessageBoxIconType::NoIcon, safe.getComponent());
+                    window->addTextEditor("text", juce::String(fm.text));
+                    window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
+                        if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::SetMacroFormula{stage, rack, macro, true, window->getTextEditorContents("text")}}, "Change macro formula");
+                    }), true);
+                    return;
+                }
+                if (id == 9400) fm.on = !fm.on;
+                else if (id >= 9410 && id < 9410 + alien::formulaPresetCount) { fm.text = alien::formulaPresets[id - 9410].text; fm.on = true; }
+                safe->runMacroCommands({cmd::SetMacroFormula{stage, rack, macro, fm.on, juce::String(fm.text)}}, "Change macro formula");
                 return;
             }
             if (id >= 9000 && id < 9200) {   // REQ-29

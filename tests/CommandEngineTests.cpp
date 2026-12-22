@@ -1698,6 +1698,7 @@ int main() {
     macroLfoChecks();
     macroFollowerChecks();
     macroEnvelopeChecks();
+    macroShaperFormulaChecks();
     channelMacroChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
