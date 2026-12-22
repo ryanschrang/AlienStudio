@@ -255,7 +255,66 @@ static void ignoredRecordChangesNothing() {
     check(rig.looper.state(1) == State::empty && rig.looper.edits() == 0, "a second record waits for the first cycle");
 }
 
+static void stopDuringOverdubKeepsTheLoopClean() {
+    Rig rig;
+    rig.looper.prepare(48000.0);      // a fade long enough for a pile-up to show
+    rig.take(0, 48000, 0.25f);
+    rig.run(500);
+    rig.record(0, 0.5f);
+    rig.run(20000, 0.5f);
+    rig.s.stop = true;
+    rig.run(400, 0.5f);
+    rig.s.stop = false;
+    rig.run(1);
+    rig.stopAll();
+    const auto out = rig.run(48000);
+    double high = 0; for (float v : out) high = std::max(high, static_cast<double>(v));
+    check(high <= 0.75 + 1.0e-4, "stop during an overdub does not pile input on one frame (peak " + std::to_string(high) + ")");
+}
+
+static void anOverdubbingLaneReadsAsItWas() {
+    Rig rig;
+    rig.take(0, 3000, 0.25f);
+    rig.run(10);
+    rig.record(0, 0.5f);
+    rig.run(1500, 0.5f);
+    Looper::Loop loop;
+    check(rig.looper.read(0, loop) && loop.left.size() == 3000, "a lane being overdubbed can be read");
+    if (loop.left.size() == 3000) {
+        near(loop.left[500], 0.25, "without the overdub in progress");
+        near(loop.left[2500], 0.25, "where the overdub has not reached yet");
+    }
+    rig.record(0);
+    rig.run(10);
+    check(rig.looper.read(0, loop), "and afterwards");
+    near(loop.left[500], 0.75, "with the overdub in it");
+}
+
+static void reloadKeepsLanesAligned() {
+    Rig rig;
+    rig.take(0, 1000, 0.1f);
+    rig.run(999);               // the next take starts on the second cycle: an odd one
+    rig.record(1, 0.4f);
+    rig.run(999, 0.4f);
+    rig.run(999, 0.2f);
+    rig.record(1);
+    check(rig.looper.length(1) == 2000, "a two-cycle lane");
+    Looper::Loop a, b;
+    rig.run(10);
+    check(rig.looper.read(0, a) && rig.looper.read(1, b), "both lanes read");
+    Rig again;
+    again.looper.load(0, a, 1000, 1000.0);
+    again.looper.load(1, b, 1000, 1000.0);
+    // A fresh load starts at clock 0, where the original recording had lane 1's second half playing.
+    const auto loaded = again.run(2000);
+    near(loaded[500], 0.3, "after a reload the two-cycle lane keeps its place against the base lane");
+    near(loaded[1500], 0.5, "in both cycles");
+}
+
 int main() {
+    stopDuringOverdubKeepsTheLoopClean();
+    anOverdubbingLaneReadsAsItWas();
+    reloadKeepsLanesAligned();
     ignoredRecordChangesNothing();
     pressesOnAnEmptyLooperChangeNothing();
     firstTakeLoops();

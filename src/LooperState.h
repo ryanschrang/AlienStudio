@@ -17,6 +17,7 @@ struct Lane {
     int length{};        // frames; 0: nothing to save
     float scale{1.0f};   // what the decoded samples are multiplied by
     bool muted{};
+    int offset{};        // see dsp::Looper::Loop
     juce::MemoryBlock flac;
 };
 struct Saved {
@@ -45,6 +46,7 @@ inline Lane encode(const dsp::Looper::Loop& loop) {
     writer.reset();   // finishes the stream, and trims the block to what was written
     lane.length = length;
     lane.scale = peak;
+    lane.offset = loop.offset;
     return lane;
 }
 
@@ -61,13 +63,14 @@ inline std::optional<dsp::Looper::Loop> decode(const Lane& lane) {
     loop.left.assign(audio.getReadPointer(0), audio.getReadPointer(0) + lane.length);
     loop.right.assign(audio.getReadPointer(1), audio.getReadPointer(1) + lane.length);
     loop.muted = lane.muted;
+    loop.offset = lane.offset;
     return loop;
 }
 
 // Appends the block to `destination`. Lanes are taken in order while the block stays within `budget` bytes;
 // one that does not fit is left out and reported in `left out`.
 inline void append(const Saved& saved, juce::MemoryBlock& destination, std::size_t budget, std::array<bool, dsp::Looper::lanes>& leftOut) {
-    constexpr std::size_t header = 4 + 4 + 8 + 4 + 1, laneHeader = 4 + 4 + 1 + 4;
+    constexpr std::size_t header = 4 + 4 + 8 + 4 + 1, laneHeader = 4 + 4 + 1 + 4 + 4;
     std::size_t used = header + saved.lanes.size() * laneHeader;
     juce::MemoryOutputStream out(destination, true);
     out.writeInt(magic); out.writeInt(version); out.writeDouble(saved.rate); out.writeInt(saved.base); out.writeBool(saved.stopped);
@@ -80,6 +83,7 @@ inline void append(const Saved& saved, juce::MemoryBlock& destination, std::size
         out.writeInt(fits ? lane.length : 0);
         out.writeFloat(lane.scale);
         out.writeBool(lane.muted);
+        out.writeInt(lane.offset);
         out.writeInt(fits ? static_cast<int>(lane.flac.getSize()) : 0);
         if (fits) out.write(lane.flac.getData(), lane.flac.getSize());
     }
@@ -94,10 +98,10 @@ inline std::optional<Saved> read(const void* data, std::size_t size) {
     if (!(saved.rate >= 1000.0 && saved.rate <= 768000.0) || saved.base < 0) return std::nullopt;
     const int maxFrames = static_cast<int>(std::lround(saved.rate * dsp::Looper::maxSeconds));
     for (auto& lane : saved.lanes) {
-        if (left() < 13) return std::nullopt;
-        lane.length = in.readInt(); lane.scale = in.readFloat(); lane.muted = in.readBool();
+        if (left() < 17) return std::nullopt;
+        lane.length = in.readInt(); lane.scale = in.readFloat(); lane.muted = in.readBool(); lane.offset = in.readInt();
         const int bytes = in.readInt();
-        if (lane.length < 0 || lane.length > maxFrames || bytes < 0 || bytes > left() || !std::isfinite(lane.scale) || lane.scale < 1.0f || lane.scale > 1.0e6f)
+        if (lane.length < 0 || lane.length > maxFrames || bytes < 0 || bytes > left() || lane.offset < 0 || lane.offset > maxFrames || !std::isfinite(lane.scale) || lane.scale < 1.0f || lane.scale > 1.0e6f)
             return std::nullopt;
         if (bytes > 0) in.readIntoMemoryBlock(lane.flac, bytes);
         else lane.length = 0;

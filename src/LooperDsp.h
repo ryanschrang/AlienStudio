@@ -6,8 +6,9 @@
 // matter of switching which copy each touched chunk reads. Chunks a take never wrote read as silence, so
 // nothing has to be zeroed in bulk, and untouched memory is never committed.
 //
-// A lane's guard keeps the audio thread's writes and another thread's read() apart: a press that would write
-// a lane being read waits for the next block.
+// A lane's guard keeps the audio thread's writes and another thread's read() apart: a press that would start a
+// write or rearrange a lane being read waits for a later block. A lane being overdubbed can still be read: read()
+// takes the chunks' untouched copies, so it sees the loop as it was before this overdub.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -32,7 +33,8 @@ public:
         float feedback{1.0f}, dry{1.0f};
         double bpm{120.0}, beatsPerBar{4.0};
     };
-    struct Loop { std::vector<float> left, right; bool muted{}; };
+    // `offset` is where the lane's frame 0 falls on the shared clock, modulo its length.
+    struct Loop { std::vector<float> left, right; bool muted{}; int offset{}; };
 
     // Allocates for `sampleRate` and forgets every loop. Not to be called while process() or read() runs.
     void prepare(double sampleRate) {
@@ -44,11 +46,12 @@ public:
             for (auto& side : lane.data)
                 for (auto& channel : side) channel.reset(new float[static_cast<std::size_t>(maxFrames)]);
             lane.side.assign(chunks, 0); lane.written.assign(chunks, 0); lane.touched.assign(chunks, 0);
+            lane.shownOffset = 0;
             forget(lane);
             lane.generation = 1; lane.pass = 1; lane.revision = 0;
             lane.guard = free_; lane.levelNow = 1.0f; lane.held = {}; lane.pending = {};
         }
-        base_ = 0; clock = 0; isStopped = false; stopHeld = false;
+        base_ = 0; clock = 0; tail = 0; isStopped = false; stopHeld = false;
     }
 
     void process(float* left, float* right, int count, const Settings& s) noexcept {
@@ -90,13 +93,17 @@ public:
                 if (lane.inGain > 0.0f) write(lane, p, inL, inR, lane.inGain, feedback, true);
             }
             left[i] = outL; right[i] = outR;
-            if (base_ > 0 && !isStopped) ++clock;
+            // After Stop all the clock runs on through the fades, so they never pile up on one frame.
+            if (base_ > 0) {
+                if (!isStopped) ++clock;
+                else if (tail > 0) { --tail; ++clock; }
+            }
         }
         for (auto& lane : lane_) {
             // A lane that has finished writing is readable again, and counts as changed.
-            if (lane.guard.load() == writing && lane.state != State::recording && lane.state != State::overdubbing && lane.inGain <= 0.0f) {
-                ++lane.revision; ++edits_;
-                lane.guard.store(free_);
+            if (lane.state != State::recording && lane.state != State::overdubbing && lane.inGain <= 0.0f) {
+                int expected = writing;
+                if (lane.guard.compare_exchange_strong(expected, free_)) { ++lane.revision; ++edits_; }
             }
             publish(lane);
         }
@@ -107,32 +114,36 @@ public:
     int position(int l) const noexcept { return lane_[static_cast<std::size_t>(l)].shownPosition.load(); }
     bool muted(int l) const noexcept { return lane_[static_cast<std::size_t>(l)].muted.load(); }
     bool stopped() const noexcept { return isStopped.load(); }
+    int offset(int l) const noexcept { return lane_[static_cast<std::size_t>(l)].shownOffset.load(); }
     int base() const noexcept { return base_.load(); }
     double sampleRate() const noexcept { return rate; }
     // For loading: not to be called while process() runs.
     void setStopped(bool stop) noexcept {
-        isStopped = stop;
+        isStopped = stop; tail = 0;
         if (stop) for (auto& lane : lane_) lane.outGain = 0.0f;
     }
     std::uint32_t revision(int l) const noexcept { return lane_[static_cast<std::size_t>(l)].revision.load(); }
     // Counts every change to what read() and muted() would report.
     std::uint32_t edits() const noexcept { return edits_.load(); }
 
-    // Any thread but the audio thread: a copy of a playing lane. False while it is empty or being written.
+    // Any thread but the audio thread: a copy of a lane that is playing, or of one being overdubbed as it was
+    // before that overdub. False while it is empty, being recorded or changing hands.
     bool read(int l, Loop& out) {
         auto& lane = lane_[static_cast<std::size_t>(l)];
         int expected = free_;
-        if (!lane.guard.compare_exchange_strong(expected, reading)) return false;
-        const bool ok = lane.state == State::playing && lane.length > 0;
-        if (ok) {
-            const auto size = static_cast<std::size_t>(lane.length);
-            out.left.resize(size); out.right.resize(size); out.muted = lane.muted;
-            for (int p = 0; p < lane.length; ++p) {
-                out.left[static_cast<std::size_t>(p)] = at(lane, 0, p);
-                out.right[static_cast<std::size_t>(p)] = at(lane, 1, p);
-            }
+        const bool idle = lane.guard.compare_exchange_strong(expected, reading);
+        if (!idle) {
+            expected = writing;
+            if (!lane.guard.compare_exchange_strong(expected, peeked)) return false;
         }
-        lane.guard.store(free_);
+        const bool ok = lane.shownState.load() == (idle ? State::playing : State::overdubbing) && lane.shownLength.load() > 0;
+        if (ok) {
+            const int length = lane.shownLength.load();
+            out.left.resize(static_cast<std::size_t>(length)); out.right.resize(static_cast<std::size_t>(length));
+            out.muted = lane.muted; out.offset = lane.shownOffset.load();
+            for (int begin = 0; begin < length; begin += chunkFrames) copyChunk(lane, begin, std::min(chunkFrames, length - begin), !idle, out);
+        }
+        lane.guard.store(idle ? free_ : writing);
         return ok;
     }
 
@@ -176,7 +187,8 @@ public:
         }
         base_ = static_cast<int>(newBase);
         clock = 0;
-        lane.state = State::playing; lane.length = length; lane.origin = 0;
+        lane.state = State::playing; lane.length = length;
+        lane.origin = std::llround(loop.offset * ratio) % length;
         lane.muted = loop.muted; lane.outGain = loop.muted ? 0.0f : 1.0f;
         ++lane.revision; ++edits_;
         publish(lane);
@@ -184,7 +196,9 @@ public:
 
 private:
     static constexpr int chunkFrames = 1024;
-    static constexpr int free_ = 0, writing = 1, reading = 2;
+    // free: anyone's. writing: the audio thread's. reading: another thread's. peeked: written, and being read too.
+    // mutating: the audio thread is rearranging the lane.
+    static constexpr int free_ = 0, writing = 1, reading = 2, peeked = 3, mutating = 4;
     struct Buttons { bool record{}, mute{}, undo{}, clear{}; };
     struct Lane {
         std::unique_ptr<float[]> data[2][2];   // [copy][channel]
@@ -201,7 +215,7 @@ private:
         std::atomic<int> guard{free_};
         std::atomic<std::uint32_t> revision{0};
         std::atomic<State> shownState{State::empty};
-        std::atomic<int> shownLength{0}, shownPosition{0};
+        std::atomic<int> shownLength{0}, shownPosition{0}, shownOffset{0};
     };
 
     static float finiteOr(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
@@ -218,6 +232,24 @@ private:
         const auto chunk = static_cast<std::size_t>(p / chunkFrames);
         return lane.written[chunk] == lane.generation ? lane.data[lane.side[chunk]][channel][static_cast<std::size_t>(p)] : 0.0f;
     }
+    // The pre-overdub copy of a chunk the running overdub has touched is stable. An untouched chunk is read
+    // where it is, then checked again in case the overdub reached it meanwhile.
+    void copyChunk(Lane& lane, int begin, int size, bool overdubbing, Loop& out) const noexcept {
+        const auto i = static_cast<std::size_t>(begin / chunkFrames);
+        const auto take = [&](int side) {
+            for (int c = 0; c < 2; ++c) {
+                float* to = (c == 0 ? out.left : out.right).data() + begin;
+                if (lane.written[i] != lane.generation) std::fill_n(to, size, 0.0f);
+                else std::memcpy(to, lane.data[side][c].get() + begin, sizeof(float) * static_cast<std::size_t>(size));
+            }
+        };
+        const std::atomic_ref<std::uint32_t> touched(lane.touched[i]);
+        const int side = lane.side[i];
+        if (overdubbing && touched.load(std::memory_order_acquire) == lane.pass) { take(side ^ 1); return; }
+        take(side);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (overdubbing && touched.load(std::memory_order_acquire) == lane.pass) take(side ^ 1);
+    }
     void write(Lane& lane, int p, float inL, float inR, float gain, float feedback, bool overdub) noexcept {
         const int chunk = p / chunkFrames;
         const auto i = static_cast<std::size_t>(chunk);
@@ -230,7 +262,8 @@ private:
         if (overdub && lane.touched[i] != lane.pass) {
             for (int c = 0; c < 2; ++c)
                 std::memcpy(lane.data[side ^ 1][c].get() + begin, lane.data[side][c].get() + begin, sizeof(float) * static_cast<std::size_t>(size));
-            lane.touched[i] = lane.pass;
+            std::atomic_ref<std::uint32_t>(lane.touched[i]).store(lane.pass, std::memory_order_release);
+            std::atomic_thread_fence(std::memory_order_release);
         }
         const float keep = overdub ? 1.0f - (1.0f - feedback) * gain : 0.0f;
         const float in[2]{inL, inR};
@@ -251,6 +284,7 @@ private:
         lane.shownState = lane.state;
         lane.shownLength = lane.length;
         lane.shownPosition = lane.state == State::recording ? lane.taken : lane.length > 0 ? positionOf(lane) : 0;
+        lane.shownOffset = lane.length > 0 ? static_cast<int>(((lane.origin % lane.length) + lane.length) % lane.length) : 0;
     }
     void startPlaying(Lane& lane, int length) noexcept {
         lane.state = State::playing;
@@ -294,12 +328,15 @@ private:
     }
     void restart() noexcept {
         isStopped = false;
-        clock = 0;
+        clock = 0; tail = 0;
         for (auto& lane : lane_) lane.origin = 0;
     }
+    // Held only while the presses are applied; false while another thread is reading the lane.
     static bool claim(Lane& lane) noexcept {
         int expected = free_;
-        return lane.guard.compare_exchange_strong(expected, writing) || expected == writing;
+        if (lane.guard.compare_exchange_strong(expected, mutating)) return true;
+        expected = writing;
+        return lane.guard.compare_exchange_strong(expected, mutating);
     }
 
     void presses(const Settings& s) noexcept {
@@ -315,6 +352,7 @@ private:
                     } else if (lane.state == State::overdubbing) lane.state = State::playing;
                 }
                 isStopped = true;
+                tail = fadeFrames + 1;
             }
             ++edits_;
         }
@@ -340,6 +378,7 @@ private:
                     if (lane.pending.record) record(lane, s);
                 }
                 lane.pending = {};
+                lane.guard.store(writing);
             }
         }
     }
@@ -388,7 +427,7 @@ private:
 
     std::array<Lane, lanes> lane_;
     double rate{44100.0};
-    int maxFrames{}, fadeFrames{1};
+    int maxFrames{}, fadeFrames{1}, tail{};
     std::int64_t clock{};
     std::atomic<int> base_{0};
     std::atomic<bool> isStopped{false};

@@ -1164,6 +1164,52 @@ static void looperButtonTests() {
     check(loop.looper.engine().state(0) == dsp::Looper::State::recording, "looper: one click is one press");
 }
 
+static void looperReviewTests() {
+    using State = dsp::Looper::State;
+    {   // A footswitch tap can be over before the audio thread runs again.
+        Loop loop;
+        const auto tap = [&] { setParam(*loop.effect, stock::looper::record[0], 1); setParam(*loop.effect, stock::looper::record[0], 0); };
+        tap(); loop.run(4800, 0.5f);
+        check(loop.looper.engine().state(0) == State::recording, "looper: a tap between blocks still presses");
+        tap(); tap(); loop.run(64); loop.run(64); loop.run(64); loop.run(64);
+        check(loop.looper.engine().state(0) == State::overdubbing, "looper: two quick taps are two presses");
+    }
+    {   // Saved for the first time while being overdubbed.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.press(stock::looper::record[0], 0.25f);
+        const auto saved = loop.state();
+        Loop other;
+        other.restore(saved);
+        check(other.looper.engine().state(0) == State::playing, "looper: a lane being overdubbed is still saved");
+        checkNear(other.run(48000)[20000], 0.5, 1.0e-3, "looper: as it was before this overdub");
+    }
+    {   // A cleared take must not come back.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.state();
+        loop.press(stock::looper::clear[0]);
+        loop.take(0, 24000, 0.25f);
+        loop.press(stock::looper::record[0]);
+        Loop other;
+        other.restore(loop.state());
+        check(other.looper.engine().length(0) == loop.looper.engine().length(0), "looper: the new take is the one saved");
+        checkNear(other.run(20000)[10000], 0.25, 1.0e-3, "looper: not the cleared one");
+    }
+    {   // A rate change followed by an overdub must not mix rates in one save.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.state();
+        loop.effect->prepareToPlay(96000.0, 512);
+        loop.press(stock::looper::record[0]);
+        const auto saved = loop.state();
+        Loop other(96000.0);
+        other.restore(saved);
+        check(other.looper.engine().length(0) == loop.looper.engine().length(0), "looper: same length after a rate change and save");
+        checkNear(other.run(90000)[70000], 0.5, 1.0e-3, "looper: and the whole loop is there");
+    }
+}
+
 struct ChangeCounter final : juce::AudioProcessorListener {
     void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
     void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override { if (d.nonParameterStateChanged) ++count; }
@@ -1277,6 +1323,7 @@ int main() {
     looperTriggerTests();
     looperButtonTests();
     looperStateTests();
+    looperReviewTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: stock effects (parameters, state, racks, latency compensation, real-time safety, editors)");
     return 0;

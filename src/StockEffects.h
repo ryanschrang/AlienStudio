@@ -1549,12 +1549,26 @@ private:
 
 // ---- Looper ---------------------------------------------------------------------
 
+// A footswitch can tap a button and let go before the audio thread runs, so each press is counted.
+class LooperButton final : public juce::AudioParameterBool {
+public:
+    using juce::AudioParameterBool::AudioParameterBool;
+    std::uint32_t presses() const noexcept { return count.load(); }
+private:
+    void valueChanged(bool on) override {
+        if (on) { if (!down.exchange(true)) ++count; }
+        else down = false;
+    }
+    std::atomic<std::uint32_t> count{0};
+    std::atomic<bool> down{false};
+};
+
 class LooperEffect final : public Effect {
 public:
     LooperEffect() : Effect(catalog[31], layout()) {
         for (std::size_t l = 0; l < lanes.size(); ++l)
-            lanes[l] = {source(looper::record[l]), source(looper::mute[l]), source(looper::undo[l]), source(looper::clear[l]), source(looper::level[l])};
-        stop = source(looper::stop); snap = source(looper::snap); feedback = source(looper::feedback); dry = source(looper::dry);
+            lanes[l] = {trigger(looper::record[l]), trigger(looper::mute[l]), trigger(looper::undo[l]), trigger(looper::clear[l]), source(looper::level[l])};
+        stop = trigger(looper::stop); snap = source(looper::snap); feedback = source(looper::feedback); dry = source(looper::dry);
     }
     // Keeps the loops when the rate is unchanged, and carries them across a rate change.
     void prepareToPlay(double sampleRate, int) override {
@@ -1613,15 +1627,30 @@ public:
     std::size_t saveBudget{48u * 1024 * 1024 - 64 * 1024};
 private:
     static constexpr std::uint32_t stale = 0xffffffffu;
-    struct LaneSources { Source record, mute, undo, clear, level; };
-    dsp::Looper::Settings settings() const noexcept {
+    // Each press is handed to the engine as one block down, with a block up before the next.
+    struct Trigger {
+        const LooperButton* button{};
+        std::uint32_t seen{};
+        bool down{};
+        bool pulse() noexcept {
+            const auto pressed = button->presses();
+            if (pressed - seen > 2) seen = pressed - 2;   // presses made while nothing was processing are not replayed
+            down = !down && pressed != seen;
+            if (down) ++seen;
+            return down;
+        }
+        void forget() noexcept { seen = button->presses(); down = false; }
+    };
+    struct LaneSources { Trigger record, mute, undo, clear; Source level; };
+    Trigger trigger(const char* id) { return {static_cast<const LooperButton*>(parameters.getParameter(id))}; }
+    dsp::Looper::Settings settings() noexcept {
         dsp::Looper::Settings s;
         for (std::size_t l = 0; l < lanes.size(); ++l) {
-            const auto& from = lanes[l];
-            s.lane[l] = {value(from.record) > 0.5, value(from.mute) > 0.5, value(from.undo) > 0.5, value(from.clear) > 0.5,
+            auto& from = lanes[l];
+            s.lane[l] = {from.record.pulse(), from.mute.pulse(), from.undo.pulse(), from.clear.pulse(),
                          static_cast<float>(value(from.level))};
         }
-        s.stop = value(stop) > 0.5; s.snapToBar = value(snap) > 0.5;
+        s.stop = stop.pulse(); s.snapToBar = value(snap) > 0.5;
         s.feedback = static_cast<float>(value(feedback)); s.dry = static_cast<float>(value(dry));
         if (auto* head = getPlayHead())
             if (const auto position = head->getPosition()) {
@@ -1634,8 +1663,8 @@ private:
     void release(const char* id) {
         if (auto* p = parameters.getParameter(id); p->getValue() != 0.0f) p->setValueNotifyingHost(0.0f);
     }
-    // Brings `saved` up to date, encoding only the lanes that changed. A lane being overdubbed keeps the
-    // version last saved.
+    // Brings `saved` up to date, encoding only the lanes that changed. A lane being overdubbed is saved as it
+    // was before that overdub.
     void refreshSaved() {
         for (int l = 0; l < dsp::Looper::lanes; ++l) {
             const auto i = static_cast<std::size_t>(l);
@@ -1643,13 +1672,14 @@ private:
             if (state == dsp::Looper::State::empty || state == dsp::Looper::State::recording) {
                 saved.lanes[i] = {};
                 revisions[i] = stale;
-            } else if (state == dsp::Looper::State::playing) {
+            } else {
                 if (const auto revision = engine_.revision(l); revision != revisions[i]) {
                     dsp::Looper::Loop loop;
                     if (engine_.read(l, loop)) { saved.lanes[i] = looperstate::encode(loop); revisions[i] = revision; }
                 }
             }
             saved.lanes[i].muted = engine_.muted(l);
+            saved.lanes[i].offset = engine_.offset(l);
         }
         saved.base = engine_.base();
         saved.rate = engine_.sampleRate();
@@ -1669,6 +1699,8 @@ private:
             revisions[i] = loops[i] && saved.rate == engine_.sampleRate() ? engine_.revision(l) : stale;
         }
         engine_.setStopped(saved.stopped);
+        for (auto& lane : lanes) for (auto* t : {&lane.record, &lane.mute, &lane.undo, &lane.clear}) t->forget();
+        stop.forget();
         reported = engine_.edits();
     }
     static Layout layout() {
@@ -1676,21 +1708,22 @@ private:
         for (int i = 0; i < 4; ++i) {
             const auto n = juce::String(i + 1);
             const auto button = [&l, &n](const char* id, const char* name) {
-                l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id, 1}, juce::String(name) + " " + n, false));
+                l.add(std::make_unique<LooperButton>(juce::ParameterID{id, 1}, juce::String(name) + " " + n, false));
             };
             const auto lane = static_cast<std::size_t>(i);
             button(looper::record[lane], "Record"); button(looper::mute[lane], "Mute");
             button(looper::undo[lane], "Undo"); button(looper::clear[lane], "Clear");
             l.add(floatParameter(looper::level[lane], (juce::String("Level ") + n).toRawUTF8(), {0, 2, 0}, 1, percentFormat()));
         }
-        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{looper::stop, 1}, "Stop all", false));
+        l.add(std::make_unique<LooperButton>(juce::ParameterID{looper::stop, 1}, "Stop all", false));
         l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{looper::snap, 1}, "Snap", looper::snapNames(), 1));
         l.add(floatParameter(looper::feedback, "Feedback", {0, 1, 0}, 1, percentFormat()));
         l.add(floatParameter(looper::dry, "Dry", {0, 1, 0}, 1, percentFormat()));
         return l;
     }
     std::array<LaneSources, dsp::Looper::lanes> lanes;
-    Source stop, snap, feedback, dry;
+    Trigger stop;
+    Source snap, feedback, dry;
     dsp::Looper engine_;
     juce::SpinLock engineLock;          // process() only tries it
     juce::CriticalSection stateLock;    // state calls and prepare

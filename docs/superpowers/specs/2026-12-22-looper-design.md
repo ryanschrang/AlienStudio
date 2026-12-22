@@ -15,3 +15,8 @@ A stock effect for performing loops live on a track, driven by the mouse or a MI
 - Snap "Bar" rounds the first loop to whole bars at project tempo.
 - Lanes hold at most 30 s. 3 ms fades at punch in/out and loop wrap.
 - Not in this version: half speed, reverse, transport lock, sending loops to Session clips.
+
+Rulings from the review:
+- Footswitch and controller presses are counted, so a tap shorter than an audio block still presses.
+- A save during an overdub keeps the lane as it was before that overdub.
+- Each lane saves its place on the shared clock, so multi-cycle lanes reload aligned. Stop all then restart still starts every lane from its top.
