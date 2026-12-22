@@ -1,0 +1,2 @@
+checklist-id: MIDI-05
+checklist: PARITY-29: Groove audio (from transients) has Strength and Humanize choices (0/25/50/75/100%) in its menu. Strength moves each transient's warp marker that share of the way from where it was found to the groove's place; Humanize adds a seeded shift of up to 30 ticks. Still one Undo step (SetSongClipWarp); nothing new is saved, so the project format stays (SongWarpCommandTests; not heard in the app).

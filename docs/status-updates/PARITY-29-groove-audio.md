@@ -1,2 +1,0 @@
-status-state: part
-status-evidence: a Groove Pool groove can now be applied to a warped Song audio clip through its warp markers (groove::applyToWarp, menu "Groove audio (from transients)", one Undo step). Debug CommandEngineTests (SongWarpCommandTests) pass for the marker maths and TimelineViewTests compile the menu. Not verified: the menu and the audible result in the running app (MainComponent.h and the menu are checked by CI only), Windows listening. Still open: strength and humanize controls for audio, so PARITY-29 stays part.
