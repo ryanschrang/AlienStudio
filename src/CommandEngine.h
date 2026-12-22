@@ -832,6 +832,9 @@ struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; }
 // Note-level pitch editing (PITCH-01 part 2): the notes found in a Session audio clip (PitchNotes.h) moved by the
 // given semitones, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
 PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits);
+// Note timing editing (PARITY-39): the same notes moved earlier or later by up to a second instead of changing pitch. A note
+// cannot land on another note it was not asked to move. Same placement and Undo as editNotePitch.
+PitchCorrectClipResult editNoteTiming(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::TimingEdit>& edits);
 PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f);
 // Denoise (REQ-20 slice 2): the clip rendered offline with the noise heard between `noiseFromSec` and `noiseToSec` taken out
 // (DenoiseRender.h), by `amount` 0 to 1, saved in `folder` and placed in the next empty cell (the original stays), as one Undo step.

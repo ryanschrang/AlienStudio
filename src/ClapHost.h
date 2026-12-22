@@ -8,9 +8,12 @@
 // processBlock), exposes its non-hidden parameters, and saves/restores its state. An instrument is a plugin with the
 // "instrument" feature and a note input port: the host turns the block's MIDI into CLAP note events (the CLAP dialect
 // when the plugin takes it, raw MIDI otherwise) at their sample offsets, so a CLAP instrument plays wherever a VST3
-// instrument does (Channel Rack plugin channels, track instruments). What it does not do yet: a plugin editor (the
-// host shows no CLAP GUI), host extensions (the host offers none, which the CLAP specification allows), note output,
-// parameter output events and sample-accurate parameter timing, 64-bit audio.
+// instrument does (Channel Rack plugin channels, track instruments). Editor (PARITY-38 part 2): a plugin that can open
+// a floating window of its own (the CLAP gui extension, with is_floating) gets an editor in the host: a small panel that
+// opens the plugin's window and can show or hide it again; the host offers only the gui host extension (closed, show and
+// hide requests). Plugins that can only embed their GUI in a host window (set_parent) have no editor yet. What it does
+// not do yet: embedded plugin GUIs, other host extensions, note output, parameter output events and sample-accurate
+// parameter timing, 64-bit audio.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -97,6 +100,59 @@ struct Core {
     bool processing{};
     std::atomic<bool> restartRequested{false};
     std::atomic<bool> callbackRequested{false};
+    // The plugin's floating window (main thread). `guiClosed` is set when the plugin or its user closes it, for the editor to see.
+    std::atomic<bool> guiCreated{false}, guiShown{false}, guiClosed{false}, guiShowRequested{false}, guiHideRequested{false};
+
+    static const char* guiApi() noexcept {
+       #if JUCE_WINDOWS
+        return CLAP_WINDOW_API_WIN32;
+       #elif JUCE_MAC
+        return CLAP_WINDOW_API_COCOA;
+       #else
+        return CLAP_WINDOW_API_X11;
+       #endif
+    }
+    // The host side of the gui extension. Member functions, not lambdas in the initialiser: Core is incomplete there (MSVC refuses it).
+    static void guiResizeHintsChanged(const clap_host_t*) {}
+    static bool guiRequestResize(const clap_host_t*, uint32_t, uint32_t) { return false; }   // floating windows size themselves
+    static bool guiRequestShow(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiShowRequested = true; return true; }
+    static bool guiRequestHide(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiHideRequested = true; return true; }
+    static void guiClosedByPlugin(const clap_host_t* h, bool destroyed) {
+        auto& core = *static_cast<Core*>(h->host_data);
+        core.guiShown = false; core.guiClosed = true;
+        if (destroyed) core.guiCreated = false;
+    }
+    static inline const clap_host_gui_t hostGui = {guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, guiClosedByPlugin};
+
+    // Whether the plugin can open a window of its own on this platform.
+    bool floatingGuiSupported() const {
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        return gui != nullptr && gui->is_api_supported != nullptr && gui->create != nullptr && gui->show != nullptr
+            && gui->hide != nullptr && gui->destroy != nullptr && gui->is_api_supported(plugin, guiApi(), true);
+    }
+    // Opens (creating it the first time) and shows the plugin's window. False if the plugin cannot.
+    bool showGui() {
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        if (gui == nullptr || !floatingGuiSupported()) return false;
+        if (!guiCreated) {
+            if (!gui->create(plugin, guiApi(), true)) return false;
+            guiCreated = true;
+        }
+        if (!gui->show(plugin)) return false;
+        guiShown = true; guiClosed = false;
+        return true;
+    }
+    void hideGui() {
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        if (gui != nullptr && guiCreated && guiShown) gui->hide(plugin);
+        guiShown = false;
+    }
+    // The window is gone for good (a plugin must lose its GUI before it is destroyed).
+    void destroyGui() {
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        if (gui != nullptr && guiCreated) { if (guiShown) gui->hide(plugin); gui->destroy(plugin); }
+        guiCreated = false; guiShown = false;
+    }
 
     Core() {
         host.clap_version = CLAP_VERSION;
@@ -105,7 +161,9 @@ struct Core {
         host.vendor = "Alien Studio";
         host.url = "";
         host.version = "1";
-        host.get_extension = [](const clap_host_t*, const char*) -> const void* { return nullptr; };
+        host.get_extension = [](const clap_host_t*, const char* id) -> const void* {
+            return id != nullptr && std::strcmp(id, CLAP_EXT_GUI) == 0 ? &hostGui : nullptr;
+        };
         host.request_restart = [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->restartRequested = true; };
         host.request_process = [](const clap_host_t*) {};
         host.request_callback = [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->callbackRequested = true; };
@@ -115,6 +173,7 @@ struct Core {
 
     ~Core() {
         if (plugin == nullptr) return;
+        destroyGui();
         if (processing && plugin->stop_processing != nullptr) plugin->stop_processing(plugin);
         if (active && plugin->deactivate != nullptr) plugin->deactivate(plugin);
         if (plugin->destroy != nullptr) plugin->destroy(plugin);
@@ -229,6 +288,50 @@ union Event {
     clap_event_midi_t midi;
 };
 
+// The editor of a plugin that opens its own window: a small panel that opens it on creation, shows or hides it on the
+// button, and lets it go when the panel closes. Message thread.
+class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+public:
+    Editor(juce::AudioProcessor& processor, std::shared_ptr<Core> c) : juce::AudioProcessorEditor(processor), core(std::move(c)) {
+        note.setText("This plug-in draws its own window.", juce::dontSendNotification);
+        note.setJustificationType(juce::Justification::centred);
+        toggle.setClickingTogglesState(false);
+        toggle.onClick = [this] {
+            if (core->guiShown) core->hideGui();
+            else if (!core->showGui()) note.setText("The plug-in could not open its window.", juce::dontSendNotification);
+            refresh();
+        };
+        addAndMakeVisible(note);
+        addAndMakeVisible(toggle);
+        setSize(360, 96);
+        if (!core->showGui()) note.setText("The plug-in could not open its window.", juce::dontSendNotification);
+        refresh();
+        startTimerHz(5);
+    }
+    ~Editor() override {
+        stopTimer();
+        core->destroyGui();
+    }
+    void resized() override {
+        auto area = getLocalBounds().reduced(12);
+        note.setBounds(area.removeFromTop(32));
+        toggle.setBounds(area.removeFromTop(28).withSizeKeepingCentre(180, 28));
+    }
+
+private:
+    void timerCallback() override {
+        if (core->guiClosed.exchange(false)) core->guiShown = false;
+        if (core->guiShowRequested.exchange(false)) core->showGui();
+        if (core->guiHideRequested.exchange(false)) core->hideGui();
+        refresh();
+    }
+    void refresh() { toggle.setButtonText(core->guiShown ? "Hide plug-in window" : "Show plug-in window"); }
+
+    std::shared_ptr<Core> core;
+    juce::Label note;
+    juce::TextButton toggle;
+};
+
 class Instance final : public juce::AudioPluginInstance {
 public:
     // Builds the plugin, or returns null with the reason in `error`.
@@ -296,8 +399,8 @@ public:
             }
         return 0.0;
     }
-    bool hasEditor() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return core->floatingGuiSupported(); }
+    juce::AudioProcessorEditor* createEditor() override { return core->floatingGuiSupported() ? new Editor(*this, core) : nullptr; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}

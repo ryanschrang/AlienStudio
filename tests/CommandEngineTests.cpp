@@ -730,6 +730,7 @@ static void relinkAudioCommandChecks() {
 #include "SessionPlaylistTests.h"
 #include "SampleCleanTests.h"
 #include "PitchNoteEditTests.h"
+#include "NoteTimingEditTests.h"
 #include "ClipTempoTests.h"
 #include "AudioLoopRecordingTests.h"
 #include "InternalInputTests.h"
@@ -1714,6 +1715,7 @@ int main() {
     plugStudioChecks();
     sampleCleanChecks();
     pitchNoteEditChecks();
+    noteTimingEditChecks();
     clipTempoChecks();
     clipTempoOnImportChecks();
     audioLoopRecordingChecks();

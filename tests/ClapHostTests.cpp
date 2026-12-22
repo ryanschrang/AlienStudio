@@ -220,6 +220,53 @@ int main(int argc, char** argv) {
         }
     }
 
+    // PARITY-38 part 2: a plugin with a floating window gets an editor that opens it, can hide and show it, hears that the
+    // window was closed, and destroys it with the editor. The effect has no GUI and so no editor.
+    {
+        juce::DynamicLibrary library(file.getFullPathName());   // the library the host already loaded: its counters are shared
+        using Counter = int (*)(int);
+        const auto count = reinterpret_cast<Counter>(library.getFunction("alien_test_gui_count"));
+        check(count != nullptr, "the test plugin reports what its GUI was asked to do");
+        if (count != nullptr) {
+            const auto base = [&](int i) { return count(i); };
+            const int created0 = base(0), shown0 = base(1), hidden0 = base(2), destroyed0 = base(3);
+            juce::String why;
+            auto synth = format->createInstanceFromDescription(synthDescription, 48000.0, 256, why);
+            check(synth != nullptr && synth->hasEditor(), "an instrument with a floating window has an editor");
+            auto effect = format->createInstanceFromDescription(description, 48000.0, 256, why);
+            check(effect != nullptr && !effect->hasEditor() && effect->createEditor() == nullptr, "an effect without a GUI has none");
+            check(base(0) == created0, "nothing is created until the editor opens");
+            if (synth != nullptr) {
+                std::unique_ptr<juce::AudioProcessorEditor> editor(synth->createEditor());
+                check(editor != nullptr && base(0) == created0 + 1 && base(1) == shown0 + 1 && base(4) == 1, "opening the editor creates and shows the plug-in's window");
+                if (editor != nullptr) {
+                    auto* button = [&]() -> juce::TextButton* {
+                        for (auto* child : editor->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*>(child)) return b;
+                        return nullptr;
+                    }();
+                    check(button != nullptr && button->getButtonText() == "Hide plug-in window", "the button offers to hide the open window");
+                    if (button != nullptr) {
+                        button->onClick();
+                        check(base(2) == hidden0 + 1 && base(4) == 1 && button->getButtonText() == "Show plug-in window", "the button hides it, keeping the window");
+                        button->onClick();
+                        check(base(1) == shown0 + 2 && base(0) == created0 + 1 && button->getButtonText() == "Hide plug-in window", "and shows the same window again");
+                        check(count(5) == 1, "the plug-in can tell the host its window closed");
+                        for (int i = 0; i < 20 && button->getButtonText() != "Show plug-in window"; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+                        check(button->getButtonText() == "Show plug-in window", "the editor notices and offers to show it again");
+                    }
+                }
+                editor.reset();
+                check(base(3) == destroyed0 + 1 && base(4) == 0, "closing the editor destroys the plug-in's window");
+                // A window left open is destroyed before the plug-in is.
+                editor.reset(synth->createEditor());
+                const int destroyed1 = base(3);
+                editor.reset();
+                synth.reset();
+                check(base(3) == destroyed1 + 1 && base(4) == 0, "a window is destroyed once, with its editor");
+            }
+        }
+    }
+
     if (failures == 0) std::cout << "CLAP host passed\n";
     return failures == 0 ? 0 : 1;
 }
