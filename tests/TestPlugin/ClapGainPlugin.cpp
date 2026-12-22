@@ -178,12 +178,34 @@ clap_process_status pProcess(const clap_plugin_t* p, const clap_process_t* proce
     return CLAP_PROCESS_CONTINUE;
 }
 
+// A floating-window GUI for the instrument only (the effect has no editor). It draws nothing: it counts what the host did, and
+// the test reads the counters through alien_test_gui_count() on the same loaded library.
+int guiCounts[6]{};   // created, shown, hidden, destroyed, created now, host requests honoured
+const clap_host_t* lastGuiHost = nullptr;
+bool guiSupported(const clap_plugin_t*, const char*, bool floating) { return floating; }
+bool guiCreate(const clap_plugin_t* p, const char*, bool floating) {
+    if (!floating) return false;
+    lastGuiHost = self(p).host;
+    ++guiCounts[0]; guiCounts[4] = 1;
+    return true;
+}
+void guiDestroy(const clap_plugin_t*) { ++guiCounts[3]; guiCounts[4] = 0; }
+bool guiShow(const clap_plugin_t*) { ++guiCounts[1]; return true; }
+bool guiHide(const clap_plugin_t*) { ++guiCounts[2]; return true; }
+bool guiNo(const clap_plugin_t*) { return false; }
+const clap_plugin_gui_t gui = {guiSupported, nullptr, guiCreate, guiDestroy,
+    [](const clap_plugin_t*, double) { return false; }, [](const clap_plugin_t*, uint32_t*, uint32_t*) { return false; }, guiNo,
+    [](const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; }, [](const clap_plugin_t*, uint32_t*, uint32_t*) { return false; },
+    [](const clap_plugin_t*, uint32_t, uint32_t) { return false; }, [](const clap_plugin_t*, const clap_window_t*) { return false; },
+    [](const clap_plugin_t*, const clap_window_t*) { return false; }, [](const clap_plugin_t*, const char*) {}, guiShow, guiHide};
+
 const void* pExtension(const clap_plugin_t* p, const char* id) {
     if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) return &audioPorts;
     if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0 && self(p).synth) return &notePorts;
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) return &params;
     if (std::strcmp(id, CLAP_EXT_STATE) == 0) return &state;
     if (std::strcmp(id, CLAP_EXT_LATENCY) == 0) return &latency;
+    if (std::strcmp(id, CLAP_EXT_GUI) == 0 && self(p).synth) return &gui;
     return nullptr;
 }
 void pMainThread(const clap_plugin_t*) {}
@@ -209,5 +231,18 @@ bool entryInit(const char*) { return true; }
 void entryDeinit() {}
 const void* entryFactory(const char* id) { return std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &factory : nullptr; }
 } // namespace
+
+// For the host test: how often the GUI was created, shown, hidden and destroyed, whether it exists now, and (index 5) a call that
+// has the plugin tell the host its window closed. -1 for an index that does not exist.
+extern "C" CLAP_EXPORT int alien_test_gui_count(int index) {
+    if (index == 5) {
+        const auto* host = lastGuiHost;
+        const auto* hostGui = host != nullptr ? static_cast<const clap_host_gui_t*>(host->get_extension(host, CLAP_EXT_GUI)) : nullptr;
+        if (hostGui == nullptr) return -1;
+        hostGui->closed(host, false);
+        return 1;
+    }
+    return index >= 0 && index < 5 ? guiCounts[index] : -1;
+}
 
 extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {CLAP_VERSION_INIT, entryInit, entryDeinit, entryFactory};
