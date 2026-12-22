@@ -1,6 +1,8 @@
 #pragma once
 
 #include "UserScript.h"
+#include "ProjectDiff.h"
+#include "SessionProject.h"
 
 namespace alien {
 
@@ -18,13 +20,14 @@ public:
         output.setMultiLine(true);
         output.setReadOnly(true);
         output.setTitle("Script preview and results");
-        for (auto* component : std::array<juce::Component*, 9>{
-                 &instructions, &source, &output, &open, &save, &examples, &commands, &preview, &apply})
+        for (auto* component : std::array<juce::Component*, 10>{
+                 &instructions, &source, &output, &open, &save, &examples, &commands, &compare, &preview, &apply})
             addAndMakeVisible(component);
 
         apply.setEnabled(false);
         open.onClick = [this] { openFile(); };
         save.onClick = [this] { saveFile(); };
+        compare.onClick = [this] { compareWithFile(); };
         examples.onClick = [this] { showExamples(); };
         commands.onClick = [this] {
             invalidateReview(script::describeSupportedCommands());
@@ -69,13 +72,15 @@ public:
         instructions.setBounds(bounds.removeFromTop(28));
         bounds.removeFromTop(8);
         auto buttons = bounds.removeFromBottom(30);
-        open.setBounds(buttons.removeFromLeft(116));
+        open.setBounds(buttons.removeFromLeft(104));
         buttons.removeFromLeft(8);
-        save.setBounds(buttons.removeFromLeft(116));
+        save.setBounds(buttons.removeFromLeft(104));
         buttons.removeFromLeft(8);
         examples.setBounds(buttons.removeFromLeft(100));
         buttons.removeFromLeft(8);
         commands.setBounds(buttons.removeFromLeft(100));
+        buttons.removeFromLeft(8);
+        compare.setBounds(buttons.removeFromLeft(96));
         apply.setBounds(buttons.removeFromRight(90));
         buttons.removeFromRight(8);
         preview.setBounds(buttons.removeFromRight(100));
@@ -136,7 +141,39 @@ private:
 })";
     }
 
-    bool fileDialogBusy() const { return !open.isEnabled() || !save.isEnabled(); }
+    bool fileDialogBusy() const { return !open.isEnabled() || !save.isEnabled() || !compare.isEnabled(); }
+
+    // PARITY-42: what differs between a project file and the project that is open. "-" is only in the file, "+" only in the
+    // open project, and "~" is a value that changed from the file's to the open project's.
+    void compareWithFile() {
+        if (fileDialogBusy()) return;
+        if (project() == nullptr) { invalidateReview("Wait for the project operation or recording to finish."); return; }
+        open.setEnabled(false);
+        save.setEnabled(false);
+        compare.setEnabled(false);
+        chooser = std::make_unique<juce::FileChooser>("Choose a project to compare with the open one", juce::File{}, "*.alienstudio");
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
+                if (!safe) return;
+                safe->open.setEnabled(true);
+                safe->save.setEnabled(true);
+                safe->compare.setEnabled(true);
+                const auto file = dialog.getResult();
+                if (file == juce::File{}) return;
+                auto* controller = safe->project();
+                if (controller == nullptr) { safe->invalidateReview("Wait for the project operation or recording to finish."); return; }
+                if (!file.existsAsFile() || file.getSize() <= 0 || file.getSize() > 64 * 1024 * 1024) {
+                    safe->invalidateReview("Choose a saved project file (up to 64 MiB).");
+                    return;
+                }
+                project_diff::Result result;
+                juce::String error;
+                const auto open = serializeSessionProject(toProjectData(controller->document()));
+                if (!project_diff::compareText(file.loadFileAsString(), open, result, error)) { safe->invalidateReview(error); return; }
+                safe->invalidateReview("The open project compared with " + file.getFileName() + "\n(- only in the file, + only in the open project, ~ changed from the file's value)\n\n"
+                                       + project_diff::describe(result));
+            });
+    }
 
     void openFile() {
         if (fileDialogBusy()) return;
@@ -207,7 +244,7 @@ private:
     juce::Label instructions;
     juce::TextEditor source, output;
     juce::TextButton open{"Open script..."}, save{"Save script..."}, examples{"Examples"},
-        commands{"Commands"}, preview{"Preview"}, apply{"Apply"};
+        commands{"Commands"}, compare{"Compare..."}, preview{"Preview"}, apply{"Apply"};
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
