@@ -112,16 +112,17 @@ struct Core {
         return CLAP_WINDOW_API_X11;
        #endif
     }
-    static inline const clap_host_gui_t hostGui = {
-        [](const clap_host_t*) {},                                  // resize_hints_changed
-        [](const clap_host_t*, uint32_t, uint32_t) { return false; },   // request_resize: floating windows size themselves
-        [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiShowRequested = true; return true; },
-        [](const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiHideRequested = true; return true; },
-        [](const clap_host_t* h, bool destroyed) {
-            auto& core = *static_cast<Core*>(h->host_data);
-            core.guiShown = false; core.guiClosed = true;
-            if (destroyed) core.guiCreated = false;
-        }};
+    // The host side of the gui extension. Member functions, not lambdas in the initialiser: Core is incomplete there (MSVC refuses it).
+    static void guiResizeHintsChanged(const clap_host_t*) {}
+    static bool guiRequestResize(const clap_host_t*, uint32_t, uint32_t) { return false; }   // floating windows size themselves
+    static bool guiRequestShow(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiShowRequested = true; return true; }
+    static bool guiRequestHide(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiHideRequested = true; return true; }
+    static void guiClosedByPlugin(const clap_host_t* h, bool destroyed) {
+        auto& core = *static_cast<Core*>(h->host_data);
+        core.guiShown = false; core.guiClosed = true;
+        if (destroyed) core.guiCreated = false;
+    }
+    static inline const clap_host_gui_t hostGui = {guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, guiClosedByPlugin};
 
     // Whether the plugin can open a window of its own on this platform.
     bool floatingGuiSupported() const {
