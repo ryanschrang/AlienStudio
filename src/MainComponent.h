@@ -4985,7 +4985,7 @@ private:
             const auto& fm = current.formula;
             juce::PopupMenu formula;
             formula.addItem(9400, "On", true, fm.on);
-            for (int i = 0; i < alien::formulaPresetCount; ++i) formula.addItem(9410 + i, alien::formulaPresets[i].name + "   " + alien::formulaPresets[i].text, true, fm.text == alien::formulaPresets[i].text);
+            for (int i = 0; i < alien::formulaPresetCount; ++i) formula.addItem(9410 + i, juce::String(alien::formulaPresets[i].name) + "   " + alien::formulaPresets[i].text, true, fm.text == alien::formulaPresets[i].text);
             formula.addItem(9490, "Write a formula...");
             menu.addSubMenu(fm.on ? "Formula (on)" : "Formula", formula);
         }
