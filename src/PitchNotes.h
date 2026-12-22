@@ -9,6 +9,9 @@
 //   unpitched frames, and at least ten frames long.
 // - Rendering: the delay-line shifter of PitchCorrect.h with its ratio set by the note under it (forcedRatio), and a few
 //   milliseconds of glide between one note's ratio and the next. Its reported delay is dropped.
+// - Timing (PARITY-39): a note found by detect() can be moved earlier or later by up to a second. Its frames are copied to
+//   the new place with a 2 ms fade at each end, and the place it left falls silent. Notes keep their pitch and length; the
+//   clip keeps its length. renderTiming() is that move.
 // Message thread or a worker: both allocate. At most one minute of audio.
 #include "PitchCorrect.h"
 #include "SessionAudioClip.h"
@@ -34,6 +37,27 @@ inline bool validEdits(const std::vector<Edit>& edits, std::size_t frames) noexc
         if (e.start < previousEnd || e.end <= e.start || e.end > frames) return false;
         if (!std::isfinite(e.semitones) || std::abs(e.semitones) > maxSemitones) return false;
         previousEnd = e.end;
+    }
+    return true;
+}
+
+// A note's frames moved by `shift` frames (negative is earlier). `start` and `end` are the note's place in the clip now.
+struct TimingEdit { std::size_t start{}, end{}; std::int64_t shift{}; };
+inline constexpr double maxShiftSeconds = 1.0;
+
+// Edits in clip order, each note inside the clip, and the places the notes move to inside the clip and in the same order
+// without overlapping one another.
+inline bool validTimingEdits(const std::vector<TimingEdit>& edits, std::size_t frames, double sampleRate) noexcept {
+    if (!(sampleRate > 0.0)) return false;
+    const auto limit = static_cast<std::int64_t>(maxShiftSeconds * sampleRate);
+    std::size_t previousEnd = 0;
+    std::int64_t previousMovedEnd = 0;
+    for (const auto& e : edits) {
+        if (e.start < previousEnd || e.end <= e.start || e.end > frames) return false;
+        if (e.shift > limit || e.shift < -limit) return false;
+        const auto movedStart = static_cast<std::int64_t>(e.start) + e.shift, movedEnd = static_cast<std::int64_t>(e.end) + e.shift;
+        if (movedStart < previousMovedEnd || movedEnd > static_cast<std::int64_t>(frames)) return false;
+        previousEnd = e.end; previousMovedEnd = movedEnd;
     }
     return true;
 }
@@ -150,6 +174,36 @@ inline std::shared_ptr<SessionAudioClip> render(const SessionAudioClip& input, c
             const auto target = frame - latency;
             out->left[target] = l[i];
             if (input.channels == 2) out->right[target] = r[i];
+        }
+    }
+    out->buildWaveform();
+    return out;
+} catch (const std::bad_alloc&) { return {}; }
+
+// The clip with each edit's note moved by its shift; null when the clip or an edit cannot be rendered.
+inline std::shared_ptr<SessionAudioClip> renderTiming(const SessionAudioClip& input, const std::vector<TimingEdit>& edits) try {
+    if (input.streamed() || input.keyZones || input.frames == 0 || !(input.sampleRate > 0.0)
+        || static_cast<double>(input.frames) / input.sampleRate > maxSeconds || !validTimingEdits(edits, input.frames, input.sampleRate)) return {};
+    auto out = std::make_shared<SessionAudioClip>();
+    out->sampleRate = input.sampleRate; out->channels = input.channels; out->frames = input.frames;
+    out->left.assign(input.left.begin(), input.left.end());
+    if (input.channels == 2) out->right.assign(input.right.begin(), input.right.end());
+    if (out->left.size() != input.frames || (input.channels == 2 && out->right.size() != input.frames)) return {};
+    const auto fade = static_cast<std::size_t>(0.002 * input.sampleRate);
+    for (const auto& e : edits) {   // the places the notes leave fall silent first, so a note may move into another's old place
+        if (e.shift == 0) continue;
+        std::fill(out->left.begin() + static_cast<std::ptrdiff_t>(e.start), out->left.begin() + static_cast<std::ptrdiff_t>(e.end), 0.0f);
+        if (input.channels == 2) std::fill(out->right.begin() + static_cast<std::ptrdiff_t>(e.start), out->right.begin() + static_cast<std::ptrdiff_t>(e.end), 0.0f);
+    }
+    for (const auto& e : edits) {
+        if (e.shift == 0) continue;
+        const auto length = e.end - e.start, edge = std::min(fade, length / 2);
+        for (std::size_t i = 0; i < length; ++i) {
+            const float gain = i < edge ? static_cast<float>(i) / static_cast<float>(edge)
+                             : length - 1 - i < edge ? static_cast<float>(length - 1 - i) / static_cast<float>(edge) : 1.0f;
+            const auto target = static_cast<std::size_t>(static_cast<std::int64_t>(e.start + i) + e.shift);
+            out->left[target] += gain * input.sampleAt(0, e.start + i);
+            if (input.channels == 2) out->right[target] += gain * input.sampleAt(1, e.start + i);
         }
     }
     out->buildWaveform();

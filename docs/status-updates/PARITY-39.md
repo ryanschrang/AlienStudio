@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: note pitch editing in a Session audio clip (#916). Note timing editing and a spectral editor are not built.
+status-evidence: Note pitch editing in a Session audio clip (#916) and note timing editing (this PR: "Edit note timing..." moves each found note up to a second earlier or later into a new clip; CommandEngineTests, SessionViewTests). Not built: vibrato and formant editing, stretching a note's length, a spectral editor. Not heard on real vocals; the dialog is compiled, not tried in the app.
