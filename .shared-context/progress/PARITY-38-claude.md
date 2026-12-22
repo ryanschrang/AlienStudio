@@ -1,14 +1,14 @@
 id: PARITY-38
-title: CLAP plugin hosting (effects first)
+title: CLAP instruments and note events
 agent: claude
-branch: parity-38/clap-host
-status: released
+branch: claude/parity-38-clap-instruments
+status: active
 pr:
 cloud-agent:
-files: src/ClapHost.h, src/PluginScan.h, src/PluginHost.h, CMakeLists.txt, tests/ClapHostTests.cpp, tests/TestPlugin
+files: src/ClapHost.h, tests/ClapHostTests.cpp, tests/TestPlugin/ClapGainPlugin.cpp, docs/changes, docs/status-updates/PARITY-38.md
 format-bump: none
 depends-on: none
 blocked-by: none
-next: ClapPluginFormat (juce::AudioPluginFormat) over the CLAP C headers; scan .clap; load effects; test with a small in-repo CLAP gain plugin
-updated: 2026-12-20T13:10:00-05:00
-notes: ARA2, VST2 and instruments come after. Sandbox worker picks CLAP up through the format manager.
+next: CLAP editors (gui extension), then ARA2 parts 2-4, then opt-in VST2
+updated: 2026-12-21T12:00:00-05:00
+notes: Slices are sequential PRs. PARITY-37 files belong to another session.

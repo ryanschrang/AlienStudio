@@ -1,7 +1,8 @@
-// CLAP hosting (PARITY-38, first slice): the format finds a CLAP effect, creates it, runs audio through it, drives its
-// parameter, saves and restores its state, reports its latency, and refuses what it does not host (a CLAP instrument,
-// a missing file, a file that is not a CLAP). The plugin is a small plain-C++ CLAP built beside this test; its path
-// is the first argument.
+// CLAP hosting (PARITY-38): the format finds a CLAP effect and a CLAP instrument, creates them, runs audio through the
+// effect, plays the instrument from MIDI (note on/off at their sample offsets, all-notes-off, controllers, the level
+// parameter), drives parameters, saves and restores state, reports latency, and refuses what it does not host (a note
+// effect, a missing file, a file that is not a CLAP). The plugins are small plain-C++ CLAPs built beside this test; the
+// path is the first argument.
 #include "PluginScan.h"
 
 #include <iostream>
@@ -32,15 +33,19 @@ int main(int argc, char** argv) {
     check(scan::isHostedBundleName(file), "the scanner treats a .clap file as a plugin to scan");
     check(!scan::isHostedBundleName(juce::File("x.txt")), "other files are not plugins");
 
-    // Scan: one effect is listed, the instrument in the same file is not.
+    // Scan: the effect and the instrument are listed; the note effect in the same file is not.
     check(format->fileMightContainThisPluginType(file.getFullPathName()), "a .clap file might contain a plugin");
     check(!format->fileMightContainThisPluginType(file.getSiblingFile("nothing.clap").getFullPathName()), "a missing file does not");
     check(!format->fileMightContainThisPluginType(juce::File::getSpecialLocation(juce::File::tempDirectory).getFullPathName()), "a folder is not a .clap");
     juce::OwnedArray<juce::PluginDescription> found;
     format->findAllTypesForFile(found, file.getFullPathName());
-    check(found.size() == 1, "one CLAP effect is listed (found " + juce::String(found.size()) + ")");
-    if (found.size() != 1) return 1;
-    const auto description = *found[0];
+    check(found.size() == 2, "a CLAP effect and a CLAP instrument are listed (found " + juce::String(found.size()) + ")");
+    if (found.size() != 2) return 1;
+    juce::PluginDescription description, synthDescription;
+    for (auto* d : found) (d->isInstrument ? synthDescription : description) = *d;
+    check(synthDescription.name == "Alien CLAP Synth" && synthDescription.isInstrument && synthDescription.category == "Instrument"
+              && synthDescription.numInputChannels == 0 && synthDescription.numOutputChannels == 2,
+          "the instrument is described as an instrument with no audio input");
     check(description.name == "Alien CLAP Gain" && description.pluginFormatName == "CLAP" && !description.isInstrument, "the description names the effect");
     check(description.manufacturerName == "Alien Studio" && description.version == "1.0", "vendor and version are read");
     check(format->doesPluginStillExist(description) && !format->pluginNeedsRescanning(description), "an unchanged file needs no rescan");
@@ -109,13 +114,76 @@ int main(int argc, char** argv) {
     check(std::abs(firstSample(block) - 0.125f) < 1e-6f, "a released plugin leaves the audio untouched");
     plugin.reset();
 
+    // Instrument: loads with no audio input and a note input, and plays from MIDI.
+    {
+        juce::String why;
+        auto synth = format->createInstanceFromDescription(synthDescription, 48000.0, 256, why);
+        check(synth != nullptr, "the instrument is created: " + why);
+        if (synth == nullptr) return 1;
+        check(synth->getTotalNumInputChannels() == 0 && synth->getTotalNumOutputChannels() == 2, "an instrument has no input and a stereo output");
+        check(synth->acceptsMidi() && !synth->producesMidi(), "an instrument accepts MIDI");
+        check(synth->getParameters().size() == 1, "its level parameter is exposed");
+        synth->setRateAndBufferSizeDetails(48000.0, 256);
+        synth->prepareToPlay(48000.0, 256);
+        juce::AudioBuffer<float> out(2, 256);
+        juce::MidiBuffer notes;
+        auto run = [&](juce::MidiBuffer& m) { out.setSize(2, 256, false, false, true); for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) out.setSample(c, i, 0.9f); synth->processBlock(out, m); };
+        const float velocity = juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100).getFloatVelocity();
+
+        // A note starts and stops at its sample offsets.
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 100);
+        notes.addEvent(juce::MidiMessage::noteOff(1, 69), 200);
+        run(notes);
+        bool silentBefore = true, silentAfter = true, soundsBetween = true;
+        for (int i = 0; i < 100; ++i) silentBefore = silentBefore && out.getSample(0, i) == 0.0f;
+        for (int i = 100; i < 200; ++i) soundsBetween = soundsBetween && std::abs(std::abs(out.getSample(0, i)) - 0.1f * velocity) < 1e-5f && out.getSample(0, i) == out.getSample(1, i);
+        for (int i = 200; i < 256; ++i) silentAfter = silentAfter && out.getSample(0, i) == 0.0f;
+        check(silentBefore, "silence before the note-on offset");
+        check(soundsBetween, "the note sounds at its velocity between note-on and note-off, on both channels");
+        check(silentAfter, "silence from the note-off offset");
+        check(notes.isEmpty(), "the instrument consumed the block's MIDI");
+
+        // All notes off releases a held note, even though the CLAP note dialect has no such message.
+        notes.addEvent(juce::MidiMessage::noteOn(2, 60, (juce::uint8) 127), 0);
+        run(notes);
+        check(std::abs(out.getSample(0, 255)) > 0.05f, "a held note keeps sounding");
+        notes.addEvent(juce::MidiMessage::allNotesOff(2), 10);
+        run(notes);
+        check(std::abs(out.getSample(0, 9)) > 0.05f && out.getSample(0, 10) == 0.0f && out.getSample(0, 255) == 0.0f, "all-notes-off silences a held note at its offset");
+        run(notes);
+        check(out.getSample(0, 0) == 0.0f, "and it stays silent");
+
+        // A controller reaches a plugin that takes MIDI (here volume 0, then full).
+        notes.addEvent(juce::MidiMessage::controllerEvent(1, 7, 0), 0);
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 0);
+        run(notes);
+        check(out.getSample(0, 50) == 0.0f, "controller 7 = 0 mutes the instrument through raw MIDI");
+        notes.addEvent(juce::MidiMessage::controllerEvent(1, 7, 127), 0);
+        run(notes);
+        check(std::abs(std::abs(out.getSample(0, 5)) - 0.1f * velocity) < 1e-5f, "controller 7 = 127 restores it");
+        notes.addEvent(juce::MidiMessage::allSoundOff(1), 0);
+        run(notes);
+
+        // The level parameter doubles it.
+        synth->getParameters()[0]->setValue(1.0f);
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 0);
+        run(notes);
+        check(std::abs(std::abs(out.getSample(0, 5)) - 0.2f * velocity) < 1e-5f, "the level parameter reaches the instrument");
+
+        // An instrument that is not prepared is silent, not passed through.
+        synth->releaseResources();
+        run(notes);
+        check(out.getSample(0, 5) == 0.0f, "an instrument that is not running is silent");
+        synth.reset();
+    }
+
     // What is not hosted is refused with a reason.
     {
-        auto synth = description;
-        synth.uniqueId = synth.deprecatedUid = clap::idHash("org.alienstudio.test.synth");
+        auto noteFx = description;
+        noteFx.uniqueId = noteFx.deprecatedUid = clap::idHash("org.alienstudio.test.notefx");
         juce::String why;
-        auto made = format->createInstanceFromDescription(synth, 48000.0, 256, why);
-        check(made == nullptr && why.contains("audio effect"), "a CLAP instrument is refused (reason: " + why + ")");
+        auto made = format->createInstanceFromDescription(noteFx, 48000.0, 256, why);
+        check(made == nullptr && why.contains("audio effect"), "a CLAP note effect is refused (reason: " + why + ")");
         auto stale = description;
         stale.uniqueId = stale.deprecatedUid = 12345;
         why = {};
