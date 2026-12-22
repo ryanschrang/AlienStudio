@@ -3820,14 +3820,40 @@ private:
     void chooseStemExport(std::int64_t from, std::int64_t to) {
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
-        exportFileChooser = std::make_unique<juce::FileChooser>("Choose parent folder for stems", juce::File{}, "*");
+        // PARITY-36: the stems can carry the same compressed copies a Song export offers, made in the same pass.
+        auto* window = new juce::AlertWindow("Export stems", "Each stem is a 48 kHz 24-bit WAV. Compressed copies are made from the same render.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        window->addComboBox("copies", {"WAV only", "WAV + Ogg", "WAV + MP3", "WAV + Ogg + MP3", "WAV + M4A", "WAV + Ogg + M4A",
+                                       "WAV + MP3 + M4A", "WAV + Ogg + MP3 + M4A"}, "Deliverables");
+        window->addComboBox("mp3rate", {"320 kbps", "256 kbps", "192 kbps", "128 kbps", "Variable, V0 (best)", "Variable, V2", "Variable, V4"}, "MP3 bit rate");
+        window->getComboBoxComponent("copies")->setSelectedItemIndex(0, juce::dontSendNotification);
+        window->getComboBoxComponent("mp3rate")->setSelectedItemIndex(0, juce::dontSendNotification);
+        window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safe(this);
-        const auto stemsName = alien::file_naming::fileName(controller.document().fileNaming.stemsFolder, "Alien Studio stems", exportNamingValues());
-        exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [safe, from, to, stemsName](const juce::FileChooser& chooser) {
-                if (safe && chooser.getResult().isDirectory())
-                    safe->exportWav(chooser.getResult().getNonexistentChildFile(stemsName, "", false), from, to, true);
-            });
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to](int result) {
+            if (safe == nullptr || result != 1) return;
+            alien::SongExportDelivery delivery;
+            const int copies = std::max(0, window->getComboBoxComponent("copies")->getSelectedItemIndex());
+            delivery.oggCopy = (copies & 1) != 0; delivery.mp3Copy = (copies & 2) != 0; delivery.aacCopy = (copies & 4) != 0;
+            const int rateChoice = std::max(0, window->getComboBoxComponent("mp3rate")->getSelectedItemIndex());
+            delivery.mp3Kbps = alien::SongExportDelivery::mp3RateChoices[static_cast<std::size_t>(std::min(rateChoice, 3))];
+            if (rateChoice >= 4) delivery.mp3Vbr = (rateChoice - 4) * 2;
+            if (delivery.usesExternalEncoder()) {
+                delivery.ffmpeg = safe->externalExportEncoder.existsAsFile() ? safe->externalExportEncoder : alien::external_export::findFfmpeg();
+                if (!delivery.ffmpeg.existsAsFile()) {
+                    safe->timelineView.setStatus("MP3 and M4A need FFmpeg. Export a Song once with MP3 or M4A to choose the executable, then export the stems.");
+                    return;
+                }
+            }
+            safe->exportFileChooser = std::make_unique<juce::FileChooser>("Choose parent folder for stems", juce::File{}, "*");
+            const auto stemsName = alien::file_naming::fileName(safe->controller.document().fileNaming.stemsFolder, "Alien Studio stems", safe->exportNamingValues());
+            safe->exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                [safe, from, to, stemsName, delivery](const juce::FileChooser& chooser) {
+                    if (safe && chooser.getResult().isDirectory())
+                        safe->exportWav(chooser.getResult().getNonexistentChildFile(stemsName, "", false), from, to, true, false, {}, {}, delivery);
+                });
+        }), true);
     }
     // REQ-25: "Save preview": render the Song's first seconds to a temporary file, then keep them beside the project.
     juce::File pendingPreviewRender;
@@ -3888,6 +3914,10 @@ private:
         options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
+        if (stems) {   // PARITY-36: only the compressed copies apply to stems
+            options.delivery.oggCopy = delivery.oggCopy; options.delivery.mp3Copy = delivery.mp3Copy; options.delivery.aacCopy = delivery.aacCopy;
+            options.delivery.mp3Kbps = delivery.mp3Kbps; options.delivery.mp3Vbr = delivery.mp3Vbr; options.delivery.ffmpeg = delivery.ffmpeg;
+        }
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));

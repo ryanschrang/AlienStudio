@@ -198,6 +198,32 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
 // Hardware devices only run on the audio device, so an offline render through an active one would be missing its
 // sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
 // before the Master, and some renders leave it out), as text for the user; empty when nothing does.
+// PARITY-36: the compressed copies of each finished stem WAV, written beside it in the stem folder (48 kHz stereo, no tags).
+inline bool stemCopies(const std::vector<juce::File>& stems, const SongExportDelivery& delivery, const std::atomic<bool>& cancelled, juce::String& error) {
+    for (const auto& stem : stems) {
+        if (cancelled.load()) { error = "Stem export cancelled; no folder published."; return false; }
+        if (delivery.oggCopy) {
+            auto input = stem.createInputStream();
+            std::unique_ptr<juce::AudioFormatReader> reader(input ? juce::WavAudioFormat().createReaderFor(input.release(), true) : nullptr);
+            auto ogg = openOggExportWriter(stem.withFileExtension(".ogg"), static_cast<int>(reader ? reader->sampleRate : 48000), 2, SongExportDelivery{});
+            if (!reader || !ogg) { error = "Could not create an Ogg copy of a stem."; return false; }
+            juce::AudioBuffer<float> block(2, 16384);
+            for (juce::int64 at = 0; at < reader->lengthInSamples; at += block.getNumSamples()) {
+                const int n = static_cast<int>(std::min<juce::int64>(block.getNumSamples(), reader->lengthInSamples - at));
+                if (!reader->read(&block, 0, n, at, true, true) || !ogg->writeFromAudioSampleBuffer(block, 0, n)) {
+                    error = "Ogg write failed for a stem. Check available space."; return false;
+                }
+            }
+        }
+        const auto encode = [&](const char* extension, external_export::Codec codec) {
+            return external_export::encode(delivery.ffmpeg, stem, juce::File{}, stem.withFileExtension(extension), codec, 48000, 2, 1.0,
+                                           cancelled, error, delivery.mp3Kbps, delivery.mp3Vbr);
+        };
+        if ((delivery.mp3Copy && !encode(".mp3", external_export::Codec::mp3)) || (delivery.aacCopy && !encode(".m4a", external_export::Codec::aac))) return false;
+    }
+    return true;
+}
+
 inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool skipMaster = false) {
     // The name of the hardware device a slot holds, or empty when it holds none or it is bypassed.
     const auto device = [](const PluginState& state) -> juce::String {
@@ -251,7 +277,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const bool batch = delivery.hasCopies();
     const bool external = delivery.usesExternalEncoder();
     const int channels = delivery.mono ? 1 : 2;
-    if ((capture || options.consolidate) && (batch || delivery.mono || delivery.hasTags())) {
+    // PARITY-36: stems may carry Ogg, MP3 and M4A copies; mono and tags stay Song and loop options.
+    if (((capture || options.consolidate) && (delivery.mono || delivery.hasTags())) || ((freezing || options.consolidate) && batch)) {
         error = "Use Song or loop export for mono, tags, and additional formats.";
         return false;
     }
@@ -479,6 +506,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const bool stageMix = normalizing || external;
     std::vector<std::unique_ptr<juce::AudioFormatWriter>> stemWriters;
     std::vector<int> stemBuses;
+    std::vector<juce::File> stemFiles;   // PARITY-36: each finished stem, so its lossy copies are made from it
     if (options.stems) {
         folder = std::make_unique<AudioExportFolder>(target);
         if (!folder->begin()) { error="Choose a new stem folder inside an existing directory."; return false; }
@@ -487,7 +515,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             const auto file = folder->staging.getChildFile(name).getNonexistentSibling();
             auto output = openExportWriter(file);
             if (!output) return false;
-            stemBuses.push_back(bus); stemWriters.push_back(std::move(output)); return true;
+            stemBuses.push_back(bus); stemWriters.push_back(std::move(output)); stemFiles.push_back(file); return true;
         };
         for (int t=0; t<project.trackCount(); ++t) {
             auto name = juce::File::createLegalFileName(project.trackNames[static_cast<std::size_t>(t)]).substring(0,64);
@@ -699,8 +727,10 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (options.stems) {
         for (auto& output : stemWriters) if (!output->flush()) { error="Stem flush failed."; return false; }
         stemWriters.clear();
+        if (batch && !stemCopies(stemFiles, delivery, cancelled, error)) return false;
         if (!folder->staging.getChildFile("README.txt").replaceWithText(
             "Alien Studio stems: 48 kHz, 24-bit stereo. All files share the same start and length.\n"
+            + juce::String(batch ? "Each stem also has the compressed copies you chose (.ogg, .mp3, .m4a), made from the same render.\n" : "") +
             "Track files include track FX, faders, pan and volume/pan automation. Returns are separate files.\n"
             "Group buses are separate files (\"Bus N - name\") after their FX and fader. A track marked \"(into name)\" goes to that bus,\n"
             "so its sound is also inside the bus file; leave it out when summing.\n"
@@ -766,7 +796,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             return false;
         }
     }
-    if (external) {
+    if (external && !options.stems) {
         // Each copy has its own tag file: the tempo goes by a different key in MP3 (ID3 TBPM) and M4A (tmpo).
         const auto encode = [&](const char* extension, external_export::Codec codec) {
             std::unique_ptr<juce::TemporaryFile> tags;

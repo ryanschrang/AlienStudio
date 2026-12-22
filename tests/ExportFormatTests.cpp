@@ -252,6 +252,27 @@ static void batchDeliveryTests() {
     check(!render(cancelled) && !cancelled.exists(), "a cancelled export publishes no folder");
     check(root.findChildFiles(juce::File::findDirectories, false).size() == 2,
           "cancel and collision leave no staging folders");
+    // PARITY-36: stems carry the Ogg copy in the same pass; mono and tags stay Song options.
+    cancel.store(false);
+    {
+        auto stemOptions = s.options;
+        stemOptions.stems = true;
+        stemOptions.delivery.oggCopy = true;
+        const auto stems = root.getChildFile("Stems with copies");
+        check(alien::exportArrangementWav(stems, *s.project, *s.song, noDrums, cancel, error, nullptr, stemOptions), error.toRawUTF8());
+        const auto wavs = stems.findChildFiles(juce::File::findFiles, false, "*.wav");
+        const auto oggs = stems.findChildFiles(juce::File::findFiles, false, "*.ogg");
+        check(!wavs.isEmpty() && wavs.size() == oggs.size(), "every stem has an Ogg copy beside it");
+        for (const auto& wavFile : wavs) {
+            const auto copy = readBack(wavFile.withFileExtension(".ogg")), original = readBack(wavFile);
+            check(copy.frames == original.frames && copy.channels == 2 && copy.rate == original.rate,
+                  "a stem's Ogg copy has the stem's length, channels and rate");
+        }
+        check(stems.getChildFile("README.txt").loadFileAsString().contains("compressed copies"), "the stem notes mention the copies");
+        stemOptions.delivery.mono = true;
+        check(!alien::exportArrangementWav(root.getChildFile("Mono stems"), *s.project, *s.song, noDrums, cancel, error, nullptr, stemOptions)
+              && !root.getChildFile("Mono stems").exists(), "mono stems are still refused");
+    }
     check(root.deleteRecursively(), "clean up test exports");
 }
 
