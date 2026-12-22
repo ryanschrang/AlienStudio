@@ -2506,6 +2506,7 @@ private:
         }
         for (std::size_t t = 0; t < ToneEngine::sessionTracks; ++t)
             engine.automationWriting[t].store(automationWriter.writingMask(static_cast<int>(t)), std::memory_order_relaxed);
+        engine.mixWriting.store(automationWriter.mixWriting(), std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();

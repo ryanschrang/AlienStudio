@@ -163,4 +163,35 @@ static void automationWriterChecks() {
         setMode(cutoff, au::WriteMode::read);
     }
 
+    // PARITY-33 part 6: the master's, a return's and a bus's faders record into their lanes, and are put back.
+    {
+        const auto mixLaneRef = [](au::MixStage stage, int index, au::Parameter p) {
+            alien::automation_edit::LaneRef r; r.mixStage = static_cast<int>(stage); r.mixIndex = index; r.parameter = p; return r;
+        };
+        const auto mixPoints = [&](au::MixStage stage, int index, au::Parameter p) {
+            for (const auto& l : c.timeline().mixLanes) if (l.stage == stage && l.index == index && l.parameter == p) return l.points;
+            return std::vector<au::Point>{};
+        };
+        const auto master = mixLaneRef(au::MixStage::master, 0, au::Parameter::volume);
+        const auto ret = mixLaneRef(au::MixStage::returnTrack, 0, au::Parameter::pan);
+        require(commands.execute(cmd::SetMasterVolume{1.0}).ok && commands.execute(cmd::SetReturnPan{0, 0.0}).ok, "a known master and return");
+        setMode(master, au::WriteMode::write);
+        setMode(ret, au::WriteMode::write);
+        require(play(0, 30000) == 0 && writer.mixWriting() == ((1ull << au::mixSlot(au::MixStage::master, 0, au::Parameter::volume))
+                | (1ull << au::mixSlot(au::MixStage::returnTrack, 0, au::Parameter::pan))), "both lanes are being written, and the engine is told");
+        engine->mixWriting.store(writer.mixWriting());
+        require(commands.execute(cmd::SetMasterVolume{2.5}).ok && commands.execute(cmd::SetReturnPan{0, -0.5}).ok, "the faders move");
+        require(play(480, 30050) == 0 && stop(30100) == 2 && writer.mixWriting() == 0, "stop commits both passes");
+        const auto m = mixPoints(au::MixStage::master, 0, au::Parameter::volume);
+        const auto r = mixPoints(au::MixStage::returnTrack, 0, au::Parameter::pan);
+        require(m.size() == 2 && m.back().value == 2.5f && r.size() == 2 && r.back().value == -0.5f, "what moved is recorded in the lanes' own units");
+        require(c.document().masterGain == 1.0f && c.document().returns[0].settings.pan == 0.0f, "the faders are put back");
+        require(c.undo() && mixPoints(au::MixStage::master, 0, au::Parameter::volume).empty() && c.document().masterGain == 2.5f, "one Undo removes the passes and the put-back");
+        require(c.redo(), "Redo");
+        setMode(master, au::WriteMode::read);
+        setMode(ret, au::WriteMode::read);
+        engine->mixWriting.store(0);
+        std::cout << "Recorded mixer automation (master, return) passed\n";
+    }
+
 }
