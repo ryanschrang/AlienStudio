@@ -856,6 +856,10 @@ if(BUILD_TESTING)
     target_include_directories(StockDspTests PRIVATE src)
     add_test(NAME StockDspTests COMMAND StockDspTests)
 
+    add_executable(LooperDspTests tests/LooperDspTests.cpp)
+    target_include_directories(LooperDspTests PRIVATE src)
+    add_test(NAME LooperDspTests COMMAND LooperDspTests)
+
     add_executable(CrossoverTests tests/CrossoverTests.cpp)
     target_include_directories(CrossoverTests PRIVATE src)
     add_test(NAME CrossoverTests COMMAND CrossoverTests)
