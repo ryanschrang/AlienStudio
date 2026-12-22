@@ -4,15 +4,19 @@
 // sandbox worker and fault guards as a VST3. Compiled only with ALIEN_PLUGINHOST_CLAP (the CLAP C headers are MIT and
 // header-only; CMake fetches them).
 //
-// What this slice does: lists a .clap file's audio effects, loads one, runs it (in place of a VST3's processBlock),
-// exposes its non-hidden parameters, and saves/restores its state. What it does not do yet: instruments and note
-// events, a plugin editor (the host shows no CLAP GUI), host extensions (the host offers none, which the CLAP
-// specification allows), parameter output events and sample-accurate parameter timing, 64-bit audio.
+// What it does: lists a .clap file's audio effects and instruments, loads one, runs it (in place of a VST3's
+// processBlock), exposes its non-hidden parameters, and saves/restores its state. An instrument is a plugin with the
+// "instrument" feature and a note input port: the host turns the block's MIDI into CLAP note events (the CLAP dialect
+// when the plugin takes it, raw MIDI otherwise) at their sample offsets, so a CLAP instrument plays wherever a VST3
+// instrument does (Channel Rack plugin channels, track instruments). What it does not do yet: a plugin editor (the
+// host shows no CLAP GUI), host extensions (the host offers none, which the CLAP specification allows), note output,
+// parameter output events and sample-accurate parameter timing, 64-bit audio.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <clap/clap.h>
 
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <memory>
@@ -186,18 +190,44 @@ inline juce::PluginDescription describe(const clap_plugin_descriptor_t* d, const
     description.name = juce::String::fromUTF8(d->name != nullptr ? d->name : d->id);
     description.descriptiveName = juce::String::fromUTF8(d->description != nullptr && *d->description != 0 ? d->description : d->name);
     description.pluginFormatName = formatName;
-    description.category = "Fx";
+    const bool instrument = hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT);
+    description.category = instrument ? "Instrument" : "Fx";
     description.manufacturerName = d->vendor != nullptr ? juce::String::fromUTF8(d->vendor) : juce::String();
     description.version = d->version != nullptr ? juce::String::fromUTF8(d->version) : juce::String();
     description.fileOrIdentifier = file.getFullPathName();
     description.lastFileModTime = file.getLastModificationTime();
     description.lastInfoUpdateTime = juce::Time::getCurrentTime();
     description.uniqueId = description.deprecatedUid = idHash(d->id);
-    description.isInstrument = false;
-    description.numInputChannels = 2;
+    description.isInstrument = instrument;
+    description.numInputChannels = instrument ? 0 : 2;
     description.numOutputChannels = 2;
     return description;
 }
+
+// What an instrument's first note input accepts. CLAP lets a plugin take its own note events, raw MIDI, or both.
+struct NotePort {
+    bool clapDialect{false};
+    bool midiDialect{false};
+};
+
+inline bool readNotePort(const Core& core, NotePort& out) {
+    const auto* ports = core.extension<clap_plugin_note_ports_t>(CLAP_EXT_NOTE_PORTS);
+    if (ports == nullptr || ports->count == nullptr || ports->get == nullptr || ports->count(core.plugin, true) < 1) return false;
+    clap_note_port_info_t info{};
+    if (!ports->get(core.plugin, 0, true, &info)) return false;
+    out.clapDialect = (info.supported_dialects & CLAP_NOTE_DIALECT_CLAP) != 0;
+    out.midiDialect = (info.supported_dialects & CLAP_NOTE_DIALECT_MIDI) != 0;
+    return out.clapDialect || out.midiDialect;
+}
+
+// One event of the block's input list. They live in a vector reserved before audio starts, so building the list in
+// the audio callback allocates nothing.
+union Event {
+    clap_event_header_t header;
+    clap_event_param_value_t param;
+    clap_event_note_t note;
+    clap_event_midi_t midi;
+};
 
 class Instance final : public juce::AudioPluginInstance {
 public:
@@ -217,8 +247,9 @@ public:
             if (d != nullptr && d->id != nullptr && idHash(d->id) == description.uniqueId) { chosen = d; break; }
         }
         if (chosen == nullptr) { error = "The plugin is no longer in this file."; return {}; }
-        if (hasFeature(chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT) || !hasFeature(chosen, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) {
-            error = "Alien Studio hosts CLAP audio effects; this is not one.";
+        const bool instrument = hasFeature(chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT);
+        if (!instrument && !hasFeature(chosen, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) {
+            error = "Alien Studio hosts CLAP audio effects and instruments; this is neither.";
             return {};
         }
         auto core = std::make_shared<Core>();
@@ -230,26 +261,32 @@ public:
             error = "The plugin failed to initialise.";
             return {};
         }
-        int inputs = 2, outputs = 2;
+        int inputs = instrument ? 0 : 2, outputs = 2;
         if (const auto* ports = core->extension<clap_plugin_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)) {
             clap_audio_port_info_t info{};
             const bool hasIn = ports->count(core->plugin, true) > 0 && ports->get(core->plugin, 0, true, &info);
-            if (hasIn) inputs = static_cast<int>(info.channel_count);
+            if (instrument) inputs = 0;   // an instrument's audio input (a side-chain, say) is not fed
+            else if (hasIn) inputs = static_cast<int>(info.channel_count);
             else { error = "The plugin has no audio input."; return {}; }
             info = {};
             if (ports->count(core->plugin, false) > 0 && ports->get(core->plugin, 0, false, &info)) outputs = static_cast<int>(info.channel_count);
             else { error = "The plugin has no audio output."; return {}; }
         }
-        if (inputs < 1 || inputs > 2 || outputs < 1 || outputs > 2) {
-            error = "Alien Studio hosts CLAP effects with a mono or stereo input and output.";
+        if (inputs < (instrument ? 0 : 1) || inputs > 2 || outputs < 1 || outputs > 2) {
+            error = instrument ? "Alien Studio hosts CLAP instruments with a mono or stereo output."
+                               : "Alien Studio hosts CLAP effects with a mono or stereo input and output.";
             return {};
         }
-        return std::unique_ptr<Instance>(new Instance(std::move(core), description, inputs, outputs));
+        NotePort notes;
+        if (instrument) {
+            if (!readNotePort(*core, notes)) { error = "The instrument has no note input."; return {}; }
+        }
+        return std::unique_ptr<Instance>(new Instance(std::move(core), description, inputs, outputs, instrument, notes));
     }
 
     const juce::String getName() const override { return description.name; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return isInstrument; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override {
         if (const auto* tail = core->extension<clap_plugin_tail_t>(CLAP_EXT_TAIL))
@@ -285,7 +322,8 @@ public:
         if (const auto* latency = core->extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY))
             if (latency->get != nullptr) setLatencySamples(static_cast<int>(latency->get(plugin)));
         scratch.setSize(inputChannels, static_cast<int>(frames), false, false, true);
-        events.reserve(params.size());
+        events.reserve(params.size() + maxNoteEvents);
+        held.fill(0);
     }
 
     void releaseResources() override {
@@ -296,41 +334,44 @@ public:
         core->active = false;
     }
 
-    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
         const int frames = buffer.getNumSamples();
         if (!core->active || !core->processing || frames > scratch.getNumSamples() || buffer.getNumChannels() < juce::jmax(inputChannels, outputChannels)) {
-            return;   // not prepared: pass the audio through untouched
+            if (isInstrument) buffer.clear();   // an instrument that is not running makes no sound
+            return;   // an effect that is not prepared passes the audio through untouched
         }
         // The plugin reads a copy of the input and writes the host buffer: no in-place assumption.
         for (int c = 0; c < inputChannels; ++c) scratch.copyFrom(c, 0, buffer, juce::jmin(c, buffer.getNumChannels() - 1), 0, frames);
-        float* inPointers[2] = {scratch.getWritePointer(0), inputChannels > 1 ? scratch.getWritePointer(1) : nullptr};
+        float* inPointers[2] = {inputChannels > 0 ? scratch.getWritePointer(0) : nullptr, inputChannels > 1 ? scratch.getWritePointer(1) : nullptr};
         float* outPointers[2] = {buffer.getWritePointer(0), outputChannels > 1 ? buffer.getWritePointer(1) : nullptr};
         for (int c = outputChannels; c < buffer.getNumChannels(); ++c) buffer.clear(c, 0, frames);
+        if (isInstrument) buffer.clear();   // a plugin that writes only some frames still leaves silence elsewhere
 
         events.clear();
         for (auto* p : params) {
             if (!p->takeDirty()) continue;
-            clap_event_param_value_t e{};
-            e.header.size = sizeof e;
-            e.header.time = 0;
-            e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
-            e.header.type = CLAP_EVENT_PARAM_VALUE;
-            e.header.flags = 0;
-            e.param_id = p->clapId();
-            e.note_id = -1; e.port_index = -1; e.channel = -1; e.key = -1;
-            e.value = p->plainValue();
-            events.push_back(e);
+            Event e{};
+            e.param.header.size = sizeof e.param;
+            e.param.header.time = 0;
+            e.param.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            e.param.header.type = CLAP_EVENT_PARAM_VALUE;
+            e.param.header.flags = 0;
+            e.param.param_id = p->clapId();
+            e.param.note_id = -1; e.param.port_index = -1; e.param.channel = -1; e.param.key = -1;
+            e.param.value = p->plainValue();
+            events.push_back(e);   // reserved for every parameter: no allocation
         }
+        if (isInstrument) addNoteEvents(midi, frames);
         clap_input_events_t in{};
         in.ctx = &events;
-        in.size = [](const clap_input_events_t* l) { return static_cast<uint32_t>(static_cast<std::vector<clap_event_param_value_t>*>(l->ctx)->size()); };
+        in.size = [](const clap_input_events_t* l) { return static_cast<uint32_t>(static_cast<std::vector<Event>*>(l->ctx)->size()); };
         in.get = [](const clap_input_events_t* l, uint32_t i) -> const clap_event_header_t* {
-            auto& v = *static_cast<std::vector<clap_event_param_value_t>*>(l->ctx);
+            auto& v = *static_cast<std::vector<Event>*>(l->ctx);
             return i < v.size() ? &v[i].header : nullptr;
         };
         clap_output_events_t out{};
         out.ctx = nullptr;
-        out.try_push = [](const clap_output_events_t*, const clap_event_header_t*) { return true; };   // parameter output is ignored in this slice
+        out.try_push = [](const clap_output_events_t*, const clap_event_header_t*) { return true; };   // plugin output events are ignored
 
         clap_audio_buffer_t inBuffer{};
         inBuffer.data32 = inPointers;
@@ -342,15 +383,16 @@ public:
         clap_process_t process{};
         process.steady_time = steadyTime;
         process.frames_count = static_cast<uint32_t>(frames);
-        process.audio_inputs = &inBuffer;
+        process.audio_inputs = inputChannels > 0 ? &inBuffer : nullptr;
         process.audio_outputs = &outBuffer;
-        process.audio_inputs_count = 1;
+        process.audio_inputs_count = inputChannels > 0 ? 1 : 0;
         process.audio_outputs_count = 1;
         process.in_events = &in;
         process.out_events = &out;
         const auto status = core->plugin->process(core->plugin, &process);
         steadyTime += frames;
         if (status == CLAP_PROCESS_ERROR) buffer.clear();
+        if (isInstrument) midi.clear();   // the instrument consumed the block's MIDI, as a VST3 instrument does
     }
 
     void getStateInformation(juce::MemoryBlock& destination) override {
@@ -390,11 +432,74 @@ public:
     }
 
 private:
-    Instance(std::shared_ptr<Core> c, juce::PluginDescription d, int inputs, int outputs)
-        : juce::AudioPluginInstance(BusesProperties()
-                                        .withInput("Input", inputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true)
-                                        .withOutput("Output", outputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true)),
-          core(std::move(c)), description(std::move(d)), inputChannels(inputs), outputChannels(outputs) {
+    // Most events a block can carry besides parameter changes; a burst beyond it drops the excess notes.
+    static constexpr size_t maxNoteEvents = 2048;
+
+    static BusesProperties busesFor(int inputs, int outputs) {
+        BusesProperties buses;
+        if (inputs > 0) buses = buses.withInput("Input", inputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true);
+        return buses.withOutput("Output", outputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true);
+    }
+
+    void push(const Event& e) {
+        if (events.size() < events.capacity()) events.push_back(e);   // never grows the vector on the audio thread
+    }
+
+    void pushNote(uint16_t type, int sample, int channel, int key, double velocity) {
+        Event e{};
+        e.note.header.size = sizeof e.note;
+        e.note.header.time = static_cast<uint32_t>(sample);
+        e.note.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        e.note.header.type = type;
+        e.note.header.flags = 0;
+        e.note.note_id = -1;
+        e.note.port_index = 0;
+        e.note.channel = static_cast<int16_t>(channel);
+        e.note.key = static_cast<int16_t>(key);
+        e.note.velocity = velocity;
+        push(e);
+    }
+
+    void pushMidi(const juce::MidiMessage& m, int sample) {
+        if (m.getRawDataSize() > 3) return;   // sysex does not fit a CLAP MIDI event
+        Event e{};
+        e.midi.header.size = sizeof e.midi;
+        e.midi.header.time = static_cast<uint32_t>(sample);
+        e.midi.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        e.midi.header.type = CLAP_EVENT_MIDI;
+        e.midi.header.flags = 0;
+        e.midi.port_index = 0;
+        const auto* raw = m.getRawData();
+        for (int i = 0; i < m.getRawDataSize(); ++i) e.midi.data[i] = raw[i];
+        push(e);
+    }
+
+    // The block's MIDI as CLAP events, in time order at their sample offsets.
+    void addNoteEvents(const juce::MidiBuffer& midi, int frames) {
+        for (const auto meta : midi) {
+            const auto m = meta.getMessage();
+            const int at = juce::jlimit(0, juce::jmax(0, frames - 1), meta.samplePosition);
+            if (m.isNoteOn() || m.isNoteOff()) {
+                const int channel = m.getChannel() - 1, key = m.getNoteNumber();
+                if (m.isNoteOn()) held[static_cast<size_t>(channel * 128 + key)] = 1;
+                else held[static_cast<size_t>(channel * 128 + key)] = 0;
+                if (notePort.clapDialect) pushNote(m.isNoteOn() ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF, at, channel, key, m.getFloatVelocity());
+                else pushMidi(m, at);
+            } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
+                if (notePort.clapDialect) {
+                    // The CLAP dialect has no all-notes-off: release what is held, so a stop never leaves a stuck note.
+                    for (size_t i = 0; i < held.size(); ++i)
+                        if (held[i] != 0) { pushNote(CLAP_EVENT_NOTE_OFF, at, static_cast<int>(i / 128), static_cast<int>(i % 128), 0.0); held[i] = 0; }
+                } else pushMidi(m, at);
+            } else if (notePort.midiDialect) {
+                pushMidi(m, at);   // controllers, bend, aftertouch: only a plugin that takes MIDI gets them
+            }
+        }
+    }
+
+    Instance(std::shared_ptr<Core> c, juce::PluginDescription d, int inputs, int outputs, bool instrumentMode, NotePort port)
+        : juce::AudioPluginInstance(busesFor(inputs, outputs)),
+          core(std::move(c)), description(std::move(d)), inputChannels(inputs), outputChannels(outputs), isInstrument(instrumentMode), notePort(port) {
         description.numInputChannels = inputs;
         description.numOutputChannels = outputs;
         if (const auto* ext = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS)) {
@@ -418,7 +523,10 @@ private:
     int64_t steadyTime{0};
     juce::AudioBuffer<float> scratch;
     std::vector<Param*> params;
-    std::vector<clap_event_param_value_t> events;
+    std::vector<Event> events;
+    bool isInstrument;
+    NotePort notePort;
+    std::array<uint8_t, 16 * 128> held{};   // keys the host has started and not stopped, per channel
 };
 
 class PluginFormat final : public juce::AudioPluginFormat {
@@ -435,8 +543,8 @@ public:
         if (factory == nullptr || factory->get_plugin_count == nullptr || factory->get_plugin_descriptor == nullptr) return;
         for (uint32_t i = 0, n = factory->get_plugin_count(factory); i < n; ++i) {
             const auto* d = factory->get_plugin_descriptor(factory, i);
-            // Effects only in this slice; an instrument would be listed and then refuse to load.
-            if (d == nullptr || d->id == nullptr || !hasFeature(d, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) || hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT)) continue;
+            // Effects and instruments; a note effect or analyser would be listed and then refuse to load.
+            if (d == nullptr || d->id == nullptr || (!hasFeature(d, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) && !hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT))) continue;
             results.add(new juce::PluginDescription(describe(d, file)));
         }
     }
