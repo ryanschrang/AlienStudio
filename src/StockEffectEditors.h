@@ -1106,6 +1106,18 @@ public:
     }
 };
 
+class EchoEditor final : public EffectEditor {
+public:
+    explicit EchoEditor(EchoEffect& e) : EffectEditor(e, juce::Colour(0xff7ea8d4), 800, 220) {
+        addKnob(echo::time, "Time"); addKnob(echo::feedback, "Feedback");
+        addKnob(echo::hpHz, "HP"); addKnob(echo::lpHz, "LP");
+        addKnob(echo::modRate, "Mod Rate"); addKnob(echo::modDepth, "Mod Depth");
+        addKnob(echo::spread, "Spread"); addKnob(echo::mix, "Mix");
+        finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 8, area.getWidth() / 8); }
+};
+
 class VocoderEditor final : public EffectEditor {
 public:
     explicit VocoderEditor(VocoderEffect& e) : EffectEditor(e, juce::Colour(0xffb05fe0), 640, 300) {
@@ -1113,14 +1125,10 @@ public:
         addKnob(vocoder::formant, "Formant"); addKnob(vocoder::attack, "Attack");
         addKnob(vocoder::release, "Release"); addKnob(vocoder::rangeLo, "Range Lo");
         addKnob(vocoder::rangeHi, "Range Hi"); addKnob(vocoder::mix, "Mix");
-        addKnob(vocoder::output, "Output"); finishSetup();
+        addKnob(vocoder::output, "Output");
+        finishSetup();
     }
-    void resized() override {
-        auto area = content();
-        const int cell = area.getWidth() / 5;
-        layoutKnobs(area.removeFromTop(area.getHeight() / 2), 0, 5, cell);
-        layoutKnobs(area, 5, 4, cell);
-    }
+    void resized() override { auto area = content(); int w = area.getWidth() / 5; layoutKnobs(area, 0, 5, w); layoutKnobs(area, 5, 4, w); }
 };
 
 // ---- External Audio Effect ---------------------------------------------------------
@@ -1292,7 +1300,8 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
-    if (id == catalog[30].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    if (id == catalog[30].id) return new EchoEditor(static_cast<EchoEffect&>(effect));
+    if (id == catalog[31].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

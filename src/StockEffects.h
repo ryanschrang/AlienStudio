@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 31> catalog{{
+inline constexpr std::array<Info, 32> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -61,6 +61,8 @@ inline constexpr std::array<Info, 31> catalog{{
     {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
     // Stock effect: Alien Drum Bus (append-only).
     {"drumbus", "Alien Drum Bus", "Saturation, compression, transient control and low-end boost for drums"},
+    // Stock effect: Alien Echo (append-only).
+    {"echo", "Alien Echo", "Super-delay with feedback filtering, modulation and stereo spread"},
     // FX-GAP: Vocoder (append-only).
     {"vocoder", "Alien Vocoder", "Filter-bank vocoder with sidechain modulator and formant shift"},
 }};
@@ -180,6 +182,10 @@ namespace drumbus {
 inline constexpr const char *drive = "drive", *crunch = "crunch", *threshold = "threshold", *ratio = "ratio",
     *attack = "attack", *release = "release", *transients = "transients", *boomHz = "boomHz",
     *boomDb = "boomDb", *mix = "mix", *output = "output";
+}
+namespace echo {
+inline constexpr const char *time = "time", *feedback = "feedback", *hpHz = "hpHz", *lpHz = "lpHz",
+    *modRate = "modRate", *modDepth = "modDepth", *spread = "spread", *mix = "mix";
 }
 namespace vocoder {
 inline constexpr const char *bands = "bands", *depth = "depth", *formant = "formant",
@@ -1493,14 +1499,14 @@ private:
     dsp::DrumBus engine;
 };
 
-// ---- Vocoder --------------------------------------------------------
-class VocoderEffect final : public Effect {
+// ---- Echo --------------------------------------------------------
+class EchoEffect final : public Effect {
 public:
-    VocoderEffect() : Effect(catalog[30], layout(), true) {
-        pBands = parameter(vocoder::bands); pDepth = parameter(vocoder::depth); pFormant = parameter(vocoder::formant);
-        pAttack = parameter(vocoder::attack); pRelease = parameter(vocoder::release);
-        pRangeLo = parameter(vocoder::rangeLo); pRangeHi = parameter(vocoder::rangeHi);
-        pMix = parameter(vocoder::mix); pOutput = parameter(vocoder::output);
+    EchoEffect() : Effect(catalog[30], layout()) {
+        time = source(echo::time); feedback = source(echo::feedback);
+        hp = source(echo::hpHz); lp = source(echo::lpHz);
+        modR = source(echo::modRate); modD = source(echo::modDepth);
+        spread = source(echo::spread); mix = source(echo::mix);
     }
     void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
     void reset() override { engine.reset(); }
@@ -1508,35 +1514,79 @@ public:
         juce::ScopedNoDenormals noDenormals;
         if (!prepared || buffer.getNumChannels() < 2) return;
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
-        const auto key = sidechainKey(buffer);
-        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
-                       settings(), key.first, key.second);
+        const auto s = settings();
+        lastTimeMs.store(s.timeMs, std::memory_order_relaxed);
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s);
     }
-    dsp::Vocoder::Settings settings() const noexcept {
-        return {static_cast<int>(std::round(pBands->get())), pDepth->get(), pFormant->get(),
-                pAttack->get(), pRelease->get(), pRangeLo->get(), pRangeHi->get(),
-                pMix->get(), pOutput->get()};
+    double getTailLengthSeconds() const override {
+        return dsp::delayTailSeconds(lastTimeMs.load(std::memory_order_relaxed), value(feedback));
     }
-    double getTailLengthSeconds() const override { return 0; }
+    dsp::Echo::Settings settings() const noexcept {
+        return {value(time), value(feedback), value(hp), value(lp),
+                value(modR), value(modD), value(spread), value(mix)};
+    }
 private:
-    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(echo::time, "Time", {1, 2000, 300}, 350, millisecondsFormat()));
+        l.add(floatParameter(echo::feedback, "Feedback", {0, 0.95f, 0}, 0.4f, percentFormat()));
+        l.add(floatParameter(echo::hpHz, "HP", {20, 2000, 200}, 80, frequencyFormat()));
+        l.add(floatParameter(echo::lpHz, "LP", {200, 20000, 4000}, 12000,
+            Format{[](float v, int) { return v >= 19999.0f ? juce::String("Open") : formatFrequency(v); },
+                   [](const juce::String& t) { return t.containsIgnoreCase("open") ? 20000.0f : parseFrequency(t); }}));
+        l.add(floatParameter(echo::modRate, "Mod Rate", {0.01f, 20, 1}, 0.5f,
+            Format{[](float v, int) { return juce::String(v, 2) + " Hz"; }, [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(echo::modDepth, "Mod Depth", {0, 1, 0}, 0.3f, percentFormat()));
+        l.add(floatParameter(echo::spread, "Spread", {0, 1, 0}, 0.5f, percentFormat()));
+        l.add(floatParameter(echo::mix, "Mix", {0, 1, 0}, 0.3f, percentFormat()));
+        return l;
+    }
+    Source time, feedback, hp, lp, modR, modD, spread, mix;
+    std::atomic<double> lastTimeMs{350.0};
+    dsp::Echo engine;
+};
+
+class VocoderEffect final : public Effect {
+public:
+    VocoderEffect() : Effect(catalog[31], layout(), true) {
+        bands = source(vocoder::bands); depth = source(vocoder::depth);
+        formant = source(vocoder::formant); attack = source(vocoder::attack);
+        release = source(vocoder::release); rangeLo = source(vocoder::rangeLo);
+        rangeHi = source(vocoder::rangeHi); mix = source(vocoder::mix);
+        output = source(vocoder::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        auto* left = buffer.getWritePointer(0);
+        auto* right = buffer.getWritePointer(1);
+        sanitise(left, right, buffer.getNumSamples());
+        const float* modL = nullptr; const float* modR = nullptr;
+        if (auto key = sidechainKey(buffer)) { modL = key->getReadPointer(0); modR = key->getNumChannels() > 1 ? key->getReadPointer(1) : modL; }
+        engine.process(left, right, buffer.getNumSamples(),
+            {static_cast<int>(value(bands)), value(depth), value(formant),
+             value(attack), value(release), value(rangeLo), value(rangeHi),
+             value(mix), value(output)}, modL, modR);
+    }
+private:
     static Layout layout() {
         Layout l;
         l.add(floatParameter(vocoder::bands, "Bands", {4, 32, 16}, 16,
-            Format{[](float v, int) { return juce::String(static_cast<int>(std::round(v))) + " bands"; },
-                   [](const juce::String& t) { return parseNumber(t); }}));
+            Format{[](float v, int) { return juce::String(static_cast<int>(v)) + " bands"; }, [](const juce::String& t) { return parseNumber(t); }}));
         l.add(floatParameter(vocoder::depth, "Depth", {0, 1, 0}, 1, percentFormat()));
-        l.add(floatParameter(vocoder::formant, "Formant", {-24, 24, 0}, 0, plainFormat(" st", 1)));
+        l.add(floatParameter(vocoder::formant, "Formant", {-24, 24, 0}, 0,
+            Format{[](float v, int) { return juce::String(v, 1) + " st"; }, [](const juce::String& t) { return parseNumber(t); }}));
         l.add(floatParameter(vocoder::attack, "Attack", {0.1f, 50, 5}, 5, millisecondsFormat()));
         l.add(floatParameter(vocoder::release, "Release", {1, 200, 30}, 30, millisecondsFormat()));
         l.add(floatParameter(vocoder::rangeLo, "Range Lo", {20, 2000, 80}, 80, frequencyFormat()));
         l.add(floatParameter(vocoder::rangeHi, "Range Hi", {500, 20000, 12000}, 12000, frequencyFormat()));
         l.add(floatParameter(vocoder::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
-        l.add(floatParameter(vocoder::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        l.add(floatParameter(vocoder::output, "Output", {-24, 12, 0}, 0, decibelFormat()));
         return l;
     }
-    juce::AudioParameterFloat *pBands{}, *pDepth{}, *pFormant{}, *pAttack{}, *pRelease{},
-        *pRangeLo{}, *pRangeHi{}, *pMix{}, *pOutput{};
+    Source bands, depth, formant, attack, release, rangeLo, rangeHi, mix, output;
     dsp::Vocoder engine;
 };
 
@@ -1580,7 +1630,8 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
     if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
     if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
-    if (id == catalog[30].id) return std::make_unique<VocoderEffect>();
+    if (id == catalog[30].id) return std::make_unique<EchoEffect>();
+    if (id == catalog[31].id) return std::make_unique<VocoderEffect>();
     return {};
 }
 

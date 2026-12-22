@@ -2062,6 +2062,107 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// Super-delay with feedback filtering (highpass + lowpass in the feedback path),
+// LFO modulation on the delay tap for chorus-like wobble, stereo spread and
+// dry/wet mix. The delay buffer uses FractionalDelayLine; the feedback path
+// uses BiquadState with designFilter for HP/LP filtering.
+class Echo {
+public:
+    struct Settings {
+        double timeMs{350}, feedback{0.4};
+        double hpHz{80}, lpHz{12000};
+        double modRateHz{0.5}, modDepth{0.3};
+        double spread{0.5}, mix{0.3};
+    };
+    static constexpr double maxDelayMs = 2000.0;
+
+    void prepare(double sampleRate) {
+        rate = sampleRate;
+        const int capacity = static_cast<int>(std::ceil(maxDelayMs * 0.001 * rate)) + 8;
+        lineL.prepare(capacity); lineR.prepare(capacity);
+        time.configure(rate, 40); fb.configure(rate, 10);
+        hpFreq.configure(rate, 10); lpFreq.configure(rate, 10);
+        modRate.configure(rate, 10); modDep.configure(rate, 10);
+        sprd.configure(rate, 10); wet.configure(rate, 10);
+        reset();
+    }
+    void reset() noexcept {
+        lineL.clear(); lineR.clear();
+        hpL = hpR = {}; lpL = lpR = {};
+        lfoPhase = 0;
+        snapNext = true;
+    }
+
+    void process(float* left, float* right, int count, const Settings& s) noexcept {
+        time.setTarget(std::clamp(s.timeMs, 1.0, maxDelayMs));
+        fb.setTarget(std::clamp(s.feedback, 0.0, 0.95));
+        hpFreq.setTarget(std::clamp(s.hpHz, 20.0, 2000.0));
+        lpFreq.setTarget(std::clamp(s.lpHz, 200.0, 20000.0));
+        modRate.setTarget(std::clamp(s.modRateHz, 0.01, 20.0));
+        modDep.setTarget(std::clamp(s.modDepth, 0.0, 1.0));
+        sprd.setTarget(std::clamp(s.spread, 0.0, 1.0));
+        wet.setTarget(std::clamp(s.mix, 0.0, 1.0));
+        if (snapNext) {
+            time.reset(time.value()); time.setTarget(std::clamp(s.timeMs, 1.0, maxDelayMs)); time.advance(1);
+            fb.reset(fb.value()); fb.setTarget(std::clamp(s.feedback, 0.0, 0.95)); fb.advance(1);
+            hpFreq.reset(hpFreq.value()); hpFreq.setTarget(std::clamp(s.hpHz, 20.0, 2000.0)); hpFreq.advance(1);
+            lpFreq.reset(lpFreq.value()); lpFreq.setTarget(std::clamp(s.lpHz, 200.0, 20000.0)); lpFreq.advance(1);
+            modRate.reset(modRate.value()); modRate.setTarget(std::clamp(s.modRateHz, 0.01, 20.0)); modRate.advance(1);
+            modDep.reset(modDep.value()); modDep.setTarget(std::clamp(s.modDepth, 0.0, 1.0)); modDep.advance(1);
+            sprd.reset(sprd.value()); sprd.setTarget(std::clamp(s.spread, 0.0, 1.0)); sprd.advance(1);
+            wet.reset(wet.value()); wet.setTarget(std::clamp(s.mix, 0.0, 1.0)); wet.advance(1);
+            snapNext = false;
+        }
+
+        const double phaseInc = 1.0 / rate;
+        for (int i = 0; i < count; ++i) {
+            const double t = time.advance(1);
+            const double feedback = fb.advance(1);
+            const double hp = hpFreq.advance(1);
+            const double lp = lpFreq.advance(1);
+            const double mRate = modRate.advance(1);
+            const double mDep = modDep.advance(1);
+            const double spread = sprd.advance(1);
+            const double amount = wet.advance(1);
+
+            const double delaySamples = t * 0.001 * rate;
+            const double maxMod = std::min(delaySamples * 0.3, 0.003 * rate);
+            const double lfoL = std::sin(2.0 * pi * lfoPhase);
+            const double lfoR = std::sin(2.0 * pi * (lfoPhase + 0.25 * spread));
+            const double modL = delaySamples + lfoL * mDep * maxMod;
+            const double modR = delaySamples + lfoR * mDep * maxMod;
+            lfoPhase += mRate * phaseInc;
+            if (lfoPhase >= 1.0) lfoPhase -= 1.0;
+
+            const double tapL = lineL.readLinear(std::max(modL, 2.0));
+            const double tapR = lineR.readLinear(std::max(modR, 2.0));
+
+            const auto hpCoeffs = designFilter(FilterMode::highPass, hp, 0.707, rate);
+            const auto lpCoeffs = designFilter(FilterMode::lowPass, lp, 0.707, rate);
+            const double filtL = lpL.process(lpCoeffs, hpL.process(hpCoeffs, tapL));
+            const double filtR = lpR.process(lpCoeffs, hpR.process(hpCoeffs, tapR));
+
+            const double dryL = finite(left[i]) ? static_cast<double>(left[i]) : 0.0;
+            const double dryR = finite(right[i]) ? static_cast<double>(right[i]) : 0.0;
+
+            const double crossL = filtL * (1.0 - spread * 0.5) + filtR * (spread * 0.5);
+            const double crossR = filtR * (1.0 - spread * 0.5) + filtL * (spread * 0.5);
+
+            lineL.push(static_cast<float>(dryL + crossL * feedback));
+            lineR.push(static_cast<float>(dryR + crossR * feedback));
+
+            left[i] = static_cast<float>(dryL * (1.0 - amount) + tapL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + tapR * amount);
+        }
+    }
+private:
+    double rate{44100}, lfoPhase{};
+    FractionalDelayLine lineL, lineR;
+    BiquadState hpL, hpR, lpL, lpR;
+    Smoother time, fb, hpFreq, lpFreq, modRate, modDep, sprd, wet;
+    bool snapNext{true};
+};
+
 // Filter-bank vocoder. A bank of bandpass filters analyses the modulator's
 // spectral shape; envelope followers track each band's level; those levels
 // scale the matching carrier bands. Zero added latency, no heap after prepare().
