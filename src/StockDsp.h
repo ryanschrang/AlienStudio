@@ -1934,4 +1934,125 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// Drum bus: a combined channel strip for drums. Soft saturation warms the signal,
+// a simple stereo-linked compressor glues the kit, an envelope-based transient
+// control adds or removes punch, and a low shelf adds weight underneath.
+class DrumBus {
+public:
+    struct Settings {
+        double driveDb{6}, crunch{.5};
+        double thresholdDb{-12}, ratio{3}, attackMs{10}, releaseMs{80};
+        double transients{};
+        double boomHz{80}, boomDb{};
+        double mix{1}, outputDb{};
+    };
+
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 384000.0) : 44100.0;
+        detectorFall = std::exp(-1.0 / (5.0 * 0.001 * rate));
+        for (auto* s : {&drive, &crunch, &transients, &boomDb, &mixCtl, &output})
+            s->configure(rate, 10);
+        const auto coeff = [this](double ms) { return std::exp(-1.0 / (ms * .001 * rate)); };
+        fastRise = coeff(.3); fastFall = coeff(15);
+        slowRise = coeff(10); slowFall = coeff(100);
+        ready = true; reset();
+    }
+
+    void reset() noexcept {
+        envelope = 0; reductionDb = 0;
+        fast = slow = 0;
+        for (auto& ch : shelf) ch = {};
+        snapNext = true;
+    }
+
+    void process(float* left, float* right, int count, Settings s) noexcept {
+        if (!ready || count <= 0) return;
+        const auto bound = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.driveDb    = bound(s.driveDb, 0, 24, 6);
+        s.crunch     = bound(s.crunch, 0, 1, .5);
+        s.thresholdDb= bound(s.thresholdDb, -40, 0, -12);
+        s.ratio      = bound(s.ratio, 1, 20, 3);
+        s.attackMs   = bound(s.attackMs, 0.1, 100, 10);
+        s.releaseMs  = bound(s.releaseMs, 10, 500, 80);
+        s.transients = bound(s.transients, -1, 1, 0);
+        s.boomHz     = bound(s.boomHz, 30, 200, 80);
+        s.boomDb     = bound(s.boomDb, -12, 12, 0);
+        s.mix        = bound(s.mix, 0, 1, 1);
+        s.outputDb   = bound(s.outputDb, -24, 12, 0);
+
+        if (snapNext) {
+            drive.reset(s.driveDb); crunch.reset(s.crunch); transients.reset(s.transients);
+            boomDb.reset(s.boomDb); mixCtl.reset(s.mix); output.reset(s.outputDb);
+            snapNext = false;
+        }
+        drive.setTarget(s.driveDb); crunch.setTarget(s.crunch); transients.setTarget(s.transients);
+        boomDb.setTarget(s.boomDb); mixCtl.setTarget(s.mix); output.setTarget(s.outputDb);
+
+        const double attack = std::exp(-1.0 / (std::max(s.attackMs, 0.1) * 0.001 * rate));
+        const double release = std::exp(-1.0 / (std::max(s.releaseMs, 10.0) * 0.001 * rate));
+
+        for (int i = 0; i < count; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0;
+            const double dryR = finite(right[i]) ? right[i] : 0;
+
+            const double driveGain = dbToGain(drive.advance(1));
+            const double cr = crunch.advance(1);
+            auto saturate = [cr](double x) {
+                const double soft = std::tanh(x);
+                const double hard = std::clamp(x, -1.0, 1.0);
+                return soft * (1.0 - cr) + hard * cr;
+            };
+            double wetL = saturate(dryL * driveGain);
+            double wetR = saturate(dryR * driveGain);
+
+            const double peak = std::max(std::abs(wetL), std::abs(wetR));
+            envelope = std::max(peak, envelope * detectorFall);
+            const double levelDb = envelope > 1e-6 ? gainToDb(envelope) : -120.0;
+            const double wanted = compressorReductionDb(levelDb, s.thresholdDb, s.ratio, 6.0);
+            const double coeff = wanted > reductionDb ? attack : release;
+            reductionDb = coeff * reductionDb + (1.0 - coeff) * wanted;
+            if (reductionDb < 1e-9) reductionDb = 0;
+            const double compGain = dbToGain(-reductionDb);
+            wetL *= compGain; wetR *= compGain;
+
+            const double level = std::max(std::abs(wetL), std::abs(wetR));
+            auto follow = [level](double cur, double rise, double fall) {
+                const double c = level > cur ? rise : fall;
+                const double next = level + c * (cur - level);
+                return next < 1e-15 ? 0.0 : next;
+            };
+            fast = follow(fast, fastRise, fastFall);
+            slow = follow(slow, slowRise, slowFall);
+            const double onset = std::clamp((fast - slow) / std::max(fast, 1e-9), 0.0, 1.0);
+            const double trans = transients.advance(1);
+            const double transGain = dbToGain(trans * 6.0 * onset);
+            wetL *= transGain; wetR *= transGain;
+
+            const double bDb = boomDb.advance(1);
+            if (std::abs(bDb) > 0.01) {
+                const auto coeffs = designBiquad(BiquadKind::lowShelf, s.boomHz, bDb, 0.7, rate);
+                for (int c = 0; c < 2; ++c) {
+                    double* wet = c == 0 ? &wetL : &wetR;
+                    *wet = shelf[static_cast<std::size_t>(c)].process(coeffs, *wet);
+                }
+            }
+
+            const double m = mixCtl.advance(1);
+            const double g = dbToGain(output.advance(1));
+            left[i]  = static_cast<float>((dryL * (1.0 - m) + wetL * m) * g);
+            right[i] = static_cast<float>((dryR * (1.0 - m) + wetR * m) * g);
+        }
+    }
+
+private:
+    double rate{44100};
+    double detectorFall{}, envelope{}, reductionDb{};
+    double fast{}, slow{}, fastRise{}, fastFall{}, slowRise{}, slowFall{};
+    std::array<BiquadState, 2> shelf{};
+    Smoother drive, crunch, transients, boomDb, mixCtl, output;
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp
