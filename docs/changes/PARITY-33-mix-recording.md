@@ -1,0 +1,2 @@
+checklist-id: AUTO-03
+checklist: PARITY-33 part 6: recording the faders into master, return and bus lanes: arm a mixer lane (Write, Latch or Touch) and move the master fader or a return's or bus's volume or pan while the Song plays; AutomationWriter records the moves into the lane as one Undo step and puts the fader back (no format change). The engine plays the fader, not the lane, while the lane is written (ToneEngine::mixWriting). Debug CommandEngineTests (AutomationWriterTests) cover the passes, the put-back and Undo; not tried with the mixer in the running app.
