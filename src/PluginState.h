@@ -208,10 +208,12 @@ struct InstrumentLayer {
 struct ChainMix {
     float gain{1.0f}, pan{0.0f};
     bool mute{false};
+    float crossover{0.0f};   // PARITY-37 (format 153): in a frequency split, the edge above this chain's band in Hz; 0 = the default
     static constexpr float maxGain = 4.0f;
     bool operator==(const ChainMix&) const = default;
     bool isDefault() const { return *this == ChainMix{}; }
-    bool valid() const { return std::isfinite(gain) && gain >= 0.0f && gain <= maxGain && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f; }
+    bool valid() const { return std::isfinite(gain) && gain >= 0.0f && gain <= maxGain && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f
+        && std::isfinite(crossover) && (crossover == 0.0f || (crossover >= 20.0f && crossover <= 20000.0f)); }
 };
 // A rack's parallel section. `chains` is 0 for an ordinary serial rack, else 2 to 4. With the selector on, the chains
 // are crossfaded by `selector` (0 = chain 1 alone ... 1 = the last chain alone, a triangular window between), on top of
@@ -221,6 +223,7 @@ struct ParallelRack {
     std::array<ChainMix, maxParallelChains> mix{};
     bool selectorOn{false};
     float selector{0.0f};
+    bool freqSplit{false};   // PARITY-37 (format 153): 2 to 4 chains, each hearing one band of a Linkwitz-Riley split; edges in ChainMix::crossover
     bool midSide{false};   // PARITY-37 (format 152): two chains, the first hearing the mid (L+R)/2 and the second the side (L-R)/2
     bool operator==(const ParallelRack&) const = default;
     bool active() const noexcept { return chains >= 2; }
@@ -232,8 +235,21 @@ struct ParallelRack {
             const auto& m = mix[static_cast<std::size_t>(c)];
             if (!m.valid() || (c >= chains && !m.isDefault())) return false;
         }
-        if (midSide && (chains != 2 || selectorOn)) return false;
+        if (midSide && (chains != 2 || selectorOn || freqSplit)) return false;
+        if (freqSplit) {
+            if (chains < 2 || selectorOn || mix[static_cast<std::size_t>(chains - 1)].crossover != 0.0f) return false;
+            for (int c = 1; c < chains - 1; ++c) if (!(edge(c) > edge(c - 1))) return false;
+        } else {
+            for (const auto& m : mix) if (m.crossover != 0.0f) return false;
+        }
         return chains >= 2 || (!selectorOn && selector == 0.0f);
+    }
+    // The edge above band `c` of a frequency split in Hz: its own, or a default that rises with the band.
+    float edge(int c) const noexcept {
+        const float own = mix[static_cast<std::size_t>(c)].crossover;
+        if (own > 0.0f) return own;
+        static constexpr float defaults[3][3]{{500.0f, 0.0f, 0.0f}, {200.0f, 2500.0f, 0.0f}, {150.0f, 1000.0f, 6000.0f}};
+        return defaults[std::clamp(chains, 2, 4) - 2][std::clamp(c, 0, 2)];
     }
     // How loud chain `c` is from the selector alone: 1 on the chain, falling to 0 a whole chain away.
     float selectorWeight(int c) const noexcept {
@@ -419,11 +435,13 @@ inline juce::var rackToVar(const PluginRackState& rack) {
             const auto& m = rack.parallel.mix[static_cast<std::size_t>(c)];
             auto entry = juce::var(new juce::DynamicObject()); auto* eo = entry.getDynamicObject();
             eo->setProperty("gain", static_cast<double>(m.gain)); eo->setProperty("pan", static_cast<double>(m.pan)); eo->setProperty("mute", m.mute);
+            if (m.crossover > 0.0f) eo->setProperty("crossover", static_cast<double>(m.crossover));   // format 153
             mix.add(entry);
         }
         po->setProperty("mix", mix);
         if (rack.parallel.selectorOn) { po->setProperty("selector", static_cast<double>(rack.parallel.selector)); }
         if (rack.parallel.midSide) po->setProperty("midSide", true);   // format 152
+        if (rack.parallel.freqSplit) po->setProperty("freqSplit", true);   // format 153
         o->setProperty("parallel", par);
     }
     // Format 40: written only when a macro is named, moved or mapped.
@@ -597,10 +615,15 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
             auto& m = rack.parallel.mix[static_cast<std::size_t>(c)];
             if (!eo || !number(eo->getProperty("gain"), m.gain) || !number(eo->getProperty("pan"), m.pan) || !eo->getProperty("mute").isBool()) return false;
             m.mute = static_cast<bool>(eo->getProperty("mute"));
+            if (eo->hasProperty("crossover") && !number(eo->getProperty("crossover"), m.crossover)) return false;
         }
         if (po->hasProperty("selector")) {
             if (!number(po->getProperty("selector"), rack.parallel.selector)) return false;
             rack.parallel.selectorOn = true;
+        }
+        if (po->hasProperty("freqSplit")) {
+            if (!po->getProperty("freqSplit").isBool()) return false;
+            rack.parallel.freqSplit = static_cast<bool>(po->getProperty("freqSplit"));
         }
         if (po->hasProperty("midSide")) {
             if (!po->getProperty("midSide").isBool()) return false;

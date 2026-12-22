@@ -113,11 +113,11 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SplitRackPatternByChannel>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<SetParallelRack>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chains", c->chains);
-        object->setProperty("selectorOn", c->selectorOn); object->setProperty("selector", c->selector); object->setProperty("midSide", c->midSide); return result;
+        object->setProperty("selectorOn", c->selectorOn); object->setProperty("selector", c->selector); object->setProperty("midSide", c->midSide); object->setProperty("freqSplit", c->freqSplit); return result;
     }
     if (const auto* c = std::get_if<SetParallelChain>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chain", c->chain);
-        object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); return result;
+        object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); object->setProperty("crossover", c->crossover); return result;
     }
     if (const auto* c = std::get_if<SetPostFaderInserts>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("count", c->count); return result;
@@ -705,8 +705,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
-    allowed[209] = juce::StringArray{"stage", "rack", "chains", "selectorOn", "selector", "midSide"};
-    allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
+    allowed[209] = juce::StringArray{"stage", "rack", "chains", "selectorOn", "selector", "midSide", "freqSplit"};
+    allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute", "crossover"};
     allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
     allowed[213] = juce::StringArray{"bus", "output"};
     allowed[214] = juce::StringArray{"vca", "gain", "muted"};
@@ -1434,8 +1434,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
             if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
             if (!ok) break;
-            if (index == 209) { const int chains = integer("chains"); const bool on = boolean("selectorOn"); const double selector = number("selector"); const bool midSide = object->hasProperty("midSide") ? boolean("midSide") : false; if (ok) command = SetParallelRack{*stage, rack, chains, on, selector, midSide}; }
-            else if (index == 210) { const int chain = integer("chain"); const double gain = number("gain"), pan = number("pan"); const bool mute = boolean("mute"); if (ok) command = SetParallelChain{*stage, rack, chain, gain, pan, mute}; }
+            if (index == 209) { const int chains = integer("chains"); const bool on = boolean("selectorOn"); const double selector = number("selector"); const bool midSide = object->hasProperty("midSide") ? boolean("midSide") : false; const bool freqSplit = object->hasProperty("freqSplit") ? boolean("freqSplit") : false; if (ok) command = SetParallelRack{*stage, rack, chains, on, selector, midSide, freqSplit}; }
+            else if (index == 210) { const int chain = integer("chain"); const double gain = number("gain"), pan = number("pan"); const bool mute = boolean("mute"); const double crossover = object->hasProperty("crossover") ? number("crossover") : 0.0; if (ok) command = SetParallelChain{*stage, rack, chain, gain, pan, mute, crossover}; }
             else { const int slot = integer("slot"), chain = integer("chain"); if (ok) command = SetEffectChain{*stage, rack, slot, chain}; }
             break;
         }

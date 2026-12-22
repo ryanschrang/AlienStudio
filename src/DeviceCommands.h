@@ -34,6 +34,8 @@ struct Edit {
     bool mute{false};                        // setChainMix
     bool selectorOn{false};                  // setChains
     float selector{0.0f};                    // setChains
+    float crossover{0.0f};                   // setChainMix: the edge above the chain in a frequency split, Hz (0 = default)
+    bool freqSplit{false};                   // setChains: each chain hears one band of the signal (PARITY-37)
     bool midSide{false};                     // setChains: two chains that hear the mid and the side (PARITY-37)
     juce::String label;                      // label: the new name, empty to go back to the plugin's own
 };
@@ -79,6 +81,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             if (e.chains != 0 && (e.chains < 2 || e.chains > maxParallelChains)) return "A rack has 0 (no parallel chains) or 2 to " + juce::String(maxParallelChains) + " chains.";
             if (!std::isfinite(e.selector) || e.selector < 0.0f || e.selector > 1.0f) return "The chain selector goes from 0 to 1.";
             if (e.selectorOn && e.chains == 0) return "The chain selector needs parallel chains.";
+            if (e.freqSplit && (e.chains < 2 || e.selectorOn || e.midSide)) return "A frequency split is 2 to 4 chains, without the chain selector or a mid/side split.";
             if (e.midSide && (e.chains != 2 || e.selectorOn)) return "A mid/side split is exactly two chains, without the chain selector.";
             return {};
         }
@@ -87,6 +90,13 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::setChain) return e.slot >= 0 && e.slot < static_cast<int>(rack->effects.size()) ? juce::String{} : "There is no effect in FX slot " + juce::String(e.slot + 1) + ".";
         if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > ChainMix::maxGain) return "A chain's level goes from 0 to +12 dB (0 to 4).";
         if (!std::isfinite(e.pan) || e.pan < -1.0f || e.pan > 1.0f) return "A chain's pan goes from -1 (left) to +1 (right).";
+        if (e.kind == Kind::setChainMix && e.crossover != 0.0f) {
+            if (!rack->parallel.freqSplit) return "Only a frequency split has crossovers.";
+            if (!std::isfinite(e.crossover) || e.crossover < 20.0f || e.crossover > 20000.0f) return "A crossover goes from 20 Hz to 20 kHz.";
+            if (e.chain >= rack->parallel.chains - 1) return "The last band has no crossover above it.";
+            auto after = rack->parallel; after.mix[static_cast<std::size_t>(e.chain)].crossover = e.crossover;
+            for (int c = 1; c < after.chains - 1; ++c) if (!(after.edge(c) > after.edge(c - 1))) return "Each crossover must be above the one before.";
+        }
         return {};
     }
     if (layerKind(e.kind)) {
@@ -199,12 +209,15 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         for (int c = e.chains; c < maxParallelChains; ++c) par.mix[static_cast<std::size_t>(c)] = {};
         par.selectorOn = e.chains >= 2 && e.selectorOn; par.selector = par.selectorOn ? e.selector : 0.0f;
         par.midSide = e.chains == 2 && e.midSide;
+        par.freqSplit = e.chains >= 2 && e.freqSplit && !par.midSide;
+        if (!par.freqSplit) for (auto& m : par.mix) m.crossover = 0.0f;
+        else par.mix[static_cast<std::size_t>(e.chains - 1)].crossover = 0.0f;
         for (auto& fx : rack.effects) fx.chain = e.chains == 0 ? 0 : std::min(fx.chain, e.chains - 1);
         (void) before;
         if (e.chains != 0) rack.postFader = 0;
         break;
     }
-    case Kind::setChainMix: rack.parallel.mix[static_cast<std::size_t>(e.chain)] = {e.gain, e.pan, e.mute}; break;
+    case Kind::setChainMix: rack.parallel.mix[static_cast<std::size_t>(e.chain)] = {e.gain, e.pan, e.mute, rack.parallel.freqSplit ? e.crossover : 0.0f}; break;
     case Kind::setPostFader: rack.postFader = e.to; break;
     case Kind::setChain: rack.effects[static_cast<std::size_t>(e.slot)].chain = e.chain; break;
     case Kind::removeLayer: rack.layers.erase(rack.layers.begin() + e.slot); break;

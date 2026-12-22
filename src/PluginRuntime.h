@@ -1,5 +1,6 @@
 #pragma once
 #include "BusRouting.h"
+#include "CrossoverFilter.h"
 #include "EffectSlotMix.h"
 #include "InternalInput.h"
 #include "HardwareIO.h"
@@ -336,6 +337,7 @@ public:
         layerMidi.ensureSize(trackMidiBytes);
         layerScratch.setSize(2, blockSize);
         chainScratch.setSize(2, blockSize); chainMix.setSize(2, blockSize);
+        for (auto& b : bandBuffers) b.setSize(2, blockSize);
         for (auto& m : channelMidi) m.ensureSize(rackChannelMidiBytes);
         channelScratch.setSize(2, blockSize);
         emptyMidi.ensureSize(65536);
@@ -681,8 +683,19 @@ public:
         const int slowest = chainsLatency(rack);
         auto& lines = parallelDelays[static_cast<std::size_t>(rackIndex)];
         chainMix.clear(0, samples);
+        if (rack.parallel.freqSplit) {
+            // PARITY-37: split the rack's input into one band per chain (Linkwitz-Riley), each chain then runs on its band.
+            float edges[alien::crossover::maxBands - 1]{};
+            for (int c = 0; c < rack.parallel.chains - 1; ++c) edges[c] = std::clamp(rack.parallel.edge(c), alien::crossover::minEdgeHz, alien::crossover::maxEdgeHz);
+            float* outL[alien::crossover::maxBands]{}; float* outR[alien::crossover::maxBands]{};
+            for (int c = 0; c < rack.parallel.chains; ++c) { outL[c] = bandBuffers[static_cast<std::size_t>(c)].getWritePointer(0); outR[c] = bandBuffers[static_cast<std::size_t>(c)].getWritePointer(1); }
+            auto& splitter = bandSplitters[static_cast<std::size_t>(rackIndex)];
+            splitter.setup(rack.parallel.chains, edges, rate);
+            splitter.process(buffer.getReadPointer(0), buffer.getReadPointer(1), samples, outL, outR);
+        }
         for (int c = 0; c < rack.parallel.chains; ++c) {
-            for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
+            if (rack.parallel.freqSplit) { for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, bandBuffers[static_cast<std::size_t>(c)], ch, 0, samples); }
+            else for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
             if (rack.parallel.midSide) encodeMidSide(chainScratch, c, samples);
             for (int i = 0; i < rack.effectCount; ++i)
                 if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), chainScratch, emptyMidi, samples); }
@@ -1394,6 +1407,8 @@ private:
     std::array<Delay,maxSessionTracks+1> delays;
     std::array<std::array<Delay,1+maxInstrumentLayers>,maxSessionTracks> layerDelays;   // each track's instrument, then its layers
     std::array<std::array<Delay,maxParallelChains>,rackCount> parallelDelays;   // each rack's parallel chains, waiting for the slowest
+    std::array<juce::AudioBuffer<float>, alien::crossover::maxBands> bandBuffers;   // PARITY-37: one band per chain of a frequency split
+    std::array<alien::crossover::BandSplitter, rackCount> bandSplitters;
     juce::AudioBuffer<float> chainScratch, chainMix;   // one parallel chain's audio, and the chains mixed so far
     juce::MidiBuffer layerMidi;                 // this block's notes for one layer (its key range), preallocated
     juce::AudioBuffer<float> layerScratch;      // what one layer plays this block, before it is mixed in

@@ -308,8 +308,8 @@ struct CloneRackPattern { int pattern{-1}; };
 struct SplitRackPatternByChannel { int pattern{-1}; };
 // Parallel effect chains (ROADMAP 6.3). SetParallelRack turns a rack's parallel chains on (chains 2 to 4) or off (0) and sets the chain selector;
 // SetParallelChain sets one chain's level (0 to 4), pan (-1 to 1) and mute; SetEffectChain moves an FX slot to a chain.
-struct SetParallelRack { RackStage stage{RackStage::track}; int rack{-1}; int chains{0}; bool selectorOn{false}; double selector{0}; bool midSide{false}; };
-struct SetParallelChain { RackStage stage{RackStage::track}; int rack{-1}; int chain{0}; double gain{1}; double pan{0}; bool mute{false}; };
+struct SetParallelRack { RackStage stage{RackStage::track}; int rack{-1}; int chains{0}; bool selectorOn{false}; double selector{0}; bool midSide{false}; bool freqSplit{false}; };
+struct SetParallelChain { RackStage stage{RackStage::track}; int rack{-1}; int chain{0}; double gain{1}; double pan{0}; bool mute{false}; double crossover{0}; };
 struct SetEffectChain { RackStage stage{RackStage::track}; int rack{-1}; int slot{0}; int chain{0}; };
 // REQ-27: how many of a track's last FX run after its fader.
 struct SetPostFaderInserts { RackStage stage{RackStage::track}; int rack{-1}; int count{0}; };

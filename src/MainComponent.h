@@ -359,13 +359,13 @@ public:
             if (state && std::any_of(state->effects.begin(), state->effects.end(), [instance](const auto& fx) { return fx.instanceId == instance; }))
                 pluginHost.setParameterFromControl({instance, parameter.toStdString()}, value);
         };
-        pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector, bool midSide) {
+        pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector, int split) {
             const auto [stage, rack] = pluginRackAddress();
-            runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, midSide});
+            runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, split == 1, split == 2});
         };
-        pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute) {
+        pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute, double crossover) {
             const auto [stage, rack] = pluginRackAddress();
-            runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute});
+            runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute, crossover});
         };
         pluginPanel.onPostFader = [this](int count) {
             const auto [stage, rack] = pluginRackAddress();
