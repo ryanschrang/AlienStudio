@@ -1088,6 +1088,24 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
 };
 
+class DrumBusEditor final : public EffectEditor {
+public:
+    explicit DrumBusEditor(DrumBusEffect& e) : EffectEditor(e, juce::Colour(0xffe06050), 740, 380) {
+        addKnob(drumbus::drive, "Drive"); addKnob(drumbus::crunch, "Crunch");
+        addKnob(drumbus::threshold, "Threshold"); addKnob(drumbus::ratio, "Ratio");
+        addKnob(drumbus::attack, "Attack"); addKnob(drumbus::release, "Release");
+        addKnob(drumbus::transients, "Transients"); addKnob(drumbus::boomHz, "Boom Freq");
+        addKnob(drumbus::boomDb, "Boom"); addKnob(drumbus::mix, "Mix");
+        addKnob(drumbus::output, "Output"); finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        const int cell = area.getWidth() / 6;
+        layoutKnobs(area.removeFromTop(area.getHeight() / 2), 0, 6, cell);
+        layoutKnobs(area, 6, 5, cell);
+    }
+};
+
 class VocoderEditor final : public EffectEditor {
 public:
     explicit VocoderEditor(VocoderEffect& e) : EffectEditor(e, juce::Colour(0xffb05fe0), 640, 300) {
@@ -1273,7 +1291,8 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
-    if (id == catalog[29].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
+    if (id == catalog[30].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

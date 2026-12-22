@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 30> catalog{{
+inline constexpr std::array<Info, 31> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -59,7 +59,9 @@ inline constexpr std::array<Info, 30> catalog{{
     {"beatrepeat", "Alien Beat Repeat", "Tempo-synced grid capture and gated looping with variation and mix"},
     // T2-02 residual: Grain Delay after Beat Repeat (append-only).
     {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
-    // Stock effect: Alien Vocoder (append-only).
+    // Stock effect: Alien Drum Bus (append-only).
+    {"drumbus", "Alien Drum Bus", "Saturation, compression, transient control and low-end boost for drums"},
+    // FX-GAP: Vocoder (append-only).
     {"vocoder", "Alien Vocoder", "Filter-bank vocoder with sidechain modulator and formant shift"},
 }};
 
@@ -173,6 +175,11 @@ inline const juce::StringArray& intervalNames() {
 }
 namespace graindelay {
 inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";
+}
+namespace drumbus {
+inline constexpr const char *drive = "drive", *crunch = "crunch", *threshold = "threshold", *ratio = "ratio",
+    *attack = "attack", *release = "release", *transients = "transients", *boomHz = "boomHz",
+    *boomDb = "boomDb", *mix = "mix", *output = "output";
 }
 namespace vocoder {
 inline constexpr const char *bands = "bands", *depth = "depth", *formant = "formant",
@@ -1438,10 +1445,58 @@ private:
     dsp::GrainDelay engine;
 };
 
+// ---- Drum Bus --------------------------------------------------------
+class DrumBusEffect final : public Effect {
+public:
+    DrumBusEffect() : Effect(catalog[29], layout()) {
+        drive = parameter(drumbus::drive); crunch = parameter(drumbus::crunch);
+        threshold = parameter(drumbus::threshold); ratio = parameter(drumbus::ratio);
+        attack = parameter(drumbus::attack); release = parameter(drumbus::release);
+        transients = parameter(drumbus::transients); boomHz = parameter(drumbus::boomHz);
+        boomDb = parameter(drumbus::boomDb); mix = parameter(drumbus::mix); output = parameter(drumbus::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::DrumBus::Settings settings() const noexcept {
+        return {drive->get(), crunch->get(), threshold->get(), ratio->get(),
+                attack->get(), release->get(), transients->get(),
+                boomHz->get(), boomDb->get(), mix->get(), output->get()};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(drumbus::drive, "Drive", {0, 24, 6}, 6, dbFormat()));
+        l.add(floatParameter(drumbus::crunch, "Crunch", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(drumbus::threshold, "Threshold", {-40, 0, -18}, -12, dbFormat()));
+        l.add(floatParameter(drumbus::ratio, "Ratio", {1, 20, 4}, 3,
+            Format{[](float v, int) { return juce::String(v, 1) + ":1"; },
+                   [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(drumbus::attack, "Attack", {0.1f, 100, 10}, 10, millisecondsFormat()));
+        l.add(floatParameter(drumbus::release, "Release", {10, 500, 80}, 80, millisecondsFormat()));
+        l.add(floatParameter(drumbus::transients, "Transients", {-1, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(drumbus::boomHz, "Boom Freq", {30, 200, 80}, 80, frequencyFormat()));
+        l.add(floatParameter(drumbus::boomDb, "Boom", {-12, 12, 0}, 0, dbFormat()));
+        l.add(floatParameter(drumbus::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(drumbus::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *crunch{}, *threshold{}, *ratio{}, *attack{}, *release{},
+        *transients{}, *boomHz{}, *boomDb{}, *mix{}, *output{};
+    dsp::DrumBus engine;
+};
+
 // ---- Vocoder --------------------------------------------------------
 class VocoderEffect final : public Effect {
 public:
-    VocoderEffect() : Effect(catalog[29], layout(), true) {
+    VocoderEffect() : Effect(catalog[30], layout(), true) {
         pBands = parameter(vocoder::bands); pDepth = parameter(vocoder::depth); pFormant = parameter(vocoder::formant);
         pAttack = parameter(vocoder::attack); pRelease = parameter(vocoder::release);
         pRangeLo = parameter(vocoder::rangeLo); pRangeHi = parameter(vocoder::rangeHi);
@@ -1524,7 +1579,8 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[26].id) return std::make_unique<CabinetAmpEffect>();
     if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
     if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
-    if (id == catalog[29].id) return std::make_unique<VocoderEffect>();
+    if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
+    if (id == catalog[30].id) return std::make_unique<VocoderEffect>();
     return {};
 }
 
