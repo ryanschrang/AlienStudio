@@ -1432,6 +1432,11 @@ public:
         activeHardwareOutputs = outputControls != nullptr ? outputControls->activeChannels.load() : 0;
         routingGraph.setHardwareOutputs(activeHardwareOutputs);
         const auto& d = controller.document();
+        {   // A folder collapsed or expanded (or an undo of that) re-lays the strips.
+            std::vector<bool> folded;
+            for (int t = 0; t < static_cast<int>(strips.size()); ++t) folded.push_back(trackStripHidden(t));
+            if (folded != shownFolded) { shownFolded = std::move(folded); resized(); }
+        }
         // A strip that came or went (an undo, a loaded project) is rebuilt first.
         std::vector<int> used;
         for (int r = 0; r < maxReturns; ++r) if (d.returns[static_cast<std::size_t>(r)].used) used.push_back(r);
@@ -1653,14 +1658,24 @@ public:
         // The group buses scroll with the tracks, after them.
         const int busWidth = (busStrips.empty() ? 0 : gap * 2 + static_cast<int>(busStrips.size()) * (returnStripWidth + 4) - 4)
             + (vcaStrips.empty() ? 0 : gap * 2 + static_cast<int>(vcaStrips.size()) * (returnStripWidth + 4) - 4);
-        const int count = juce::jmax(1, static_cast<int>(strips.size()));
+        // PARITY-32: a track hidden by a collapsed folder has no strip (it still plays); the folder's first member stays.
+        int visibleStrips = 0;
+        for (std::size_t i = 0; i < strips.size(); ++i) {
+            const bool hide = trackStripHidden(static_cast<int>(i));
+            strips[i]->setVisible(!hide);
+            if (!hide) ++visibleStrips;
+        }
+        const int count = juce::jmax(1, visibleStrips);
         const int stripWidth = juce::jlimit(minStripWidth, 168, (area.getWidth() - busWidth - (count - 1) * gap) / count);
         const int tracksWidth = count * stripWidth + (count - 1) * gap;
         const int contentWidth = tracksWidth + busWidth;
         const int height = area.getHeight() - (contentWidth > area.getWidth() ? 12 : 0);
         content.setSize(contentWidth, height);
-        for (std::size_t i = 0; i < strips.size(); ++i)
-            strips[i]->setBounds(static_cast<int>(i) * (stripWidth + gap), 0, stripWidth, height);
+        int column = 0;
+        for (std::size_t i = 0; i < strips.size(); ++i) {
+            if (trackStripHidden(static_cast<int>(i))) continue;
+            strips[i]->setBounds(column++ * (stripWidth + gap), 0, stripWidth, height);
+        }
         int x = tracksWidth + gap * 2;
         for (auto& [slot, strip] : busStrips) { strip->setBounds(x, 0, returnStripWidth, height); x += returnStripWidth + 4; }
         if (!vcaStrips.empty()) x += gap * 2 - 4;
@@ -1669,6 +1684,12 @@ public:
 
 
     void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
+
+    // True when the track's strip is folded away by a collapsed track folder (PARITY-32).
+    bool trackStripHidden(int t) const {
+        const auto& d = controller.document();
+        return !d.trackFolders.empty() && t >= 0 && t < d.trackCount() && d.trackFolders.hidden(d.trackId(TrackRole::session, t));
+    }
 
     // For the tests.
     MixerChannelStrip* trackStrip(int t) { return t >= 0 && t < static_cast<int>(strips.size()) ? strips[static_cast<std::size_t>(t)].get() : nullptr; }
@@ -1825,6 +1846,7 @@ private:
     juce::Viewport viewport;
     juce::Component content;
     std::vector<std::unique_ptr<MixerChannelStrip>> strips;
+    std::vector<bool> shownFolded;   // which strips the last layout folded away
     std::vector<std::pair<int, std::unique_ptr<BusChannelStrip>>> busStrips;   // (slot, strip), in slot order
     std::vector<std::pair<int, std::unique_ptr<VcaChannelStrip>>> vcaStrips;   // (VCA number, strip) for each VCA something follows
 };
