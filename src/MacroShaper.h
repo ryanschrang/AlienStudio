@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-// PARITY-34 (format 154): the Shaper on a rack macro. A row of up to 16 drawn steps, each from -1 to +1, that repeats in
+// PARITY-34 (format 155): the Shaper on a rack macro. A row of up to 16 drawn steps, each from -1 to +1, that repeats in
 // time with the tempo: one pass lasts lfoDivisionBeats[division] beats, so every parameter the macro moves follows a
 // shape the producer drew instead of a fixed wave. `smooth` rounds the edges between steps (0 holds each step, 1 glides
 // across the whole step). Like the LFO it adds to the macro's value and is never written into the document as it moves.

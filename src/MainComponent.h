@@ -363,6 +363,10 @@ public:
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector, split == 1, split == 2});
         };
+        pluginPanel.onPatcher = [this](int op, int from, int to, double gain) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetPatcher{stage, rack, op, from, to, gain});
+        };
         pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute, double crossover) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute, crossover});
@@ -4968,7 +4972,7 @@ private:
             envelope.addSubMenu("Depth (negative moves it down)", depth);
             menu.addSubMenu(v.on ? "Note envelope (on)" : "Note envelope", envelope);
         }
-        {   // PARITY-34 (format 154): the Shaper, a drawn row of steps that repeats with the tempo (ids 9300 to 9399)
+        {   // PARITY-34 (format 155): the Shaper, a drawn row of steps that repeats with the tempo (ids 9300 to 9399)
             const auto& sh = current.shaper;
             juce::PopupMenu shaper, pattern, division, depth, smooth;
             shaper.addItem(9300, "On", true, sh.on);
@@ -4982,7 +4986,7 @@ private:
             shaper.addSubMenu("Smoothing", smooth);
             menu.addSubMenu(sh.on ? "Shaper (on)" : "Shaper", shaper);
         }
-        {   // PARITY-34 (format 154): the formula remapper (ids 9400 to 9499)
+        {   // PARITY-34 (format 155): the formula remapper (ids 9400 to 9499)
             const auto& fm = current.formula;
             juce::PopupMenu formula;
             formula.addItem(9400, "On", true, fm.on);
@@ -5051,7 +5055,7 @@ private:
                 }), true);
                 return;
             }
-            if (id >= 9300 && id < 9400) {   // PARITY-34 (format 154): the Shaper
+            if (id >= 9300 && id < 9400) {   // PARITY-34 (format 155): the Shaper
                 auto sh = current.shaper;
                 if (id == 9300) sh.on = !sh.on;
                 else if (id >= 9310 && id < 9330) { sh.steps = {}; sh.count = alien::shaperPatterns[id - 9310].count; for (int i = 0; i < sh.count; ++i) sh.steps[static_cast<std::size_t>(i)] = alien::shaperPatterns[id - 9310].steps[i]; sh.on = true; }
@@ -5063,7 +5067,7 @@ private:
                 safe->runMacroCommands({cmd::SetMacroShaper{stage, rack, macro, sh.on, steps.joinIntoString(","), sh.division, sh.depth, sh.smooth, sh.phase}}, "Change macro Shaper");
                 return;
             }
-            if (id >= 9400 && id < 9500) {   // PARITY-34 (format 154): the formula remapper
+            if (id >= 9400 && id < 9500) {   // PARITY-34 (format 155): the formula remapper
                 auto fm = current.formula;
                 if (id == 9490) {
                     auto* window = new juce::AlertWindow("Macro formula", "Use x (the macro's value), t (beats), s (seconds), pi, e, + - * / ^, sin cos abs sqrt floor fract exp log min max pow clamp. Example: abs(sin(t*pi/2))*x", juce::MessageBoxIconType::NoIcon, safe.getComponent());

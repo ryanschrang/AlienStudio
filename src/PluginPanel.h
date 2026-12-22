@@ -255,6 +255,7 @@ public:
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
     // Parallel effect chains: the rack's chain count, selector and each chain's level, pan and mute, and the chain an FX slot is in.
     std::function<void(int,bool,double,int)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1, split (0 none, 1 mid/side, 2 frequency)
+    std::function<void(int,int,int,double)> onPatcher;   // PARITY-37: op (0 off, 1 on, 2 connect, 3 disconnect), from, to (-1 input, -2 output), level 0 to 4
     std::function<void(int,double,double,bool,double)> onParallelChain;   // chain, level 0 to 4, pan -1 to 1, mute, crossover Hz (0 = unchanged default)
     std::function<void(juce::Component&)> onInstrumentOutputs;
     std::function<void(int,int,std::uint64_t,float,bool)> onEffectMix;
@@ -268,15 +269,49 @@ public:
     static constexpr std::array<double,5> chainPans{-1.0, -0.5, 0.0, 0.5, 1.0};
     // Menu choice ids: 1 to 4 set 1 (serial) to 4 chains; 10 switches the selector, 11 to 15 put it at 0 to 100%; 20 + c moves the
     // selected FX to chain c; 100 * (c + 1) + 0 to 6 sets chain c's level in dB (above), + 10 to 14 its pan, + 20 mutes it.
+    // PARITY-37: the Patcher's items. 50 turns it on or off; 10000 + (from + 1) * 20 + (to + 2) connects or disconnects two
+    // nodes (from -1 = input, to -2 = output); 20000 + edge * 10 + k sets an edge's level (k < 7) or removes it (k = 9).
+    static juce::String patchNodeName(int node){ return node==patcher::inputNode?juce::String("Input"):node==patcher::outputNode?juce::String("Output"):"FX "+juce::String(node+1); }
+    juce::PopupMenu patcherMenu() const {
+        juce::PopupMenu menu;
+        const auto& g=parallelRack.patch;
+        const int fx=static_cast<int>(effectChains.size());
+        menu.addItem(50,g.on?"Patcher on":"Patcher off (turn on)",true,g.on);
+        if(!g.on)return menu;
+        menu.addSeparator();
+        for(int from=patcher::inputNode;from<fx;++from){
+            juce::PopupMenu to;
+            for(int target=0;target<=fx;++target){
+                const int node=target==fx?patcher::outputNode:target;
+                if(node==from)continue;
+                to.addItem(10000+(from+1)*20+(node+2),patchNodeName(node),true,g.find(from,node)>=0);
+            }
+            menu.addSubMenu(patchNodeName(from)+" to",to);
+        }
+        if(g.count>0)menu.addSeparator();
+        for(int i=0;i<g.count;++i){
+            const auto& e=g.edges[static_cast<std::size_t>(i)];
+            juce::PopupMenu edge;
+            for(int k=0;k<7;++k)edge.addItem(20000+i*10+k,(chainLevelsDb[static_cast<std::size_t>(k)]>0?"+":"")+juce::String(chainLevelsDb[static_cast<std::size_t>(k)],0)+" dB",true,
+                                             std::abs(e.gain-static_cast<float>(std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(k)]/20.0)))<0.01f);
+            edge.addSeparator();
+            edge.addItem(20000+i*10+9,"Remove");
+            menu.addSubMenu(patchNodeName(e.from)+" > "+patchNodeName(e.to),edge);
+        }
+        return menu;
+    }
     juce::PopupMenu parallelMenu() const {
         juce::PopupMenu menu;
         const auto& p=parallelRack;
+        if(p.patch.on)return patcherMenu();
         menu.addItem(1,"No parallel chains (series)",true,!p.active());
         for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,juce::String(n)+" parallel chains",true,p.chains==n&&!p.midSide&&!p.freqSplit);
         menu.addItem(40,"Mid / Side chains (2)",true,p.midSide);
         for(int n=2;n<=maxParallelChains;++n)menu.addItem(39+n,"Frequency split, "+juce::String(n)+" bands",true,p.freqSplit&&p.chains==n);
         if(!p.active()){
             const int fx=selectedEffect();
+            menu.addSeparator();
+            menu.addSubMenu("Patcher",patcherMenu());
             if(!shownTrack)return menu;
             if(fx>=0||shownPostFader>0)menu.addSeparator();
             if(fx>=0)menu.addItem(30,"Run FX "+juce::String(fx+1)+" and after post-fader",true,fx==static_cast<int>(effectChains.size())-shownPostFader);
@@ -325,6 +360,17 @@ public:
         const auto& p=parallelRack;
         if(id>=1&&id<=maxParallelChains){
             if(onParallelRack)onParallelRack(id==1?0:id,id>=2&&p.selectorOn,id>=2&&p.selectorOn?p.selector:0.0,0);
+        } else if(id==50){
+            if(onPatcher)onPatcher(p.patch.on?0:1,patcher::inputNode,patcher::outputNode,1.0);
+        } else if(id>=10000&&id<20000){
+            const int from=(id-10000)/20-1, to=(id-10000)%20-2;
+            if(onPatcher&&p.patch.on)onPatcher(p.patch.find(from,to)>=0?3:2,from,to,1.0);
+        } else if(id>=20000&&id<30000){
+            const int edge=(id-20000)/10, what=(id-20000)%10;
+            if(!onPatcher||!p.patch.on||edge<0||edge>=p.patch.count)return;
+            const auto& e=p.patch.edges[static_cast<std::size_t>(edge)];
+            if(what==9)onPatcher(3,e.from,e.to,1.0);
+            else if(what<7)onPatcher(2,e.from,e.to,std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(what)]/20.0));
         } else if(id==40){
             if(onParallelRack)onParallelRack(2,false,0.0,1);
         } else if(id>=41&&id<=43){

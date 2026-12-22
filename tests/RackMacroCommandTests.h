@@ -560,7 +560,7 @@ static void macroShaperFormulaChecks() {
         require(alien::parseSessionProject(text, *restored, error) && restored->plugins[0].macros[4].shaper == macro().shaper && restored->plugins[0].macros[4].formula == macro().formula,
                 "the Shaper and formula are saved with the project");
         auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 153);
-        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("154"), "an older format cannot hold them");
+        require(!alien::parseSessionProject(juce::JSON::toString(old), *restored, error) && error.contains("155"), "an older format cannot hold them");
     }
     c.undo();
     require(!macro().formula.on && macro().shaper.on, "Undo takes the formula off first");

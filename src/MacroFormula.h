@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-// PARITY-34 (format 154): the formula remapper on a rack macro. After the knob, the LFO, the follower, the note envelope and the
+// PARITY-34 (format 155): the formula remapper on a rack macro. After the knob, the LFO, the follower, the note envelope and the
 // Shaper have moved the macro, an expression bends the result: "x*x" (a slow start), "1-x" (reversed), "abs(sin(t*pi))"
 // (a value that also follows the beat). The text is compiled once, when it is set or the project is read, into a short
 // list of steps; the audio thread only walks that list (no allocation, no parsing, no recursion).
