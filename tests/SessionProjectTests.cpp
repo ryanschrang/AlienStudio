@@ -794,6 +794,14 @@ static void warpFormatChecks() {
     require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
         && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
         "Live Stretch round-trips");
+    for (const auto mode : {alien::timeline::WarpMode::beats, alien::timeline::WarpMode::texture}) {   // PARITY-16
+        auto flavoured = source;
+        require(flavoured.timeline.setWarp(flavoured.timeline.regions[0].id, flavoured.timeline.regions[0].warp, mode)
+            && flavoured.timeline.regions[0].liveStretch() && !flavoured.timeline.regions[0].needsWarpCache(), "Beats and Texture are live-read modes with no cache");
+        require(alien::parseSessionProject(alien::serializeSessionProject(flavoured), loaded, error)
+            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats and Texture round-trip");
+        require(!flavoured.timeline.playbackEquals(stretch.timeline), "the stretch flavour is part of what plays");
+    }
     stretch.timeline.regions[0].reversed = true;
     require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
     require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");

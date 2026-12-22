@@ -30,18 +30,39 @@
 
 namespace alien {
 
+// PARITY-16: how the stretcher trades attack sharpness against smoothness. The library's window length sets it: short
+// windows keep an attack's shape and smear less across it, long ones blend neighbouring material into a smooth wash.
+enum class StretchFlavour { tones, beats, texture };
+
+// Where the stretcher reads source frames from. `read` fills `count` frames from `start` into both outputs, with silence
+// for anything it does not hold (outside the clip, or a streamed window that is not ready), and allocates nothing.
+struct PointerSource {
+    const float* left{}; const float* right{}; std::int64_t frames{};
+    void read(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept {
+        for (int n = 0; n < count; ++n) {
+            const auto at = start + n;
+            const bool inside = at >= 0 && at < frames;
+            outLeft[n] = inside && std::isfinite(left[at]) ? left[at] : 0.0f;
+            outRight[n] = inside && std::isfinite(right[at]) ? right[at] : 0.0f;
+        }
+    }
+};
+
 class LiveStretcher {
 public:
     static constexpr int chunk = 64;                 // output frames per library call
     static constexpr double fastest = 8.0, slowest = 0.125;
 
     // Message thread. Stereo at `sampleRate`; a mono source is fed to both sides by the caller's pointers.
-    void prepare(double sampleRate) {
+    void prepare(double sampleRate) { prepare(sampleRate, style); }   // again, at a new rate, keeping the flavour
+    void prepare(double sampleRate, StretchFlavour flavour) {
         ready = false;
+        style = flavour;
         if (!(sampleRate >= 8000.0 && sampleRate <= 192000.0)) return;
         stretch = std::make_unique<signalsmith::stretch::SignalsmithStretch<float>>();
         // The library's default block and interval, with its work spread over the callbacks.
-        stretch->configure(2, static_cast<int>(sampleRate * 0.12), static_cast<int>(sampleRate * 0.03), true);
+        const double block = flavour == StretchFlavour::beats ? 0.06 : flavour == StretchFlavour::texture ? 0.25 : 0.12;
+        stretch->configure(2, static_cast<int>(sampleRate * block), static_cast<int>(sampleRate * block * 0.25), true);
         capacity = stretch->outputSeekLength(static_cast<float>(fastest)) + 4 * chunk * static_cast<int>(fastest) + 64;
         for (auto& side : input) side.assign(static_cast<std::size_t>(capacity), 0.0f);
         pointers = {input[0].data(), input[1].data()};
@@ -69,7 +90,13 @@ public:
     // `map(tick)` is the source frame to hear there, which may lie outside [0, frames) (silence).
     template<class Map>
     std::array<float, 2> pull(const float* left, const float* right, std::int64_t frames, double tick, Map&& map) noexcept {
-        if (!ready || left == nullptr || right == nullptr || frames <= 0 || !std::isfinite(tick)) return {};
+        if (left == nullptr || right == nullptr || frames <= 0) return {};
+        return pullFrom(PointerSource{left, right, frames}, tick, map);
+    }
+    // The same, from any source (a streamed window, say): `source.read(start, count, left, right)`.
+    template<class Source, class Map>
+    std::array<float, 2> pullFrom(Source&& source, double tick, Map&& map) noexcept {
+        if (!ready || !std::isfinite(tick)) return {};
         if (active) {
             const bool moved = tick > lastTick;
             const double expected = lastDelta > 0.0 ? lastDelta : tick - lastTick;
@@ -78,26 +105,17 @@ public:
         }
         lastTick = tick;
         if (!active) { fill = chunk; lastDelta = 0.0; }
-        if (fill >= chunk && !refill(left, right, frames, tick, map)) return {};
+        if (fill >= chunk && !refill(source, tick, map)) return {};
         const std::array<float, 2> frame{output[0][static_cast<std::size_t>(fill)], output[1][static_cast<std::size_t>(fill)]};
         ++fill;
         return {std::isfinite(frame[0]) ? frame[0] : 0.0f, std::isfinite(frame[1]) ? frame[1] : 0.0f};
     }
 
 private:
-    // Source frames [start, start + count) into the input buffers, silence outside [0, frames).
-    void fetch(const float* left, const float* right, std::int64_t frames, std::int64_t start, int count) noexcept {
-        for (int n = 0; n < count; ++n) {
-            const auto at = start + n;
-            const bool inside = at >= 0 && at < frames;
-            input[0][static_cast<std::size_t>(n)] = inside && std::isfinite(left[at]) ? left[at] : 0.0f;
-            input[1][static_cast<std::size_t>(n)] = inside && std::isfinite(right[at]) ? right[at] : 0.0f;
-        }
-    }
     static std::int64_t round(double value) noexcept { return static_cast<std::int64_t>(std::llround(std::clamp(value, -4.0e15, 4.0e15))); }
 
-    template<class Map>
-    bool refill(const float* left, const float* right, std::int64_t frames, double tick, Map& map) noexcept {
+    template<class Source, class Map>
+    bool refill(Source& source, double tick, Map& map) noexcept {
         const double ahead = lastDelta > 0.0 ? lastDelta * chunk : 0.0;
         const double now = map(tick), end = ahead > 0.0 ? map(tick + ahead) : now + chunk;
         if (!std::isfinite(now) || !std::isfinite(end)) { active = false; return false; }
@@ -107,7 +125,7 @@ private:
                 const int lead = std::min(stretch->outputSeekLength(static_cast<float>(slope)), capacity);
                 const auto start = round(now);
                 stretch->reset();
-                fetch(left, right, frames, start, lead);
+                source.read(start, lead, input[0].data(), input[1].data());
                 stretch->outputSeek(pointers, lead);
                 cursor = start + lead;
                 active = true;
@@ -116,7 +134,7 @@ private:
             auto need = round(end) + leadFrames - cursor;
             if (need < -static_cast<std::int64_t>(2 * chunk * fastest) || need > capacity) { active = false; continue; }   // a jump the look-ahead cannot follow: restart here
             need = std::max<std::int64_t>(need, 0);
-            fetch(left, right, frames, cursor, static_cast<int>(need));
+            source.read(cursor, static_cast<int>(need), input[0].data(), input[1].data());
             stretch->process(pointers, static_cast<int>(need), outPointers, chunk);
             cursor += need;
             fill = 0;
@@ -133,6 +151,7 @@ private:
     double lastTick{}, lastDelta{};
     int capacity{}, leadFrames{}, fill{chunk};
     float shift{};
+    StretchFlavour style{StretchFlavour::tones};
     bool ready{}, active{};
 };
 

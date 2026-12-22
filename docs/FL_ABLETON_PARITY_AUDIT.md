@@ -76,7 +76,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-13` | Tier 2 | Multi-Output Audio Interface Routing & Cue / Headphone Bus | Mixing & Audio I/O | High | Medium | Optional | Done |
 | `PARITY-14` | Tier 2 | Raising Project Caps (16 Tracks, 32 Scenes, 1,024 Notes, 1,024 Regions) | Project Capacity & Scale | High | Medium–High | Yes / Profile | Done |
 | `PARITY-15` | Tier 3 | Interactive Patch Editor for Built-In Synths & User Synth Presets | Instruments & Sound Design | High | High | Yes | Partial: left: filter resonance and filter envelope, LFOs and mod matrix, internal FX, automation and MIDI learn of synth settings |
-| `PARITY-16` | Tier 3 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | Audio Engine & Warping | High | High | Yes | Partial: left: Beats, Tones and Texture stretch modes, edge-drag stretching, live stretch of streamed audio |
+| `PARITY-16` | Tier 3 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | Audio Engine & Warping | High | High | Yes | Done |
 | `PARITY-17` | Tier 3 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | Instruments & Drums | High | High | Yes | Done |
 | `PARITY-18` | Tier 3 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | Automation & Modulation | High | High | Yes | Done |
 | `PARITY-19` | Tier 3 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | Sync & Hardware | High | High | Yes | Partial: left: MTC output (PR 1019); not tried with a real Link peer or OSC app |
@@ -244,7 +244,7 @@ Large architectural systems best tackled in staged, spec-driven PR series.
 - **Suggested Tests & Acceptance:** Continuous parameter bounds/smoothing tests, user preset JSON round-trip & backward-compatibility tests for all 50 factory presets, automation & MIDI-learn binding tests, zero allocation in synth render loop.
 
 ### `PARITY-16` — Real-Time Elastic Audio Warping, Selectable Stretch Modes & Edge-Drag Stretch
-- **Area:** Arrangement & Audio Engine | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Partial: left: Beats, Tones and Texture stretch modes, edge-drag stretching, live stretch of streamed audio
+- **Area:** Arrangement & Audio Engine | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Confirmed from repo code/docs` (`docs/WARP_MARKERS.md`, `src/TempoWarp.h:8-9`, `src/ArrangementWarp.h:27-35` — offline pre-render caches pause playback during marker/tempo edits)
 - **What it does:** Replaces offline warp-cache pauses with a streaming real-time time-stretcher supporting selectable algorithms (**Beats/Transients**, **Tones**, **Texture**, **Re-Pitch**, **Complex/Stretch Pro**), plus **Alt/Stretch-Edge Dragging** directly on timeline regions to stretch clips visually without interrupting transport playback.
 - **Trigger / Inputs / Expected Output:** User drags a warp marker, edits live Song tempo, switches stretch mode to `Re-Pitch` or `Beats (Preserve Transients)`, or Alt-drags a clip's right edge while playback runs. Expected output: audio updates continuously in real time without transport interruption, preserving transient punch on drums and harmonic clarity on vocals.
