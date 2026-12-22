@@ -273,6 +273,39 @@ static void batchDeliveryTests() {
         check(!alien::exportArrangementWav(root.getChildFile("Mono stems"), *s.project, *s.song, noDrums, cancel, error, nullptr, stemOptions)
               && !root.getChildFile("Mono stems").exists(), "mono stems are still refused");
     }
+    // PARITY-36: split mono writes the left and right channels as two files in a new folder, in place of the stereo file.
+    cancel.store(false);
+    {
+        options.file.normalize = false;
+        options.delivery = {};
+        options.delivery.splitMono = true;
+        const auto split = root.getChildFile("Split mono");
+        check(render(split), "render a split mono delivery");
+        const auto left = readBack(split.getChildFile("Split mono-L.wav")), right = readBack(split.getChildFile("Split mono-R.wav"));
+        check(split.findChildFiles(juce::File::findFiles, false).size() == 2, "split mono leaves only the left and right files");
+        check(left.channels == 1 && right.channels == 1 && left.frames == stereo.frames && right.frames == stereo.frames
+                  && left.rate == 44100 && right.rate == 44100,
+              "each split file is one channel with the stereo render's length and rate");
+        float leftError = 0.0f, rightError = 0.0f;
+        for (int i = 0; i < static_cast<int>(stereo.frames); ++i) {
+            leftError = std::max(leftError, std::abs(left.samples.getSample(0, i) - stereo.samples.getSample(0, i)));
+            rightError = std::max(rightError, std::abs(right.samples.getSample(0, i) - stereo.samples.getSample(1, i)));
+        }
+        check(leftError == 0.0f && rightError == 0.0f && left.samples.getMagnitude(0, 0, static_cast<int>(left.frames)) > 0.001f,
+              "the left and right files are the stereo render's channels, sample for sample");
+        const auto refuses = [&](const char* name, auto&& configure, const char* why) {
+            auto refused = options;
+            refused.delivery = {};
+            refused.delivery.splitMono = true;
+            configure(refused);
+            const auto path = root.getChildFile(name);
+            check(!alien::exportArrangementWav(path, *s.project, *s.song, noDrums, cancel, error, nullptr, refused) && !path.exists(), why);
+        };
+        refuses("Split and mono", [](auto& o) { o.delivery.mono = true; }, "split mono is refused with a mono mix");
+        refuses("Split and Ogg", [](auto& o) { o.delivery.oggCopy = true; }, "split mono is refused with compressed copies");
+        refuses("Split and tags", [](auto& o) { o.delivery.title = "t"; }, "split mono is refused with tags");
+        refuses("Split stems", [](auto& o) { o.stems = true; }, "split mono is refused for stems");
+    }
     check(root.deleteRecursively(), "clean up test exports");
 }
 

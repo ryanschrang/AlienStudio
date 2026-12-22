@@ -52,6 +52,7 @@ struct SongExportDelivery {
     int mp3Vbr{-1};                                 // PARITY-36: 0 (V0, best), 2 or 4 make the MP3 copy variable-rate instead; -1 keeps mp3Kbps
     double bpm{};                                   // PARITY-36: the tempo tag of the MP3 and M4A copies; 0 leaves it out, else 20 to 400
     juce::File ffmpeg;
+    bool splitMono{};                               // PARITY-36: two mono files, "<name>-L" and "<name>-R", in a new folder, in place of the stereo file
 
     bool usesExternalEncoder() const noexcept { return mp3Copy || aacCopy; }
     bool hasCopies() const noexcept { return oggCopy || usesExternalEncoder(); }
@@ -175,6 +176,49 @@ inline std::int64_t exportedFrames(const juce::File& file, ExportFormat format) 
     return reader ? reader->lengthInSamples : -1;
 }
 
+// PARITY-36: the finished stereo file becomes "<name>-L" and "<name>-R" beside it (the same format, rate and depth), and the
+// stereo file is removed. Its samples are already at the file's depth (dither and normalizing are done), so each channel is
+// copied across as it is, with no second dither.
+inline bool splitIntoMonoFiles(const juce::File& stereo, const ExportFileSettings& settings, const SongExportDelivery& delivery,
+                               const std::atomic<bool>& cancelled, juce::String& error) {
+    std::unique_ptr<juce::AudioFormat> reading;
+    if (settings.format == ExportFormat::flac) reading = std::make_unique<juce::FlacAudioFormat>();
+    else if (settings.format == ExportFormat::aiff) reading = std::make_unique<juce::AiffAudioFormat>();
+    else reading = std::make_unique<juce::WavAudioFormat>();
+    std::unique_ptr<juce::AudioFormatReader> reader(reading->createReaderFor(stereo.createInputStream().release(), true));
+    if (!reader || reader->numChannels != 2) { error = "Could not read the finished file to split it into mono files."; return false; }
+    const auto stem = stereo.getFileNameWithoutExtension();
+    const auto extension = stereo.getFileExtension();
+    std::array<juce::File, 2> files{stereo.getSiblingFile(stem + "-L" + extension), stereo.getSiblingFile(stem + "-R" + extension)};
+    std::array<std::unique_ptr<juce::AudioFormatWriter>, 2> writers;
+    for (std::size_t c = 0; c < 2; ++c) {
+        writers[c] = openExportWriter(files[c], settings, 1, delivery);
+        if (!writers[c]) { error = "Cannot create the left and right mono files."; return false; }
+    }
+    constexpr int chunk = 4096;
+    juce::AudioBuffer<float> block(2, chunk);
+    for (std::int64_t at = 0; at < reader->lengthInSamples; at += chunk) {
+        if (cancelled.load()) { error = "Export cancelled. No folder was published."; return false; }
+        const int n = static_cast<int>(std::min<std::int64_t>(chunk, reader->lengthInSamples - at));
+        if (!reader->read(&block, 0, n, at, true, true)) { error = "Could not read the file to split it into mono files."; return false; }
+        for (int c = 0; c < 2; ++c) {
+            const float* channel = block.getReadPointer(c);
+            if (!writers[static_cast<std::size_t>(c)]->writeFromFloatArrays(&channel, 1, n)) {
+                error = "Mono file write failed (check available space)."; return false;
+            }
+        }
+    }
+    const auto frames = reader->lengthInSamples;
+    reader.reset();
+    for (std::size_t c = 0; c < 2; ++c) {
+        if (settings.format == ExportFormat::wav && !writers[c]->flush()) { error = "Mono file flush failed."; return false; }
+        writers[c].reset();
+        if (exportedFrames(files[c], settings.format) != frames) { error = "Cannot finish the left and right mono files (check available space)."; return false; }
+    }
+    if (!stereo.deleteFile()) { error = "Could not remove the stereo file."; return false; }
+    return true;
+}
+
 // How many 64-bit output frames `ticks` of timeline take at `bpm`: an 18-hour song is over three billion.
 inline std::int64_t exportFrameCount(std::int64_t ticks, double bpm, double sampleRate) noexcept {
     if (ticks <= 0 || !std::isfinite(bpm) || bpm <= 0 || !std::isfinite(sampleRate) || sampleRate <= 0) return 0;
@@ -274,12 +318,16 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const bool freezing=options.freezeTrack>=0;
     const bool capture=options.stems || freezing;
     const auto& delivery = options.delivery;
-    const bool batch = delivery.hasCopies();
+    const bool batch = delivery.hasCopies() || delivery.splitMono;   // a new folder holds the files
     const bool external = delivery.usesExternalEncoder();
     const int channels = delivery.mono ? 1 : 2;
     // PARITY-36: stems may carry Ogg, MP3 and M4A copies; mono and tags stay Song and loop options.
-    if (((capture || options.consolidate) && (delivery.mono || delivery.hasTags())) || ((freezing || options.consolidate) && batch)) {
+    if (((capture || options.consolidate) && (delivery.mono || delivery.hasTags() || delivery.splitMono)) || ((freezing || options.consolidate) && batch)) {
         error = "Use Song or loop export for mono, tags, and additional formats.";
+        return false;
+    }
+    if (delivery.splitMono && (delivery.mono || delivery.hasTags() || delivery.hasCopies())) {
+        error = "Split mono files are the left and right channels on their own: they cannot also be mixed to mono, tagged or copied to other formats.";
         return false;
     }
     if (!delivery.tagsFit() || (delivery.hasTags() && !batch && options.file.format != ExportFormat::wav)) {
@@ -781,6 +829,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (!wav && exportedFrames(losslessFile, options.file.format) != written) {
             error=juce::String("Cannot finish the ")+options.file.formatName()+" file (check available space)."; return false;
         }
+        if (delivery.splitMono && !splitIntoMonoFiles(losslessFile, options.file, delivery, cancelled, error)) return false;
     }
     if(cancelled.load()) {
         error = cancelMessage;return false;
