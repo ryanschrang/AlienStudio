@@ -1088,6 +1088,23 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
 };
 
+class VocoderEditor final : public EffectEditor {
+public:
+    explicit VocoderEditor(VocoderEffect& e) : EffectEditor(e, juce::Colour(0xffb05fe0), 640, 300) {
+        addKnob(vocoder::bands, "Bands"); addKnob(vocoder::depth, "Depth");
+        addKnob(vocoder::formant, "Formant"); addKnob(vocoder::attack, "Attack");
+        addKnob(vocoder::release, "Release"); addKnob(vocoder::rangeLo, "Range Lo");
+        addKnob(vocoder::rangeHi, "Range Hi"); addKnob(vocoder::mix, "Mix");
+        addKnob(vocoder::output, "Output"); finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        const int cell = area.getWidth() / 5;
+        layoutKnobs(area.removeFromTop(area.getHeight() / 2), 0, 5, cell);
+        layoutKnobs(area, 5, 4, cell);
+    }
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1256,6 +1273,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
+    if (id == catalog[29].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
