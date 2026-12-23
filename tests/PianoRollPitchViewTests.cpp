@@ -258,6 +258,26 @@ static void noteLanes() {
     require(!editor.removeNoteLane(), "one lane always stays");
 }
 
+// PARITY-41: each key's pressure is a lane of its own, chosen from the lane menu and drawn like any controller.
+static void keyPressureLane() {
+    constexpr int controller = MidiControllerPoint::polyPressure(60);
+    const auto lane = static_cast<PianoRollEditor::NoteLane>(PianoRollEditor::controllerLaneFirst + controller);
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    bool listed = false;
+    const auto menu = editor.buildEditMenu();
+    for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)
+        listed = listed || it.getItem().text == PianoRollEditor::noteLaneName(lane);
+    require(listed, "the lane menu offers each key's pressure");
+    editor.setNoteLane(lane);
+    require(editor.getNoteLane() == lane, "choosing a key shows its lane");
+    const juce::Point<float> at{200.0f, 440.0f};
+    editor.mouseDown(mouse(editor, at)); editor.mouseUp(mouse(editor, at));
+    const auto& points = editor.getPattern().controllers;
+    require(!points.empty() && points.front().controller == controller, "drawing writes that key's pressure");
+    std::puts("PASS: a key pressure lane");
+}
+
 static void controllerDrawModes() {
     using Draw = PianoRollEditor::ControllerDraw;
     constexpr int modulation = PianoRollEditor::controllerLaneFirst + 1;
@@ -328,6 +348,7 @@ int main() {
     arrows();
     spanishLabels();
     noteLanes();
+    keyPressureLane();
     controllerDrawModes();
     stepRecording();
     return 0;

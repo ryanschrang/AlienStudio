@@ -101,7 +101,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Partial: left: ARA2 host (CLAP instruments and embedded and floating editors are in; VST2 is not planned) |
 | `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Partial: left: a spectral editor and editing formants on their own (note pitch, timing, length and vibrato editing and a waveform audio clip editor are in) |
 | `PARITY-40` | Tier 5 | Customizable Keymaps, Themes / Skins & Interface Scaling | Customization & A11y | Low | Medium | None | Done |
-| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged) |
+| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Implemented: poly aftertouch is drawn in Piano Roll lanes and played, SysEx librarian and MIDI 2.0 transport are in; Windows hand check pending (owner check) |
 | `PARITY-42` | Tier 5 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Extensibility & Collab | Low | Medium–High | Optional | Partial: left: collaboration sync and merging (project diff and script console are in) |
 | `PARITY-43` | Tier 5 | Video Track & Timecode Scoring Workflow | Scoring & Post | Low | High | Yes | Not started |
 
@@ -459,7 +459,7 @@ Lower urgency relative to core music-making, valuable as the ecosystem matures.
 - **Suggested Tests & Acceptance:** Keymap conflict-detection & JSON round-trip tests, theme fallback on corrupt user JSON, UI scale layout bounds checks.
 
 ### `PARITY-41` — Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP)
-- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged)
+- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Implemented: poly aftertouch is drawn in Piano Roll lanes and played, SysEx librarian and MIDI 2.0 transport are in; Windows hand check pending (owner check)
 - **Confidence:** `Confirmed from repo code/docs` (`src/MidiInputEngine.h:13-16` drops `0xA0` poly pressure, `0xC0` program change, `0xF0` SysEx; `docs/COMPETITIVE_AUDIT.md` C10)
 - **What it does:** Passes **Polyphonic Aftertouch (`0xA0`)** and **Program/Bank Change (`0xC0` / CC 0+32)** through MIDI input, Piano Roll clips, and hardware/VST3 outputs; allows bounded **SysEx** device dump/handshake (hardware synth patch librarian); and prepares an optional **MIDI 2.0 / UMP** transport abstraction (high-res 32-bit velocity/CC/per-note pitch).
 - **Trigger / Inputs / Expected Output:** User plays a poly-aftertouch controller (e.g., Launchpad Pro / Osmose / Hydrasynth) or inserts a `Program Change` marker at bar 17 for an external synth. Expected output: per-note pressure modulates MPE/poly-AT instruments cleanly, program changes transmit in order on play/seek, and hardware responds accurately.

@@ -11,6 +11,7 @@
 #include "AudioGrooveWarp.h"
 #include "ClipBin.h"
 #include "ChordDetect.h"
+#include "ChordSuggest.h"
 #include "ChordDetectAudio.h"
 #include "ChordFit.h"
 #include "AutomationTools.h"
@@ -150,6 +151,34 @@ public:
     juce::Rectangle<float> chordBounds(const timeline::SongChord& c) const {
         return {static_cast<float>(xForTick(c.start)), static_cast<float>(chordTop + 2),
             static_cast<float>(std::max(2.0, xForTick(c.end) - xForTick(c.start))), static_cast<float>(chordStripHeight - 4)};
+    }
+    // INTEL-01: where a suggested next chord goes: after `after` for as long as it lasts (less where the next chord
+    // starts or the Song ends), or with none, the loop range when it is free. Empty when there is no room.
+    std::optional<std::pair<std::int64_t, std::int64_t>> suggestionSpace(const std::optional<timeline::SongChord>& after) const {
+        const auto& song = committed();
+        if (song.chords.size() >= timeline::maxChords) return std::nullopt;
+        if (!after) {
+            if (song.loopEnd <= song.loopStart || song.loopEnd > song.length() || !song.chordsOverlapping(song.loopStart, song.loopEnd).empty()) return std::nullopt;
+            return std::pair{song.loopStart, song.loopEnd};
+        }
+        auto end = std::min(after->end + (after->end - after->start), song.length());
+        for (const auto& c : song.chords) if (c.start >= after->end) end = std::min(end, c.start);
+        if (end - after->end < timeline::ticksPerStep) return std::nullopt;
+        return std::pair{after->end, end};
+    }
+    // INTEL-01: the pitch classes the note clips play between two Song ticks.
+    std::uint16_t melodyClasses(std::int64_t start, std::int64_t end) const {
+        std::uint16_t classes = 0;
+        const auto& song = committed();
+        for (const auto id : clipsOverlapping(start, end)) {
+            const auto* region = song.find(id);
+            if (!region || region->isPattern()) continue;
+            const auto content = controller.document().placementContent(*region);
+            if (content.isAudioClip()) continue;
+            for (const auto& note : chord_detect::regionNotes(*region, content.notes()))
+                if (note.start < end && note.end > start) classes |= static_cast<std::uint16_t>(1u << (note.pitch % 12));
+        }
+        return classes;
     }
     bool addChordFromLoop(int root, ChordType quality = ChordType::major) {
         const auto start = committed().loopStart, end = committed().loopEnd;
@@ -2692,7 +2721,8 @@ private:
         } else if (hit.zone == Zone::chordStrip) {
             enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips,
                    moveChord, swapPreviousChord, swapNextChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500,
-                   bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+                   bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700,
+                   suggestNextBase = 10000, suggestInsteadBase = 10100 };
             const auto scope = controller.document().identityScope;
             constexpr int zoomChord = 8050, copyChord = 8051;
             const auto playPosition = cursor;
@@ -2716,6 +2746,22 @@ private:
             menu.addItem(add, "Create " + juce::String(timeline::chordRootName(createRoot)) + " Major chord from loop", !found);
             const auto selectedRange = selectionRange();
             menu.addItem(addChordFromClips, "Create chord from selected clips", selectedRange.first < selectedRange.second);
+            // INTEL-01: what could come next (after this chord, or in the loop range) and what could stand in for it.
+            const auto space = suggestionSpace(found ? std::optional{expected} : std::nullopt);
+            std::vector<timeline::SongChord> earlier;
+            for (const auto& c : committed().chords) if (space && c.end <= space->first) earlier.push_back(c);
+            const auto nextChords = space ? music::suggestNextChords(key, earlier, 6) : std::vector<music::ChordSuggestion>{};
+            const auto insteadChords = found ? music::suggestReplacements(key, committed().chords, expected.id, melodyClasses(expected.start, expected.end), 8)
+                                             : std::vector<music::ChordSuggestion>{};
+            const auto listed = [](const char* prefix, const std::vector<music::ChordSuggestion>& list, int base) {
+                juce::PopupMenu sub;
+                for (std::size_t i = 0; i < list.size(); ++i)
+                    sub.addItem(base + static_cast<int>(i), juce::String(prefix) + timeline::chordRootName(list[i].root) + " "
+                        + timeline::chordQualityName(list[i].quality) + "  -  " + juce::String(list[i].reason));
+                return sub;
+            };
+            menu.addSubMenu("Suggest next chord", listed("Next: ", nextChords, suggestNextBase), !nextChords.empty());
+            if (found) menu.addSubMenu("Suggest a replacement", listed("Instead: ", insteadChords, suggestInsteadBase), !insteadChords.empty());
             if (found) {
                 for (int r = 0; r < 12; ++r) roots.addItem(rootBase + r, timeline::chordRootName(r), true, expected.root == r);
                 for (int q = 0; q < timeline::chordQualityCount; ++q) qualities.addItem(qualityBase + q, timeline::chordQualityName(static_cast<ChordType>(q)), true, static_cast<int>(expected.quality) == q);
@@ -2757,10 +2803,17 @@ private:
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
             launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent,
-                                           previousNeighbour, nextNeighbour, selectedRange, tracks = std::move(tracks)](int id) {
+                                           previousNeighbour, nextNeighbour, selectedRange, tracks = std::move(tracks),
+                                           space, nextChords, insteadChords](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
+                    return;
+                }
+                if (id >= suggestNextBase && id - suggestNextBase < static_cast<int>(nextChords.size())) {
+                    const auto& pick = nextChords[static_cast<std::size_t>(id - suggestNextBase)];
+                    if (space && suggestionSpace(expected.id != 0 ? std::optional{expected} : std::nullopt) == space)
+                        songCommand(command::AddSongChord{space->first, space->second, pick.root, pick.quality}, "Add suggested chord");
                     return;
                 }
                 if (id == addChordFromClips) {
@@ -2842,6 +2895,10 @@ private:
                     next.start = selectedRange.first;
                     next.end = selectedRange.second;
                     updateChord(expected, next, scope);
+                }
+                else if (id >= suggestInsteadBase && id - suggestInsteadBase < static_cast<int>(insteadChords.size())) {
+                    const auto& pick = insteadChords[static_cast<std::size_t>(id - suggestInsteadBase)];
+                    next.root = pick.root; next.quality = pick.quality; updateChord(expected, next, scope);
                 }
                 else if (id == remove) removeChord(expected, scope);
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateChord(expected, next, scope); }
