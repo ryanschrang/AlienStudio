@@ -5,12 +5,13 @@
 
 #include "AbletonImport.h"
 #include "DawProjectFile.h"
+#include "FlStudioImport.h"
 #include "ForeignProject.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace alien::foreign_import {
 
-inline constexpr const char* wildcard = "*.dawproject;*.als";
+inline constexpr const char* wildcard = "*.dawproject;*.als;*.flp";
 
 // The scanned plugin a file means, or nullptr. CLAP ids survive in PluginDescription::uniqueId (ClapHost.h). VST3
 // class ids do not, so a VST3 is matched by name, and by maker when both say one.
@@ -62,6 +63,16 @@ inline juce::String abletonMedia(const juce::File& set, const juce::String& rela
     return {};
 }
 
+// A sample an FL project names: where it says, else a file of that name beside the project.
+inline juce::String flStudioMedia(const juce::File& project, const juce::String& path) {
+    if (!dawproject::usableOutsidePath(path)) return {};
+    if (juce::File::isAbsolutePath(path))
+        if (const juce::File file(path); file.existsAsFile()) return file.getFullPathName();
+    const auto name = path.replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false);
+    const auto beside = project.getSiblingFile(name);
+    return name.isNotEmpty() && beside.existsAsFile() ? beside.getFullPathName() : juce::String{};
+}
+
 inline foreign::Built load(const juce::File& file, const juce::Array<juce::PluginDescription>& known) {
     foreign::Built built;
     foreign::Project project;
@@ -72,6 +83,11 @@ inline foreign::Built load(const juce::File& file, const juce::Array<juce::Plugi
         context.plugin = plugin;
         context.media = [&file](const juce::String& relative, const juce::String& absolute) { return abletonMedia(file, relative, absolute); };
         if (ableton::open(file, context, project, built.error)) return foreign::build(project);
+    } else if (file.hasFileExtension("flp")) {
+        flstudio::Context context;
+        context.plugin = plugin;
+        context.media = [&file](const juce::String& path) { return flStudioMedia(file, path); };
+        if (flstudio::open(file, context, project, built.error)) return foreign::build(project);
     } else if (dawproject::open(file, mediaFolder(file), plugin, project, built.error)) return foreign::build(project);
     return built;
 }
