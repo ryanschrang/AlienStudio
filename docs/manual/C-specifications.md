@@ -26,7 +26,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 
 | Item | Specification |
 | --- | --- |
-| Plugin formats | VST3 and CLAP, 64-bit (x64) |
+| Plugin formats | VST3 (including ARA 2) and CLAP, 64-bit (x64) |
 | SoundFonts | `.sf2`, in the Channel Rack |
 | Export formats | WAV, FLAC, AIFF; optional Ogg Vorbis, MP3 (128 to 320 kbps, or variable) and M4A/AAC (256 kbps stereo, 128 kbps mono) copies |
 | Export bit depths | 16-bit, 24-bit, 32-bit floating point |
@@ -44,6 +44,8 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | Control surfaces | Mackie Control (MCU), HUI, Launchpad X, Ableton Push 2 (clips and scenes); dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
 | Synchronisation | Ableton Link, MIDI clock, MIDI Time Code (sent at 30 fps, non-drop), OSC |
 | MIDI file exchange | Standard MIDI File (.mid), MusicXML |
+| Video reference | MP4, MOV and M4V; exports MP4 with AAC audio |
+| Timecode display | 23.976, 24, 25, 29.97, 29.97 drop, 30 and 60 fps |
 | Project exchange | Imports Ableton Live (.als), FL Studio (.flp) and DAWproject; exports DAWproject |
 
 ## Feature status in this edition
@@ -58,6 +60,9 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The Drum Bus, Echo, Frequency Shifter, Looper and Vocoder effects, parallel chains, the macro modulation sources, the synth filter, modulation and effect settings, and note timing editing have passed automated tests but have not been checked by ear.
 - CLAP hosting has been tested with test plugins, not with a range of commercial plugins. CLAP plugins that have no editor window of their own show no editor.
 - Project import has been tested with a small number of files. Ableton Live import has not been tested with a set saved by Live, and DAWproject files have not been exchanged with other programs.
+- ARA hosting has been tested with the ARA test plugin, not with a commercial one such as a pitch editor.
+- Video playback and video export have not yet been run on a Windows computer. Check an exported file from start to end before you deliver it.
+- The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
 - The chord assistant has not yet been used with a live request to either provider.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
 - A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 64 scenes.

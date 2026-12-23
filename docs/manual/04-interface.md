@@ -113,6 +113,7 @@ All windows share the same project and transport. To return an editor to the mai
 
 The **Appearance** settings change how Alien Studio looks and responds. The settings apply to this computer and are not saved in the project.
 
+- **Theme** sets the colours of the interface. **Graphite (dark)** is the standard theme. The others include **Midnight (dark)**, which is almost black with neon green and magenta, **Light** and **High contrast**.
 - **Shortcuts** lists the keyboard shortcuts for the main commands. Select a command and press a new key combination to change it. `Esc` and `Enter` are reserved for dialogs.
 - **Mouse wheel moves faders and knobs** controls whether faders and knobs respond to the mouse wheel. Turn it off to scroll lists, the Piano Roll, the Song timeline and waveforms without accidentally changing a value.
 - **Open plugin editors in one tabbed window** groups plugin editors as tabs in one window (see Section 13.6).

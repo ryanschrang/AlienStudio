@@ -63,6 +63,29 @@ To denoise a clip:
 
 > **Note:** Note editing and clean-up need audio that is loaded into memory. They are not available for a long file that streams from disk.
 
+### The audio clip editor
+
+The audio clip editor changes a part of a clip, or the whole clip. It works on a copy, so the original clip stays as it is.
+
+1. Right-click an audio clip and choose **Edit audio...**.
+2. Drag across the waveform to select a part. Without a selection, the edits apply to the whole clip.
+3. Click an edit. **Undo edit** removes the last one.
+4. Click **Save as new clip**. The result goes to the next empty cell of the track.
+
+| Edit | Result |
+| --- | --- |
+| **Cut** | Removes the selection and joins what is left. It needs a selection. |
+| **Fade in**, **Fade out** | Fades the selection in from silence, or out to silence |
+| **Apply gain** | Changes the level by the amount on the slider, up to 24 dB either way |
+| **Reverse** | Plays the selection backwards |
+| **Normalise** | Sets the highest peak of the selection to -1 dBFS |
+
+Turn the mouse wheel to zoom, and hold `Shift` while you turn it to scroll.
+
+To work on certain frequencies only, click **Spectrogram**. The display then shows time from left to right and frequency from bottom to top. Drag a box around a sound, such as a cough or a whistle, and click **Lower box 12 dB** or **Remove box**.
+
+> **Note:** The editor opens clips of up to two minutes that are loaded into memory. It does not play the audio. Save the result as a new clip to hear it.
+
 ## Capturing and recording a performance
 
 - **Capture scene** stores the combination of clips that is currently playing as a new scene.

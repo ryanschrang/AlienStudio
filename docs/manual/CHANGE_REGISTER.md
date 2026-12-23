@@ -1,10 +1,21 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 6068cc0c (December 23, 2026).
-All 856 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 12dfee8d (December 23, 2026).
+All 867 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-23 | [#1056](https://github.com/ryanschrang/AlienStudio/pull/1056) / 12dfee8d | Merge origin/main into claude/parity-42-merge; merge Channel Rack automation lanes by channel • claude/parity-42-merge |
+| 2026-12-23 | [#1071](https://github.com/ryanschrang/AlienStudio/pull/1071) / 3cf98230 | Merge main (PARITY-33, format 158) into claude/parity-43-video • claude/parity-43-video |
+| 2026-12-23 | [#1075](https://github.com/ryanschrang/AlienStudio/pull/1075) / cb753cbc | UI-01: count the Midnight theme in LocalisationTests • claude/splash-beam-up |
+| 2026-12-23 | [#1068](https://github.com/ryanschrang/AlienStudio/pull/1068) / 8b430d3e | PARITY-33: count the Mute entry in the automation editor tests • claude/parity-33-channel-lanes |
+| 2026-12-23 | [#1074](https://github.com/ryanschrang/AlienStudio/pull/1074) / 60f3a161 | PARITY-38: claim update • claude/parity-38-ara-undo |
+| 2026-12-23 | [#1073](https://github.com/ryanschrang/AlienStudio/pull/1073) / af379b85 | Merge branch 'claude/parity-38-ara-editor' into claude/parity-38-ara-notes • claude/parity-38-ara-notes |
+| 2026-12-23 | [#1072](https://github.com/ryanschrang/AlienStudio/pull/1072) / a7f04901 | Merge branch 'claude/parity-38-ara-sandbox' into claude/parity-38-ara-editor • claude/parity-38-ara-editor |
+| 2026-12-23 | [#1070](https://github.com/ryanschrang/AlienStudio/pull/1070) / 188a11fc | PARITY-38: ARA shared audio is released before its file is expected to go • claude/parity-38-ara-sandbox |
+| 2026-12-23 | [#1076](https://github.com/ryanschrang/AlienStudio/pull/1076) / 78794978 | PARITY-39: spectrogram view with time and frequency box edits • claude/parity-39-spectral |
+| 2026-12-23 | [#1069](https://github.com/ryanschrang/AlienStudio/pull/1069) / 34cbedae | Merge remote-tracking branch 'origin/main' into claude/parity-39-clip-editor • claude/parity-39-clip-editor |
+| 2026-12-23 | [#1063](https://github.com/ryanschrang/AlienStudio/pull/1063) / 1b96d009 | Merge main into claude/inst-04-operators • claude/inst-04-operators |
 | 2026-12-23 | [#1064](https://github.com/ryanschrang/AlienStudio/pull/1064) / 6068cc0c | Merge main into claude/intel-01-suggestions • claude/intel-01-suggestions |
 | 2026-12-23 | [#1067](https://github.com/ryanschrang/AlienStudio/pull/1067) / bd9b7660 | Merge remote-tracking branch 'origin/main' into claude/parity-41-pressure-lane • claude/parity-41-pressure-lane |
 | 2026-12-23 | [#1066](https://github.com/ryanschrang/AlienStudio/pull/1066) / 63ba8173 | PARITY-39: note edges take in the whole sound • claude/parity-39-note-onsets |

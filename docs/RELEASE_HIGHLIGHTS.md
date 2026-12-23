@@ -1,7 +1,7 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 6068cc0c on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 12dfee8d on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
@@ -13,8 +13,12 @@ The next section, Newest additions, covers what was merged after the previous ed
 ### Highlights
 - Open projects from Ableton Live (.als), FL Studio (.flp) and DAWproject files, and export to DAWproject (#1054, #1060, #1062).
 - Mix complete tracks on two decks with the optional DJ module, which has its own installer (from #958).
+- Score to picture: a video that follows the Song, SMPTE timecode, hit points and video export (#1071).
+- Edit an audio clip in its own window, on the waveform or in a spectrogram (#1069, #1076).
+- Use ARA plugins on the clips of a track (#1070, #1072).
 - Use CLAP instruments and effects beside VST3 plugins (#956, #1036, #1047, #1058).
 - Add five new stock effects: Alien Drum Bus, Echo, Frequency Shifter, Looper and Vocoder (#1048 to #1052).
+- Build FM sounds with four or six operators (#1063).
 - Shape the built-in synth with a filter envelope, two LFOs, a modulation matrix and built-in effects (#1022, #1026, #1028).
 - Clean, denoise, retune and retime audio clips without leaving Session (#939, #942, #1046, #1057).
 
@@ -45,6 +49,8 @@ The next section, Newest additions, covers what was merged after the previous ed
 | Addition | Interaction |
 | --- | --- |
 | #939 clean sample | Session audio clip menu > Clean sample: Speech, Vocal, Field recording or Music (gentle) |
+| #1069 audio clip editor | Session audio clip menu > Edit audio...: cut, fade, gain, reverse and normalise a selection, then save it as a new clip |
+| #1076 spectrogram | Edit audio... > Spectrogram: draw a box around a sound, then lower it by 12 dB or remove it |
 | #942 denoise | Session audio clip menu > Denoise...: name a stretch that holds only the noise |
 | #1057, #1066 note pitch | Edit note pitch... now also sets vibrato depth and keeps the tone colour of a voice |
 | #1046, #1057 note timing | Edit note timing... moves notes and changes their length |
@@ -53,6 +59,8 @@ The next section, Newest additions, covers what was merged after the previous ed
 | #952, #962 stems | Replace the original clip with its stems, or separate only a selected time range |
 
 ### Song, automation and export
+- #1071: right-click the Song ruler > Timecode and video to load a video, show timecode, add hit points and export the video with your mix.
+- #1068: automate the volume, pan and mute of Channel Rack channels, mute for tracks, the Master, returns and buses, and the bypass of each rack plugin.
 - #964, #1039: automate the Master volume and the volume and pan of returns and buses, and record fader moves with Write, Latch or Touch.
 - #1030, #1029: automate built-in synth settings, or control them from hardware with the MIDI map's Synth list.
 - #951: Time skew bends the timing of automation without moving its ends.
@@ -81,6 +89,8 @@ The next section, Newest additions, covers what was merged after the previous ed
 | #990, #1006 mastering assistant | Strength and compressor character. Running it again replaces its earlier effects, and the project saves its settings. |
 
 ### Instruments, plugins and content
+- #1063: operator FM with 16 routings, feedback and an envelope for each operator. Start from FM6 Tine Piano, FM6 Tower Bell, FM6 Slap Bass, FM6 Drawbar Organ or FM4 Brass.
+- #1070, #1072, #1074: load an ARA plugin into the first effect slot of a track, then right-click a Song clip > Edit in ARA plug-in. Edits are saved, exported and kept when you undo a delete.
 - #1022, #1026, #1028: Edit synth gains filter resonance, a filter envelope, two LFOs, four modulation slots, drive, bit crush and chorus.
 - #950, #1013, #1067: the built-in synth follows volume (CC 7), expression (CC 11), the sustain pedal (CC 64) and key pressure.
 - #956, #1036, #1047, #1058: CLAP effects and instruments load like VST3 plugins, with embedded or floating editors. The scan button is now called Scan plugins...
@@ -95,6 +105,9 @@ The DJ module has its own installer. It installs beside Alien Studio and opens f
 - #980, #982, #984: gain, headphone cue mix, set recording, key matching, bend, slip, roll, brake and reverse.
 - #986, #999: eight sampler pads.
 - #993: MIDI Learn, a ready-made MPK mini IV layout and keyboard control.
+
+### Appearance
+- #1075: a new Midnight theme, and a startup screen drawn in the colours of your theme.
 
 ### Controllers and synchronization
 - #1025: an Ableton Push 2 profile launches Session clips and scenes.

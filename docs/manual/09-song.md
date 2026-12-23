@@ -48,6 +48,7 @@ Enable **Song mode** to make **Play** play the arrangement from any workspace. W
 ## Markers, sections and notes
 
 - Press `K` to add a marker at the cursor. Markers name important positions, such as *Verse* or *Chorus*.
+- To keep a marker at the same moment when you change the tempo, open its menu and choose **Lock to timecode** (see Section 9.11).
 - Use sections to jump to, loop or zoom to a part of the song. Press `Ctrl+Shift+Left` or `Ctrl+Shift+Right` to jump between section starts.
 - To add a text note to a marker, open the marker's menu and choose **Note...**. A dot shows that a marker has a note.
 - To add a note to a track, open the track header menu. Notes can be up to 2,000 characters and are saved with the project.
@@ -70,19 +71,21 @@ Each ramp is a single edit that you can undo.
 
 Automation changes a parameter over time, for example a filter cutoff, a send level or a fader.
 
-1. Open **Automation** and choose what to automate: a track, the Master, a return or a bus.
-2. Choose a parameter lane. The Master has a volume lane. Returns and buses have volume and pan lanes.
+1. Open **Automation** and choose what to automate: a track, the Master, a return, a bus or a Channel Rack channel.
+2. Choose a parameter lane. Tracks, returns, buses and Channel Rack channels have **Volume**, **Pan** and **Mute** lanes. The Master has volume and mute lanes. Each plugin in a rack has a **Bypass** lane.
 3. Draw points in the lane. Select an interpolation to set the shape between points.
 4. Play the song and listen to the change.
 
 A track that plays the built-in synth also has lanes for the synth's cutoff, resonance, filter envelope, drive, bit crush and chorus, when its sound uses them.
+
+Mute and bypass lanes have only two values, on and off, so the line between their points is always a step.
 
 ### Recording automation
 
 To record the movement of a fader or control instead of drawing it:
 
 1. Choose the lane and set its write mode.
-2. Play the song and move the control. For a volume or pan lane, use the fader or pan control in the Mixer.
+2. Play the song and move the control. For a volume or pan lane, use the fader or pan control in the Mixer or the Channel Rack. The mute lane of the Master can only be drawn.
 3. Stop playback. The recorded movement is one undo step.
 
 | Mode | What it records |
@@ -223,3 +226,30 @@ To change how exported files and folders are named, see Section 14.7.
 ### Render behaviour
 
 A cancelled or failed export leaves existing files and folders unchanged. Stems, freezes and consolidation render offline. Realtime export records the song through the audio device, which is useful when the song uses external hardware.
+
+## Timecode and video
+
+You can write music to a picture. The ruler can show SMPTE timecode, markers can stay at a fixed time, and a video can play in step with the song. Right-click the ruler and open **Timecode and video** to find these commands.
+
+### Scoring to a video
+
+1. Choose **Load video...** and select an `.mp4`, `.mov` or `.m4v` file, or drag the file to the timeline. The **Video** window opens and stays in front of the other windows.
+2. To move the start of the video, place the cursor and choose **Start the video at the cursor**.
+3. Choose **Frame rate** and select the rate of the video: 23.976, 24, 25, 29.97, 29.97 drop, 30 or 60 fps.
+4. If the picture does not start at zero, choose **Start timecode...** and enter the timecode of the start of the song, for example `01:00:00:00`.
+5. Play the song. The window follows playback, or the cursor while playback is stopped.
+
+**Show timecode on the ruler** switches between timecode and bar numbers. If you close the window, choose **Show video window** to open it again. **Remove video** removes the video from the project but does not delete the file.
+
+The project stores the location of the video, not a copy of it. **Save portable copy...** includes the video file. If you move the file, choose **Relink missing video...**.
+
+### Hit points
+
+A hit point is a marker that keeps its time when the tempo changes. Use it for a moment in the picture that the music must meet.
+
+- To add one, right-click the ruler at the right position and choose **Add hit point here**.
+- To lock or unlock an existing marker, choose **Lock to timecode** in its menu. A locked marker has a white edge.
+
+### Exporting the video with your mix
+
+Choose **Export video with the mix...** and enter a file name. Alien Studio renders the song and writes a new MP4 file with the original picture and your mix as AAC audio. The picture is copied without a change in quality, so the video must be in H.264 or H.265 format. You cannot export over the original file.

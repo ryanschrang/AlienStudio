@@ -16,8 +16,19 @@ Open the **Devices** panel (`Shift+Tab`) to browse the factory sounds of the bui
 
 - Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
 - An additive sound has a drawbar slider for each of its first eight harmonics.
+- An operator FM sound combines four or six sine waves, called operators. See the next section.
 - A struck sound has a **Material** drop-down (Wooden bar, Metal bar, Glass or Membrane) besides **Strike hardness** and **Ring time (s)**.
 - A wavetable sound can play a table of your own. **Import WAV...** reads a single cycle, or a file of two or more whole 2048-sample cycles (up to eight frames). A frame slider with **Add frame** and **Remove**, and a harmonic-bar area, let you draw each frame. **Built-in** goes back to the standard table. Imported cycles keep their harmonic levels but not their phase.
+
+### Operator FM sounds
+
+In frequency modulation (FM) synthesis, one operator changes the tone of another. The five factory sounds with names that start with **FM4** or **FM6** use this method, for example **FM6 Tine Piano** and **FM4 Brass**. To make your own sound, select one of them and click **Edit synth**.
+
+- **Routing** sets which operators modulate others and which ones you hear. In **4 op: 2>1, 4>3**, operator 2 modulates operator 1, and operator 4 modulates operator 3. There are eight routings for four operators and eight for six.
+- **Feedback** sends the highest operator back into itself, which makes it brighter and then noisy.
+- **Operator** selects the operator to edit. Each one has a ratio to the played note, a detune in cents, a level, and its own attack, decay, sustain and release.
+
+> **Tip:** Whole-number ratios sound harmonic, like strings or brass. Other ratios, such as 1.41 or 3.5, sound like bells and metal.
 
 ### Filter, modulation and effects
 
@@ -94,6 +105,17 @@ Click **Presets...** beside the slot selector in the **Plugins** workspace to se
 5. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
 
 Devices are saved in `Documents/Alien Studio/User Devices`. To turn an existing rack into a device, choose **Save rack as user device...**.
+
+### ARA plugins
+
+ARA is an extension of the VST3 format. An ARA plugin, such as a pitch editor, reads the audio clips of a track directly, so you do not have to record them into the plugin first. Plugins that support ARA show **[ARA]** in the plugin list.
+
+1. Load the ARA plugin into the first effect slot of a Session track. In any other slot, it works as a normal effect.
+2. Place audio clips on that track in the Song.
+3. Right-click a clip and choose **Edit in ARA plug-in**. The plugin window opens with that clip selected.
+4. Edit the audio in the plugin and play the song.
+
+The edits are saved with the project and are used in exports and when you freeze the track. ARA plugins always run in a separate process. If you delete all clips of a file and then undo it in the same session, the plugin's edits return.
 
 ## Freezing and performance
 
