@@ -95,7 +95,14 @@ static void restoredDetachedLayoutChecks() {
         juce::Component content;
         content.getProperties().set("shared", 91);
         live.setContentNonOwned(&content, false);
-        layout::Tracker tracker(live, layout::panelLimits);
+        // The tracker's own 2 Hz poll must see the same made-up screens as the
+        // explicit calls below, never this PC's real monitors.
+        auto connected = layout::displays();
+        layout::Tracker tracker(live, layout::panelLimits, [&connected] { return connected; });
+        const auto showDisplays = [&](const std::vector<juce::Rectangle<int>>& next) {
+            connected = next;
+            return tracker.refreshDisplays(next);
+        };
         const auto screens = layout::displays();
         const auto area = screens.front();
         auto expanded = screens;
@@ -106,32 +113,32 @@ static void restoredDetachedLayoutChecks() {
         layout::apply(live, {{area.getX() + 30, area.getY() + 40, 1000, 500}, area, false}, layout::panelLimits);
         live.setVisible(true);
         const auto initial = live.getBounds();
-        require(!tracker.refreshDisplays(expanded) && live.getBounds() == initial,
+        require(!showDisplays(expanded) && live.getBounds() == initial,
             "adding an unrelated monitor does not move an already reachable window");
         live.setTopLeftPosition(offscreenX, area.getY() + 50);
-        require(tracker.refreshDisplays(screens), "removing a display recovers an open offscreen native window");
+        require(showDisplays(screens), "removing a display recovers an open offscreen native window");
         const auto recovered = live.getBounds();
         if (const auto frame = live.getPeer()->getFrameSizeIfPresent())
             require(layout::areaFor(recovered).contains(frame->addedTo(recovered)), "live recovery includes the native title bar and borders");
-        require(!tracker.refreshDisplays(screens) && live.getBounds() == recovered,
+        require(!showDisplays(screens) && live.getBounds() == recovered,
             "unchanged topology leaves window geometry alone");
-        tracker.refreshDisplays(expanded);
+        showDisplays(expanded);
         live.setMinimised(true);
-        require(!tracker.refreshDisplays(screens) && live.isMinimised(), "display recovery never unminimizes a window");
+        require(!showDisplays(screens) && live.isMinimised(), "display recovery never unminimizes a window");
         live.setMinimised(false);
         live.setTopLeftPosition(offscreenX, area.getY() + 50);
-        require(tracker.refreshDisplays(screens), "a deferred topology change is retried after unminimizing");
-        tracker.refreshDisplays(expanded);
+        require(showDisplays(screens), "a deferred topology change is retried after unminimizing");
+        showDisplays(expanded);
         live.setVisible(false);
         live.setTopLeftPosition(offscreenX, area.getY() + 50);
-        require(!tracker.refreshDisplays(screens) && !live.isVisible(), "hidden windows are left hidden");
+        require(!showDisplays(screens) && !live.isVisible(), "hidden windows are left hidden");
         live.setVisible(true);
-        require(tracker.refreshDisplays(screens), "hidden recovery is retried after showing the window");
+        require(showDisplays(screens), "hidden recovery is retried after showing the window");
         live.setFullScreen(true);
         const auto normal = tracker.capture().bounds;
         const auto maximizedBounds = live.getBounds();
         auto reduced = area.withTrimmedBottom(80);
-        require(tracker.refreshDisplays({reduced}) && live.isFullScreen(), "work-area changes preserve maximized state");
+        require(showDisplays({reduced}) && live.isFullScreen(), "work-area changes preserve maximized state");
         require(live.getBounds() == maximizedBounds && reduced.contains(live.getPeer()->getNonFullScreenBounds()),
             "recovery updates only the restore bounds while the OS manages the maximized frame");
         const auto restoredBounds=live.getPeer()->getNonFullScreenBounds();
@@ -140,6 +147,10 @@ static void restoredDetachedLayoutChecks() {
         live.setVisible(false); const auto hiddenBounds=live.getBounds();
         juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
         require(!live.isVisible() && live.getBounds()==hiddenBounds,"pending restore recovery does not move or show a hidden window");
+        // Let a display poll fall due before the queued correction is delivered.
+        // It used to read the real screens here and move the window off the
+        // recovered bounds, so this assertion failed whenever a tick landed there.
+        juce::Thread::sleep(600);
         live.setVisible(true);
         for (int i=0;i<40 && live.getBounds()!=restoredBounds;++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         // Showing can already restore the right rectangle. Dispatch the queued
