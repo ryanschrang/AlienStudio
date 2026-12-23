@@ -17,6 +17,8 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
+#include <vector>
 
 namespace alien::ara {
 
@@ -188,6 +190,36 @@ struct Session::State {
     std::map<std::uint64_t, std::unique_ptr<detail::model::AudioModification>> modifications;
     std::map<int, std::unique_ptr<detail::model::RegionSequence>> sequences;
     std::map<std::uint32_t, std::unique_ptr<detail::model::PlaybackRegion>> regions;
+    // Instances bound as playback renderers, each for one track. Declared after the regions, so destroyed before them.
+    struct Renderer {
+        int row{};
+        detail::model::PlaybackRendererInterface plugin;
+        std::set<std::uint32_t> playing;
+    };
+    std::map<juce::AudioPluginInstance*, Renderer> renderers;
+
+    // The regions a track's renderer should hold. ARA has no mute, so a muted region is left out.
+    static bool wanted(const PlaybackRegion& r, int row) { return r.sequence == row && !r.muted; }
+    // Takes out what `next` no longer gives this renderer, including regions about to be destroyed or re-created.
+    void release(Renderer& renderer, const Document& next, const Plan& plan) {
+        for (auto it = renderer.playing.begin(); it != renderer.playing.end();) {
+            const auto id = *it;
+            const bool stays = std::any_of(next.regions.begin(), next.regions.end(), [&](const PlaybackRegion& r) { return r.id == id && wanted(r, renderer.row); })
+                && std::none_of(plan.steps.begin(), plan.steps.end(), [&](const Step& s) { return s.op == Op::destroyRegion && s.id == id; });
+            if (stays) { ++it; continue; }
+            renderer.plugin.remove(*regions.at(id));
+            it = renderer.playing.erase(it);
+        }
+    }
+    void assign(Renderer& renderer, const Document& document) {
+        for (const auto& r : document.regions)
+            if (wanted(r, renderer.row) && renderer.playing.insert(r.id).second) renderer.plugin.add(*regions.at(r.id));
+    }
+    // One at a time: JUCE's own teardown of a renderer erases from the list it is iterating.
+    void releaseAll(Renderer& renderer) {
+        for (const auto id : renderer.playing) renderer.plugin.remove(*regions.at(id));
+        renderer.playing.clear();
+    }
 
     ARA::Host::DocumentController& dc() const { return controller->getDocumentController(); }
 
@@ -259,6 +291,8 @@ inline std::unique_ptr<Session> Session::create(juce::AudioPluginInstance& insta
 }
 
 inline Session::~Session() {
+    for (auto& [instance, renderer] : state->renderers) state->releaseAll(renderer);
+    state->renderers.clear();
     apply({});
     const juce::ARAEditGuard edit(state->dc());
     state->context.reset();
@@ -274,6 +308,7 @@ inline void Session::apply(const Document& next) {
     s.content->tempo = next.tempo;
     s.content->bars = next.bars;
     const auto find = [](const auto& list, auto matches) -> const auto& { return *std::find_if(list.begin(), list.end(), matches); };
+    for (auto& [instance, renderer] : s.renderers) s.release(renderer, next, plan);
     {
         const juce::ARAEditGuard edit(s.dc());
         if (plan.musicalContextChanged)
@@ -312,12 +347,35 @@ inline void Session::apply(const Document& next) {
     }
     for (const auto& step : plan.steps)
         if (step.op == Op::createSource) s.sources.at(step.id)->enableAudioSourceSamplesAccess(true);
+    for (auto& [instance, renderer] : s.renderers) s.assign(renderer, next);
     current = next;
 }
 
-inline bool Session::bind(juce::AudioPluginInstance&, int, juce::String&) { return false; }
-inline void Session::unbind(juce::AudioPluginInstance&) {}
-inline std::vector<std::uint32_t> Session::rendered() const { return {}; }
+inline bool Session::bind(juce::AudioPluginInstance& instance, int row, juce::String& error) {
+    if (state->renderers.count(&instance) != 0) { error = "The instance is already bound."; return false; }
+    const auto roles = ARA::kARAPlaybackRendererRole | ARA::kARAEditorRendererRole | ARA::kARAEditorViewRole;
+    const auto extension = state->controller->bindDocumentToPluginInstance(instance, roles, roles);
+    if (!extension.isValid()) { error = "The plug-in refused to join the ARA document."; return false; }
+    auto plugin = extension.getPlaybackRendererInterface();
+    if (!plugin.isValid()) { error = "The plug-in cannot play ARA regions."; return false; }
+    auto& renderer = state->renderers[&instance];
+    renderer = {row, std::move(plugin), {}};
+    state->assign(renderer, current);
+    return true;
+}
+
+inline void Session::unbind(juce::AudioPluginInstance& instance) {
+    const auto found = state->renderers.find(&instance);
+    if (found == state->renderers.end()) return;
+    state->releaseAll(found->second);
+    state->renderers.erase(found);
+}
+
+inline std::vector<std::uint32_t> Session::rendered() const {
+    std::set<std::uint32_t> ids;
+    for (const auto& [instance, renderer] : state->renderers) ids.insert(renderer.playing.begin(), renderer.playing.end());
+    return {ids.begin(), ids.end()};
+}
 
 inline juce::MemoryBlock Session::save() {
     juce::MemoryBlock data;
