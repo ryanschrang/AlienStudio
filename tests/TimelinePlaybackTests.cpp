@@ -1078,6 +1078,28 @@ template <class Test> static void timed(const char* name, Test test) {
 }
 
 
+// PARITY-38: a region an ARA plug-in renders makes no sound from the engine's own clip player.
+static void externallyRenderedTests() {
+    const auto clip = makeSine(2);
+    auto song = newSong(2); song->clips[0][0].audio = &clip;
+    auto theirs = regionOf(0, 0, 0, ticksPerBar); theirs.araRendered = true;
+    place(*song, theirs);
+    const auto ours = place(*song, regionOf(0, 0, ticksPerBar, ticksPerBar));
+    Rig rig; rig.publish(song); rig.seek(0); rig.play(); rig.render(barFrames);
+    require(rig.energy(0, barFrames - 200) == 0, "an ARA region is left to the plug-in");
+    rig.render(barFrames / 2);
+    require(rig.energy(barFrames, barFrames + barFrames / 2) > 100, "the region after it still plays");
+    // Handing the playing region to the plug-in silences it; taking it back brings it back.
+    auto taken = std::make_shared<alien::ArrangementPlayback>(*song);
+    for (auto& r : taken->timeline.regions) if (r.id == ours) r.araRendered = true;
+    rig.publish(taken); rig.render(2000);
+    const auto from = static_cast<long>(rig.out.size());
+    rig.render(2000);
+    require(rig.energy(from, from + 2000) == 0, "a playing region handed to the plug-in stops");
+    rig.publish(song); rig.render(4000);
+    require(rig.energy(from + 3000, from + 5000) > 1, "and plays again when it is handed back");
+}
+
 static void automationPlaybackTests() {
     auto clip = makeSine(2);
     auto song = newSong(1); song->clips[0][0].audio = &clip;
@@ -1857,6 +1879,7 @@ int main() {
     timed("loops", loopTests);
     timed("rack lanes", rackLaneTests);
     timed("audio", audioTests);
+    timed("externally rendered", externallyRenderedTests);
     timed("live edits", liveEditTests);
     timed("placement clips", placementClipTests);
     timed("exactness", exactnessTests);

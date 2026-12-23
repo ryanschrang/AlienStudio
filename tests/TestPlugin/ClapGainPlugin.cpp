@@ -1,6 +1,7 @@
 // Minimal CLAP plugins for ClapHostTests: an audio effect (stereo in, stereo out, one parameter "Gain", 0..2, default 1,
 // state that is the gain as four bytes), a note-driven test instrument (a square wave per held key, no envelope, so a
-// test can predict every sample; the same Gain parameter is its level), and a note effect the host must refuse.
+// test can predict every sample; the same Gain parameter is its level), a note effect the host must refuse, and a panel
+// (the gain effect again) whose GUI can only be embedded in a host window.
 // No JUCE: it is plain CLAP, as a third-party plugin would be.
 #include <clap/clap.h>
 
@@ -8,6 +9,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 constexpr clap_id gainId = 7;
@@ -34,6 +42,9 @@ const clap_plugin_descriptor_t synthDescriptor = {CLAP_VERSION_INIT, "org.aliens
 const char* const noteFxFeatures[] = {CLAP_PLUGIN_FEATURE_NOTE_EFFECT, nullptr};
 const clap_plugin_descriptor_t noteFxDescriptor = {CLAP_VERSION_INIT, "org.alienstudio.test.notefx", "Alien CLAP Note Effect", "Alien Studio", "", "", "",
                                                    "1.0", "Test note effect (not hosted)", noteFxFeatures};
+
+const clap_plugin_descriptor_t panelDescriptor = {CLAP_VERSION_INIT, "org.alienstudio.test.panel", "Alien CLAP Panel", "Alien Studio", "", "", "",
+                                                  "1.0", "Test effect with an embedded GUI", features};
 
 Gain& self(const clap_plugin_t* p) { return *static_cast<Gain*>(p->plugin_data); }
 
@@ -199,6 +210,78 @@ const clap_plugin_gui_t gui = {guiSupported, nullptr, guiCreate, guiDestroy,
     [](const clap_plugin_t*, uint32_t, uint32_t) { return false; }, [](const clap_plugin_t*, const clap_window_t*) { return false; },
     [](const clap_plugin_t*, const clap_window_t*) { return false; }, [](const clap_plugin_t*, const char*) {}, guiShow, guiHide};
 
+// The panel's embedded GUI: fixed steps of 10 pixels, between 200x100 and 800x600. Like a real plugin it puts a child
+// window of its own into the window the host gives it.
+struct Panel {
+    int created = 0, parented = 0, destroyed = 0, shown = 0, exists = 0;
+    uint32_t width = 320, height = 200;
+    double scale = 1.0;
+    void* parent = nullptr;
+    void* child = nullptr;
+    const clap_host_t* host = nullptr;
+} panel;
+
+void panelFit() {
+#ifdef _WIN32
+    if (panel.child != nullptr) SetWindowPos(static_cast<HWND>(panel.child), nullptr, 0, 0, static_cast<int>(panel.width), static_cast<int>(panel.height), SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
+}
+bool panelSupported(const clap_plugin_t*, const char*, bool floating) { return !floating; }
+bool panelCreate(const clap_plugin_t* p, const char*, bool floating) {
+    if (floating || panel.exists != 0) return false;
+    panel.host = self(p).host;
+    ++panel.created;
+    panel.exists = 1;
+    panel.width = 320; panel.height = 200;
+    panel.parent = nullptr;
+    return true;
+}
+void panelDestroy(const clap_plugin_t*) {
+#ifdef _WIN32
+    if (panel.child != nullptr && IsWindow(static_cast<HWND>(panel.child))) DestroyWindow(static_cast<HWND>(panel.child));
+#endif
+    panel.child = nullptr;
+    panel.parent = nullptr;
+    panel.exists = 0;
+    ++panel.destroyed;
+}
+bool panelScale(const clap_plugin_t*, double scale) { panel.scale = scale; return true; }
+bool panelSize(const clap_plugin_t*, uint32_t* width, uint32_t* height) { *width = panel.width; *height = panel.height; return true; }
+bool panelCanResize(const clap_plugin_t*) { return true; }
+bool panelHints(const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; }
+bool panelAdjust(const clap_plugin_t*, uint32_t* width, uint32_t* height) {
+    const auto fit = [](uint32_t v, uint32_t low, uint32_t high) { v = v / 10 * 10; return v < low ? low : v > high ? high : v; };
+    *width = fit(*width, 200, 800);
+    *height = fit(*height, 100, 600);
+    return true;
+}
+bool panelSetSize(const clap_plugin_t*, uint32_t width, uint32_t height) {
+    if (panel.exists == 0) return false;
+    panel.width = width; panel.height = height;
+    panelFit();
+    return true;
+}
+bool panelSetParent(const clap_plugin_t*, const clap_window_t* window) {
+    if (panel.exists == 0 || window == nullptr) return false;
+    ++panel.parented;
+#ifdef _WIN32
+    if (std::strcmp(window->api, CLAP_WINDOW_API_WIN32) != 0 || !IsWindow(static_cast<HWND>(window->win32))) return false;
+    panel.parent = window->win32;
+    panel.child = CreateWindowExA(0, "STATIC", "panel", WS_CHILD | WS_VISIBLE, 0, 0, static_cast<int>(panel.width), static_cast<int>(panel.height),
+                                  static_cast<HWND>(window->win32), nullptr, nullptr, nullptr);
+    return panel.child != nullptr;
+#else
+    panel.parent = window->ptr;
+    return panel.parent != nullptr;
+#endif
+}
+bool panelTransient(const clap_plugin_t*, const clap_window_t*) { return false; }
+void panelTitle(const clap_plugin_t*, const char*) {}
+bool panelShow(const clap_plugin_t*) { ++panel.shown; return true; }
+bool panelHide(const clap_plugin_t*) { return true; }
+const clap_plugin_gui_t panelGui = {panelSupported, nullptr, panelCreate, panelDestroy, panelScale, panelSize, panelCanResize, panelHints,
+                                    panelAdjust, panelSetSize, panelSetParent, panelTransient, panelTitle, panelShow, panelHide};
+
 const void* pExtension(const clap_plugin_t* p, const char* id) {
     if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) return &audioPorts;
     if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0 && self(p).synth) return &notePorts;
@@ -206,23 +289,25 @@ const void* pExtension(const clap_plugin_t* p, const char* id) {
     if (std::strcmp(id, CLAP_EXT_STATE) == 0) return &state;
     if (std::strcmp(id, CLAP_EXT_LATENCY) == 0) return &latency;
     if (std::strcmp(id, CLAP_EXT_GUI) == 0 && self(p).synth) return &gui;
+    if (std::strcmp(id, CLAP_EXT_GUI) == 0 && p->desc == &panelDescriptor) return &panelGui;
     return nullptr;
 }
 void pMainThread(const clap_plugin_t*) {}
 
-uint32_t factoryCount(const clap_plugin_factory_t*) { return 3; }
+uint32_t factoryCount(const clap_plugin_factory_t*) { return 4; }
 const clap_plugin_descriptor_t* factoryDescriptor(const clap_plugin_factory_t*, uint32_t index) {
-    return index == 0 ? &descriptor : index == 1 ? &synthDescriptor : index == 2 ? &noteFxDescriptor : nullptr;
+    return index == 0 ? &descriptor : index == 1 ? &synthDescriptor : index == 2 ? &noteFxDescriptor : index == 3 ? &panelDescriptor : nullptr;
 }
 const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host, const char* id) {
     const bool gain = std::strcmp(id, descriptor.id) == 0;
     const bool synth = std::strcmp(id, synthDescriptor.id) == 0;
     const bool noteFx = std::strcmp(id, noteFxDescriptor.id) == 0;
-    if (!gain && !synth && !noteFx) return nullptr;
+    const bool panelFx = std::strcmp(id, panelDescriptor.id) == 0;
+    if (!gain && !synth && !noteFx && !panelFx) return nullptr;
     auto* g = new Gain{};
     g->host = host;
     g->synth = synth;
-    g->plugin = {gain ? &descriptor : synth ? &synthDescriptor : &noteFxDescriptor, g, pInit, pDestroy, pActivate, pNoop, pStart, pNoop, pReset, pProcess, pExtension, pMainThread};
+    g->plugin = {gain ? &descriptor : synth ? &synthDescriptor : noteFx ? &noteFxDescriptor : &panelDescriptor, g, pInit, pDestroy, pActivate, pNoop, pStart, pNoop, pReset, pProcess, pExtension, pMainThread};
     return &g->plugin;
 }
 const clap_plugin_factory_t factory = {factoryCount, factoryDescriptor, factoryCreate};
@@ -243,6 +328,24 @@ extern "C" CLAP_EXPORT int alien_test_gui_count(int index) {
         return 1;
     }
     return index >= 0 && index < 5 ? guiCounts[index] : -1;
+}
+
+// The panel's GUI as the host test sees it: 0 created, 1 parented, 2 destroyed, 3 width, 4 height, 5 scale in percent,
+// 6 exists now, 7 shown.
+extern "C" CLAP_EXPORT int alien_test_panel_value(int index) {
+    const int values[] = {panel.created, panel.parented, panel.destroyed, static_cast<int>(panel.width), static_cast<int>(panel.height),
+                          static_cast<int>(panel.scale * 100.0 + 0.5), panel.exists, panel.shown};
+    return index >= 0 && index < 8 ? values[index] : -1;
+}
+extern "C" CLAP_EXPORT void* alien_test_panel_window(int child) { return child != 0 ? panel.child : panel.parent; }
+// The plugin asks its host for a new size, or says its window is gone.
+extern "C" CLAP_EXPORT int alien_test_panel_request(int width, int height) {
+    const auto* host = panel.host;
+    const auto* hostGui = host != nullptr ? static_cast<const clap_host_gui_t*>(host->get_extension(host, CLAP_EXT_GUI)) : nullptr;
+    if (hostGui == nullptr || !hostGui->request_resize(host, static_cast<uint32_t>(width), static_cast<uint32_t>(height))) return 0;
+    panel.width = static_cast<uint32_t>(width); panel.height = static_cast<uint32_t>(height);
+    panelFit();
+    return 1;
 }
 
 extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {CLAP_VERSION_INIT, entryInit, entryDeinit, entryFactory};

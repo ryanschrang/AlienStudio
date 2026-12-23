@@ -846,7 +846,7 @@ public:
     ControllerDraw getControllerDraw() const noexcept { return controllerDraw; }
     void setNoteLane(NoteLane lane) {
         if (!controllerLanesAvailable && static_cast<int>(lane) >= controllerLaneFirst) return;
-        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::programChange || lane == noteLane) return;
+        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::polyPressureLast || lane == noteLane) return;
         if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
         if (const auto at = std::find(shownLanes.begin(), shownLanes.end(), lane); at != shownLanes.end())
             activeLane = static_cast<std::size_t>(at - shownLanes.begin());
@@ -877,7 +877,11 @@ public:
         case MidiControllerPoint::pitchBend: return "Pitch Bend";
         case MidiControllerPoint::channelPressure: return "Channel Pressure";
         case MidiControllerPoint::programChange: return "Program Change";
-        default: if (controller >= 0) return "CC " + juce::String(controller); break;
+        default:
+            if (MidiControllerPoint::isPolyPressure(controller))
+                return "Key pressure " + noteName(MidiControllerPoint::polyKey(controller));
+            if (controller >= 0) return "CC " + juce::String(controller);
+            break;
         }
         switch (lane) {
         case NoteLane::velocity: return "Velocity";
@@ -2196,6 +2200,16 @@ private:
         lanes.addSeparator();
         for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure,
                                MidiControllerPoint::programChange}) addController(lanes, controller);
+        juce::PopupMenu pressureKeys;   // PARITY-41: one lane per key, an octave to a submenu
+        for (int first = 0; first < 128; first += 12) {
+            juce::PopupMenu octave;
+            const int last = std::min(first + 11, 127);
+            for (int key = first; key <= last; ++key) addController(octave, MidiControllerPoint::polyPressure(key));
+            pressureKeys.addSubMenu(noteName(first) + " - " + noteName(last), octave,
+                                    true, nullptr, MidiControllerPoint::isPolyPressure(activeController())
+                                        && MidiControllerPoint::polyKey(activeController()) / 12 == first / 12);
+        }
+        lanes.addSubMenu("Key pressure", pressureKeys);
         for (int first = 0; first < MidiControllerPoint::pitchBend; first += 16) {
             juce::PopupMenu group;
             for (int controller = first; controller < first + 16; ++controller) addController(group, controller);
@@ -2211,7 +2225,7 @@ private:
         }
         if (action == addLaneMenuId) { addNoteLane(); return true; }
         if (action == removeLaneMenuId) { removeNoteLane(); return true; }
-        if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::programChange) {
+        if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::polyPressureLast) {
             setNoteLane(static_cast<NoteLane>(action - controllerMenuBase + controllerLaneFirst));
             return true;
         }

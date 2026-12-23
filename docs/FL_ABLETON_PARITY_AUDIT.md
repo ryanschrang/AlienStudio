@@ -98,10 +98,10 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-35` | Tier 4 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | AI / Audio Tooling | Medium | Medium | None | Done |
 | `PARITY-36` | Tier 4 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Export & Delivery | Medium | Medium | Optional | Partial: left: split mono, and stems rendered in the same pass as the copies |
 | `PARITY-37` | Tier 4 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Mixing & Sound Design | Medium | High | Yes | Partial: left: frequency-split and mid/side chains, a modular patcher (parallel chains are in) |
-| `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Partial: left: ARA2 host, embedded CLAP GUIs, VST2 (CLAP instruments and floating editors are in) |
+| `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Partial: left: ARA2 host (CLAP instruments and embedded and floating editors are in; VST2 is not planned) |
 | `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Partial: left: vibrato and formant editing, note stretching, an audio and spectral editor (note pitch and timing editing are in) |
 | `PARITY-40` | Tier 5 | Customizable Keymaps, Themes / Skins & Interface Scaling | Customization & A11y | Low | Medium | None | Done |
-| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged) |
+| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Implemented: poly aftertouch is drawn in Piano Roll lanes and played, SysEx librarian and MIDI 2.0 transport are in; Windows hand check pending (owner check) |
 | `PARITY-42` | Tier 5 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Extensibility & Collab | Low | Medium–High | Optional | Partial: left: collaboration sync and merging (project diff and script console are in) |
 | `PARITY-43` | Tier 5 | Video Track & Timecode Scoring Workflow | Scoring & Post | Low | High | Yes | Not started |
 
@@ -427,11 +427,12 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Current Code Touchpoints:** `src/PluginState.h:180-210`, `src/PluginHost.h`, `src/ToneEngine.h`, `src/PluginPanel.h`, `src/CommandEngine.h`.
 - **Suggested Tests & Acceptance:** Parallel branch PDC alignment tests (impulse test across asymmetrical branch latencies), dry/wet summing tests, cycle-free graph validation, and zero audio-callback allocation verification.
 
-### `PARITY-38` — Additional Plugin Standards (CLAP, ARA2, VST2) & Out-of-Process Plugin Sandboxing
-- **Area:** Plugin Ecosystem & Stability | **Priority:** Medium | **Effort:** High | **Format Bump:** Optional | **Status:** Partial: left: ARA2 host, embedded CLAP GUIs, VST2 (CLAP instruments and floating editors are in)
+### `PARITY-38` — Additional Plugin Standards (CLAP, ARA2) & Out-of-Process Plugin Sandboxing
+- **Area:** Plugin Ecosystem & Stability | **Priority:** Medium | **Effort:** High | **Format Bump:** Optional | **Status:** Partial: left: ARA2 host (CLAP instruments and embedded and floating editors are in; VST2 is not planned)
 - **Confidence:** `Confirmed from repo code/docs` (`CMakeLists.txt:37` defines only `JUCE_PLUGINHOST_VST3=1`; `src/FaultGuard.h:13-16` warns it provides in-process containment only, not process isolation; `docs/COMPETITIVE_AUDIT.md` A4/B7)
 - **What it does:** Adds **CLAP** hosting (open standard supporting per-note polyphonic modulation, thread-pool, fast scan), optional **ARA2** integration (for Melodyne/Vocalign direct clip sync), and an **Out-of-Process Plugin Sandbox** (worker process + shared memory ring buffers so a crashing third-party plugin never brings down the DAW or loses unsaved audio).
 - **Trigger / Inputs / Expected Output:** Producer enables `Sandbox Plugins` in Preferences or scans `.clap` instruments/FX; a buggy third-party plugin triggers a segfault inside a session. Expected output: only that plugin worker process restarts/shows a crash banner while Alien Studio's transport, audio engine, and unsaved project remain completely intact.
+- **Not planned:** VST2 hosting. Steinberg no longer licenses the VST2 SDK and we hold no licence (decided 2026-12-22).
 - **Current Code Touchpoints:** `CMakeLists.txt:37,79`, `src/FaultGuard.h:13-16`, `src/PluginHost.h`, `src/PluginScan.h` / `src/PluginPanel.h`.
 - **Suggested Tests & Acceptance:** CLAP scan/parameter/poly-mod integration tests (with minimal open-source test CLAP), simulated worker-process crash & recovery tests, IPC shared-memory latency/lock-free checks. Requires real commercial plugin QA on Windows.
 
@@ -458,7 +459,7 @@ Lower urgency relative to core music-making, valuable as the ecosystem matures.
 - **Suggested Tests & Acceptance:** Keymap conflict-detection & JSON round-trip tests, theme fallback on corrupt user JSON, UI scale layout bounds checks.
 
 ### `PARITY-41` — Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP)
-- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged)
+- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Implemented: poly aftertouch is drawn in Piano Roll lanes and played, SysEx librarian and MIDI 2.0 transport are in; Windows hand check pending (owner check)
 - **Confidence:** `Confirmed from repo code/docs` (`src/MidiInputEngine.h:13-16` drops `0xA0` poly pressure, `0xC0` program change, `0xF0` SysEx; `docs/COMPETITIVE_AUDIT.md` C10)
 - **What it does:** Passes **Polyphonic Aftertouch (`0xA0`)** and **Program/Bank Change (`0xC0` / CC 0+32)** through MIDI input, Piano Roll clips, and hardware/VST3 outputs; allows bounded **SysEx** device dump/handshake (hardware synth patch librarian); and prepares an optional **MIDI 2.0 / UMP** transport abstraction (high-res 32-bit velocity/CC/per-note pitch).
 - **Trigger / Inputs / Expected Output:** User plays a poly-aftertouch controller (e.g., Launchpad Pro / Osmose / Hydrasynth) or inserts a `Program Change` marker at bar 17 for an external synth. Expected output: per-note pressure modulates MPE/poly-AT instruments cleanly, program changes transmit in order on play/seek, and hardware responds accurately.

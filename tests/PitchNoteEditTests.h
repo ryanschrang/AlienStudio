@@ -18,7 +18,94 @@ static std::shared_ptr<alien::SessionAudioClip> twoNoteClip(double first, double
     return clip;
 }
 
+// A tone whose pitch swings `depth` semitones either way around 440 Hz, 5.5 times a second, for two seconds.
+static std::shared_ptr<alien::SessionAudioClip> vibratoClip(double depth) {
+    auto clip = sineClip(48000.0, 440.0, 2.0, 1);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < clip->frames; ++i) {
+        clip->left[i] = static_cast<float>(0.4 * std::sin(phase));
+        phase += 2.0 * 3.141592653589793 * 440.0 * std::exp2(depth * std::sin(2.0 * 3.141592653589793 * 5.5 * static_cast<double>(i) / 48000.0) / 12.0) / 48000.0;
+    }
+    clip->buildWaveform();
+    return clip;
+}
+
+// Half the swing of a note's pitch curve, in semitones, leaving out its first and last 50 ms.
+static double curveSwing(const alien::pitch_notes::Note& note) {
+    if (note.curve.size() < 30) return -1.0;
+    const auto range = std::minmax_element(note.curve.begin() + 10, note.curve.end() - 10);
+    return 0.5 * (*range.second - *range.first);
+}
+
+// A voice-like tone: harmonics of `f0` under a resonance (formant) at 1000 Hz.
+static std::shared_ptr<alien::SessionAudioClip> formantClip(double f0) {
+    auto clip = sineClip(48000.0, f0, 1.0, 1);
+    for (std::size_t i = 0; i < clip->frames; ++i) {
+        double sum = 0.0;
+        for (int k = 1; k <= 15; ++k) sum += std::exp(-0.5 * std::pow((k * f0 - 1000.0) / 250.0, 2.0)) * std::sin(2.0 * 3.141592653589793 * k * f0 * static_cast<double>(i) / 48000.0);
+        clip->left[i] = static_cast<float>(0.2 * sum);
+    }
+    clip->buildWaveform();
+    return clip;
+}
+
+// The amplitude-weighted mean frequency of the harmonics of `f0` up to 3 kHz, between 0.25 and 0.75 seconds.
+static double harmonicCentre(const alien::SessionAudioClip& clip, double f0) {
+    double weighted = 0.0, total = 0.0;
+    for (int k = 1; k * f0 < 3000.0; ++k) {
+        double re = 0.0, im = 0.0;
+        for (std::size_t i = 12000; i < 36000; ++i) {
+            const double angle = 2.0 * 3.141592653589793 * k * f0 * static_cast<double>(i) / 48000.0;
+            re += clip.sampleAt(0, i) * std::cos(angle); im += clip.sampleAt(0, i) * std::sin(angle);
+        }
+        const double size = std::hypot(re, im);
+        weighted += size * k * f0; total += size;
+    }
+    return total > 0.0 ? weighted / total : 0.0;
+}
+
+static void pitchNoteCurveChecks() {
+    namespace pn = alien::pitch_notes;
+    // A wide vibrato is still one note, and its curve is kept.
+    const auto wide = vibratoClip(0.8);
+    const auto wideNotes = pn::detect(*wide);
+    require(wideNotes.size() == 1, "a vibrato of 80 cents either way is one note");
+    if (wideNotes.size() == 1) require(std::abs(curveSwing(wideNotes[0]) - 0.8) < 0.15 && std::abs(wideNotes[0].midi - 69.0) < 0.2, "the note keeps its pitch curve");
+
+    const auto input = vibratoClip(0.4);
+    const auto notes = pn::detect(*input);
+    require(notes.size() == 1, "one note with vibrato");
+    if (notes.size() == 1) {
+        const auto depth = [&](double factor) {
+            const auto out = pn::render(*input, {{notes[0].start, notes[0].end, 0.0, factor}});
+            const auto found = out ? pn::detect(*out) : std::vector<pn::Note>{};
+            const double swing = found.size() == 1 ? curveSwing(found[0]) : -1.0;
+            if (found.size() == 1) require(std::abs(found[0].midi - 69.0) < 0.2, "changing the depth keeps the note's pitch");
+            std::cout << "vibrato depth " << factor << ": swing " << swing << " st in " << found.size() << " note(s)" << std::endl;
+            return swing;
+        };
+        const double flat = depth(0.0), doubled = depth(2.0);
+        require(flat >= 0.0 && flat < 0.1, "no depth leaves the note flat");
+        require(std::abs(doubled - 0.8) < 0.15, "double depth doubles the swing");
+        require(!pn::render(*input, {{notes[0].start, notes[0].end, 0.0, 2.5}}) && !pn::render(*input, {{notes[0].start, notes[0].end, 0.0, -0.1}}), "depth outside 0 to 200% is refused");
+    }
+
+    // Shifting keeps the formant where it was (resampling would move it to 1335 Hz).
+    const auto voice = formantClip(200.0);
+    const auto shifted = pn::render(*voice, {{0, voice->frames, 5.0}});
+    require(shifted != nullptr, "the voice renders");
+    if (shifted) {
+        const double up = 200.0 * std::exp2(5.0 / 12.0), centre = harmonicCentre(*shifted, up);
+        std::cout << "formant centre " << harmonicCentre(*voice, 200.0) << " Hz before, " << centre << " Hz five semitones up" << std::endl;
+        require(centre > 880.0 && centre < 1120.0, "the formant stays put");
+        const auto found = pn::detect(*shifted);
+        require(found.size() == 1 && std::abs(found[0].midi - (69.0 + 12.0 * std::log2(up / 440.0))) < 0.15, "and the pitch moves");
+    }
+    std::cout << "PASS: pitch curves, vibrato depth and formants" << std::endl;
+}
+
 static void pitchNoteEditChecks() {
+    pitchNoteCurveChecks();
     namespace cmd = alien::command;
     namespace pn = alien::pitch_notes;
     // Detection: two notes, A 440 (MIDI 69) and E 330 (about 64.4), bounded at the silence.

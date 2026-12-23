@@ -1617,7 +1617,7 @@ const alien::timeline::Region* ToneEngine::crossfadePartner(std::size_t track, c
 
 void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& region) noexcept {
     const auto* left = crossfadePartner(track, region);
-    if (left == nullptr) return;
+    if (left == nullptr || left->araRendered) return;
     const auto* audio = song->clipFor(*left, track).audio;
     if (audio->streamed() && (left->reversed || left->loopSource)) return;   // as startTrackRegion: no reverse/loop streaming
     auto& tail = tails[track];
@@ -1846,7 +1846,7 @@ void ToneEngine::syncTrack(std::size_t track) noexcept {
 
 void ToneEngine::noteUpcoming(TimelineLane& lane, std::size_t track, const alien::timeline::Region* next) noexcept {
     lane.nextAudio = nullptr; lane.prefetchAt = -1.0; lane.prefetched = false;
-    if (next == nullptr || next->muted || next->liveWarp()) return;
+    if (next == nullptr || next->muted || next->araRendered || next->liveWarp()) return;
     const auto& clip = song->clipFor(*next, track);
     if (clip.audio == nullptr || !clip.audio->streamed()) return;
     lane.nextAudio = clip.audio; lane.nextAudioOffset = next->audioOffset;
@@ -1888,7 +1888,7 @@ void ToneEngine::launchWaiting(std::size_t track) noexcept {
 void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*& upcoming) noexcept {
     auto& lane = trackLanes[track];
     const auto* region = regionNow(static_cast<int>(track), lane.boundary, &upcoming);
-    if (region != nullptr && region->muted) region = nullptr;
+    if (region != nullptr && (region->muted || region->araRendered)) region = nullptr;
     if (region == nullptr) {
         if (lane.active) clearTrack(track, false);
         return;
@@ -2869,6 +2869,8 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
         else if (controller == 7) trackSynths[track].setVolume(synthChannel, value);         // PARITY-06
         else if (controller == 11) trackSynths[track].setExpressionLevel(synthChannel, value);
         else if (controller == 64) trackSynths[track].setSustain(synthChannel, value);
+        else if (alien::MidiControllerPoint::isPolyPressure(controller))   // PARITY-41
+            trackSynths[track].setKeyPressure(synthChannel, alien::MidiControllerPoint::polyKey(controller), value);
     };
     if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
     if ((control.channels & ~1u) != 0) apply(0);

@@ -1,4 +1,5 @@
 #pragma once
+#include "ForeignExport.h"
 #include "ProjectPreview.h"
 #include <span>
 #include "DrumStretch.h"
@@ -996,6 +997,8 @@ private:
         std::size_t decodedBytes{};
         std::vector<MissingMedia> missing; // referenced audio that could not be loaded; the project still opens
         juce::String error;
+        bool imported{};                // REQ-30: from another DAW's file, so it opens unsaved
+        juce::StringArray importNotes;  // what did not come across
     };
 
     static juce::String ui8(const char* bytes) { return juce::String(juce::CharPointer_UTF8(bytes)); }
@@ -1003,6 +1006,7 @@ private:
 
     // Worker thread.
     static LoadResult loadProjectFile(const juce::File& file, bool shared);
+    static void loadProjectMedia(const juce::File& file, LoadResult& result);
 public:
     // REQ-08: another project, loaded off the message thread with its audio, to import tracks from. `done` gets
     // nullptr and the reason when it cannot be read. `notes` of the import are those project_import::apply gives.
@@ -1010,6 +1014,16 @@ public:
     void chooseProjectToImportFrom(ImportSourceReady done);
     void loadImportSource(const juce::File& file, ImportSourceReady done);
     bool applyImportTracksCommand(const project_import::Request& request);
+    // REQ-30: another DAW's project, opened as a new unsaved session. `known` are the scanned plugins to match against.
+    // onImportReport then gets what did not come across (empty: everything did).
+    void chooseForeignProject(juce::Array<juce::PluginDescription> known);
+    void openForeignProject(const juce::File& file, juce::Array<juce::PluginDescription> known);
+    std::function<void(const juce::File&, const juce::StringArray& notes)> onImportReport;
+    // REQ-30: the session as a save would write it, then written as another DAW's project on a worker.
+    // `snapshot` says why in the status line when it cannot; `done` gets what was left out, or the error.
+    bool snapshotSession(SessionProjectData& out);
+    void writeForeignProject(const juce::File& file, SessionProjectData data, foreign_export::PluginIdentities plugins,
+                             std::function<void(const juce::StringArray& notes, const juce::String& error)> done);
 private:
 
     void beginProjectOpen(const juce::File& file, bool recovered, bool shared);
