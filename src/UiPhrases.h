@@ -65,7 +65,7 @@ inline constexpr Phrase phrases[] = {
     // Lanes
     {"CC 1 Modulation", "CC 1 Modulación"}, {"CC 7 Volume", "CC 7 Volumen"}, {"CC 11 Expression", "CC 11 Expresión"},
     {"CC 64 Sustain", "CC 64 Pedal de sustain"}, {"Pitch Bend", "Rueda de tono"},
-    {"Channel Pressure", "Presión de canal"}, {"Program Change", "Cambio de programa"},
+    {"Channel Pressure", "Presión de canal"}, {"Key pressure", "Presión por tecla"}, {"Program Change", "Cambio de programa"},
     {"MPE pressure", "Presión MPE"}, {"MPE pitch bend", "Tono MPE"}, {"MPE slide", "Deslizamiento MPE"},
 };
 
