@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Project diff: Tools > Script Console > Compare... lists what differs between a saved project and the open one (ProjectDiffTests). Three-way merge core (src/ProjectMerge.h, ProjectMergeTests): one-sided changes apply, both-sided changes are conflicts, result passes the normal project load. Not built: the Merge button, copying the other copy's audio files, collaboration sync. Windows hand check pending.
+status-state: done
+status-evidence: Compare and Merge in Tools > Script Console: project diff (ProjectDiffTests), three-way merge with mine/theirs choices, and copying of the other copy's audio into a new project (src/ProjectMerge.h, src/ProjectMergeFiles.h, src/ProjectMergeView.h, ProjectMergeTests). Live co-editing is REQ-32. Not tried on real projects from two computers.
