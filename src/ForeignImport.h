@@ -3,13 +3,14 @@
 // REQ-30: opens another DAW's project as a session. Worker thread. Plugins are matched against the ones this
 // computer has already scanned; nothing is loaded here.
 
+#include "AbletonImport.h"
 #include "DawProjectFile.h"
 #include "ForeignProject.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace alien::foreign_import {
 
-inline constexpr const char* wildcard = "*.dawproject";
+inline constexpr const char* wildcard = "*.dawproject;*.als";
 
 // The scanned plugin a file means, or nullptr. CLAP ids survive in PluginDescription::uniqueId (ClapHost.h). VST3
 // class ids do not, so a VST3 is matched by name, and by maker when both say one.
@@ -51,12 +52,27 @@ inline juce::File mediaFolder(const juce::File& file) {
     return parent.getNonexistentChildFile(name, "", true);
 }
 
+// A sample a Live set names: in its project folder first, else where the set says it was.
+inline juce::String abletonMedia(const juce::File& set, const juce::String& relative, const juce::String& absolute) {
+    if (relative.isNotEmpty() && !juce::File::isAbsolutePath(relative) && dawproject::usableOutsidePath(relative))
+        for (const auto& folder : {set.getParentDirectory(), set.getParentDirectory().getParentDirectory()})
+            if (const auto file = folder.getChildFile(relative); file.existsAsFile()) return file.getFullPathName();
+    if (juce::File::isAbsolutePath(absolute) && dawproject::usableOutsidePath(absolute))
+        if (const juce::File file(absolute); file.existsAsFile()) return file.getFullPathName();
+    return {};
+}
+
 inline foreign::Built load(const juce::File& file, const juce::Array<juce::PluginDescription>& known) {
     foreign::Built built;
     foreign::Project project;
     const auto plugin = [&known](const dawproject::PluginRef& ref, PluginState& state) { return resolve(known, ref, state); };
     if (!file.existsAsFile()) built.error = "The file does not exist.";
-    else if (dawproject::open(file, mediaFolder(file), plugin, project, built.error)) return foreign::build(project);
+    else if (file.hasFileExtension("als")) {
+        ableton::Context context;
+        context.plugin = plugin;
+        context.media = [&file](const juce::String& relative, const juce::String& absolute) { return abletonMedia(file, relative, absolute); };
+        if (ableton::open(file, context, project, built.error)) return foreign::build(project);
+    } else if (dawproject::open(file, mediaFolder(file), plugin, project, built.error)) return foreign::build(project);
     return built;
 }
 
