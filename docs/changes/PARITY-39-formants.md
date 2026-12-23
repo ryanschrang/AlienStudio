@@ -1,0 +1,2 @@
+checklist-id: PITCH-01
+checklist: PARITY-39: formants on their own. "Edit note pitch..." has a third slider per note that moves its formants (vowel colour) by up to 12 semitones either way without changing its pitch or length, alone or together with a pitch move and vibrato depth (src/PitchNotes.h, src/SessionView.h; CommandEngineTests, SessionViewTests). Notes whose formants are not moved render exactly as before. Not heard on real vocals.
