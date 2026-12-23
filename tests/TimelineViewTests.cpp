@@ -1804,6 +1804,44 @@ static void tempoChecks() {
         "an audio clip's length on the song follows the tempo where it is placed");
 }
 
+// ---- PARITY-33: the tempo lane under the Song --------------------------------------------------------
+static void tempoLaneChecks() {
+    Rig rig;
+    rig.song();
+    rig.c.setSnap(Snap::bar);
+    require(!rig.view.tempoLaneShown(), "the tempo lane starts hidden");
+    rig.view.setTempoLaneShown(true);
+    auto& lane = rig.view.tempoLane();
+    require(rig.view.tempoLaneShown() && lane.getHeight() > 40, "and can be shown");
+    const auto at = [&](std::int64_t tick, double bpm) { return lane.pointFor(tick, bpm).roundToInt(); };
+    const auto click = [&](juce::Point<int> p, juce::ModifierKeys mods) { lane.mouseDown(mouse(lane, p, mods)); lane.mouseUp(mouse(lane, p, mods)); };
+    const auto drag = [&](juce::Point<int> from, std::vector<juce::Point<int>> via, juce::ModifierKeys mods) {
+        lane.mouseDown(mouse(lane, from, mods));
+        for (const auto& p : via) lane.mouseDrag(mouse(lane, p, mods, 1, true));
+        lane.mouseUp(mouse(lane, via.empty() ? from : via.back(), mods, 1, true));
+    };
+    const auto before = rig.t();
+    click(at(2 * bar, 140), leftButton);
+    require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].tick == 2 * bar && std::abs(rig.t().tempoChanges[0].bpm - 140) <= 2,
+        "a click adds a tempo change at the snapped tick");
+    require(rig.oneUndoRestores(before, true), "adding from the lane is one undo step");
+    const double placed = rig.t().tempoChanges[0].bpm;
+    drag(at(2 * bar, placed), {at(3 * bar, 100)}, leftButton);
+    require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].tick == 3 * bar && std::abs(rig.t().tempoChanges[0].bpm - 100) <= 2,
+        "dragging a point moves it in time and tempo");
+    click(at(3 * bar, rig.t().tempoChanges[0].bpm), rightButton);
+    require(rig.t().tempoChanges.empty(), "a right-click removes a point");
+    drag(at(0, 120), {at(0, 110)}, leftButton);
+    require(std::abs(rig.controller.document().bpm - 110) <= 2 && rig.t().tempoChanges.empty(), "the point at the start sets the project tempo");
+    rig.c.setSnap(Snap::beat);
+    const auto unDrawn = rig.t();
+    drag(at(tl::ticksPerBar, 100), {at(tl::ticksPerBar + 960, 110), at(tl::ticksPerBar + 2880, 125)}, leftButton.withFlags(juce::ModifierKeys::shiftModifier));
+    const auto& drawn = rig.t().tempoChanges;
+    require(drawn.size() == 4 && drawn.front().tick == bar && drawn.back().tick == bar + 2880, "Shift-drag draws a change on every grid step");
+    require(drawn.size() == 4 && drawn[1].bpm < drawn[2].bpm && drawn[2].bpm < drawn[3].bpm, "following the pointer, filling the steps it jumped");
+    require(rig.oneUndoRestores(unDrawn, true), "a drawn line is one undo step");
+}
+
 static void meterChecks() {
     Rig rig;
     rig.song();
@@ -3379,6 +3417,7 @@ int main() {
     notesListChecks();
     drawnRampChecks();
     tempoChecks();
+    tempoLaneChecks();
     meterChecks();
     playbackChecks();
     toolbarChecks();
