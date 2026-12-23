@@ -79,7 +79,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-16` | Tier 3 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | Audio Engine & Warping | High | High | Yes | Done |
 | `PARITY-17` | Tier 3 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | Instruments & Drums | High | High | Yes | Done |
 | `PARITY-18` | Tier 3 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | Automation & Modulation | High | High | Yes | Done |
-| `PARITY-19` | Tier 3 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | Sync & Hardware | High | High | Yes | Partial: left: MTC output (PR 1019); not tried with a real Link peer or OSC app |
+| `PARITY-19` | Tier 3 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | Sync & Hardware | High | High | Yes | Implemented: MTC output, OSC and Ableton Link are in (PR 1019, 1023); not tried with a real Link peer, OSC app or MTC hardware (owner check) |
 | `PARITY-20` | Tier 3 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | Plugins & Mixing | High | High | Yes | Done |
 | `PARITY-21` | Tier 3 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | Hardware & Control | High | High | Yes | Partial: left: an Ableton Push profile |
 | `PARITY-22` | Tier 4 | Standard MIDI File Export (`.mid`) | Export & Interchange | Medium | Low | None | Done |
@@ -94,15 +94,15 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-31` | Tier 4 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Live Session Performance | Medium | Medium | Yes | Done |
 | `PARITY-32` | Tier 4 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Arrangement & Comping | Medium | Medium | Yes | Partial: left: folding a collapsed folder in the Mixer (heights, Song folders, versions and playlists are in) |
 | `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Partial: left: mute and bypass lanes, Channel Rack volume, pan and mute lanes |
-| `PARITY-34` | Tier 4 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Sound Design & Modulation | Medium | Medium | Yes | Partial: left: Shaper, and formula or peak controller |
+| `PARITY-34` | Tier 4 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Sound Design & Modulation | Medium | Medium | Yes | Implemented: LFO, envelope follower (the peak controller role), Shaper and formula remapper (project format 155); not heard in the app (owner check) |
 | `PARITY-35` | Tier 4 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | AI / Audio Tooling | Medium | Medium | None | Done |
 | `PARITY-36` | Tier 4 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Export & Delivery | Medium | Medium | Optional | Partial: left: split mono, and stems rendered in the same pass as the copies |
 | `PARITY-37` | Tier 4 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Mixing & Sound Design | Medium | High | Yes | Partial: left: frequency-split and mid/side chains, a modular patcher (parallel chains are in) |
-| `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Partial: left: CLAP instruments and editors, ARA2 host, VST2 |
-| `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Partial: left: note timing and vibrato editing, an audio and spectral editor |
+| `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Partial: left: ARA2 host, embedded CLAP GUIs, VST2 (CLAP instruments and floating editors are in) |
+| `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Partial: left: vibrato and formant editing, note stretching, an audio and spectral editor (note pitch and timing editing are in) |
 | `PARITY-40` | Tier 5 | Customizable Keymaps, Themes / Skins & Interface Scaling | Customization & A11y | Low | Medium | None | Done |
-| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Partial: left: poly aftertouch in Piano Roll clips (SysEx librarian and MIDI 2.0 transport are in) |
-| `PARITY-42` | Tier 5 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Extensibility & Collab | Low | Medium–High | Optional | Partial: left: project diff and collaboration sync (script console is in) |
+| `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged) |
+| `PARITY-42` | Tier 5 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Extensibility & Collab | Low | Medium–High | Optional | Partial: left: collaboration sync and merging (project diff and script console are in) |
 | `PARITY-43` | Tier 5 | Video Track & Timecode Scoring Workflow | Scoring & Post | Low | High | Yes | Not started |
 
 ---
@@ -268,7 +268,7 @@ Large architectural systems best tackled in staged, spec-driven PR series.
 - **Suggested Tests & Acceptance:** Linked vs unique automation-clip tests, unlinked/linked clip-envelope evaluation math (additive/multiplicative composition with track automation), undo/redo & project save/load round-trips.
 
 ### `PARITY-19` — External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC/SMPTE, OSC)
-- **Area:** Sync, External Hardware & Network | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Partial: left: MTC output (PR 1019); not tried with a real Link peer or OSC app
+- **Area:** Sync, External Hardware & Network | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Implemented: MTC output, OSC and Ableton Link are in (PR 1019, 1023); not tried with a real Link peer, OSC app or MTC hardware (owner check)
 - **Confidence:** `Confirmed from repo code/docs` (`src/MidiOutputTarget.h:14` defines `sendClock`, while `src/MidiOutputEngine.h:52` & `src/MidiInputEngine.h:14` reject status `> 0xEF`; `docs/COMPETITIVE_AUDIT.md` A2)
 - **What it does:** Implements **Ableton Link** jam sync (beat/phase/tempo sync across LAN peers), **MIDI Clock Out & In** (24 PPQN + Start/Stop/Continue), **MTC / SMPTE** timecode sync, and **OSC** transport/parameter telemetry.
 - **Trigger / Inputs / Expected Output:** Producer enables Link on the top bar to jam in phase with hardware/laptops, toggles `Send Clock` on a `MidiOutputTarget` to drive an external drum machine, or slaves transport to incoming MIDI Clock. Expected output: transport locks phase cleanly without audio-thread blocking or jitter spikes, and external gear starts/stops on beat.
@@ -395,7 +395,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** Target validation & serialization tests for Bus/Return/Master/Bypass/Rack targets, point-thinning tolerance (Ramer-Douglas-Peucker) tests, LFO generator point tests, and audio playback target tests.
 
 ### `PARITY-34` — Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak/Formula Controller)
-- **Area:** Sound Design & Modulation | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: Shaper, and formula or peak controller
+- **Area:** Sound Design & Modulation | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Implemented: LFO, envelope follower (the peak controller role), Shaper and formula remapper (project format 155); not heard in the app (owner check)
 - **Confidence:** `Inferred` (`src/StockEffects.h` has audio processors & macros without continuous modulator sources that target arbitrary parameters)
 - **What it does:** Adds Ableton Max-for-Live / FL Peak-Controller-style **Modulator Devices** (`LFO`, `Envelope Follower`, `Audio-to-CV Shaper`, `Formula / Macro Remapper`) whose real-time output drives any track/rack/VST3 parameter inside the project with depth, offset, smoothing, and phase/rate sync.
 - **Trigger / Inputs / Expected Output:** Producer inserts `Envelope Follower` on `Kick`, maps it to `Bass Track > EQ Low-Shelf Gain` (inverted `-6 dB`), or maps a beat-synced `LFO` to a synth's filter cutoff. Expected output: audio-rate or block-rate smoothed modulation updates target parameters in real time without generating hundreds of Undo steps.
@@ -428,7 +428,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** Parallel branch PDC alignment tests (impulse test across asymmetrical branch latencies), dry/wet summing tests, cycle-free graph validation, and zero audio-callback allocation verification.
 
 ### `PARITY-38` — Additional Plugin Standards (CLAP, ARA2, VST2) & Out-of-Process Plugin Sandboxing
-- **Area:** Plugin Ecosystem & Stability | **Priority:** Medium | **Effort:** High | **Format Bump:** Optional | **Status:** Partial: left: CLAP instruments and editors, ARA2 host, VST2
+- **Area:** Plugin Ecosystem & Stability | **Priority:** Medium | **Effort:** High | **Format Bump:** Optional | **Status:** Partial: left: ARA2 host, embedded CLAP GUIs, VST2 (CLAP instruments and floating editors are in)
 - **Confidence:** `Confirmed from repo code/docs` (`CMakeLists.txt:37` defines only `JUCE_PLUGINHOST_VST3=1`; `src/FaultGuard.h:13-16` warns it provides in-process containment only, not process isolation; `docs/COMPETITIVE_AUDIT.md` A4/B7)
 - **What it does:** Adds **CLAP** hosting (open standard supporting per-note polyphonic modulation, thread-pool, fast scan), optional **ARA2** integration (for Melodyne/Vocalign direct clip sync), and an **Out-of-Process Plugin Sandbox** (worker process + shared memory ring buffers so a crashing third-party plugin never brings down the DAW or loses unsaved audio).
 - **Trigger / Inputs / Expected Output:** Producer enables `Sandbox Plugins` in Preferences or scans `.clap` instruments/FX; a buggy third-party plugin triggers a segfault inside a session. Expected output: only that plugin worker process restarts/shows a crash banner while Alien Studio's transport, audio engine, and unsaved project remain completely intact.
@@ -436,7 +436,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** CLAP scan/parameter/poly-mod integration tests (with minimal open-source test CLAP), simulated worker-process crash & recovery tests, IPC shared-memory latency/lock-free checks. Requires real commercial plugin QA on Windows.
 
 ### `PARITY-39` — Note-Level Vocal Pitch/Time Editor (Newtone/Melodyne) & Standalone Audio/Spectral Editor (Edison)
-- **Area:** Deep Audio Editing & DSP | **Priority:** Medium | **Effort:** High | **Format Bump:** Yes | **Status:** Partial: left: note timing and vibrato editing, an audio and spectral editor
+- **Area:** Deep Audio Editing & DSP | **Priority:** Medium | **Effort:** High | **Format Bump:** Yes | **Status:** Partial: left: vibrato and formant editing, note stretching, an audio and spectral editor (note pitch and timing editing are in)
 - **Confidence:** `Confirmed from repo code/docs` (`docs/COMPETITIVE_AUDIT.md` C4; `docs/FEATURE_CHECKLIST.md` `PITCH-01`)
 - **What it does:** Adds two pro audio editors: (1) a visual **Blob-Based Vocal Pitch/Timing/Vibrato Editor** (Newtone/Melodyne style, complementing existing real-time `pitchcorrect` in `src/StockEffects.h:39`) and (2) a destructive/utility **Waveform & Spectral Denoise/Slice Audio Editor** (Edison style for noise-profile subtraction, click/de-ess surgical painting, loop-point crossfading, and drag-out).
 - **Trigger / Inputs / Expected Output:** Producer clicks `Edit Pitch/Timing` on a vocal take (inspects/drags detected pitch blobs, flattens vibrato, quantizes note starts) or opens a sample in `Audio Lab / Editor` to capture a noise profile and subtract hum cleanly. Expected output: non-destructive pitch-edit overlays render cleanly on bounce/playback; destructive lab writes a new take/copy cleanly without touching original files unasked.
@@ -458,7 +458,7 @@ Lower urgency relative to core music-making, valuable as the ecosystem matures.
 - **Suggested Tests & Acceptance:** Keymap conflict-detection & JSON round-trip tests, theme fallback on corrupt user JSON, UI scale layout bounds checks.
 
 ### `PARITY-41` — Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP)
-- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: poly aftertouch in Piano Roll clips (SysEx librarian and MIDI 2.0 transport are in)
+- **Area:** Advanced MIDI & Hardware | **Priority:** Low | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: a Piano Roll lane to draw poly aftertouch, built-in synth response (clips hold and play it; PR 1044 merged)
 - **Confidence:** `Confirmed from repo code/docs` (`src/MidiInputEngine.h:13-16` drops `0xA0` poly pressure, `0xC0` program change, `0xF0` SysEx; `docs/COMPETITIVE_AUDIT.md` C10)
 - **What it does:** Passes **Polyphonic Aftertouch (`0xA0`)** and **Program/Bank Change (`0xC0` / CC 0+32)** through MIDI input, Piano Roll clips, and hardware/VST3 outputs; allows bounded **SysEx** device dump/handshake (hardware synth patch librarian); and prepares an optional **MIDI 2.0 / UMP** transport abstraction (high-res 32-bit velocity/CC/per-note pitch).
 - **Trigger / Inputs / Expected Output:** User plays a poly-aftertouch controller (e.g., Launchpad Pro / Osmose / Hydrasynth) or inserts a `Program Change` marker at bar 17 for an external synth. Expected output: per-note pressure modulates MPE/poly-AT instruments cleanly, program changes transmit in order on play/seek, and hardware responds accurately.
@@ -466,7 +466,7 @@ Lower urgency relative to core music-making, valuable as the ecosystem matures.
 - **Suggested Tests & Acceptance:** Parser/serializer tests for `0xA0`/`0xC0`/SysEx message framing, bounded lock-free queue tests, Program Change ordering on timeline seek/loop. Hardware verification required.
 
 ### `PARITY-42` — User-Facing Scripting Surface / Custom Device SDK & Cloud Collaboration
-- **Area:** Extensibility & Collaboration | **Priority:** Low | **Effort:** Medium–High | **Format Bump:** Optional | **Status:** Partial: left: project diff and collaboration sync (script console is in)
+- **Area:** Extensibility & Collaboration | **Priority:** Low | **Effort:** Medium–High | **Format Bump:** Optional | **Status:** Partial: left: collaboration sync and merging (project diff and script console are in)
 - **Confidence:** `Confirmed from repo code/docs` (`docs/COMPETITIVE_AUDIT.md` C7/C8; `docs/FEATURE_CHECKLIST.md` `EXT-01`, `CLOUD-01`; `src/CommandEngine.h` & `src/CommandScript.cpp` remain internal today)
 - **What it does:** Exposes Alien Studio's existing JSON/command engine as a safe user-facing **Macro / Python / Piano-Roll Scripting Console** (`EXT-01`—e.g. write custom MIDI transformers, batch project actions, or custom controller scripts), plus Git-friendly/cloud **Project Diff & Collaboration Sync** (`CLOUD-01`).
 - **Trigger / Inputs / Expected Output:** User runs a custom Piano Roll script (`Euclidean Invert + Chord Voicer`) from `Tools > Scripts`, or exports/merges stem-free project delta snapshots with collaborators. Expected output: user scripts validate through `CommandEngine::refusal` and execute atomically as one undo step with sandboxing against unsafe file/network calls.
