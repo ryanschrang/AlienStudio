@@ -92,6 +92,10 @@ int main(int argc, char** argv) {
         check(session->analyse(11, 20000), "the plug-in analyses the source");
         check(session->samplesRead() >= 48000, "reading it through the host (" + juce::String(session->samplesRead()) + " samples)");
         check(session->hasNotes(11), "and has note content afterwards");
+        const auto notes = session->notes(1, 20000);
+        check(!notes.empty() && notes.front().duration > 0.0 && notes.front().start >= 0.0 && notes.front().start < 1.0,
+              "the region's notes are read back in song time (" + juce::String(static_cast<int>(notes.size())) + ")");
+        check(session->notes(99, 100).empty(), "a region that is not there has none");
 
         // Editing: move and trim the region, add a second one on another track, change the tempo, take it away again.
         auto edited = song;

@@ -54,6 +54,9 @@ public:
     // Asks for note analysis of a source and waits for it (tests, and later the clip's "Edit notes").
     bool analyse(std::uint64_t sourceKey, int timeoutMs);
     bool hasNotes(std::uint64_t sourceKey) const;
+    // The notes the plug-in has for a region, edits included, in song seconds. Analyses its audio first if need be;
+    // empty when there is no such region or the analysis is not done within `timeoutMs`.
+    std::vector<Note> notes(std::uint32_t regionId, int timeoutMs);
     std::int64_t samplesRead() const noexcept;
 
 private:
@@ -434,6 +437,27 @@ inline bool Session::analyse(std::uint64_t sourceKey, int timeoutMs) {
 inline bool Session::hasNotes(std::uint64_t sourceKey) const {
     const auto source = state->sources.find(sourceKey);
     return source != state->sources.end() && state->dc().isAudioSourceContentAvailable(source->second->getPluginRef(), ARA::kARAContentTypeNotes);
+}
+
+inline std::vector<Note> Session::notes(std::uint32_t regionId, int timeoutMs) {
+    const auto region = state->regions.find(regionId);
+    if (region == state->regions.end()) return {};
+    std::uint64_t source = 0;
+    for (const auto& r : current.regions)
+        if (r.id == regionId)
+            for (const auto& m : current.modifications)
+                if (m.id == r.modification) source = m.source;
+    if (!analyse(source, timeoutMs)) return {};
+    const auto ref = region->second->getPluginRef();
+    if (!state->dc().isPlaybackRegionContentAvailable(ref, ARA::kARAContentTypeNotes)) return {};
+    const auto reader = state->dc().createPlaybackRegionContentReader(ref, ARA::kARAContentTypeNotes, nullptr);
+    std::vector<Note> found;
+    for (ARA::ARAInt32 i = 0, count = state->dc().getContentReaderEventCount(reader); i < count; ++i) {
+        const auto& note = *static_cast<const ARA::ARAContentNote*>(state->dc().getContentReaderDataForEvent(reader, i));
+        found.push_back({note.startPosition, note.noteDuration, note.frequency, note.volume, note.pitchNumber, 0});
+    }
+    state->dc().destroyContentReader(reader);
+    return found;
 }
 
 inline std::int64_t Session::samplesRead() const noexcept { return state->read.load(); }

@@ -196,6 +196,16 @@ public:
 
     bool isAra() const noexcept { return araBound; }
     const std::vector<std::uint8_t>& araDocument() const noexcept { return document; }   // as last given, encoded
+    // The notes the ARA plug-in has for a region, edits included. The first call for a source waits for its analysis.
+    std::vector<ara::Note> araNotes(std::uint32_t region, juce::String& error) {
+        if (!araBound || recovery != Recovery::none || sandbox == nullptr || hasFailed()) { error = "No ARA plug-in is ready"; return {}; }
+        if (!sandbox::proto::push(*sandbox, sandbox::proto::Msg::araNotes, &region, sizeof region)) { error = "Could not reach the plug-in worker"; return {}; }
+        const auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000, true);
+        if (!reply.ok) { error = juce::String(reply.error); return {}; }
+        std::vector<ara::Note> notes(reply.state.size() / sizeof(ara::Note));
+        if (!notes.empty()) std::memcpy(notes.data(), reply.state.data(), notes.size() * sizeof(ara::Note));
+        return notes;
+    }
     // The window belongs to the worker, where the plug-in is. `region` is the ARA region it should show (0: none).
     bool showEditor(std::uint32_t region, juce::String& error) {
         if (recovery != Recovery::none || sandbox == nullptr || hasFailed()) { error = "The plug-in is restarting or has failed"; return false; }

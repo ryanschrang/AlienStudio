@@ -181,6 +181,8 @@ int main(int argc, char** argv) {
             check(!published.regions[1].araRendered, "a reversed region stays with the engine");
             check(!published.regions[2].araRendered, "and so does another track's");
             check(play(*plugin, 4800, true) < 1.0e-4f, "and the plug-in renders it");
+            const auto notes = sandboxed->araNotes(1, why);
+            check(!notes.empty() && notes.front().duration > 0.0, "its notes come back from the worker: " + why);
             check(files.getNumberOfChildFiles(juce::File::findFiles) == 1, "one file for the one source");
             auto again = timeline;
             coordinator.apply(again, audioOf, {{0, sandboxed}}, names, errors);
