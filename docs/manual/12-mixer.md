@@ -85,7 +85,21 @@ A rack can split its signal into parallel chains, process each one with differen
 
 To move an effect to another chain, select it and choose **Move FX n to chain**. Each chain has a level, a pan position and a mute. **Chain selector** plays one chain at a time or blends between neighbouring chains.
 
-**Patcher** connects the effects freely. Each effect, the rack input and the rack output is a node, and you choose which nodes are connected and at what level. You edit the connections in the menu. Connections that would create a feedback loop are refused.
+### The Patcher
+
+![The Patcher view. The input feeds an EQ and a reverb in series, and a delay beside them at a lower level.](screenshots/patcher-view.png)
+
+The **Patcher** connects the effects of a rack freely. The rack input, each effect and the rack output are boxes, and you draw the cables between them.
+
+1. Choose **Chains... › Patcher › Patcher off (turn on)**. The effects start connected one after another.
+2. Click **Chains...** again and choose **Show the Patcher view...**.
+3. Drag from one box to another to connect them.
+4. Click a cable to select it, and press `Delete` to remove it.
+5. Right-click a cable to set its level, from -12 dB to +12 dB. A level other than 0 dB is shown on the cable, unless a box covers it.
+
+Each change is one undo step. Connections that would create a feedback loop are refused. An effect that you add while the Patcher is on starts without cables, so connect it before you expect to hear it. The view keeps the size it had when you opened it. If a box moves out of sight, close the view and open it again.
+
+You can also edit the connections in the **Chains...** menu, which lists every connection while the Patcher is on. The Patcher is available for racks of effects, not for Channel Rack channels.
 
 ### Effects after the fader
 
