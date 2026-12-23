@@ -155,7 +155,8 @@ public:
                 if (const auto now = head->getPosition()) position = {now->getTimeInSamples().orFallback(0), now->getIsPlaying() ? 1 : 0};
         }
         const std::uint8_t* extra = araBound ? reinterpret_cast<const std::uint8_t*>(&position) : (midiBytes > 0 ? midiOut.data() : nullptr);
-        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, exchangeWaitMicros,
+        // An export waits for the worker; live audio cannot.
+        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, isNonRealtime() ? 2'000'000 : exchangeWaitMicros,
                                                           extra, araBound ? static_cast<std::uint32_t>(sizeof position) : midiBytes);
         if (instrument) settleMidi(result);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
@@ -194,16 +195,20 @@ public:
     std::uint32_t droppedMidiEvents() const noexcept { return midiDropped.load(std::memory_order_relaxed); }
 
     bool isAra() const noexcept { return araBound; }
+    const std::vector<std::uint8_t>& araDocument() const noexcept { return document; }   // as last given, encoded
     // Message thread: what the plug-in is to render. The audio files it names must stay until this is replaced or the
     // plug-in is destroyed. Kept, so a replacement worker is told again.
     bool setAraDocument(const ara::DocumentMessage& message, juce::String& error) {
         if (!araBound) { error = "This slot is not bound for ARA"; return false; }
-        document = ara::encodeDocument(message);
-        if (recovery != Recovery::none) return true;   // the replacement is given it
-        if (sandbox == nullptr || hasFailed() || !pushDocument()) { error = "Could not send the ARA document to the worker"; return false; }
-        const auto reply = sandbox::proto::waitReply(*sandbox, 60'000'000);
-        if (!reply.ok) error = juce::String(reply.error);
-        return reply.ok;
+        auto next = ara::encodeDocument(message);
+        if (recovery != Recovery::none) { document = std::move(next); return true; }   // the replacement is given it
+        document.swap(next);
+        const bool sent = sandbox != nullptr && !hasFailed() && pushDocument();
+        const auto reply = sent ? sandbox::proto::waitReply(*sandbox, 60'000'000) : sandbox::proto::Reply{};
+        if (reply.ok) return true;
+        document.swap(next);   // not taken: what the worker still has is the one before
+        error = sent ? juce::String(reply.error) : juce::String("Could not send the ARA document to the worker");
+        return false;
     }
 
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }

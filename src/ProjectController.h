@@ -135,6 +135,9 @@ public:
     std::function<void(int, int)> onClipContentChanged;
     std::function<void()> onDocumentRestored;     // undo/redo replaced the document
     std::function<void()> onBeforeSnapshot;
+    // Last word on a song before it is published to the engine (the ARA inserts take their regions out of it).
+    std::function<void(ArrangementPlayback&)> decorateSong;
+    void republishSong() { published.known = false; publishArrangement(); }
     // Autosave runs unattended while the user may be playing, so it gets its own
     // hook: the owner can decline to interrupt audio to capture plugin state.
     std::function<void()> onBeforeAutosaveSnapshot;

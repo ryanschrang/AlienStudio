@@ -1,5 +1,6 @@
 #pragma once
 #include "DiagnosticLog.h"
+#include "AraWire.h"
 #include "PluginRuntime.h"
 #include "PluginScan.h"
 #include "PluginPresets.h"
@@ -126,7 +127,9 @@ inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state
     juce::MemoryBlock bytes;
     if (state.stateBase64.isNotEmpty()) {
         if (!bytes.fromBase64Encoding(state.stateBase64)) { error="Invalid plugin state data"; return false; }
-        plugin.setStateInformation(bytes.getData(),static_cast<int>(bytes.getSize()));
+        // A slot that was an ARA insert also holds ARA data (PARITY-38), which only the sandbox reads.
+        const auto own = ara::unpackSlotState(static_cast<const std::uint8_t*>(bytes.getData()), bytes.getSize()).plugin;
+        plugin.setStateInformation(own.data(),static_cast<int>(own.size()));
     }
     if (!supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), instrument)) { error="Plugin state requested an unsupported bus layout"; return false; }
     if (plugin.getLatencySamples() > PluginRuntime::maxDelay) { error="Plugin latency exceeds the 96,000-sample host limit"; return false; }
@@ -813,6 +816,20 @@ public:
         if (window) editors.emplace_back(processor,std::move(window));
         return {};
     }
+    // The tracks whose first FX slot is a working, unbypassed ARA insert.
+    struct AraInsert { int track{}; SandboxedPlugin* plugin{}; std::uint64_t instance{}; };
+    std::vector<AraInsert> araInserts() {
+        std::vector<AraInsert> found;
+        for (int t = 0; t < maxSessionTracks; ++t)
+            for (auto& slot : runtime.racks[static_cast<std::size_t>(t)].effects) {
+                auto* plugin = dynamic_cast<SandboxedPlugin*>(slot.processor.get());
+                if (plugin != nullptr && plugin->isAra() && !slot.bypass && !slot.faulted.get() && !plugin->hasFailed())
+                    found.push_back({t, plugin, slot.instanceId});
+                break;   // only the first slot
+            }
+        return found;
+    }
+
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
@@ -1300,7 +1317,12 @@ private:
             slot.bypass=state.bypass;
         }
         bool usedSandbox = index==PluginRuntime::midiEffectSlot;
-        if (index!=PluginRuntime::midiEffectSlot && (instrument ? sandboxInstruments : sandboxEnabled)) {
+        // An ARA plug-in in a track's first FX slot renders that track's audio clips. That only happens in the worker,
+        // so it goes there whatever the sandbox option says: loading it here would drop its saved edits (PARITY-38).
+        juce::PluginDescription hosted;
+        const bool araInsert = !instrument && rack >= 0 && rack < maxSessionTracks && index == PluginRuntime::fxSlot(0)
+            && [&] { auto xml = juce::parseXML(state.descriptionXml); return xml && hosted.loadFromXml(*xml) && hosted.hasARAExtension; }();
+        if (index!=PluginRuntime::midiEffectSlot && (araInsert || (instrument ? sandboxInstruments : sandboxEnabled))) {
             juce::PluginDescription description;
             if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
                 && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
@@ -1308,7 +1330,7 @@ private:
                 if (!worker.existsAsFile())
                     error = "Out-of-process plugins are enabled, but AlienPluginWorker was not found beside the app";
                 else
-                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error);
+                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error, araInsert);
             }
         }
         if (!usedSandbox)

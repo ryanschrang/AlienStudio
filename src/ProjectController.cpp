@@ -2762,7 +2762,7 @@ void ProjectController::publishArrangement() {
     if (!songDiffersFromPublished()) { if(!warpWorkActive)engine.arrangementPreparing.store(false); return; }
     auto song = captureArrangement();
     const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
-    if (!warped) { if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
+    if (!warped) { if(decorateSong)decorateSong(*song); if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
     // The document is committed immediately; edits wait while a private cache
     // is rendered. Never publish mismatched tempo/audio or do DSP in the GUI.
     engine.arrangementPreparing.store(true); engine.playing.store(false);
@@ -2792,6 +2792,7 @@ void ProjectController::publishArrangement() {
                 // A failed warp is silent, never silently played unstretched.
                 for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
+            if(decorateSong)decorateSong(*song);
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;
             }

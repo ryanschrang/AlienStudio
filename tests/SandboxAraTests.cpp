@@ -2,6 +2,8 @@
 // is given a track's document and the decoded audio through a shared file, renders it at the transport position, keeps its
 // ARA data in the slot's saved state, and gets all of it back after the worker dies.
 // Arguments: the worker, the folder ARA_Examples was built in, the configuration.
+#include "AraCoordinator.h"
+#include "PluginHost.h"
 #include "SandboxPlugin.h"
 #include "PluginScan.h"
 
@@ -72,6 +74,17 @@ int main(int argc, char** argv) {
     song.files = {{11, shared->file().getFullPathName().toStdString()}};
 
     Head head;
+    {
+        // The app's host: an ARA plug-in first on a track goes to the worker even with the sandbox option off.
+        auto runtime = std::make_unique<PluginRuntime>();
+        PluginHost host(*runtime);
+        host.sandboxWorker = worker;
+        std::vector<PluginRackState> racks(2);
+        racks[1].effects.push_back(state);
+        const auto errors = host.restore(racks, {}, ReturnRacks{}, 48000);
+        const auto inserts = host.araInserts();
+        check(errors.isEmpty() && inserts.size() == 1 && inserts[0].track == 1 && inserts[0].plugin->isAra(), "the host loads an ARA insert: " + errors);
+    }
     juce::AudioBuffer<float> block(2, PluginRuntime::blockSize);
     juce::MidiBuffer midi;
     // The largest difference from the take over one block at `position` (from silence when it is not due there).
@@ -135,6 +148,43 @@ int main(int argc, char** argv) {
         const auto kept = ara::unpackSlotState(static_cast<const std::uint8_t*>(early.getData()), early.getSize());
         check(!kept.archive.empty(), "a save before the document arrives keeps the ARA data");
         check(sandboxed->setAraDocument(song, why) && play(*plugin, 4800, true) < 1.0e-4f, "it renders: " + why);
+    }
+    {
+        // The coordinator: a song in, the insert told, and the regions it renders marked for the engine to skip.
+        using namespace alien::timeline;
+        SessionAudioClip clip;
+        clip.sampleRate = 48000.0; clip.channels = 2; clip.frames = 48000;
+        clip.left.assign(take.getReadPointer(0), take.getReadPointer(0) + 48000);
+        clip.right.assign(take.getReadPointer(1), take.getReadPointer(1) + 48000);
+        Timeline timeline; timeline.tempo = 120.0; timeline.lengthBars = 8;
+        Region region; region.id = 1; region.row = 0; region.length = ticksPerBar;
+        Region reversed = region; reversed.id = 2; reversed.start = 2 * ticksPerBar; reversed.reversed = true;
+        Region other = region; other.id = 3; other.row = 1;
+        timeline.regions = {region, reversed, other};
+        const auto audioOf = [&](const Region&) -> const SessionAudioClip* { return &clip; };
+        const auto names = [](int) { return std::string("Vocals"); };
+
+        auto plugin = instantiateSandboxedPlugin(state, false, 48000.0, worker, why, true);
+        auto* sandboxed = dynamic_cast<SandboxedPlugin*>(plugin.get());
+        check(sandboxed != nullptr, "an insert for the coordinator: " + why);
+        if (sandboxed == nullptr) return 1;
+        const auto files = folder.getChildFile("coordinator");
+        {
+            ara::Coordinator coordinator(files);
+            auto published = timeline;
+            juce::String errors;
+            coordinator.apply(published, audioOf, {{0, sandboxed}}, names, errors);
+            check(errors.isEmpty(), errors);
+            check(published.regions[0].araRendered, "the plug-in's region is marked");
+            check(!published.regions[1].araRendered, "a reversed region stays with the engine");
+            check(!published.regions[2].araRendered, "and so does another track's");
+            check(play(*plugin, 4800, true) < 1.0e-4f, "and the plug-in renders it");
+            check(files.getNumberOfChildFiles(juce::File::findFiles) == 1, "one file for the one source");
+            auto again = timeline;
+            coordinator.apply(again, audioOf, {{0, sandboxed}}, names, errors);
+            check(again.regions[0].araRendered && errors.isEmpty(), "an unchanged song is marked again");
+        }
+        check(files.getNumberOfChildFiles(juce::File::findFiles) == 0, "the files go with the coordinator");
     }
     shared.reset();
     check(!folder.getChildFile("ara-11.pcm").existsAsFile(), "the shared audio is removed with its owner");
