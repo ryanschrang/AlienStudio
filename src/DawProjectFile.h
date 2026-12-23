@@ -27,6 +27,17 @@ inline bool readEntry(juce::ZipFile& zip, int index, juce::int64 limit, juce::Ou
     }
 }
 
+// Whether a path the file names outside its own archive may be looked at. Never a network path: touching
+// \\server\share makes Windows offer the person's sign-in to that server.
+inline bool usableOutsidePath(const juce::String& path) {
+    if (path.replaceCharacter('\\', '/').startsWith("//")) return false;
+    return juce::StringArray{"wav", "mp3", "flac", "aif", "aiff", "ogg", "m4a", "aac"}
+        .contains(path.fromLastOccurrenceOf(".", false, false), true);
+}
+
+// XML from a stranger must not declare entities: they can expand without limit.
+inline bool declaresDocumentType(const juce::String& text) { return text.contains("<!DOCTYPE") || text.contains("<!ENTITY"); }
+
 // `media` is where the archive's audio is copied; it is created only when there is audio. `plugin` is the app's own.
 inline bool open(const juce::File& file, const juce::File& media,
                  const std::function<bool(const PluginRef&, PluginState&)>& plugin,
@@ -36,7 +47,9 @@ inline bool open(const juce::File& file, const juce::File& media,
     if (xmlIndex < 0) { error = "This is not a DAWproject file."; return false; }
     juce::MemoryOutputStream text;
     if (!readEntry(zip, xmlIndex, maxXmlBytes, text)) { error = "project.xml is too large or damaged."; return false; }
-    const auto xml = juce::parseXML(text.toString());
+    const auto source = text.toString();
+    if (declaresDocumentType(source)) { error = "project.xml declares a document type, which DAWproject does not."; return false; }
+    const auto xml = juce::parseXML(source);
     if (xml == nullptr) { error = "project.xml is not valid XML."; return false; }
 
     std::map<juce::String, juce::String> extracted;
@@ -53,8 +66,9 @@ inline bool open(const juce::File& file, const juce::File& media,
         if (const auto found = extracted.find(path); found != extracted.end()) return found->second;
         const int index = zip.getIndexOfFileName(path);
         if (index < 0) {   // a file the other program left outside the archive
+            if (!usableOutsidePath(path)) return {};
             const auto outside = juce::File::isAbsolutePath(path) ? juce::File(path) : file.getSiblingFile(path);
-            return outside.existsAsFile() && outside.hasFileExtension("wav;mp3;flac;aif;aiff;ogg;m4a;aac") ? outside.getFullPathName() : juce::String{};
+            return outside.existsAsFile() ? outside.getFullPathName() : juce::String{};
         }
         const auto name = juce::File::createLegalFileName(path.fromLastOccurrenceOf("/", false, false)
                                                               .fromLastOccurrenceOf("\\", false, false));
