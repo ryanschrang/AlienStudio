@@ -90,6 +90,7 @@ int main(int argc, char** argv) {
     // The largest difference from the take over one block at `position` (from silence when it is not due there).
     const auto play = [&](juce::AudioProcessor& plugin, juce::int64 position, bool due) {
         plugin.setPlayHead(&head);
+        plugin.setNonRealtime(true);   // wait for the worker: a busy machine must not turn a block into silence
         head.at = position;
         block.clear();
         plugin.processBlock(block, midi);
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
         auto* sandboxed = dynamic_cast<SandboxedPlugin*>(plugin.get());
         check(sandboxed != nullptr, "an insert for the coordinator: " + why);
         if (sandboxed == nullptr) return 1;
+        check(sandboxed->showEditor(1, why), "the ARA insert opens its window on a clip: " + why);
         const auto files = folder.getChildFile("coordinator");
         {
             ara::Coordinator coordinator(files);

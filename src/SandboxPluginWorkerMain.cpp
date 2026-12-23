@@ -4,7 +4,8 @@
 // Part of roadmap 8.2 / B7. Control messages (load / prepare) arrive on the event rings; audio blocks
 // on the audio rings. getState answers with the plugin's current state so the host can restore a replacement
 // worker after a crash. A VST3 instrument is hosted too: its MIDI arrives in the audio frame of each block, and
-// only its main stereo output comes back. Editors are a later part.
+// only its main stereo output comes back. The plug-in window is opened here; audio runs on its own thread so that
+// dragging the window or an open menu does not stop it.
 #include "AraHost.h"
 #include "AraSharedAudio.h"
 #include "AraWire.h"
@@ -12,6 +13,8 @@
 #include "SandboxProtocol.h"
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #if JUCE_WINDOWS
@@ -97,16 +100,49 @@ struct AraSlot {
         const auto* bytes = static_cast<const std::uint8_t*>(data.getData());
         return {bytes, bytes + data.getSize()};
     }
+    void select(juce::AudioProcessor& plugin, std::uint32_t region) {
+        if (bound && region != 0)
+            if (auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin)) session->select(*instance, region);
+    }
     // Before the instance it is bound to goes, which must be released by now.
     void reset() { session.reset(); audio.clear(); pending.clear(); bound = false; }
 #else
+    void select(juce::AudioProcessor&, std::uint32_t) {}
     void reset() {}
 #endif
 };
 
+// Closing only hides it: the editor lives as long as the plug-in.
+struct PluginWindow final : juce::DocumentWindow {
+    explicit PluginWindow(const juce::String& name) : DocumentWindow(name, juce::Colours::black, DocumentWindow::closeButton) {}
+    void closeButtonPressed() override { setVisible(false); }
+};
+
+bool showEditor(juce::AudioProcessor& plugin, std::unique_ptr<PluginWindow>& window, juce::String& error) {
+    if (window == nullptr) {
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+                juce::AudioProcessorEditor* editor = plugin.createEditorIfNeeded();
+                if (editor == nullptr) editor = new juce::GenericAudioProcessorEditor(plugin);
+                auto made = std::make_unique<PluginWindow>(plugin.getName());
+                made->setUsingNativeTitleBar(true);
+                made->setContentOwned(editor, true);
+                made->setResizable(editor->isResizable(), false);
+                made->centreWithSize(made->getWidth(), made->getHeight());
+                window = std::move(made);
+            }, fault)) {
+            error = "The plug-in failed while opening its editor (" + juce::String(fault::describe(fault)) + ")";
+            return false;
+        }
+    }
+    window->setVisible(true);
+    window->toFront(true);
+    return true;
+}
+
 bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugin,
                   double& sampleRate, int& blockSize, bool& prepared, bool& instrumentLoaded, juce::AudioBuffer<float>& work,
-                  AraSlot& araSlot) {
+                  AraSlot& araSlot, std::unique_ptr<PluginWindow>& window) {
     std::vector<std::uint8_t> frame(channel.header().eventCapacity);
     std::uint32_t size = 0;
     while (channel.hostToWorkerEvents().tryPop(frame.data(), static_cast<std::uint32_t>(frame.size()), size)) {
@@ -139,6 +175,7 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 replyError(channel, error.isNotEmpty() ? error : juce::String("Could not load the plugin"));
                 continue;
             }
+            window.reset();   // before the processor it edits
             if (plugin != nullptr && prepared) plugin->releaseResources();
             araSlot.reset();
             plugin = std::move(created);
@@ -214,6 +251,16 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
            #else
             replyError(channel, "This build cannot host ARA");
            #endif
+        } else if (type == Msg::showEditor) {
+            std::uint32_t region = 0;
+            if (payloadBytes >= sizeof region) std::memcpy(&region, payload, sizeof region);
+            juce::String error;
+            if (plugin == nullptr) replyError(channel, "No plugin loaded");
+            else if (!showEditor(*plugin, window, error)) replyError(channel, error);
+            else {
+                araSlot.select(*plugin, region);
+                replyOk(channel);
+            }
         } else if (type == Msg::prepare) {
             if (payloadBytes < sizeof(PreparePayload)) {
                 replyError(channel, "Malformed prepare message");
@@ -278,96 +325,117 @@ int workerMain(const std::string& channelName) {
     bool prepared = false;
     bool instrumentLoaded = false;   // the host sends MIDI only to an instrument; a hosted VST3 may not report acceptsMidi() faithfully
 
-    std::uint64_t lastHostBeat = port.hostBeat();
-    std::int64_t lastHostChange = nowMicros();
+    std::unique_ptr<PluginWindow> window;   // after the plug-in, so it goes first
+    std::mutex pluginLock;                  // the plug-in's setup, between the message thread and the audio thread
+    std::atomic<bool> quit{false};
+    std::atomic<int> exitCode{0};
 
-    while (!port.shutdownRequested()) {
-        port.beat();
-        const std::uint64_t hb = port.hostBeat();
-        if (hb != lastHostBeat) { lastHostBeat = hb; lastHostChange = nowMicros(); }
-        else if (nowMicros() - lastHostChange > 10'000'000) return 3;   // 10s: host may block on another plugin load
+    std::thread audio([&] {
+        std::uint64_t lastHostBeat = port.hostBeat();
+        std::int64_t lastHostChange = nowMicros();
+        while (!quit.load() && !port.shutdownRequested()) {
+            port.beat();
+            const std::uint64_t hb = port.hostBeat();
+            if (hb != lastHostBeat) { lastHostBeat = hb; lastHostChange = nowMicros(); }
+            else if (nowMicros() - lastHostChange > 10'000'000) { exitCode = 3; break; }   // 10s: host may block on another plugin load
 
-        handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work, araSlot);
-        if (plugin != nullptr && prepared)
-            port.setState(WorkerState::ready);
-        else
-            port.setState(WorkerState::starting);
-
-        WorkerPort::Block block;
-        if (!port.next(block)) {
-            std::this_thread::yield();
-            continue;
-        }
-        if (plugin == nullptr || !prepared) {
-            // Not ready: answer with silence so the host deadline still completes.
-            std::fill(planar.begin(), planar.begin() + static_cast<std::ptrdiff_t>(block.channels) * static_cast<std::ptrdiff_t>(block.frames), 0.0f);
-            port.respond(block.sequence, block.channels, block.frames, planar.data());
-            continue;
-        }
-
-        const int channels = static_cast<int>(block.channels);
-        const int frames = static_cast<int>(block.frames);
-        const int pluginIns = plugin->getTotalNumInputChannels();
-        const int pluginOuts = plugin->getTotalNumOutputChannels();
-        if (work.getNumSamples() < frames || work.getNumChannels() < std::max({2, channels, pluginIns, pluginOuts}))
-            work.setSize(std::max({2, channels, pluginIns, pluginOuts}), frames, false, false, true);
-        work.clear();
-        // Host always sends stereo. Mirror PluginRuntime: mono-in hears L+R on both buffer channels
-        // (mono-in/stereo-out plugins still receive a stereo buffer with the same average on L and R).
-        if (pluginIns == 1 && channels >= 2) {
-            auto* leftOut = work.getWritePointer(0);
-            auto* rightOut = work.getWritePointer(1);
-            const float* left = block.samples;
-            const float* right = block.samples + static_cast<std::size_t>(frames);
-            for (int i = 0; i < frames; ++i)
-                leftOut[i] = rightOut[i] = 0.5f * (left[i] + right[i]);
-        } else {
-            for (int c = 0; c < std::min(channels, pluginIns > 0 ? pluginIns : channels); ++c)
-                work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
-        }
-
-        // This block's MIDI arrived in the same frame as its samples (an instrument's notes, controllers, pitch bend).
-        // Positions are clamped into the block; an effect is handed none.
-        juce::MidiBuffer midi;
-        if (block.midiBytes > 0 && instrumentLoaded)
-            forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
-                midi.addEvent(bytes, static_cast<int>(length), static_cast<int>(std::min<std::uint32_t>(at, std::max<std::uint32_t>(block.frames, 1u) - 1u)));
-            });
-       #if JUCE_PLUGINHOST_ARA
-        if (araSlot.bound && block.midiBytes == sizeof(ara::BlockPosition)) std::memcpy(&araSlot.head.now, block.midi, sizeof(ara::BlockPosition));
-       #endif
-        fault::Fault fault;
-        const bool ok = fault::guarded([&] { plugin->processBlock(work, midi); }, fault);
-        if (!ok) {
-            // Crash inside process: silence this block; the host watchdog will see us die if we abort.
-            // Prefer answering then exiting so the host gets a clean "dead" rather than a hang.
-            std::fill(planar.begin(), planar.begin() + static_cast<std::ptrdiff_t>(channels) * frames, 0.0f);
-            port.respond(block.sequence, block.channels, block.frames, planar.data());
-            return 4;
-        }
-
-        // Mono-out plugins: copy channel 0 to both host channels (same as PluginRuntime).
-        if (pluginOuts == 1) {
-            const float* src = work.getReadPointer(0);
-            for (int c = 0; c < channels; ++c)
-                std::memcpy(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
-                            src, sizeof(float) * static_cast<std::size_t>(frames));
-        } else {
-            for (int c = 0; c < channels; ++c) {
-                const float* src = c < work.getNumChannels() ? work.getReadPointer(c) : nullptr;
-                float* dst = planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames);
-                if (src) std::memcpy(dst, src, sizeof(float) * static_cast<std::size_t>(frames));
-                else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
+            WorkerPort::Block block;
+            if (!port.next(block)) {
+                std::this_thread::yield();
+                continue;
             }
+            const std::lock_guard<std::mutex> lock(pluginLock);
+            if (plugin == nullptr || !prepared) {
+                // Not ready: answer with silence so the host deadline still completes.
+                std::fill(planar.begin(), planar.begin() + static_cast<std::ptrdiff_t>(block.channels) * static_cast<std::ptrdiff_t>(block.frames), 0.0f);
+                port.respond(block.sequence, block.channels, block.frames, planar.data());
+                continue;
+            }
+
+            const int channels = static_cast<int>(block.channels);
+            const int frames = static_cast<int>(block.frames);
+            const int pluginIns = plugin->getTotalNumInputChannels();
+            const int pluginOuts = plugin->getTotalNumOutputChannels();
+            if (work.getNumSamples() < frames || work.getNumChannels() < std::max({2, channels, pluginIns, pluginOuts}))
+                work.setSize(std::max({2, channels, pluginIns, pluginOuts}), frames, false, false, true);
+            work.clear();
+            // Host always sends stereo. Mirror PluginRuntime: mono-in hears L+R on both buffer channels
+            // (mono-in/stereo-out plugins still receive a stereo buffer with the same average on L and R).
+            if (pluginIns == 1 && channels >= 2) {
+                auto* leftOut = work.getWritePointer(0);
+                auto* rightOut = work.getWritePointer(1);
+                const float* left = block.samples;
+                const float* right = block.samples + static_cast<std::size_t>(frames);
+                for (int i = 0; i < frames; ++i)
+                    leftOut[i] = rightOut[i] = 0.5f * (left[i] + right[i]);
+            } else {
+                for (int c = 0; c < std::min(channels, pluginIns > 0 ? pluginIns : channels); ++c)
+                    work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
+            }
+
+            // This block's MIDI arrived in the same frame as its samples (an instrument's notes, controllers, pitch bend).
+            // Positions are clamped into the block; an effect is handed none.
+            juce::MidiBuffer midi;
+            if (block.midiBytes > 0 && instrumentLoaded)
+                forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
+                    midi.addEvent(bytes, static_cast<int>(length), static_cast<int>(std::min<std::uint32_t>(at, std::max<std::uint32_t>(block.frames, 1u) - 1u)));
+                });
+           #if JUCE_PLUGINHOST_ARA
+            if (araSlot.bound && block.midiBytes == sizeof(ara::BlockPosition)) std::memcpy(&araSlot.head.now, block.midi, sizeof(ara::BlockPosition));
+           #endif
+            fault::Fault fault;
+            const bool ok = fault::guarded([&] { plugin->processBlock(work, midi); }, fault);
+            if (!ok) {
+                // Crash inside process: silence this block; the host watchdog will see us die if we abort.
+                // Prefer answering then exiting so the host gets a clean "dead" rather than a hang.
+                std::fill(planar.begin(), planar.begin() + static_cast<std::ptrdiff_t>(channels) * frames, 0.0f);
+                port.respond(block.sequence, block.channels, block.frames, planar.data());
+                std::_Exit(4);
+            }
+
+            // Mono-out plugins: copy channel 0 to both host channels (same as PluginRuntime).
+            if (pluginOuts == 1) {
+                const float* src = work.getReadPointer(0);
+                for (int c = 0; c < channels; ++c)
+                    std::memcpy(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
+                                src, sizeof(float) * static_cast<std::size_t>(frames));
+            } else {
+                for (int c = 0; c < channels; ++c) {
+                    const float* src = c < work.getNumChannels() ? work.getReadPointer(c) : nullptr;
+                    float* dst = planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames);
+                    if (src) std::memcpy(dst, src, sizeof(float) * static_cast<std::size_t>(frames));
+                    else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
+                }
+            }
+            // An ARA renderer replaces its input with the regions it was given. What the host still plays itself (a warped
+            // clip, monitoring) arrives as that input, so it is added back.
+            if (araSlot.bound)
+                for (int c = 0; c < channels; ++c)
+                    juce::FloatVectorOperations::add(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
+                                                     block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
+            port.respond(block.sequence, block.channels, block.frames, planar.data());
         }
-        // An ARA renderer replaces its input with the regions it was given. What the host still plays itself (a warped
-        // clip, monitoring) arrives as that input, so it is added back.
-        if (araSlot.bound)
-            for (int c = 0; c < channels; ++c)
-                juce::FloatVectorOperations::add(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
-                                                 block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
-        port.respond(block.sequence, block.channels, block.frames, planar.data());
+
+    quit = true;
+    });
+
+    while (!quit.load() && !port.shutdownRequested()) {
+        {
+            const std::lock_guard<std::mutex> lock(pluginLock);
+            handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work, araSlot, window);
+            port.setState(plugin != nullptr && prepared ? WorkerState::ready : WorkerState::starting);
+        }
+       #if JUCE_WINDOWS
+        // Outside the lock: moving the window or holding a menu open loops in here.
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 1, QS_ALLINPUT);
+        for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);) { TranslateMessage(&message); DispatchMessageW(&message); }
+       #else
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+       #endif
     }
+    quit = true;
+    audio.join();
+    window.reset();
 
     if (plugin) {
         fault::Fault fault;
@@ -375,7 +443,7 @@ int workerMain(const std::string& channelName) {
         auto* raw = plugin.release();
         fault::guarded([&] { delete raw; }, fault);
     }
-    return 0;
+    return exitCode.load();
 }
 
 } // namespace

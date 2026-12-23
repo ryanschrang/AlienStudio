@@ -1217,6 +1217,14 @@ private:
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
         canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
 #endif
+        canvas.canEditInPlugin = [this](int row) {
+            const auto inserts = pluginHost.araInserts();
+            return std::any_of(inserts.begin(), inserts.end(), [&](const auto& insert) { return insert.track == row; });
+        };
+        canvas.onEditInPlugin = [this](int row, std::uint32_t region) {
+            const auto problem = pluginHost.openEditor(row, alien::fxSlotCode(0), region);
+            if (problem.isNotEmpty()) timelineView.setStatus(problem);
+        };
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;
             if (!controller.canEditMidiClips()) {

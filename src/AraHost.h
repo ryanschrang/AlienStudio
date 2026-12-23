@@ -42,6 +42,8 @@ public:
     // only while it is not processing), and unbind() must come before the instance is destroyed.
     bool bind(juce::AudioPluginInstance& instance, int row, juce::String& error);
     void unbind(juce::AudioPluginInstance& instance);
+    // Tells a bound instance's editor which region the user is working on; false when there is no such region.
+    bool select(juce::AudioPluginInstance& instance, std::uint32_t regionId);
     // The regions some bound instance plays, ascending: the host's own playback leaves these out.
     std::vector<std::uint32_t> rendered() const;
 
@@ -194,6 +196,7 @@ struct Session::State {
     struct Renderer {
         int row{};
         detail::model::PlaybackRendererInterface plugin;
+        const ARA::ARAPlugInExtensionInstance* extension{};
         std::set<std::uint32_t> playing;
     };
     std::map<juce::AudioPluginInstance*, Renderer> renderers;
@@ -359,8 +362,27 @@ inline bool Session::bind(juce::AudioPluginInstance& instance, int row, juce::St
     auto plugin = extension.getPlaybackRendererInterface();
     if (!plugin.isValid()) { error = "The plug-in cannot play ARA regions."; return false; }
     auto& renderer = state->renderers[&instance];
-    renderer = {row, std::move(plugin), {}};
+    // JUCE wraps the editor renderer but not the editor view, so the SDK struct it holds is read back out.
+    static_assert(sizeof(extension) == sizeof(renderer.extension));
+    const ARA::ARAPlugInExtensionInstance* raw{};
+    std::memcpy(&raw, &extension, sizeof raw);
+    renderer = {row, std::move(plugin), raw, {}};
     state->assign(renderer, current);
+    return true;
+}
+
+inline bool Session::select(juce::AudioPluginInstance& instance, std::uint32_t regionId) {
+    const auto found = state->renderers.find(&instance);
+    const auto region = state->regions.find(regionId);
+    if (found == state->renderers.end() || region == state->regions.end()) return false;
+    const auto* view = found->second.extension->editorViewInterface;
+    if (view == nullptr) return false;
+    const ARA::ARAPlaybackRegionRef refs[]{region->second->getPluginRef()};
+    ARA::ARAViewSelection selection{};
+    selection.structSize = ARA::kARAViewSelectionMinSize;
+    selection.playbackRegionRefsCount = 1;
+    selection.playbackRegionRefs = refs;
+    view->notifySelection(found->second.extension->editorViewRef, &selection);
     return true;
 }
 

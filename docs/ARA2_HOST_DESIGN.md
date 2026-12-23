@@ -73,7 +73,9 @@ used for ARA, so a crashing Melodyne cannot take the project down.
    insert point is the plug-in; its playback regions replace the track's own playback for those regions.
 5. **Sandbox**: document and source audio over the worker transport; restore after a worker restart. Done:
    `AraWire.h`, `AraSharedAudio.h`, `AraCoordinator.h`; playback, export and freeze use it (`SandboxAraTests`).
-6. **Editor view**: the plug-in's editor (Melodyne window) opens from the clip; selection exchange.
+6. **Editor view**: the plug-in's editor (Melodyne window) opens from the clip; selection exchange. Done: the worker
+   opens the window (every sandboxed plug-in gets its own editor this way, and audio has its own thread there);
+   "Edit in ARA plug-in" on a clip tells the editor which region is selected. The plug-in's selection is not read back.
 7. **Content exchange**: tempo, key and note content, so a Melodyne note edit can feed PARITY-39 (note-level editor).
 8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`.
 

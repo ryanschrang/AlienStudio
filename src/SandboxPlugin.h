@@ -196,6 +196,17 @@ public:
 
     bool isAra() const noexcept { return araBound; }
     const std::vector<std::uint8_t>& araDocument() const noexcept { return document; }   // as last given, encoded
+    // The window belongs to the worker, where the plug-in is. `region` is the ARA region it should show (0: none).
+    bool showEditor(std::uint32_t region, juce::String& error) {
+        if (recovery != Recovery::none || sandbox == nullptr || hasFailed()) { error = "The plug-in is restarting or has failed"; return false; }
+       #if JUCE_WINDOWS
+        ::AllowSetForegroundWindow(ASFW_ANY);   // or the worker's window opens behind ours
+       #endif
+        if (!sandbox::proto::push(*sandbox, sandbox::proto::Msg::showEditor, &region, sizeof region)) { error = "Could not reach the plug-in worker"; return false; }
+        const auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000);
+        if (!reply.ok) error = juce::String(reply.error);
+        return reply.ok;
+    }
     // Message thread: what the plug-in is to render. The audio files it names must stay until this is replaced or the
     // plug-in is destroyed. Kept, so a replacement worker is told again.
     bool setAraDocument(const ara::DocumentMessage& message, juce::String& error) {
