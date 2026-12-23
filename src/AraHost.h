@@ -301,6 +301,8 @@ inline Session::~Session() {
     state->renderers.clear();
     apply({});
     const juce::ARAEditGuard edit(state->dc());
+    state->modifications.clear();   // the deactivated ones, children first
+    state->sources.clear();
     state->context.reset();
 }
 
@@ -325,11 +327,23 @@ inline void Session::apply(const Document& next) {
             const auto region = static_cast<std::uint32_t>(id);
             switch (step.op) {
                 case Op::destroyRegion: s.regions.erase(region); break;
-                case Op::destroyModification: s.modifications.erase(id); break;
-                case Op::destroySource: s.sources.erase(id); s.audio.erase(id); break;
+                // A file the song no longer uses may come back with an undo, and the plug-in's edits of it have to come
+                // back too: its objects are deactivated, not destroyed, until the session ends.
+                case Op::destroyModification: s.dc().deactivateAudioModificationForUndoHistory(s.modifications.at(id)->getPluginRef(), true); break;
+                case Op::destroySource:
+                    s.dc().deactivateAudioSourceForUndoHistory(s.sources.at(id)->getPluginRef(), true);
+                    s.audio.at(id)->samples.reset();
+                    break;
                 case Op::destroySequence: s.sequences.erase(row); break;
-                case Op::createSource: s.createSource(find(next.sources, [&](const Source& x) { return x.info.key == id; }).info); break;
-                case Op::createModification: s.createModification(find(next.modifications, [&](const Modification& x) { return x.id == id; })); break;
+                case Op::createSource:
+                    if (s.sources.count(id) == 0) { s.createSource(find(next.sources, [&](const Source& x) { return x.info.key == id; }).info); break; }
+                    s.audio.at(id)->samples = s.supply ? s.supply(id) : nullptr;
+                    s.dc().deactivateAudioSourceForUndoHistory(s.sources.at(id)->getPluginRef(), false);
+                    break;
+                case Op::createModification:
+                    if (s.modifications.count(id) == 0) s.createModification(find(next.modifications, [&](const Modification& x) { return x.id == id; }));
+                    else s.dc().deactivateAudioModificationForUndoHistory(s.modifications.at(id)->getPluginRef(), false);
+                    break;
                 case Op::createSequence: {
                     const auto& added = find(next.sequences, [&](const Sequence& x) { return x.row == row; });
                     s.sequences[row] = std::make_unique<detail::model::RegionSequence>(
@@ -446,7 +460,7 @@ inline std::vector<Note> Session::notes(std::uint32_t regionId, int timeoutMs) {
     for (const auto& r : current.regions)
         if (r.id == regionId)
             for (const auto& m : current.modifications)
-                if (m.id == r.modification) source = m.source;
+                if (m.id == r.modification) source = m.sourceKey;
     if (!analyse(source, timeoutMs)) return {};
     const auto ref = region->second->getPluginRef();
     if (!state->dc().isPlaybackRegionContentAvailable(ref, ARA::kARAContentTypeNotes)) return {};
