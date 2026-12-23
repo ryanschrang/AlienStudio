@@ -240,6 +240,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<ColourSongMarker>(&command)) return "Give " + markerTitle(c->marker) + " colour " + juce::String(c->colour);
         if (const auto* c = std::get_if<RemoveSongMarker>(&command)) return "Delete " + markerTitle(c->marker);
         if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) return (c->note.isEmpty() ? "Clear the note on " : "Write a note on ") + markerTitle(c->marker);
+        if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) return (c->locked ? "Lock to its time " : "Unlock from its time ") + markerTitle(c->marker);
         const auto range = [](std::int64_t start, std::int64_t end) { return " from tick " + juce::String(start) + " to " + juce::String(end); };
         const auto chordName = [](int root, ChordType quality) { return juce::String(timeline::chordRootName(root)) + " " + timeline::chordQualityName(quality); };
         const auto sectionTitle = [&](std::uint32_t id) {
@@ -584,6 +585,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) return "Export the song as " + c->settings.describe();
     if (std::holds_alternative<SetMasteringSettings>(command)) return "Set the mastering assistant's settings";
+    if (std::holds_alternative<SetScoringSettings>(command)) return "Set the timecode and video settings";
     if (std::holds_alternative<SetFileNaming>(command)) return "Set how files are named";
     if (std::holds_alternative<SetTrackFolders>(command)) return "Change track folders";
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
@@ -801,6 +803,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) { d.recording = c->settings; return {}; }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) { d.exportSettings = c->settings; return {}; }
     if (const auto* c = std::get_if<SetMasteringSettings>(&command)) { d.mastering = c->settings; return {}; }
+    if (const auto* c = std::get_if<SetScoringSettings>(&command)) { d.scoring = c->settings; return {}; }
     if (const auto* c = std::get_if<SetFileNaming>(&command)) { d.fileNaming = c->naming; return {}; }
     if (const auto* c = std::get_if<SetTrackFolders>(&command)) {
         if (const auto why = trackFoldersRefusal(d, c->folders); why.isNotEmpty()) return why;
@@ -1057,6 +1060,9 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<SetMasteringSettings>(&command))
         return c->settings.valid() ? juce::String{}
             : juce::String("Mastering settings take a known target, a custom loudness from -30 to -6 LUFS, a known strength and compressor, and a reference path.");
+    if (const auto* c = std::get_if<SetScoringSettings>(&command))
+        return c->settings.valid() ? juce::String{}
+            : juce::String("Timecode settings take a known frame rate, a start within a day, and a video start within a million seconds.");
     if (const auto* c = std::get_if<SetFileNaming>(&command))
         return c->naming.valid() ? juce::String{} : juce::String("A naming pattern holds up to 128 characters.");
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
@@ -1381,6 +1387,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) return controller.applyRecordSettings(c->settings);
     if (const auto* c = std::get_if<SetExportSettings>(&command)) return controller.applyExportSettings(c->settings);
     if (const auto* c = std::get_if<SetMasteringSettings>(&command)) return controller.applyMasteringSettings(c->settings);
+    if (const auto* c = std::get_if<SetScoringSettings>(&command)) return controller.applyScoringSettings(c->settings);
     if (const auto* c = std::get_if<SetFileNaming>(&command)) return controller.applyFileNaming(c->naming);
     if (const auto* c = std::get_if<SetTrackFolders>(&command)) return controller.applyTrackFolders(c->folders);
     if (const auto* c = std::get_if<NewSongClip>(&command)) return controller.applyNewSongClip(c->row, c->start);
@@ -1737,6 +1744,7 @@ std::optional<song_edit::Edit> songEdit(const Command& command) {
     if (const auto* c = std::get_if<RenameSongMarker>(&command)) { e.kind = Kind::renameMarker; e.marker = c->marker; e.name = c->name.toStdString(); return e; }
     if (const auto* c = std::get_if<ColourSongMarker>(&command)) { e.kind = Kind::colourMarker; e.marker = c->marker; e.colour = c->colour; return e; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { e.kind = Kind::noteMarker; e.marker = c->marker; e.name = c->note.toStdString(); return e; }
+    if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { e.kind = Kind::lockMarker; e.marker = c->marker; e.enabled = c->locked; return e; }
     if (const auto* c = std::get_if<RemoveSongMarker>(&command)) { e.kind = Kind::removeMarker; e.marker = c->marker; return e; }
     if (const auto* c = std::get_if<SetSongLoop>(&command)) { e.kind = Kind::setLoop; e.tick = c->start; e.end = c->end; e.enabled = c->enabled; return e; }
     if (const auto* c = std::get_if<SetSongLength>(&command)) { e.kind = Kind::setLength; e.bars = c->bars; return e; }

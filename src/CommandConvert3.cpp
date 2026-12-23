@@ -77,6 +77,8 @@ ALIEN_COMMAND_CONVERSION(SetTrackArticulations)
 ALIEN_COMMAND_CONVERSION(SetLiveUserPatch)
 ALIEN_COMMAND_CONVERSION(SetTrackNotes)
 ALIEN_COMMAND_CONVERSION(SetSongMarkerNote)
+ALIEN_COMMAND_CONVERSION(SetSongMarkerLock)
+ALIEN_COMMAND_CONVERSION(SetScoringSettings)
 ALIEN_COMMAND_CONVERSION(SetDeviceLabel)
 ALIEN_COMMAND_CONVERSION(CompTrackPlaylist)
 ALIEN_COMMAND_CONVERSION(SetTrackUserPatch)
@@ -94,5 +96,5 @@ ALIEN_COMMAND_CONVERSION(SetFileNaming)
 ALIEN_COMMAND_CONVERSION(SetPatcher)
 ALIEN_COMMAND_CONVERSION(SetMacroShaper)
 ALIEN_COMMAND_CONVERSION(SetMacroFormula)
-static_assert(std::variant_size_v<CommandVariant> == 246, "list a new command type above");
+static_assert(std::variant_size_v<CommandVariant> == 248, "list a new command type above");
 } // namespace alien::command

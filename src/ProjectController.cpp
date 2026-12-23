@@ -1892,6 +1892,12 @@ bool ProjectController::applyMasteringSettings(const mastering::Settings& settin
     return true;
 }
 
+bool ProjectController::applyScoringSettings(const scoring::Settings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.scoring = settings;
+    return true;
+}
+
 bool ProjectController::applySyncSettings(const SyncSettings& settings) {
     if (busy || !settings.valid()) return false;
     doc.sync = settings;
@@ -2407,6 +2413,8 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
             for (int t = 0; t < project.trackCount(); ++t) for (int pad = 0; pad < drumPadCount; ++pad)
                 if (project.drumPaths[t][pad].isNotEmpty())
                     relocated[project.drumPaths[t][pad]] = resolveProjectAudio(target, saved->drumPaths[t][pad]).getFullPathName();
+            if (project.scoring.videoPath.isNotEmpty())
+                relocated[project.scoring.videoPath] = resolveProjectAudio(target, saved->scoring.videoPath).getFullPathName();
             std::map<std::string, std::string> relocatedRack;
             for (int c = 0; c < project.channelRack.channelCount; ++c) {
                 const auto old = project.channelRack.info[static_cast<std::size_t>(c)].files();
@@ -2422,6 +2430,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
                         const auto found = relocatedRack.find(path);
                         return found != relocatedRack.end() ? found->second : path;
                     });
+                if (auto found = relocated.find(document.scoring.videoPath); found != relocated.end()) document.scoring.videoPath = found->second;
                 for (auto& track : document.tracks) for (auto& path : track.drumPaths)
                     if (auto found = relocated.find(path); found != relocated.end()) path = found->second;
                 for (auto& [id, media] : document.media)   // a file moved, not new content
@@ -3955,6 +3964,8 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
         if (engine.pianoRollLaunches.reserved(track)) publishStop(track);
 
     auto loaded = fromProjectData(result.project);
+    // PARITY-43: a relative video path is rooted at the project, like audio.
+    if (const auto video = resolveProjectAudio(file, loaded.scoring.videoPath); video != juce::File{}) loaded.scoring.videoPath = video.getFullPathName();
     for (int s = 0; s < loaded.sceneCount(); ++s)
         for (int t = 0; t < loaded.trackCount(); ++t) {
             auto clip = loaded.clip(t, s);

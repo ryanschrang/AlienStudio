@@ -1,4 +1,5 @@
 #pragma once
+#include "VideoExport.h"
 // The Arrangement screen: a horizontal timeline where Session clips (MIDI and
 // audio) and Channel Rack patterns are placed, moved, trimmed, split, copied and
 // grouped. It also shows the loop range and named markers, and starts playback
@@ -143,6 +144,8 @@ public:
     std::function<std::vector<std::pair<juce::String, groove::Template>>()> onListGrooves;
     std::function<void()> onRackSampleCreated;
     std::function<void()> onViewChanged;                       // zoom or scroll changed
+    std::function<void()> onShowVideo, onExportVideo;          // PARITY-43
+    std::function<void(std::function<void(const juce::File&)>)> videoChooser;   // PARITY-43; tests
     std::function<void()> onStateChanged;                      // selection, cursor, loop or length changed
     std::function<void()> onTakesChanged;                      // a take was comped or forgotten from its lane
     std::function<void(juce::PopupMenu, juce::Rectangle<int>, std::function<void(int)>)> menuLauncher;   // seams: the tests answer for the user
@@ -1010,6 +1013,91 @@ public:
     void editListedNote(const note_list::Entry& e) {
         if (e.onMarker) editMarkerNote(e.marker); else editTrackNotes(e.track);
     }
+    // PARITY-43: the project's timecode and video settings.
+    const scoring::Settings& scoringSettings() const noexcept { return controller.document().scoring; }
+    double songSeconds(std::int64_t tick) const { return controller.songTempo().secondsBetween(0.0, static_cast<double>(tick)); }
+    juce::String timecodeAt(std::int64_t tick) const {
+        const auto& s = scoringSettings();
+        return juce::String(timecode::label(s.startFrame + timecode::frameAt(songSeconds(tick), s.rate), s.rate));
+    }
+    bool changeScoring(const scoring::Settings& settings) {
+        const bool done = songCommand(command::SetScoringSettings{settings}).changed;
+        if (done) stateChanged();
+        return done;
+    }
+    bool loadVideo(const juce::File& file, double startSeconds) {
+        if (!video::isVideoFile(file) || !file.existsAsFile()) { say("Choose an .mp4, .mov or .m4v video file."); return false; }
+        auto next = scoringSettings();
+        next.videoPath = file.getFullPathName();
+        next.videoStart = startSeconds;
+        next.showTimecode = true;
+        const bool done = changeScoring(next);
+        if (done && onShowVideo) onShowVideo();
+        return done;
+    }
+    void chooseVideo() {
+        juce::Component::SafePointer<TimelineCanvas> safe(this);
+        const auto scope = controller.document().identityScope;
+        std::function<void(const juce::File&)> chosen = [safe, scope](const juce::File& file) {
+            // A new video keeps where the old one started, so relinking a moved file changes nothing else.
+            if (safe && file != juce::File{} && safe->controller.document().identityScope == scope)
+                safe->loadVideo(file, safe->scoringSettings().videoStart);
+        };
+        if (videoChooser) { videoChooser(std::move(chosen)); return; }
+        videoDialog = std::make_unique<juce::FileChooser>("Choose a video", juce::File{}, "*.mp4;*.mov;*.m4v");
+        videoDialog->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [chosen](const juce::FileChooser& dialog) { chosen(dialog.getResult()); });
+    }
+    void addScoringSubmenu(juce::PopupMenu& menu) const {
+        const auto& s = scoringSettings();
+        juce::PopupMenu sub, rates;
+        for (int r = 0; r < static_cast<int>(timecode::rates.size()); ++r)
+            rates.addItem(cmdFrameRateBase + r, timecode::rates[static_cast<std::size_t>(r)].name, true, static_cast<int>(s.rate) == r);
+        sub.addItem(cmdShowTimecode, "Show timecode on the ruler", true, s.showTimecode);
+        sub.addSubMenu("Frame rate", rates);
+        sub.addItem(cmdStartTimecode, "Start timecode...");
+        sub.addItem(cmdAddHitPoint, "Add hit point here");
+        sub.addSeparator();
+        const bool has = s.videoPath.isNotEmpty();
+        const bool missing = has && !juce::File(s.videoPath).existsAsFile();
+        sub.addItem(cmdLoadVideo, missing ? "Relink missing video..." : has ? "Replace video..." : "Load video...");
+        sub.addItem(cmdVideoHere, "Start the video at the cursor", has);
+        sub.addItem(cmdShowVideo, "Show video window", has && onShowVideo != nullptr);
+        sub.addItem(cmdExportVideo, "Export video with the mix...", has && !missing && onExportVideo != nullptr);
+        sub.addItem(cmdRemoveVideo, "Remove video", has);
+        menu.addSubMenu("Timecode and video", sub);
+    }
+    bool handleScoringChoice(int id, std::int64_t tick) {
+        auto next = scoringSettings();
+        if (id >= cmdFrameRateBase && id < cmdFrameRateBase + static_cast<int>(timecode::rates.size())) {
+            // The start stays the same moment of the day in the new rate.
+            const auto rate = static_cast<timecode::Rate>(id - cmdFrameRateBase);
+            const double start = timecode::secondsAt(next.startFrame, next.rate);
+            next.startFrame = timecode::frameAt(start, rate);
+            next.rate = rate;
+            changeScoring(next);
+        } else if (id == cmdShowTimecode) { next.showTimecode = !next.showTimecode; changeScoring(next); }
+        else if (id == cmdStartTimecode) {
+            askForName("Timecode at the start of the song (HH:MM:SS:FF)", juce::String(timecode::label(next.startFrame, next.rate)),
+                [this](const juce::String& text) {
+                    auto edited = scoringSettings();
+                    const auto frame = timecode::parse(text.trim().toStdString(), edited.rate);
+                    if (!frame) { say("Enter a timecode such as 01:00:00:00."); return; }
+                    edited.startFrame = *frame;
+                    changeScoring(edited);
+                });
+        } else if (id == cmdAddHitPoint) {
+            setCursor(tick, false);
+            const command::AddSongMarker add{cursor, "Hit " + juce::String(committed().markers.size() + 1), static_cast<int>(committed().markers.size() % 8)};
+            if (songCommand(add).changed) { selected.clear(); selectedMarker = add.marker; songCommand(command::SetSongMarkerLock{add.marker, true}); stateChanged(); }
+        } else if (id == cmdLoadVideo) chooseVideo();
+        else if (id == cmdVideoHere) { next.videoStart = songSeconds(cursor); changeScoring(next); }
+        else if (id == cmdShowVideo) { if (onShowVideo) onShowVideo(); }
+        else if (id == cmdExportVideo) { if (onExportVideo) onExportVideo(); }
+        else if (id == cmdRemoveVideo) { next.videoPath.clear(); next.videoStart = 0.0; changeScoring(next); }
+        else return false;
+        return true;
+    }
     void addNotesSubmenu(juce::PopupMenu& menu) const {
         const auto notes = allNotes();
         juce::PopupMenu list;
@@ -1444,18 +1532,28 @@ public:
         if (place(plan.row, plan.source, plan.tick)) say("Placed on " + laneName(plan.row) + " at bar " + barBeat(plan.tick).upToFirstOccurrenceOf(".", false, false) + ".");
     }
     // A file dragged in from Explorer takes the same route as one from the sample browser.
-    bool isInterestedInFileDrag(const juce::StringArray& files) override { return filedrop::anySample(files); }
+    static bool oneVideo(const juce::StringArray& files) {
+        return files.size() == 1 && juce::File::isAbsolutePath(files[0]) && video::isVideoFile(juce::File(files[0]));
+    }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return filedrop::anySample(files) || oneVideo(files); }
     void fileDragEnter(const juce::StringArray& files, int x, int y) override {
+        if (oneVideo(files)) return;
         const auto payload = filedrop::samplePayload(files);
         if (payload.isVoid()) { say(filedrop::oneFileMessage); return; }
         itemDragEnter(filedrop::details(payload, x, y));
     }
     void fileDragMove(const juce::StringArray& files, int x, int y) override {
+        if (oneVideo(files)) return;
         const auto payload = filedrop::samplePayload(files);
         if (!payload.isVoid()) itemDragMove(filedrop::details(payload, x, y));
     }
     void fileDragExit(const juce::StringArray&) override { itemDragExit(filedrop::details({}, 0, 0)); }
     void filesDropped(const juce::StringArray& files, int x, int y) override {
+        if (oneVideo(files)) {   // PARITY-43: the picture starts where it is dropped
+            const auto tick = x > headerWidth ? snapTick(tickAtX(x)) : 0;
+            loadVideo(juce::File(files[0]), songSeconds(tick));
+            return;
+        }
         const auto payload = filedrop::samplePayload(files);
         if (payload.isVoid()) { showDropPlan({}); say(filedrop::oneFileMessage); return; }
         itemDropped(filedrop::details(payload, x, y));
@@ -1478,7 +1576,7 @@ public:
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
-                   cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000,
+                   cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000, cmdLockMarker = 291, cmdShowTimecode, cmdStartTimecode, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdRemoveVideo, cmdExportVideo, cmdAddHitPoint, cmdFrameRateBase = 310,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
@@ -2272,6 +2370,7 @@ public:
     }
 
 private:
+    std::unique_ptr<juce::FileChooser> videoDialog;   // PARITY-43
     std::uint32_t envelopeClip{};   // 0: no envelope is being edited
     timeline::ClipEnvelopeTarget envelopeTarget{};
     int envelopeController{1};
@@ -3083,12 +3182,14 @@ private:
             menu.addSubMenu("Colour", colours);
             const auto* noted = markerById(hit.marker);
             menu.addItem(cmdMarkerNote, "Note...", true, noted != nullptr && !noted->note.empty());
+            menu.addItem(cmdLockMarker, "Lock to timecode", true, noted != nullptr && noted->lockSeconds >= 0.0);   // PARITY-43
             menu.addItem(cmdRemoveMarker, "Delete marker");
             launch(std::move(menu), area, [this, marker = hit.marker](int id) {
                 if (id == cmdJump) { if (const auto* m = markerById(marker)) setCursor(m->tick); }
                 else if (id == cmdRename) renameMarker(marker);
                 else if (id == cmdRemoveMarker) removeMarker(marker);
                 else if (id == cmdMarkerNote) editMarkerNote(marker);
+                else if (id == cmdLockMarker) { if (const auto* m = markerById(marker)) songCommand(command::SetSongMarkerLock{marker, m->lockSeconds < 0.0}); }
                 else if (id >= cmdColourBase && id < cmdColourBase + 8) colourMarker(marker, id - cmdColourBase);
             });
         } else if (hit.zone == Zone::ruler && hit.meterBar >= 0) {
@@ -3115,6 +3216,7 @@ private:
             juce::PopupMenu menu;
             menu.addItem(cmdAddMarker, "Add marker here");
             addNotesSubmenu(menu);
+            addScoringSubmenu(menu);
             if (hit.zone == Zone::ruler) {
                 menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
                 if (onSeparateRange) menu.addItem(cmdSeparateRange, "Separate time selection into stems...", timeSelection.has_value());
@@ -3135,6 +3237,7 @@ private:
             launch(std::move(menu), area, [this, tick](int id) {
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
                 else if (handleNoteListChoice(id)) {}
+                else if (handleScoringChoice(id, tick)) {}
                 else if (id == cmdConsolidate && timeSelection) consolidateSelection();
                 else if (id == cmdSeparateRange && timeSelection && onSeparateRange) onSeparateRange(selected, timeSelection->first, timeSelection->second);
                 else if (id == cmdTempo) askTempo(tick);
@@ -4128,13 +4231,21 @@ private:
                 g.fillRect(left, static_cast<float>(rulerTop), right - left, static_cast<float>(rulerHeight));
             }
         }
+        const bool timecodeRuler = scoringSettings().showTimecode;   // PARITY-43
+        float timecodeFree = 0.0f;   // the right edge of the last timecode drawn
         forEachGridLine(t, scrollX, scrollX + visibleTicks(), fineGrid(), [&](std::int64_t whole, int kind, std::int64_t barIndex, std::int64_t beatIndex) {
             const float x = static_cast<float>(xForTick(static_cast<double>(whole)));
             if (x < headerWidth || x > getWidth()) return;
             const bool bar = kind == 2, beat = kind == 1;
             g.setColour(bar ? col::textDim : col::textFaint.withAlpha(0.7f));
             g.fillRect(x, static_cast<float>(rulerTop + (bar ? 4 : beat ? 14 : 18)), 1.0f, static_cast<float>(rulerHeight - (bar ? 4 : beat ? 14 : 18)));
-            if (bar && barIndex % labelStep == 0) {
+            if (timecodeRuler) {
+                if ((bar || beat) && x >= timecodeFree) {
+                    g.setColour(col::text); g.setFont(ui::monoFont(10.5f));
+                    g.drawText(timecodeAt(whole), juce::roundToInt(x) + 3, rulerTop, 80, 14, juce::Justification::centredLeft);
+                    timecodeFree = x + 92.0f;
+                }
+            } else if (bar && barIndex % labelStep == 0) {
                 g.setColour(col::text); g.setFont(ui::monoFont(10.5f));
                 g.drawText(juce::String(barIndex + 1), juce::roundToInt(x) + 3, rulerTop, 40, 14, juce::Justification::centredLeft);
             } else if (beat && ppt * static_cast<double>(t.meterMap().meterAtBar(barIndex).beatTicks()) >= 30.0) {
@@ -4159,6 +4270,9 @@ private:
             const auto colour = ui::trackColour(m.colour);
             g.setColour(colour.withAlpha(m.id == selectedMarker ? 1.0f : 0.8f));
             g.fillRoundedRectangle(box, 3.0f);
+            if (m.lockSeconds >= 0.0) {   // PARITY-43: locked to its time
+                g.setColour(juce::Colours::white); g.fillRect(box.getX(), box.getY(), 2.0f, box.getHeight());
+            }
             if (!m.note.empty()) {   // REQ-13
                 g.setColour(col::accentInk); g.fillEllipse(box.getRight() - 7.0f, box.getY() + 2.0f, 4.0f, 4.0f);
             }
@@ -5226,6 +5340,8 @@ public:
         defaultHelp = "Double-click a lane to place a clip. Drag to move, Alt-drag audio to slip its source, drag an edge to resize (Shift-drag the right edge of audio to stretch it) or a top corner to fade. S splits, M mutes, L loops, K adds a marker, Ctrl+wheel zooms.";
         help.setText(defaultHelp, juce::dontSendNotification);
         canvas.onViewChanged = [this] { layoutScroll(); };
+        canvas.onShowVideo = [this] { if (onShowVideo) onShowVideo(); };
+        canvas.onExportVideo = [this] { if (onExportVideo) onExportVideo(); };
         canvas.onStateChanged = [this] { updateControls(); };
         canvas.onMessage = [this](const juce::String& text) { setStatus(text); };
         canvas.onTakesChanged = [this] { takesPanel.refresh(); };
@@ -5239,6 +5355,7 @@ public:
     bool clipListShown() const noexcept { return clipBin.isVisible(); }
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(std::int64_t from, std::int64_t to)> onExportStems;
+    std::function<void()> onShowVideo, onExportVideo;   // PARITY-43
     std::function<void(std::int64_t from, std::int64_t to)> onExportMidi;
     std::function<void(std::int64_t from, std::int64_t to)> onExport;   // to == -1: through the end of the song; while exporting, the button asks to cancel with (0, -1)
     // PARITY-29: Session/Song audio extract lands in the piano-roll Groove Pool.

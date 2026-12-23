@@ -398,6 +398,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
+    if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("locked", c->locked); return result; }
+    if (const auto* c = std::get_if<SetScoringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
@@ -763,6 +765,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[242] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
     allowed[244] = juce::StringArray{"stage", "rack", "macro", "on", "steps", "division", "depth", "smooth", "phase"};
     allowed[245] = juce::StringArray{"stage", "rack", "macro", "on", "text"};
+    allowed[246] = juce::StringArray{"marker", "locked"};
+    allowed[247] = juce::StringArray{"frameRate", "startFrame", "showTimecode", "video", "videoStart"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1132,6 +1136,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 227: { const int track = integer("track"); command = SetTrackNotes{track, text("text")}; break; }
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
+        case 246: { const auto id = marker("marker"); command = SetSongMarkerLock{id, boolean("locked")}; break; }
+        case 247: {   // SetScoringSettings: every setting is given, as the project file writes it
+            const auto settings = scoring::Settings::read(args);
+            if (!settings) { error = commandName + " takes \"frameRate\", \"startFrame\", \"showTimecode\", \"video\" and \"videoStart\"."; ok = false; break; }
+            command = SetScoringSettings{*settings}; break;
+        }
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
             break;

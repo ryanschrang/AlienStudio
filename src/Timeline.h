@@ -428,6 +428,9 @@ struct Marker {
     std::string name;
     std::uint8_t colour{};
     std::string note;   // REQ-13: UTF-8, empty for none
+    // PARITY-43 (format 159): a hit point locked to time, in seconds from the song start; negative: not locked.
+    // A tempo edit moves a locked marker's tick to keep this time (MarkerLock.h).
+    double lockSeconds{-1.0};
     bool operator==(const Marker&) const = default;
 };
 
@@ -673,7 +676,7 @@ struct Timeline {
         std::int64_t previous = 0;
         for (const auto& m : markers) {
             if (m.id == 0 || m.tick < 0 || m.tick > length() || m.tick < previous
-                || m.name.size() > static_cast<std::size_t>(maxMarkerNameBytes)) return false;
+                || m.name.size() > static_cast<std::size_t>(maxMarkerNameBytes) || !std::isfinite(m.lockSeconds) || m.lockSeconds > 1.0e7) return false;
             previous = m.tick;
             ids.push_back(m.id);
         }

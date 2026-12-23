@@ -581,6 +581,7 @@ public:
     bool applyExportSettings(const ExportFileSettings& settings);
     // T2-03: live side of SetMasteringSettings (the document only; the app shows it and reads the reference).
     bool applyMasteringSettings(const mastering::Settings& settings);
+    bool applyScoringSettings(const scoring::Settings& settings);   // PARITY-43: the live side of SetScoringSettings
     // P0 WS-2: the document side of SetSyncSource; the app switches the live clock.
     bool applySyncSettings(const SyncSettings& settings);
     bool applyTrackFolders(const TrackFolders& folders);

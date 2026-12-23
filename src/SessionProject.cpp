@@ -124,7 +124,7 @@ bool SessionProjectData::valid() const noexcept {
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !mastering.valid() || !fileNaming.valid() || !sync.valid() || !automationLinks.valid()
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !mastering.valid() || !scoring.valid() || !fileNaming.valid() || !sync.valid() || !automationLinks.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
         || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
@@ -634,6 +634,11 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.loudnessTarget != 0) settings->setProperty("loudnessTarget", e.loudnessTarget);   // T2-03 (format 142)
         rootObject->setProperty("export", juce::var(settings));
     }
+    if (!project.scoring.isDefault()) {   // PARITY-43 (format 159)
+        auto* settings = new juce::DynamicObject();
+        project.scoring.write(*settings);
+        rootObject->setProperty("scoring", juce::var(settings));
+    }
     if (!project.mastering.isDefault()) {   // T2-03 (format 141)
         auto* settings = new juce::DynamicObject();
         project.mastering.write(*settings);
@@ -1102,6 +1107,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             object->setProperty("name", juce::String(juce::CharPointer_UTF8(m.name.c_str())));
             object->setProperty("colour", static_cast<int>(m.colour));
             if (!m.note.empty()) object->setProperty("note", juce::String::fromUTF8(m.note.c_str()));   // format 121
+            if (m.lockSeconds >= 0.0) object->setProperty("lockSeconds", m.lockSeconds);   // format 159
             markers.add(value);
         }
         timelineObject->setProperty("markers", juce::var(markers));
@@ -1498,6 +1504,14 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!note.isString() || note.toString().length() > timeline::maxNoteCharacters) { error = "A timeline marker's note is invalid."; return false; }
             marker.note = note.toString().toStdString();
         }
+        if (m->hasProperty("lockSeconds")) {   // format 159
+            const auto lock = m->getProperty("lockSeconds");
+            const double seconds = static_cast<double>(lock);
+            if (!(lock.isInt() || lock.isInt64() || lock.isDouble()) || !std::isfinite(seconds) || seconds < 0.0 || seconds > 1.0e7) {
+                error = "A timeline marker's locked time is invalid."; return false;
+            }
+            marker.lockSeconds = seconds;
+        }
         parsed.markers.push_back(marker);
     }
     if (requireSections) {
@@ -1804,6 +1818,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
+    }
+    if (rootObject->hasProperty("scoring")) {   // PARITY-43
+        if (static_cast<int>(version) < 159) { error = "Project scoring settings require format 159."; return false; }
+        const auto settings = scoring::Settings::read(rootObject->getProperty("scoring"));
+        if (!settings) { error = "Invalid project scoring settings."; return false; }
+        parsed.scoring = *settings;
     }
     if (rootObject->hasProperty("mastering")) {   // T2-03
         if (static_cast<int>(version) < 141) { error = "Project mastering settings require format 141."; return false; }
