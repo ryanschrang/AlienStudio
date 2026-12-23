@@ -83,6 +83,10 @@ struct AraSlot {
                 audio[file.key] = std::move(samples);
             }
         session->apply(message.document);
+        // A source that has left the document is let go, so the host can delete its file.
+        std::erase_if(audio, [&](const auto& held) {
+            return std::none_of(message.files.begin(), message.files.end(), [&](const ara::SourceFile& f) { return f.key == held.first; });
+        });
         if (!pending.empty() && !message.document.regions.empty()) {
             if (!session->load({pending.data(), pending.size()})) { error = "The plug-in could not restore its ARA data"; return false; }
             pending.clear();
