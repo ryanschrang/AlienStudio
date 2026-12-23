@@ -1,16 +1,14 @@
----
 id: PARITY-39
-title: Vibrato depth, note length and formant-keeping note edits (39a)
+title: Audio clip editor, then spectrogram box edits
 agent: claude
-branch: claude/parity-39-vibrato-length
-status: released
-pr: 1057
-cloud-agent:
-files: src/PitchNotes.h, src/CommandEngine.h, src/CommandEngine.cpp, src/SessionView.h, tests/PitchNoteEditTests.h, tests/NoteTimingEditTests.h, tests/SessionViewTests.cpp, docs/changes/, docs/status-updates/, .shared-context/
+branch: claude/parity-39-clip-editor
+status: in-progress
+pr: 
+cloud-agent: 
+files: src/ClipEdit.h, src/ClipEditorView.h, src/SessionView.h (clip menu), src/CommandEngine.*, tests/ClipEditTests.cpp, tests/SessionViewTests.cpp, CMakeLists.txt
 format-bump: none
 depends-on: none
 blocked-by: none
-next: the audio/spectral editor (a later slice) is not started
-updated: 2026-12-22T00:00:00-05:00
-notes: no listening check.
----
+next: editor window, then spectrogram PR
+updated: 2026-12-23T09:00:00-05:00
+notes: src/PitchNotes.h is not touched.
