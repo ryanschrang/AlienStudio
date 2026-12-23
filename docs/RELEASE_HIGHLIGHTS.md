@@ -1,7 +1,7 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 65906d7f on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit ba541a32 on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
@@ -15,7 +15,8 @@ The next section, Newest additions, covers what was merged after the previous ed
 - Mix complete tracks on two decks with the optional DJ module, which has its own installer (from #958).
 - Score to picture: a video that follows the Song, SMPTE timecode, hit points and video export (#1071).
 - Edit an audio clip in its own window, on the waveform or in a spectrogram (#1069, #1076).
-- Use ARA plugins on the clips of a track (#1070, #1072).
+- Use ARA plugins on the clips of a track, and turn the notes they detect into MIDI (#1070, #1072, #1080).
+- Draw the connections between the effects of a rack in the Patcher view (#1079).
 - Use CLAP instruments and effects beside VST3 plugins (#956, #1036, #1047, #1058).
 - Add five new stock effects: Alien Drum Bus, Echo, Frequency Shifter, Looper and Vocoder (#1048 to #1052).
 - Build FM sounds with four or six operators (#1063).
@@ -80,6 +81,7 @@ The next section, Newest additions, covers what was merged after the previous ed
 | #1052 Alien Looper | Four lanes with overdub and undo. Loops are saved in the project. |
 | #1049, #1055 Alien Vocoder | 4 to 32 bands, a sidechain modulator and formant shift |
 | #1034, #1035, #1037 rack routing | Plugins > Chains...: frequency split, Mid / Side chains, or the Patcher for free connections |
+| #1079 Patcher view | Plugins > Chains... > Show the Patcher view... while the Patcher is on. Drag between boxes to connect them, press Delete to remove a cable, and right-click a cable to set its level. |
 | #994 post-fader effects | Plugins > Chains... > Run FX n and after post-fader |
 | #985 monitor keys | Mono, Dim and Mute on the Master strip change only what you hear |
 | #1032 track delay | Up to 500 ms either way on each track strip, in ms or samples |
@@ -92,6 +94,7 @@ The next section, Newest additions, covers what was merged after the previous ed
 ### Instruments, plugins and content
 - #1063: operator FM with 16 routings, feedback and an envelope for each operator. Start from FM6 Tine Piano, FM6 Tower Bell, FM6 Slap Bass, FM6 Drawbar Organ or FM4 Brass.
 - #1070, #1072, #1074: load an ARA plugin into the first effect slot of a track, then right-click a Song clip > Edit in ARA plug-in. Edits are saved, exported and kept when you undo a delete.
+- #1080: right-click a Song clip that plays through an ARA plugin > Notes from the plug-in to a new MIDI track. The notes land at the clip's position. Give the new track an instrument to hear them.
 - #1022, #1026, #1028: Edit synth gains filter resonance, a filter envelope, two LFOs, four modulation slots, drive, bit crush and chorus.
 - #950, #1013, #1067: the built-in synth follows volume (CC 7), expression (CC 11), the sustain pedal (CC 64) and key pressure.
 - #956, #1036, #1047, #1058: CLAP effects and instruments load like VST3 plugins, with embedded or floating editors. The scan button is now called Scan plugins...
