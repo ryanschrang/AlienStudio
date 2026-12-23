@@ -206,7 +206,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         const auto& r = edit->lane;
         const auto lane = r.isMix()
             ? "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of "
-                + (r.mixStage == 0 ? juce::String("the master") : r.mixStage == 1 ? "return " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + r.mixIndex)) : "bus " + juce::String(r.mixIndex + 1))
+                + (r.mixStage == 0 ? juce::String("the master") : r.mixStage == 1 ? "return " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + r.mixIndex)) : r.mixStage == 2 ? "bus " + juce::String(r.mixIndex + 1) : "Channel Rack channel " + juce::String(r.mixIndex + 1))
             : r.isMidiFx()
             ? "the automation of MIDI effect " + juce::String(r.fxDevice) + " parameter " + juce::String(r.fxParam + 1) + " of " + detail::trackTitle(d, r.track)
             : r.isMacro()
@@ -2217,6 +2217,24 @@ PitchCorrectClipResult editNoteTiming(ProjectController& controller, int track, 
     const int target = out.scene;
     const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " timing",
                                          pitch_notes::renderTiming(*clip.audio, edits), "Edit note timing");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
+PitchCorrectClipResult saveEditedClip(ProjectController& controller, int track, int scene, const juce::File& folder, std::shared_ptr<SessionAudioClip> edited) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio) return refuse("Choose a Session audio clip.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the edited clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " edited", std::move(edited), "Edit audio clip");
     if (!placed.result.ok) return refuse(placed.result.error);
     out.result = placed.result; out.file = placed.file;
     return out;

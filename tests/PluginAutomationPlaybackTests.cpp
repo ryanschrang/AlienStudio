@@ -44,7 +44,9 @@ struct TestEffect final : juce::AudioProcessor {
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++processed; }
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++bypassed; }
+    int processed{}, bypassed{};
     double getTailLengthSeconds() const override { return 0; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -183,6 +185,38 @@ static void engine() {
     std::puts("PASS: a Song lane sweeps its plugin parameter while the song plays");
 }
 
+// PARITY-33: a bypass lane switches its plugin out and back in while the Song plays.
+static void bypassLane() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    master.effects = {effect("limiter")};
+    require(host.restore(racks, master, 48000).isEmpty(), "a master FX loads");
+    auto& fx = effectAt(*engine->plugins, PluginRuntime::masterIndex, 0);
+    const auto run = [&](std::optional<float> value) {
+        auto song = std::make_unique<ArrangementPlayback>();
+        song->timeline.setLengthBars(1);
+        if (value) song->timeline.parameterLanes.push_back({{master.effects[0].instanceId, automation::bypassParameterId}, true, {{0, *value, automation::Curve::hold}}});
+        require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+        std::array<float, 512> left{}, right{};
+        float* outputs[]{left.data(), right.data()};
+        engine->patternMode.store(2); engine->playing.store(true);
+        fx.processed = fx.bypassed = 0;
+        const auto before = allocations;
+        for (int b = 0; b < 4; ++b) engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+        require(allocations == before, "a bypass lane does not allocate");
+        engine->playing.store(false);
+    };
+    run(1.0f);
+    require(fx.processed == 0 && fx.bypassed > 0, "a bypass lane at 1 bypasses the plugin");
+    run(0.0f);
+    require(fx.processed > 0 && fx.bypassed == 0, "at 0 it plays");
+    run(std::nullopt);
+    require(fx.processed > 0 && fx.bypassed == 0, "without a lane the plugin's own switch counts");
+    std::puts("PASS: a bypass lane switches its plugin");
+}
+
 // T1-09 part 5: the Channel Rack's plugin instruments and the master's, returns' and buses' plugins are automated the
 // same way: bound by identity after either kind of restore, driven without allocation, contained when they crash,
 // and offered to the editor by place.
@@ -244,10 +278,12 @@ static void rackAndMaster() {
     const auto targets = PluginHost::automationTargets(controller.document());
     int returnsInUse = 0;
     for (const auto& ret : controller.document().returns) returnsInUse += ret.used ? 1 : 0;
+    const int channels = controller.document().channelRack.channelCount;
     require(targets.front() == std::pair<int, juce::String>{PluginRuntime::masterIndex, "Master"}
-            && targets.back() == std::pair<int, juce::String>{PluginHost::channelRackChoices, "Channel Rack"}
-            && static_cast<int>(targets.size()) == 2 + returnsInUse && targets[1].first == PluginRuntime::returnIndex(0),
-            "the editor's other places: the master, each return in use, then the Channel Rack");
+            && static_cast<int>(targets.size()) == 2 + returnsInUse + channels && targets[1].first == PluginRuntime::returnIndex(0)
+            && targets[static_cast<std::size_t>(1 + returnsInUse)] == std::pair<int, juce::String>{PluginHost::channelRackChoices, "Channel Rack"}
+            && targets.back().first == PluginRuntime::channelBase + channels - 1,
+            "the editor's other places: the master, each return in use, the Channel Rack, then each channel");
     std::puts("PASS: rack instruments and master FX are automated like track plugins");
 }
 
@@ -320,7 +356,7 @@ static void editor() {
     editor.refresh();
     require(parameter->getSelectedId() == TrackAutomationEditor::macroBase + 3 && read->getToggleState(), "the macro stays chosen, its lane playing");
     track->setSelectedId(2, juce::sendNotificationSync);
-    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4 + 6 + 8, "a track without plugins offers its own lanes, its synth settings and its macros");
+    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 3 + 4 + 6 + 8, "a track without plugins offers its own lanes, its synth settings and its macros");
 
     // The master and the Channel Rack (T1-09 part 5): only their plugins' parameters, and no track lane is ever made.
     editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{PluginRuntime::masterIndex, "Master"}, {PluginHost::channelRackChoices, "Channel Rack"}}; };
@@ -341,7 +377,7 @@ static void editor() {
     require(c.timeline().parameterLanes.size() == lanesBefore + 1 && c.timeline().parameterLanes.back().target == automation::ParameterTarget{501, "cutoff"}
             && c.timeline().automationLanes.empty(), "drawing there makes the instrument's lane");
     track->setSelectedId(TrackAutomationEditor::targetBase + PluginRuntime::masterIndex, juce::sendNotificationSync);
-    require(parameter->getNumItems() == 9 && parameter->getSelectedId() == TrackAutomationEditor::mixBase, "the master without plugins offers its Volume, then its macros");
+    require(parameter->getNumItems() == 10 && parameter->getSelectedId() == TrackAutomationEditor::mixBase, "the master without plugins offers its Volume and Mute, then its macros");
     parameter->setSelectedId(TrackAutomationEditor::macroBase, juce::sendNotificationSync);
     editor.mouseDown(mouse(editor, {450, 100}));
     editor.mouseUp(mouse(editor, {450, 100}));
@@ -850,6 +886,7 @@ int main() {
     macroEngine();
     engine();
     rackAndMaster();
+    bypassLane();
     editor();
     layerHost();
     pluginRecording();

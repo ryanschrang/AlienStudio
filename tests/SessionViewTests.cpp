@@ -921,6 +921,150 @@ static void noteTimingRows() {
     require(rows.lengths[2]->getValue() == 50.0, "length stops at half");
 }
 
+// PARITY-39: the audio clip editor renders off the message thread; Save makes a new clip as one Undo step.
+static void writePng(const juce::Image& image, const char* directory, const juce::String& name);
+static void clipEditorChecks() {
+    Rig rig;
+    auto& c = rig.controller;
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-clip-editor-test");
+    folder.deleteRecursively();
+    rig.view.generatedAudioFolder = [folder] { return folder; };
+    auto audio = std::make_shared<SessionAudioClip>();
+    audio->sampleRate = 8000; audio->channels = 1; audio->frames = 8000;
+    audio->left.assign(8000, 0.25f); audio->buildWaveform();
+    require(command::installDecodedAudio(c, folder.getSiblingFile("alien-clip-editor-source.wav"), 0, 0, audio).ok, "install the clip editor fixture");
+    c.selectClip(0, 0);
+    std::function<void(int)> choose;
+    std::unique_ptr<juce::Component> window;
+    rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        bool offered = false;
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) offered = offered || (it.getItem().itemID == 24 && it.getItem().isEnabled);
+        require(offered, "a decoded audio clip offers Edit audio");
+        choose = std::move(done);
+    };
+    rig.view.windowLauncher = [&](std::unique_ptr<juce::Component> content, const juce::String&) { window = std::move(content); };
+    rig.view.showLinkMenu();
+    choose(24);
+    auto* editor = dynamic_cast<ClipEditorView*>(window.get());
+    require(editor != nullptr && editor->working() == audio, "Edit audio opens the editor on the clip's audio");
+    const auto wait = [editor] { for (int i = 0; i < 200 && editor->busy(); ++i) pump(10); require(!editor->busy(), "the render finishes"); };
+
+    const auto area = editor->waveArea();
+    const auto y = area.getCentreY();
+    editor->mouseDown(mouse(*editor, {area.getX(), y}));
+    editor->mouseDrag(mouse(*editor, {area.getCentreX(), y}, leftButton, 1, true));
+    editor->mouseUp(mouse(*editor, {area.getCentreX(), y}));
+    require(editor->selectionStart() == 0 && std::abs(static_cast<int>(editor->selectionEnd()) - 4000) < 40, "a drag over the waveform selects frames");
+
+    editor->select(0, 4000);
+    clickButton(editor->cut);
+    wait();
+    require(editor->working()->frames == 4000 && c.document().clip(0, 0).audio == audio, "Cut changes the editor's copy, not the clip");
+    clickButton(editor->undo);
+    wait();
+    require(editor->working()->frames == 8000, "Undo edit takes the last edit back");
+    editor->select(0, 0);   // nothing selected: the whole clip
+    editor->gainDb.setValue(6.0, juce::dontSendNotification);
+    clickButton(editor->gain);
+    wait();
+    require(std::abs(editor->working()->left[4000] - 0.498816f) < 1.0e-4f, "Gain with no selection changes the whole clip");
+    clickButton(editor->normalise);
+    wait();
+    require(std::abs(editor->working()->left[4000] - 0.891251f) < 1.0e-4f, "Normalise brings the peak to -1 dBFS");
+    clickButton(editor->fadeIn); wait();
+    require(editor->working()->left[0] == 0.0f, "Fade in starts from silence");
+    clickButton(editor->fadeOut); wait();
+    clickButton(editor->reverse); wait();
+    require(editor->working()->left[7999] == 0.0f, "Fade out and Reverse run on the whole clip");
+
+    const auto* before = c.document().clip(0, 1).audio.get();
+    require(before == nullptr, "the next cell is empty before saving");
+    clickButton(editor->save);
+    require(c.document().clip(0, 1).audio && c.document().clip(0, 0).audio == audio, "Save makes a new clip in the next empty cell and keeps the original");
+    require(c.undo() && !c.document().clip(0, 1).audio, "one Undo removes the edited clip");
+    window.reset();
+    folder.deleteRecursively();
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // the editor's layout, to look at
+        ui::StudioLookAndFeel look;
+        juce::LookAndFeel::setDefaultLookAndFeel(&look);
+        auto tone = std::make_shared<SessionAudioClip>();
+        tone->sampleRate = 8000; tone->channels = 2; tone->frames = 16000;
+        for (int i = 0; i < 16000; ++i) {
+            const float s = 0.6f * std::sin(0.3f * static_cast<float>(i)) * std::abs(std::sin(0.0011f * static_cast<float>(i)));
+            tone->left.push_back(s); tone->right.push_back(0.5f * s);
+        }
+        ClipEditorView shot(tone);
+        shot.select(3000, 7000);
+        writePng(shot.createComponentSnapshot(shot.getLocalBounds()), directory, "clip-editor.png");
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+    }
+}
+
+// PARITY-39: the editor's spectrogram view: a time and frequency box, then lower or remove it.
+static void spectrogramChecks() {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto audio = std::make_shared<SessionAudioClip>();
+    audio->sampleRate = 16000; audio->channels = 1; audio->frames = 16000;
+    for (int i = 0; i < 16000; ++i) {
+        const double t = 2.0 * juce::MathConstants<double>::pi * i / 16000.0;
+        audio->left.push_back(static_cast<float>(0.25 * std::sin(500.0 * t) + 0.25 * std::sin(3000.0 * t)));
+    }
+    audio->buildWaveform();
+    ClipEditorView editor(audio);
+    const auto wait = [&editor] {
+        for (int i = 0; i < 300 && (editor.busy() || !editor.pictureReady()); ++i) pump(10);
+        require(!editor.busy() && editor.pictureReady(), "the spectrogram and its render finish");
+    };
+    require(!editor.removeBox.isVisible() && !editor.lowerBox.isVisible(), "the box buttons belong to the spectrogram");
+    clickButton(editor.spectrogram);
+    wait();
+    require(editor.removeBox.isVisible() && editor.lowerBox.isVisible(), "Spectrogram shows the box buttons");
+    {   // A row of the picture covers many bins at the top of a log scale: a steady tone must still show brightly.
+        const auto area = editor.waveArea();
+        const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
+        for (const double hz : {500.0, 3000.0}) {
+            const int y = area.getBottom() - juce::roundToInt(std::log(hz / 20.0) / std::log(8000.0 / 20.0) * area.getHeight());
+            float brightest = 0.0f;
+            for (int row = y - 2; row <= y + 2; ++row) brightest = std::max(brightest, image.getPixelAt(area.getCentreX(), row).getBrightness());
+            require(brightest > 0.75f, "each tone shows as a bright line");
+        }
+    }
+
+    const auto area = editor.waveArea();
+    const juce::Point<int> corner(area.getX() + area.getWidth() / 4, area.getY() + 10), other(area.getRight() - area.getWidth() / 4, area.getCentreY());
+    editor.mouseDown(mouse(editor, corner));
+    editor.mouseDrag(mouse(editor, other, leftButton, 1, true));
+    editor.mouseUp(mouse(editor, other));
+    require(std::abs(static_cast<int>(editor.selectionStart()) - 4000) < 40 && std::abs(static_cast<int>(editor.selectionEnd()) - 12000) < 40, "the box's sides are times");
+    require(editor.boxHighHz() > 5000.0 && editor.boxHighHz() < 8000.0 && editor.boxLowHz() > 200.0 && editor.boxLowHz() < 800.0, "and its top and bottom frequencies, on a log scale");
+
+    const auto level = [&editor](double hz) {
+        double re = 0.0, im = 0.0;
+        for (int i = 4000; i < 12000; ++i) {
+            const double phase = 2.0 * juce::MathConstants<double>::pi * hz * i / 16000.0;
+            re += editor.working()->left[static_cast<std::size_t>(i)] * std::cos(phase); im += editor.working()->left[static_cast<std::size_t>(i)] * std::sin(phase);
+        }
+        return 2.0 * std::sqrt(re * re + im * im) / 8000.0;
+    };
+    editor.selectBox(0, 16000, 2500.0, 3500.0);
+    clickButton(editor.lowerBox);
+    wait();
+    require(std::abs(level(3000.0) - 0.25 * 0.251189) < 0.002 && std::abs(level(500.0) - 0.25) < 0.002, "Lower box takes 12 dB off what is in the box");
+    clickButton(editor.removeBox);
+    wait();
+    require(level(3000.0) < 0.002 && editor.selectionEnd() == 16000, "Remove box takes it out and keeps the box");
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        clickButton(editor.undo); wait();
+        clickButton(editor.undo); wait();
+        editor.selectBox(3000, 11000, 2000.0, 4500.0);
+        writePng(editor.createComponentSnapshot(editor.getLocalBounds()), directory, "clip-editor-spectrogram.png");
+    }
+    clickButton(editor.spectrogram);
+    require(!editor.removeBox.isVisible(), "Spectrogram again goes back to the waveform");
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -2062,6 +2206,8 @@ int main() {
     headerLook();
     notePitchRows();
     noteTimingRows();
+    clipEditorChecks();
+    spectrogramChecks();
     tileLook();
     sceneAndTrackLook();
     linkMenu();

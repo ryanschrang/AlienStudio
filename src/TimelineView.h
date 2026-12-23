@@ -126,6 +126,9 @@ public:
     std::function<void(std::int64_t)> onSeek;                  // the play position was set (a click on the ruler, a marker...)
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onConsolidate;
+    // PARITY-38: offered on an audio clip of a track whose ARA plug-in renders it.
+    std::function<bool(int row)> canEditInPlugin;
+    std::function<void(int row, std::uint32_t region)> onEditInPlugin;
     // PARITY-35: separate the selected time range of a Song audio clip into stems (set only when stem separation is built in).
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onSeparateRange;
     std::function<bool(std::uint32_t)> canSplitStereo;
@@ -1566,7 +1569,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
@@ -2610,6 +2613,7 @@ private:
             menu.addItem(cmdGroup, "Group", selected.size() > 1); menu.addItem(cmdUngroup, "Ungroup", anyGrouped);
             menu.addSeparator();
             menu.addItem(cmdOpen, r != nullptr && r->isPattern() ? "Open in Channel Rack" : "Open clip");
+            if (r != nullptr && !r->isPattern() && canEditInPlugin && canEditInPlugin(r->row)) menu.addItem(cmdEditInPlugin, "Edit in ARA plug-in");
             if (r != nullptr) menu.addItem(cmdMakeUnique, "Make this placement unique", controller.placementShared(hit.region));
             if (r != nullptr && !r->isPattern() && !controller.document().placementContent(*r).isAudioClip())
             {
@@ -2759,6 +2763,7 @@ private:
                 case cmdCut: cutSelection(); break; case cmdDelete: deleteSelection(); break;
                 case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;
                 case cmdOpen: if (const auto* r = committed().find(region); r != nullptr) openRegion(*r); break;
+                case cmdEditInPlugin: if (const auto* r = committed().find(region); r != nullptr && onEditInPlugin) onEditInPlugin(r->row, r->id); break;
                 case cmdMakeUnique: makePlacementUnique(region); break;
                 case cmdDetectChords:
                     if (scope == controller.document().identityScope) detectChords(region);
@@ -4364,7 +4369,7 @@ public:
     static constexpr int noParameter = 999;   // the greyed-out item shown where a target has no plugin parameters
     static constexpr int macroBase = 900;     // parameter chooser ids of the rack's macros
     static constexpr int fxBase = 5000;       // parameter chooser ids of the track's MIDI effect numbers (PARITY-09)
-    static constexpr int mixBase = 800;       // parameter chooser ids of a master, return or bus strip's Volume (800) and Pan (801) (PARITY-33)
+    static constexpr int mixBase = 800;       // parameter chooser ids of a master, return, bus or channel strip's Volume (800), Pan (801) and Mute (802) (PARITY-33)
     // One MIDI effect number of the chosen track: its effect's id in the chain, and which of the effect's numbers.
     struct FxChoice { int device{}, param{}; juce::String label; };
 
@@ -4496,8 +4501,8 @@ public:
             juce::Path path; path.startNewSubPath(std::min(area.getX(), xFor(lane.points.front().tick)), yFor(lane.points.front().value));
             for (std::size_t i = 0; i < lane.points.size(); ++i) {
                 const auto& p = lane.points[i]; const float x = xFor(p.tick), y = yFor(p.value);
-                if (i > 0 && lane.points[i - 1].curve == automation::Curve::hold) path.lineTo(x, yFor(lane.points[i - 1].value));
-                if (i > 0 && (lane.points[i - 1].curve == automation::Curve::exponential
+                if (i > 0 && (lane.points[i - 1].curve == automation::Curve::hold || steppedLane())) path.lineTo(x, yFor(lane.points[i - 1].value));
+                if (i > 0 && !steppedLane() && (lane.points[i - 1].curve == automation::Curve::exponential
                               || lane.points[i - 1].curve == automation::Curve::bezier)) {   // drawn as the engine plays it
                     const auto& left = lane.points[i - 1];
                     const float x0 = xFor(left.tick);
@@ -4730,7 +4735,8 @@ private:
             static constexpr std::int64_t bars[] = {1, 2, 4, 8};
             span = bars[where - 3] * timeline::ticksPerBar;
         }
-        const auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
+        auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
+        for (auto& p : placed) p.value = stepValue(p.value);
         if (placed.empty()) { tell("That automation clip does not fit there."); return; }
         const auto why = linked ? command::CommandEngine(controller).batch({command::StampLinkedAutomation{lane, clips[index], start, span, repeats, low, high}}, "Stamp linked automation clip").error
             : command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
@@ -4774,6 +4780,7 @@ private:
             else { const int i = id - 100; if (i < 0 || i > 2) return; result = automation_tools::thin(*held, from, to, tolerances[i] * static_cast<double>(high - low)); name = "Thin automation"; }
         }
         if (result.empty()) { tell("Nothing to change in that range."); return; }
+        for (auto& p : result) p.value = stepValue(p.value);
         const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, from, to, std::make_shared<const std::vector<automation::Point>>(std::move(result))}}, name).error;
         refresh();
         tell(why);
@@ -4836,10 +4843,14 @@ private:
     void refreshParameters() {
         juce::StringArray items;
         juce::Array<int> ids;
-        if (trackChosen()) { items.add("Volume"); items.add("Pan"); ids.add(1); ids.add(2); }
+        if (trackChosen()) {
+            items.add("Volume"); items.add("Pan"); items.add("Mute");
+            ids.add(1); ids.add(2); ids.add(static_cast<int>(automation::Parameter::mute) + 1);
+        }
         else if (const auto strip = mixStrip()) {   // PARITY-33: a master, return or bus has a Volume lane (and a Pan lane, but the master)
             items.add("Volume"); ids.add(mixBase);
             if (strip->first != automation::MixStage::master) { items.add("Pan"); ids.add(mixBase + 1); }
+            items.add("Mute"); ids.add(mixBase + 2);
         }
         const auto& returns = controller.document().returns;
         for (int r = 0; r < maxReturns && trackChosen(); ++r) {
@@ -4852,7 +4863,7 @@ private:
         // PARITY-15: a lane per synth setting the track's patch uses; the id is the parameter plus one, as for the others.
         if (trackChosen() && selectedTrack() < controller.document().trackCount())
             if (const auto patch = user_synth::synthPatchOf(controller.document().tracks[static_cast<std::size_t>(selectedTrack())].settings))
-                for (int p = 2 + maxReturns; p < automation::parametersPerTrack; ++p)
+                for (int p = 2 + maxReturns; p < static_cast<int>(automation::Parameter::mute); ++p)
                     if (const auto* control = user_synth::controlFor(automation::synthKey(static_cast<automation::Parameter>(p)));
                         control != nullptr && control->appliesTo(*patch)) {
                         items.add("Synth " + juce::String(control->label).toLowerCase());
@@ -4889,7 +4900,7 @@ private:
         parameterBox.clear(juce::dontSendNotification);
         for (int i = 0; i < items.size(); ++i) parameterBox.addItem(items[i], ids[i]);
         int restored = 0;
-        if (mixStrip() && ids.contains(selected) && (selected == mixBase || selected == mixBase + 1)) restored = selected;   // Volume or Pan stays chosen
+        if (mixStrip() && ids.contains(selected) && selected >= mixBase && selected <= mixBase + 2) restored = selected;   // Volume, Pan or Mute stays chosen
         if (!macros.isEmpty()) {
             juce::PopupMenu macroMenu;
             for (int m = 0; m < macros.size(); ++m) macroMenu.addItem(macroBase + m, macros[m]);
@@ -4929,19 +4940,28 @@ private:
         return index >= 0 && index < static_cast<int>(pluginChoices.size()) ? &pluginChoices[static_cast<std::size_t>(index)] : nullptr;
     }
     automation::Parameter selectedParameter() const {
-        if (mixSelected()) return parameterBox.getSelectedId() == mixBase + 1 ? automation::Parameter::pan : automation::Parameter::volume;
+        if (mixSelected()) return parameterBox.getSelectedId() == mixBase + 1 ? automation::Parameter::pan
+            : parameterBox.getSelectedId() == mixBase + 2 ? automation::Parameter::mute : automation::Parameter::volume;
         return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1));
     }
-    // PARITY-33: the chosen master, return or bus (its strip), and whether its Volume or Pan is what the parameter box shows.
+    // PARITY-33: the chosen master, return, bus or channel (its strip), and whether its Volume, Pan or Mute is what the parameter box shows.
     std::optional<std::pair<automation::MixStage, int>> mixStrip() const {
         if (trackChosen()) return std::nullopt;
         const int rack = selectedRack();
         if (rack == PluginRuntime::masterIndex) return std::pair{automation::MixStage::master, 0};
         if (PluginRuntime::isReturn(rack)) return std::pair{automation::MixStage::returnTrack, rack - PluginRuntime::returnBase};
         if (PluginRuntime::isBus(rack)) return std::pair{automation::MixStage::bus, rack - PluginRuntime::busBase};
+        if (PluginRuntime::isRackChannel(rack) && controller.document().channelRack.validChannel(rack - PluginRuntime::channelBase))
+            return std::pair{automation::MixStage::channel, rack - PluginRuntime::channelBase};
         return std::nullopt;
     }
-    bool mixSelected() const { const int id = parameterBox.getSelectedId(); return (id == mixBase || id == mixBase + 1) && mixStrip().has_value(); }
+    // A mute or bypass lane is stepped: its values are exactly 0 or 1.
+    bool steppedLane() const {
+        if (const auto* plugin = selectedPlugin()) return automation::isBypass(plugin->target);
+        return selectedMacro() < 0 && selectedFx() == nullptr && automation::stepped(selectedParameter());
+    }
+    float stepValue(float value) const { return steppedLane() ? (value >= 0.5f ? 1.0f : 0.0f) : value; }
+    bool mixSelected() const { const int id = parameterBox.getSelectedId(); return (id >= mixBase && id <= mixBase + 2) && mixStrip().has_value(); }
     float parameterMinimum() const { return mixSelected() ? automation::mixMinimum(selectedParameter()) : automation::minimum(selectedParameter()); }
     float parameterMaximum() const { return mixSelected() ? automation::mixMaximum(mixStrip()->first, selectedParameter()) : automation::maximum(selectedParameter()); }
     float low() const { return normalized() ? 0.0f : parameterMinimum(); }
@@ -4954,8 +4974,8 @@ private:
     // Calls f with the chosen lane (a track lane, a plugin parameter lane or a macro lane) if it exists.
     template <class F> void withLane(const timeline::Timeline& t, F&& f) const {
         if (mixSelected()) {
-            const auto strip = *mixStrip();
-            for (const auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
+            const auto ref = *laneRef();
+            for (const auto& lane : t.mixLanes) if (automation_edit::isMixLane(controller.document(), lane, ref)) { f(lane); return; }
             return;
         }
         if (const int macro = selectedMacro(); macro >= 0) {
@@ -4979,8 +4999,11 @@ private:
     template <class F> void withEditable(timeline::Timeline& t, F&& f) {
         if (mixSelected()) {
             const auto strip = *mixStrip();
-            for (auto& lane : t.mixLanes) if (lane.stage == strip.first && lane.index == strip.second && lane.parameter == selectedParameter()) { f(lane); return; }
-            t.mixLanes.push_back({strip.first, strip.second, selectedParameter(), true, {}});
+            const auto ref = *laneRef();
+            for (auto& lane : t.mixLanes) if (automation_edit::isMixLane(controller.document(), lane, ref)) { f(lane); return; }
+            const bool channel = strip.first == automation::MixStage::channel;
+            t.mixLanes.push_back({strip.first, channel ? 0 : strip.second, selectedParameter(), true, {}});
+            if (channel) t.mixLanes.back().channel = controller.document().trackId(TrackRole::rack, strip.second).value;
             f(t.mixLanes.back()); return;
         }
         if (const int macro = selectedMacro(); macro >= 0) {
@@ -5029,7 +5052,7 @@ private:
         float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
         if (const auto* info = selectedFxInfo()) value = midifx::paramToNormalized(*info, midifx::paramFromNormalized(*info, value));
         automation::Point p;
-        p.tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(tick)), 0, length); p.value = value;
+        p.tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(tick)), 0, length); p.value = stepValue(value);
         stroke.push_back(p);
     }
     // Writes the stroke as points on the Song grid in one step. A load, undo or edit elsewhere during the stroke is not overwritten.
@@ -5037,7 +5060,8 @@ private:
         juce::String why;
         const auto lane = laneRef();
         if (strokeBase && lane && controller.timeline() == *strokeBase && !stroke.empty()) {
-            const auto drawn = automation_tools::pencil(stroke, strokeStep(), low(), high());
+            auto drawn = automation_tools::pencil(stroke, strokeStep(), low(), high());
+            for (auto& p : drawn.points) p.value = stepValue(p.value);
             if (!drawn.points.empty())
                 why = command::CommandEngine(controller).batch({command::WriteAutomationLane{*lane, drawn.from, drawn.to, std::make_shared<const std::vector<automation::Point>>(drawn.points)}}, "Draw automation").error;
         }
@@ -5061,7 +5085,7 @@ private:
         float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
         // A MIDI effect number moves in whole steps: the point lands on the value the engine will play.
         if (const auto* info = selectedFxInfo()) value = midifx::paramToNormalized(*info, midifx::paramFromNormalized(*info, value));
-        placed = {tick, value, curveBox.getSelectedId() == 2 ? automation::Curve::hold
+        placed = {tick, stepValue(value), curveBox.getSelectedId() == 2 ? automation::Curve::hold
                              : curveBox.getSelectedId() == 3 ? automation::Curve::exponential
                              : curveBox.getSelectedId() == 4 ? automation::Curve::bezier : automation::Curve::linear};
         if (placed.curve == automation::Curve::bezier) {

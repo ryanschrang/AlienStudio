@@ -6,6 +6,7 @@
 #include "AudioImportFormats.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
+#include "ClipEditorView.h"
 #include "ParameterAutomation.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
@@ -321,6 +322,8 @@ public:
     std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
     std::function<juce::File()> generatedAudioFolder;
+    // PARITY-39: where the audio clip editor opens; tests replace it.
+    std::function<void(std::unique_ptr<juce::Component>, const juce::String&)> windowLauncher;
     std::function<void()> onCancelAudioLoop;
     // T2-05 live looping part 3: add one pass of the track's audio input to the loop playing in this cell.
     // Part 4: the last argument is true for Overdub until stopped (layers pass after pass until onFinishAudioOverdub).
@@ -394,7 +397,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editNoteTiming = 23, editVelocityEnvelope = 3340, editCcEnvelope = 3341, cleanSampleBase = 3350, denoiseAudio = 3360;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editNoteTiming = 23, editAudioClip = 24, editVelocityEnvelope = 3340, editCcEnvelope = 3341, cleanSampleBase = 3350, denoiseAudio = 3360;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -522,6 +525,9 @@ public:
         if (sourceClip.isAudioClip())   // PARITY-39
             menu.addItem(editNoteTiming, "Edit note timing... (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
+        if (sourceClip.isAudioClip())   // PARITY-39
+            menu.addItem(editAudioClip, "Edit audio... (new clip in the next empty cell)",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
         if (sourceClip.isAudioClip()) {
             menu.addItem(transposeAudio, "Transpose and detune...",
                          canEdit && sourceClip.audio && !controller.audioLoopActive()
@@ -564,7 +570,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || (choice >= cleanSampleBase && choice < cleanSampleBase + sample_clean::presetCount) || choice == denoiseAudio || choice == editNotePitch || choice == editNoteTiming || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || (choice >= cleanSampleBase && choice < cleanSampleBase + sample_clean::presetCount) || choice == denoiseAudio || choice == editNotePitch || choice == editNoteTiming || choice == editAudioClip || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -733,6 +739,7 @@ public:
             }
             if (choice == editNotePitch) { safe->askNotePitch(track, scene, audio); return; }
             if (choice == editNoteTiming) { safe->askNoteTiming(track, scene, audio); return; }
+            if (choice == editAudioClip) { safe->openClipEditor(track, scene, audio); return; }
             if (choice == transposeAudio) { safe->askAudioPitch(track, scene, audio); return; }
             if (choice == denoiseAudio) { safe->askDenoise(track, scene, audio); return; }
             if (choice == loopAudio) {
@@ -972,6 +979,45 @@ public:
         std::vector<std::unique_ptr<juce::Label>> labels;
         std::vector<std::unique_ptr<juce::Slider>> sliders, lengths;
     };
+
+    // PARITY-39: the audio clip editor, in its own window. Saving makes a new clip, if the cell still holds this audio.
+    void openClipEditor(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
+            setImportStatus("The audio changed. Open the clip menu again.", {});
+            return;
+        }
+        if (!clip_edit::readable(*source)) {
+            setImportStatus("The audio editor needs the clip's audio decoded in memory, at most two minutes long.", {});
+            return;
+        }
+        const auto cell = doc.cellClip(track, scene);
+        const auto scope = doc.identityScope;
+        auto editor = std::make_unique<ClipEditorView>(source);
+        juce::Component::SafePointer<SessionView> safe(this);
+        editor->onSave = [safe, track, scene, source, cell, scope](std::shared_ptr<SessionAudioClip> edited) -> juce::String {
+            if (!safe || !safe->generatedAudioFolder) return "The Session view is closed.";
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope || !current.isValidCell(track, scene)
+                || current.cellClip(track, scene) != cell || current.clip(track, scene).audio != source)
+                return "The clip this editor opened on has changed. Close the editor and open it again.";
+            const auto made = command::saveEditedClip(safe->controller, track, scene, safe->generatedAudioFolder(), std::move(edited));
+            if (!made.result.ok) return made.result.error;
+            safe->setImportStatus("Edited copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it.", made.file.getFullPathName());
+            if (made.result.changed) safe->structureChanged(false);
+            return {};
+        };
+        const juce::String title = "Edit audio: " + juce::File::createFileWithoutCheckingPath(doc.clip(track, scene).audioFilePath).getFileName();
+        if (windowLauncher) { windowLauncher(std::move(editor), title); return; }
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(editor.release());
+        options.dialogTitle = title;
+        options.dialogBackgroundColour = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        options.launchAsync();
+    }
 
     void askNoteTiming(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
         const auto& doc = controller.document();

@@ -207,6 +207,64 @@ static void mixLaneTests() {
     require(controller.undo() && song.mixLanes[0].mode == alien::automation::WriteMode::read, "undo puts the mode back");
 }
 
+// PARITY-33: mute lanes, Channel Rack volume, pan and mute lanes, and a rack plugin's bypass lane.
+static void channelMuteBypassLaneTests() {
+    ToneEngine engine;
+    alien::ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    controller.pushDocumentToEngine();
+    controller.markAsNewBaseline();
+    using alien::automation::Curve;
+    using alien::automation::Parameter;
+    const auto& song = controller.document().timeline;
+    const auto roundTrips = [&](const cmd::Command& command) {
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
+        return parsed && std::get<cmd::AddAutomationPoint>(*parsed).lane == std::get<cmd::AddAutomationPoint>(command).lane;
+    };
+
+    alien::automation_edit::LaneRef track; track.track = 0; track.parameter = Parameter::mute;
+    const cmd::Command trackPoint{cmd::AddAutomationPoint{track, 480, 1.0f, Curve::hold}};
+    require(commands.execute(trackPoint).ok && song.automationLanes.size() == 1, "a track takes a mute lane");
+    require(!commands.execute(cmd::AddAutomationPoint{track, 960, 0.5f, Curve::hold}).ok, "a mute point is 0 or 1");
+    require(roundTrips(trackPoint), "a track mute lane round-trips through the script");
+
+    alien::automation_edit::LaneRef master; master.mixStage = 0; master.parameter = Parameter::mute;
+    alien::automation_edit::LaneRef ret; ret.mixStage = 1; ret.mixIndex = 0; ret.parameter = Parameter::mute;
+    require(commands.execute(cmd::AddAutomationPoint{master, 0, 1.0f, Curve::hold}).ok
+            && commands.execute(cmd::AddAutomationPoint{ret, 0, 1.0f, Curve::hold}).ok && song.mixLanes.size() == 2,
+            "the master and a return take mute lanes");
+    require(roundTrips(cmd::AddAutomationPoint{ret, 0, 1.0f, Curve::hold}), "a mixer mute lane round-trips");
+
+    alien::automation_edit::LaneRef channel; channel.mixStage = 3; channel.mixIndex = 1; channel.parameter = Parameter::volume;
+    const cmd::Command channelPoint{cmd::AddAutomationPoint{channel, 0, 0.25f, Curve::linear}};
+    require(commands.preview({channelPoint}).ok && song.mixLanes.size() == 2, "Preview changes nothing");
+    const auto id = controller.document().trackId(alien::TrackRole::rack, 1).value;
+    require(commands.execute(channelPoint).ok && song.mixLanes.size() == 3 && song.mixLanes.back().channel == id,
+            "a Channel Rack channel takes a volume lane that names it by identity");
+    require(cmd::describe(controller.document(), channelPoint).contains("channel 2"), "the preview names the channel");
+    require(roundTrips(channelPoint), "a channel lane round-trips");
+    require(!commands.execute(cmd::AddAutomationPoint{channel, 0, 1.5f, Curve::linear}).ok, "a channel volume is 0 to 1");
+    auto missing = channel; missing.mixIndex = 60;
+    require(!commands.execute(cmd::AddAutomationPoint{missing, 0, 0.5f, Curve::linear}).ok, "a channel that does not exist is refused");
+    auto pan = channel; pan.parameter = Parameter::pan;
+    require(commands.execute(cmd::AddAutomationPoint{pan, 0, -1.0f, Curve::linear}).ok, "a channel pan lane");
+    require(commands.execute(cmd::MoveRackChannel{1, 2}).ok, "move the channel down a row");
+    auto moved = channel; moved.mixIndex = 2;
+    require(alien::automation_edit::laneExists(controller.document(), moved) && !alien::automation_edit::laneExists(controller.document(), channel),
+            "the lane follows its channel");
+    require(alien::automation_edit::channelPlayback(controller.document()).size() == 2
+            && alien::automation_edit::channelPlayback(controller.document())[0].slot == 2, "the engine is given the channel's row now");
+    require(controller.undo() && alien::automation_edit::laneExists(controller.document(), channel), "Undo moves it back");
+    require(controller.undo() && song.mixLanes.size() == 3, "each lane edit is one Undo step");
+
+    alien::automation_edit::LaneRef bypass; bypass.plugin = {77, alien::automation::bypassParameterId};
+    const cmd::Command off{cmd::AddAutomationPoint{bypass, 0, 1.0f, Curve::hold}};
+    require(commands.execute(off).ok && song.parameterLanes.size() == 1, "a plugin's bypass takes a lane");
+    require(!commands.execute(cmd::AddAutomationPoint{bypass, 480, 0.5f, Curve::hold}).ok, "a bypass point is 0 or 1");
+    require(roundTrips(off), "a bypass lane round-trips");
+}
+
 static void singleCommandTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -1777,6 +1835,7 @@ int main() {
     midiFxCommandTests();
     midiFxLaneTests();
     mixLaneTests();
+    channelMuteBypassLaneTests();
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();

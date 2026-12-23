@@ -837,6 +837,9 @@ PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, i
 // Note timing editing (PARITY-39): the same notes moved earlier or later by up to a second, or made half to twice as long,
 // instead of changing pitch. A note cannot land on another note it was not asked to edit. Same placement and Undo as editNotePitch.
 PitchCorrectClipResult editNoteTiming(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::TimingEdit>& edits);
+// The audio clip editor (PARITY-39): what ClipEditorView rendered from the clip at (track, scene), saved in `folder`
+// and placed in the next empty cell (the original stays), as one Undo step.
+PitchCorrectClipResult saveEditedClip(ProjectController& controller, int track, int scene, const juce::File& folder, std::shared_ptr<SessionAudioClip> edited);
 PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f);
 // Denoise (REQ-20 slice 2): the clip rendered offline with the noise heard between `noiseFromSec` and `noiseToSec` taken out
 // (DenoiseRender.h), by `amount` 0 to 1, saved in `folder` and placed in the next empty cell (the original stays), as one Undo step.

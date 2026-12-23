@@ -2,6 +2,7 @@
 #include "CommandEngine.h"
 #include "UserSynthPatchControls.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -68,9 +69,14 @@ public:
             if (const int send = automation::sendIndex(lane.parameter); send >= 0 && !d.returns[static_cast<std::size_t>(send)].used) continue;
             watch(Key{lane.track, lane.parameter}, lane.mode);
         }
-        for (const auto& lane : d.timeline.mixLanes)
-            if (lane.mode != automation::WriteMode::read && mixStripUsed(d, lane.stage, lane.index))
-                watch(Key{-1, lane.parameter, 0, -1, {}, static_cast<int>(lane.stage), lane.index}, lane.mode);
+        for (const auto& lane : d.timeline.mixLanes) {
+            if (lane.mode == automation::WriteMode::read) continue;
+            Key key{-1, lane.parameter, lane.channel, -1, {}, static_cast<int>(lane.stage), lane.index};
+            // The master has no mute control to record from, so its mute lane is only drawn.
+            if (lane.stage == automation::MixStage::master && lane.parameter == automation::Parameter::mute) continue;
+            if (key.isChannel() ? channelRow(d, key) >= 0 : mixStripUsed(d, lane.stage, lane.index)) watch(key, lane.mode);
+        }
+        for (auto& w : next) if (w.key.isChannel()) w.row = channelRow(d, w.key);
         for (const auto& lane : d.timeline.macroLanes)
             if (lane.mode != automation::WriteMode::read && automation_edit::macroLaneOf(d, lane.track, lane.macro))
                 watch(Key{-1, {}, lane.track, lane.macro}, lane.mode);
@@ -137,8 +143,16 @@ public:
     std::uint64_t mixWriting() const noexcept {
         std::uint64_t mask = 0;
         for (const auto& w : watches)
-            if (w.key.isMix() && w.pass) mask |= std::uint64_t{1} << static_cast<unsigned>(automation::mixSlot(static_cast<automation::MixStage>(w.key.mixStage), w.key.mixIndex, w.key.parameter));
+            if (w.key.isMix() && !w.key.isChannel() && w.pass) mask |= std::uint64_t{1} << static_cast<unsigned>(automation::mixSlot(static_cast<automation::MixStage>(w.key.mixStage), w.key.mixIndex, w.key.parameter));
         return mask;
+    }
+    // The Channel Rack lanes being written now: for volume, pan and mute, bit `row` set.
+    std::array<std::uint64_t, automation::channelParameters> channelsWriting() const noexcept {
+        std::array<std::uint64_t, automation::channelParameters> masks{};
+        for (const auto& w : watches)
+            if (w.key.isChannel() && w.pass && w.row >= 0)
+                masks[static_cast<std::size_t>(automation::channelParameter(w.key.parameter))] |= std::uint64_t{1} << static_cast<unsigned>(w.row);
+        return masks;
     }
     // The macro lanes being written now: each rack's track identity with bit `macro` set for each of its lanes.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> macrosWriting() const {
@@ -170,6 +184,7 @@ private:
         automation::ParameterTarget plugin{};
         int mixStage{-1}, mixIndex{0};   // PARITY-33 part 6: the master's, a return's or a bus's volume or pan lane
         bool isMix() const noexcept { return mixStage >= 0; }
+        bool isChannel() const noexcept { return mixStage == static_cast<int>(automation::MixStage::channel); }   // `rack` is its TrackId
         bool isMacro() const noexcept { return macro >= 0; }
         bool isPlugin() const noexcept { return plugin.instance != 0; }
         bool isTrack() const noexcept { return !isMacro() && !isPlugin() && !isMix(); }
@@ -191,6 +206,7 @@ private:
         std::uint64_t moves{};   // a plugin lane: the host's count of the person's changes, as last seen
         bool edited{};           // a plugin lane: the person has set the parameter in this pass
         std::optional<Pass> pass;
+        int row{-1};             // a channel lane: the row its channel is on
     };
 
     static void end(Watch& w, bool restoring, std::vector<Pass>& ended) {
@@ -209,11 +225,13 @@ private:
         for (const auto& [target, touch] : touches) if (target == key.plugin) return &touch;
         return nullptr;
     }
+    static int channelRow(const ProjectDocument& d, const Key& key) { return d.trackSlot(TrackId{key.rack}, TrackRole::rack); }
     static bool mixStripUsed(const ProjectDocument& d, automation::MixStage stage, int index) {
         if (!automation::validMixTarget(stage, index, automation::Parameter::volume)) return false;
         return stage == automation::MixStage::master || (stage == automation::MixStage::returnTrack ? d.returns[static_cast<std::size_t>(index)].used : d.buses[static_cast<std::size_t>(index)].used);
     }
     static float clampTo(const Key& key, float value) {
+        if (automation::stepped(key.parameter) && !key.isMacro() && !key.isPlugin()) return value >= 0.5f ? 1.0f : 0.0f;
         if (key.isMix()) {
             if (!std::isfinite(value)) return automation::mixMinimum(key.parameter);
             return std::clamp(value, automation::mixMinimum(key.parameter), automation::mixMaximum(static_cast<automation::MixStage>(key.mixStage), key.parameter));
@@ -226,10 +244,18 @@ private:
         if (key.isPlugin()) { const auto* touch = touchOf(key); return touch != nullptr ? touch->current : 0.0f; }
         if (key.isMix()) {
             const auto stage = static_cast<automation::MixStage>(key.mixStage);
+            const bool pan = key.parameter == automation::Parameter::pan;
+            const bool mute = key.parameter == automation::Parameter::mute;
+            if (key.isChannel()) {
+                const int row = channelRow(d, key);
+                if (row < 0) return 0.0f;
+                const auto& channel = d.channelRack.channels[static_cast<std::size_t>(row)];
+                return mute ? (channel.mute ? 1.0f : 0.0f) : pan ? channel.pan : channel.volume;
+            }
             if (!mixStripUsed(d, stage, key.mixIndex)) return 0.0f;
             if (stage == automation::MixStage::master) return d.masterGain;
             const auto i = static_cast<std::size_t>(key.mixIndex);
-            const bool pan = key.parameter == automation::Parameter::pan;
+            if (mute) return (stage == automation::MixStage::returnTrack ? d.returns[i].settings.mute : d.buses[i].settings.mute) ? 1.0f : 0.0f;
             if (stage == automation::MixStage::returnTrack) return pan ? d.returns[i].settings.pan : d.returns[i].settings.gain;
             return pan ? d.buses[i].settings.pan : d.buses[i].settings.gain;
         }
@@ -245,6 +271,7 @@ private:
             const auto patch = user_synth::synthPatchOf(s);
             return patch ? user_synth::controlPosition(*control, *patch) : 0.0f;
         }
+        if (key.parameter == automation::Parameter::mute) return s.mute ? 1.0f : 0.0f;
         return static_cast<float>(key.parameter == automation::Parameter::pan ? s.pan : s.gain);
     }
     // One point per tick; a run of equal values keeps only its ends, so a held fader costs two points.
@@ -267,7 +294,12 @@ private:
             // The lane as the commands name it; a track lane past the last track, or a macro lane whose rack is
             // gone, is dropped.
             automation_edit::LaneRef lane;
-            if (pass.key.isMix()) {
+            if (pass.key.isChannel()) {
+                const int row = channelRow(d, pass.key);
+                if (row < 0) continue;
+                lane.mixStage = pass.key.mixStage; lane.mixIndex = row; lane.parameter = pass.key.parameter;
+            }
+            else if (pass.key.isMix()) {
                 if (!mixStripUsed(d, static_cast<automation::MixStage>(pass.key.mixStage), pass.key.mixIndex)) continue;
                 lane.mixStage = pass.key.mixStage; lane.mixIndex = pass.key.mixIndex; lane.parameter = pass.key.parameter;
             }
@@ -291,7 +323,17 @@ private:
                 std::make_shared<const std::vector<automation::Point>>(std::move(pass.points))});
             ++committed;
             if (pass.key.isPlugin() || !pass.restoring || valueOf(d, pass.key) == pass.restore) continue;
-            if (pass.key.isMix()) {
+            const bool mute = pass.key.parameter == automation::Parameter::mute && !pass.key.isMacro();
+            if (pass.key.isChannel()) {
+                if (mute) commands.push_back(command::SetRackChannelMute{lane.mixIndex, pass.restore >= 0.5f});
+                else if (pass.key.parameter == automation::Parameter::pan) commands.push_back(command::SetRackChannelPan{lane.mixIndex, pass.restore});
+                else commands.push_back(command::SetRackChannelVolume{lane.mixIndex, pass.restore});
+            }
+            else if (pass.key.isMix() && mute) {
+                if (pass.key.mixStage == static_cast<int>(automation::MixStage::returnTrack)) commands.push_back(command::SetReturnMute{pass.key.mixIndex, pass.restore >= 0.5f});
+                else commands.push_back(command::SetBusMute{pass.key.mixIndex, pass.restore >= 0.5f});
+            }
+            else if (pass.key.isMix()) {
                 const bool pan = pass.key.parameter == automation::Parameter::pan;
                 const double v = pass.restore;
                 if (pass.key.mixStage == static_cast<int>(automation::MixStage::master)) commands.push_back(command::SetMasterVolume{v});
@@ -308,6 +350,7 @@ private:
                 if (at == synths.end()) at = synths.insert(synths.end(), {pass.key.track, *patch});
                 user_synth::setControlPosition(*control, at->second, pass.restore);
             }
+            else if (mute) commands.push_back(command::SetTrackMute{pass.key.track, pass.restore >= 0.5f});
             else if (pass.key.parameter == automation::Parameter::pan) commands.push_back(command::SetTrackPan{pass.key.track, pass.restore});
             else commands.push_back(command::SetTrackVolume{pass.key.track, pass.restore});
         }

@@ -1085,6 +1085,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 o->setProperty("stage", static_cast<int>(lane.stage));
                 o->setProperty("index", lane.index);
                 o->setProperty("parameter", static_cast<int>(lane.parameter));
+                // Format 158: a Channel Rack lane (stage 3) names its channel.
+                if (lane.stage == automation::MixStage::channel) o->setProperty("track", trackIdText(TrackId{lane.channel}));
                 o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
                 juce::Array<juce::var> points;
                 for (const auto& point : lane.points) {
@@ -1699,11 +1701,18 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (o == nullptr || !o->getProperty("stage").isInt() || !o->getProperty("index").isInt() || !o->getProperty("parameter").isInt()
                 || !o->getProperty("enabled").isBool()) { error = "Invalid mixer automation target."; return false; }
             const int stage = static_cast<int>(o->getProperty("stage")), parameter = static_cast<int>(o->getProperty("parameter"));
-            if (stage < 0 || stage > 2 || parameter < 0 || parameter > 1) { error = "Invalid mixer automation target."; return false; }
+            if (stage < 0 || stage > 3 || (parameter != 0 && parameter != 1 && parameter != static_cast<int>(automation::Parameter::mute))) {
+                error = "Invalid mixer automation target."; return false;
+            }
             lane.stage = static_cast<automation::MixStage>(stage);
             lane.parameter = static_cast<automation::Parameter>(parameter);
             lane.index = static_cast<int>(o->getProperty("index"));
             lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (lane.stage == automation::MixStage::channel) {   // format 158: the channel, by identity
+                const auto id = o->getProperty("track").isString() ? library::parseId<TrackKind>(o->getProperty("track").toString().toStdString()) : std::nullopt;
+                if (!id) { error = "Invalid mixer automation target."; return false; }
+                lane.channel = id->value;
+            }
             if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
             const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
             if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid mixer automation points."; return false; }

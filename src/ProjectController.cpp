@@ -2726,6 +2726,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
+    song->channelLanes = automation_edit::channelPlayback(doc);
     song->lfos = automation_edit::macroLfoPlayback(doc);
     return song;
 }
@@ -2746,6 +2747,7 @@ bool ProjectController::songDiffersFromPublished() const {
     if (!doc.timeline.macroLanes.empty() || !published.macros.empty())
         if (automation_edit::macroPlayback(doc) != published.macros) return true;
     if (automation_edit::macroLfoPlayback(doc) != published.lfos) return true;
+    if (automation_edit::channelPlayback(doc) != published.channelLanes) return true;
     return false;
 }
 
@@ -2763,6 +2765,7 @@ void ProjectController::rememberPublishedSong() {
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
     published.macros = automation_edit::macroPlayback(doc);
+    published.channelLanes = automation_edit::channelPlayback(doc);
     published.lfos = automation_edit::macroLfoPlayback(doc);
 }
 
@@ -2771,7 +2774,7 @@ void ProjectController::publishArrangement() {
     if (!songDiffersFromPublished()) { if(!warpWorkActive)engine.arrangementPreparing.store(false); return; }
     auto song = captureArrangement();
     const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
-    if (!warped) { if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
+    if (!warped) { if(decorateSong)decorateSong(*song); if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
     // The document is committed immediately; edits wait while a private cache
     // is rendered. Never publish mismatched tempo/audio or do DSP in the GUI.
     engine.arrangementPreparing.store(true); engine.playing.store(false);
@@ -2801,6 +2804,7 @@ void ProjectController::publishArrangement() {
                 // A failed warp is silent, never silently played unstretched.
                 for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
+            if(decorateSong)decorateSong(*song);
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;
             }

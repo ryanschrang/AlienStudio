@@ -42,6 +42,8 @@ struct ArrangementPlayback {
     // The Song's macro lanes with the parameters each macro moves (RACK-01 part 2): timeline.macroLanes name racks,
     // which the audio thread cannot look up, so the message thread resolves them when it publishes.
     std::vector<automation::MacroPlayback> macros;
+    // The Channel Rack's volume, pan and mute lanes (PARITY-33), each with the row its channel is on.
+    std::vector<automation::ChannelPlayback> channelLanes;
     // The macros whose LFO is on (PARITY-34 part 1), with the parameters each moves; played in every view.
     std::vector<automation::MacroLfoPlayback> lfos;
     struct WarpedRegion {
