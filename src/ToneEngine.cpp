@@ -1189,6 +1189,14 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float monitorTarget = cueOutput.monitorMute.load(std::memory_order_relaxed) ? 0.0f
         : cueOutput.monitorDim.load(std::memory_order_relaxed) ? alien::monitorDimGain : 1.0f;
     const bool monitorMono = cueOutput.monitorMono.load(std::memory_order_relaxed);
+    // Speaker sets: the second pair, when the device has it open. The two sets cross over, so a switch does not click.
+    const int altChannel = alien::hardwareCallbackChannel(activeOutputs, cueOutput.altPair.load(std::memory_order_relaxed));
+    const bool altAvailable = altChannel >= 0 && altChannel + 1 < channels
+        && outputs[altChannel] != nullptr && outputs[altChannel + 1] != nullptr;
+    const float altTarget = altAvailable && cueOutput.altSpeakers.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+    // A pair that direct tracks or Cue also play on is limited once, after everything on it is summed.
+    const bool altLimitedLater = altAvailable
+        && ((directChannels & (std::uint64_t{1} << altChannel)) != 0 || (cueAvailable && cueChannel == altChannel));
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -1244,8 +1252,21 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (std::abs(monitorRamp - monitorTarget) < 1.0e-6f) monitorRamp = monitorTarget;
         float mainLeft = left, mainRight = right;
         if (monitorMono) mainLeft = mainRight = 0.5f * (left + right);
-        mainLeft *= monitorRamp; mainRight *= monitorRamp;
-        const float mainClick = cueOnMain ? clickSample * monitorRamp : 0.0f;
+        altRamp += masterRampCoefficient * (altTarget - altRamp);
+        // A float glide up to 1 stalls up to 3e-5 short of it, which would leave a trace on the main speakers.
+        if (std::abs(altRamp - altTarget) < 1.0e-4f) altRamp = altTarget;
+        const float monitorClick = cueOnMain ? clickSample * monitorRamp : 0.0f;
+        if (altAvailable && altRamp > 0.0f) {
+            for (int c = 0; c < 2; ++c) {
+                const float sample = ((c == 0 ? mainLeft : mainRight) * monitorRamp + monitorClick) * altRamp;
+                auto& out = outputs[altChannel + c][i + outputOffset];
+                if (std::isfinite(sample)) out += sample;
+                if (!altLimitedLater) out = std::isfinite(out) ? alien::softLimit(out) : 0.0f;
+            }
+        }
+        const float mainLevel = monitorRamp * (1.0f - altRamp);
+        mainLeft *= mainLevel; mainRight *= mainLevel;
+        const float mainClick = monitorClick * (1.0f - altRamp);
         // C3 surround monitor: the mix is still stereo. Front L/R of the chosen discrete layout
         // carry it; remaining layout speakers stay silent (cleared above). Atmos is deferred.
         const auto monitorLayout = surroundMonitor.get();

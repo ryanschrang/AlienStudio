@@ -57,6 +57,7 @@
 #include "AssistantHost.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
+#include "SpeakerSets.h"
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
@@ -470,6 +471,8 @@ public:
         keyboardState.addListener(this);
         const auto monitorLayout = alien::loadSurroundMonitorLayout();
         engine.surroundMonitor.set(monitorLayout);
+        engine.cueOutput.altPair.store(alien::loadAltSpeakers());   // REQ-27
+        mixerPanel.master().onAltSpeakersChosen = [](int pair) { alien::saveAltSpeakers(pair); };
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
         auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get(),
                                                         alien::channel_layout::channelCount(monitorLayout));

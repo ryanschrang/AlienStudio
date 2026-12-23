@@ -39,6 +39,8 @@ Each track strip has controls for the stereo image and timing of the track:
 
 The **Mono**, **Dim** and **Mute** keys on the Master strip change only what you hear from the main speakers. **Mono** lets you check the mix in mono, **Dim** lowers the speakers by 20 dB and **Mute** silences them. Meters, exports, the cue output and direct hardware outputs do not change. The keys are off each time Alien Studio starts.
 
+If your audio interface has a second pair of outputs switched on in the Audio settings, an **Alt** key appears above them. Choose the outputs your second speakers are on in the list beside it, then use **Alt** to switch between the two pairs. **Mono**, **Dim** and **Mute** act on whichever pair is playing. The list is remembered on this computer. If the second pair is not available, the main speakers play.
+
 > **Caution:** Always clear all solo and mute buttons and listen to the full mix before you export.
 
 ## Routing, buses and sends

@@ -1,3 +1,4 @@
+#include "SpeakerSets.h"
 #include "PlaceSongClipFixture.h"
 // Return tracks and sends: pre/post-fader sends, mute and solo, return level/pan/mute and FX,
 // delay compensation through the returns, no allocation while mixing, the project format,
@@ -664,6 +665,37 @@ static void directOutputMenuAndProject() {
         require(flag->load(), "a monitor key turns its flag on");
         key->setToggleState(false, juce::sendNotificationSync);
         require(!flag->load(), "and off again");
+    }
+    {   // REQ-27: the second pair of speakers
+        auto& cue = engine->cueOutput;
+        auto* key = button(panel, "Alternate speakers");
+        require(key != nullptr && key->isVisible() && !key->isEnabled(), "the Alt key waits for its outputs to be chosen");
+        const std::function<juce::ComboBox*(juce::Component&)> chooserIn = [&chooserIn](juce::Component& parent) -> juce::ComboBox* {
+            for (auto* child : parent.getChildren()) {
+                if (child->getName() == "Alternate speaker outputs") return dynamic_cast<juce::ComboBox*>(child);
+                if (auto* found = chooserIn(*child)) return found;
+            }
+            return nullptr;
+        };
+        auto* chooser = chooserIn(panel);
+        require(chooser != nullptr && chooser->getNumItems() == 1 && chooser->getSelectedId() == 0, "the one extra pair is offered, not chosen");
+        int remembered = -5;
+        panel.master().onAltSpeakersChosen = [&](int pair) { remembered = pair; };
+        chooser->setSelectedId(chooser->getItemId(0), juce::sendNotificationSync);
+        require(cue.altPair.load() == 2 && remembered == 2 && key->isEnabled() && !cue.altSpeakers.load(), "choosing a pair is remembered and does not switch");
+        key->setToggleState(true, juce::sendNotificationSync);
+        require(cue.altSpeakers.load(), "the Alt key switches");
+        cue.activeChannels.store(0b11);
+        panel.master().tick();
+        require(!cue.altSpeakers.load() && !key->getToggleState() && !key->isVisible() && cue.altPair.load() == 2, "without the pair the key goes off and away, and the choice is kept");
+        cue.activeChannels.store(0b1111);
+        panel.master().tick();
+        require(key->isVisible() && key->isEnabled() && !key->getToggleState(), "and is back, off, with the pair");
+        const auto file = juce::File::createTempFile(".xml");
+        require(alien::loadAltSpeakers(file) == alien::noAltSpeakers, "no file, no second pair");
+        require(alien::saveAltSpeakers(6, file) && alien::loadAltSpeakers(file) == 6, "the pair is kept on this machine");
+        require(alien::saveAltSpeakers(3, file) && alien::loadAltSpeakers(file) == alien::noAltSpeakers, "a pair that cannot be is ignored");
+        file.deleteFile();
     }
     constexpr int destination = -2;
     const int menuId = alien::trackOutputMenuId(destination);
