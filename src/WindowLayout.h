@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include <functional>
 #include <optional>
 #include <vector>
 #include <cmath>
@@ -115,8 +116,11 @@ inline void apply(juce::DocumentWindow& window, const WindowState& state, Limits
 // maximized screen rectangle as the user's normal window size.
 class Tracker final : private juce::ComponentListener, private juce::Timer, private juce::AsyncUpdater {
 public:
-    explicit Tracker(juce::DocumentWindow& w, Limits sizeLimits = mainLimits)
-        : window(w), limits(sizeLimits), knownDisplays(displays()) {
+    // The display poll reads displaySource. A caller that hands refreshDisplays its
+    // own screen list must supply the same list here, or the next tick undoes it.
+    explicit Tracker(juce::DocumentWindow& w, Limits sizeLimits = mainLimits,
+                     std::function<std::vector<juce::Rectangle<int>>()> displaySource = displays)
+        : window(w), limits(sizeLimits), readDisplays(std::move(displaySource)), knownDisplays(readDisplays()) {
         window.addComponentListener(this); startTimerHz(2);
     }
     ~Tracker() override { stopTimer(); cancelPendingUpdate(); window.removeComponentListener(this); }
@@ -174,7 +178,7 @@ private:
         window.setResizeLimits(juce::jmin(limits.minWidth,bounds.getWidth()),juce::jmin(limits.minHeight,bounds.getHeight()),limits.maxWidth,limits.maxHeight);
         window.setBounds(bounds);
     }
-    void timerCallback() override { refreshDisplays(displays()); scheduleRestore(); }
+    void timerCallback() override { refreshDisplays(readDisplays()); scheduleRestore(); }
     void componentVisibilityChanged(juce::Component&) override { scheduleRestore(); }
     void componentMovedOrResized(juce::Component&, bool, bool) override {
         if (pendingRestore) { scheduleRestore(); return; }
@@ -184,6 +188,7 @@ private:
     }
     juce::DocumentWindow& window;
     Limits limits;
+    std::function<std::vector<juce::Rectangle<int>>()> readDisplays;
     std::vector<juce::Rectangle<int>> knownDisplays;
     WindowState normal;
     std::optional<juce::Rectangle<int>> pendingRestore;
