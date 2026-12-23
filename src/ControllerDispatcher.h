@@ -91,6 +91,10 @@ public:
                 if (i == latestCount) {
                     if (latestCount == latest.size()) { fired += apply(*mapping, event, controller); continue; }
                     ++latestCount;
+                } else if (mapping->target.kind == controller_map::Kind::pluginParameter
+                           && controller_map::pressed(latest[i].value) != controller_map::pressed(event.value)) {
+                    // A plug-in control may be a button: a tap's press must not be lost to its release.
+                    fired += apply(*mapping, latest[i], controller);
                 }
                 latest[i] = event;
                 continue;

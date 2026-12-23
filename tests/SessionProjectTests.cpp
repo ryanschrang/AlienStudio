@@ -123,6 +123,15 @@ static void pluginStateLimitTests() {
     rack.effects.push_back({description, juce::String::repeatedString("A", alien::maxPluginStateChars + 1), false});
     require(!rack.valid() && alien::oversizedPluginName(rack) == "Big Sampler", "oversized plugin state is named");
     require(alien::oversizedPluginName(source.plugins[0]).isEmpty(), "in-limit plugin is not blamed");
+    // The stock Looper saves its loops, so it has a higher cap of its own.
+    const juce::String looperXml = "<PLUGIN name=\"Alien Looper\" format=\"AlienStock\" file=\"looper\"/>";
+    alien::PluginRackState loops;
+    loops.effects.push_back({looperXml, juce::String::repeatedString("A", alien::maxPluginStateChars + 1), false});
+    require(loops.valid() && alien::oversizedPluginName(loops).isEmpty(), "a looper may save more than other plugins");
+    loops.effects[0].stateBase64 = juce::String::repeatedString("A", alien::maxLooperStateChars + 1);
+    require(!loops.valid() && alien::oversizedPluginName(loops) == "Alien Looper", "but not without limit");
+    require(alien::maxStateCharsFor(description) == alien::maxPluginStateChars, "other plugins keep the usual cap");
+
     alien::SessionProjectData tooBig;
     tooBig.plugins[0] = rack;
     require(!tooBig.valid() && !alien::writeSessionProjectFile(target, tooBig, false, saved, error),

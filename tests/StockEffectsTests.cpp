@@ -81,7 +81,7 @@ static bool allFinite(const std::vector<float>& x) { for (float v : x) if (!dsp:
 
 // ---------------------------------------------------------------------------
 static void catalogueTests() {
-    check(stock::catalog.size() == 33, "thirty-three stock effects");
+    check(stock::catalog.size() == 34, "thirty-four stock effects");
     std::set<juce::String> names, ids;
     for (const auto& info : stock::catalog) {
         auto e = stock::create(info.id);
@@ -437,6 +437,13 @@ static void saturatorEffectTests() {
 }
 
 // ---------------------------------------------------------------------------
+// The looper's buttons act on a press, so they load released whatever was saved.
+static bool momentary(const juce::String& id) {
+    for (const auto* ids : {&stock::looper::record, &stock::looper::mute, &stock::looper::undo, &stock::looper::clear})
+        for (const char* button : *ids) if (id == button) return true;
+    return id == stock::looper::stop;
+}
+
 static void stateTests() {
     std::mt19937 gen(11); std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (const auto& info : stock::catalog) {
@@ -448,7 +455,7 @@ static void stateTests() {
         b->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
         bool same = true; // compare what the audio thread sees (switches and choices snap to their steps)
         for (auto* p : a->getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p))
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p); ranged && !momentary(ranged->paramID))
                 same = same && std::abs(*a->parameters.getRawParameterValue(ranged->paramID) - *b->parameters.getRawParameterValue(ranged->paramID)) < 1e-4f;
         check(same, std::string(info.id) + ": parameters survive a state round trip");
         auto l1 = noise(3000, 0.5, 1), r1 = noise(3000, 0.5, 2), l2 = l1, r2 = r1;
@@ -634,7 +641,8 @@ static void silentAutomationTests() {
         // Plain values: a switch set to 0.8 reports 0.8 until it is saved, and "on" after.
         const auto plainAt = [](stock::Effect& e, int i) { return stock::plainValue(*dynamic_cast<juce::RangedAudioParameter*>(e.getParameters()[i])); };
         for (int i = 0; restored != nullptr && i < paramCount; ++i) {
-            const double expected = plainAt(*reference, i);
+            const auto* control = dynamic_cast<juce::RangedAudioParameter*>(reference->getParameters()[i]);
+            const double expected = momentary(control->paramID) ? 0.0 : plainAt(*reference, i);
             checkNear(plainAt(*restored, i), expected, 1e-5 * std::max(1.0, std::abs(expected)),
                       name + " saves the automated value of parameter " + std::to_string(i));
         }
@@ -1098,6 +1106,196 @@ static void pitchCorrectTests() {
     checkNear(hosted(true), 466.16, 3.0, "with no project scale, Project falls back to the effect's own scale");
 }
 
+// ---- Looper ---------------------------------------------------------------
+
+struct Loop {
+    std::unique_ptr<stock::Effect> effect;
+    stock::LooperEffect& looper;
+    explicit Loop(double sampleRate = rate) : effect(make("looper", sampleRate)), looper(static_cast<stock::LooperEffect&>(*effect)) {
+        setParam(*effect, stock::looper::snap, 0);
+        setParam(*effect, stock::looper::dry, 0);
+    }
+    std::vector<float> run(int frames, float input = 0.0f) {
+        std::vector<float> l(static_cast<std::size_t>(frames), input), r = l;
+        process(*effect, l, r);
+        return l;
+    }
+    void press(const char* id, float input = 0.0f) {
+        setParam(*effect, id, 1); run(64, input);
+        setParam(*effect, id, 0); run(64, input);
+    }
+    void take(int lane, int frames, float value) {
+        press(stock::looper::record[static_cast<std::size_t>(lane)], value);
+        run(frames - 128, value);
+        press(stock::looper::record[static_cast<std::size_t>(lane)]);
+    }
+    juce::MemoryBlock state() { juce::MemoryBlock b; effect->getStateInformation(b); return b; }
+    void restore(const juce::MemoryBlock& b) { effect->setStateInformation(b.getData(), static_cast<int>(b.getSize())); }
+};
+
+static void looperTriggerTests() {
+    using State = dsp::Looper::State;
+    Loop loop;
+    setParam(*loop.effect, stock::looper::record[0], 1);
+    loop.run(48000, 0.5f);
+    check(loop.looper.engine().state(0) == State::recording, "looper: a held button presses once");
+    setParam(*loop.effect, stock::looper::record[0], 0);
+    loop.run(64, 0.5f);
+    loop.press(stock::looper::record[0]);
+    check(loop.looper.engine().state(0) == State::playing, "looper: the next press plays");
+    check(loop.looper.engine().length(0) == 48064, "looper: the take is as long as it was recorded");
+    checkNear(loop.run(48000)[20000], 0.5, 1.0e-4, "looper: and it plays back");
+}
+
+static void looperButtonTests() {
+    Loop loop;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorIfNeeded());
+    juce::Button* record = nullptr;
+    for (auto* child : editor->getChildren())
+        if (child->getTitle() == "Record 1") record = dynamic_cast<juce::Button*>(child);
+    check(record != nullptr, "looper: the editor has a record button for lane 1");
+    if (record == nullptr) return;
+    record->setState(juce::Button::buttonDown);
+    check(getParam(*loop.effect, stock::looper::record[0]) == 1, "looper: holding a button holds its parameter");
+    loop.run(4800, 0.5f);
+    record->setState(juce::Button::buttonNormal);
+    check(getParam(*loop.effect, stock::looper::record[0]) == 0, "looper: letting go releases it");
+    loop.run(4800, 0.5f);
+    check(loop.looper.engine().state(0) == dsp::Looper::State::recording, "looper: one click is one press");
+}
+
+static void looperReviewTests() {
+    using State = dsp::Looper::State;
+    {   // A footswitch tap can be over before the audio thread runs again.
+        Loop loop;
+        const auto tap = [&] { setParam(*loop.effect, stock::looper::record[0], 1); setParam(*loop.effect, stock::looper::record[0], 0); };
+        tap(); loop.run(4800, 0.5f);
+        check(loop.looper.engine().state(0) == State::recording, "looper: a tap between blocks still presses");
+        tap(); tap(); loop.run(64); loop.run(64); loop.run(64); loop.run(64);
+        check(loop.looper.engine().state(0) == State::overdubbing, "looper: two quick taps are two presses");
+    }
+    {   // Saved for the first time while being overdubbed.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.press(stock::looper::record[0], 0.25f);
+        const auto saved = loop.state();
+        Loop other;
+        other.restore(saved);
+        check(other.looper.engine().state(0) == State::playing, "looper: a lane being overdubbed is still saved");
+        checkNear(other.run(48000)[20000], 0.5, 1.0e-3, "looper: as it was before this overdub");
+    }
+    {   // A cleared take must not come back.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.state();
+        loop.press(stock::looper::clear[0]);
+        loop.take(0, 24000, 0.25f);
+        loop.press(stock::looper::record[0]);
+        Loop other;
+        other.restore(loop.state());
+        check(other.looper.engine().length(0) == loop.looper.engine().length(0), "looper: the new take is the one saved");
+        checkNear(other.run(20000)[10000], 0.25, 1.0e-3, "looper: not the cleared one");
+    }
+    {   // A rate change followed by an overdub must not mix rates in one save.
+        Loop loop;
+        loop.take(0, 48000, 0.5f);
+        loop.state();
+        loop.effect->prepareToPlay(96000.0, 512);
+        loop.press(stock::looper::record[0]);
+        const auto saved = loop.state();
+        Loop other(96000.0);
+        other.restore(saved);
+        check(other.looper.engine().length(0) == loop.looper.engine().length(0), "looper: same length after a rate change and save");
+        checkNear(other.run(90000)[70000], 0.5, 1.0e-3, "looper: and the whole loop is there");
+    }
+}
+
+struct ChangeCounter final : juce::AudioProcessorListener {
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override { if (d.nonParameterStateChanged) ++count; }
+    int count{};
+};
+
+static void looperStateTests() {
+    Loop source;
+    ChangeCounter changes;
+    source.effect->addListener(&changes);
+    source.take(0, 24000, 0.25f);
+    source.effect->removeListener(&changes);
+    check(changes.count >= 1, "looper: a new loop tells the host the state changed");
+    source.run(24000 - 128);
+    source.press(stock::looper::record[0], 0.75f);
+    source.run(24000 - 128, 0.75f);
+    source.press(stock::looper::record[0]);          // 0.25 + 0.75 + 0.75 in places: past full scale
+    source.run(24000 - 128);
+    source.press(stock::looper::record[0], 0.75f);
+    source.run(24000 - 128, 0.75f);
+    source.press(stock::looper::record[0]);
+    source.take(1, 24000, 0.125f);
+    source.press(stock::looper::mute[1]);
+    const auto saved = source.state();
+
+    Loop copy;
+    copy.restore(saved);
+    check(copy.looper.engine().length(0) == 24000 && copy.looper.engine().length(1) == 24000, "looper: saved loops come back");
+    check(copy.looper.engine().muted(1) && !copy.looper.engine().muted(0), "looper: with their mutes");
+    checkNear(copy.run(24000)[10000], 1.75, 1.0e-4, "looper: and keep level past full scale");
+    check(copy.state().getSize() == saved.getSize(), "looper: saving again writes the same audio");
+
+    auto early = stock::create("looper");
+    early->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    juce::MemoryBlock kept; early->getStateInformation(kept);
+    check(kept.getSize() == saved.getSize(), "looper: loops loaded before prepare are not lost on save");
+    early->prepareToPlay(rate, 512);
+    check(static_cast<stock::LooperEffect&>(*early).engine().length(0) == 24000, "looper: and appear on prepare");
+
+    Loop fast(96000.0);
+    fast.restore(saved);
+    check(fast.looper.engine().length(0) == 48000, "looper: another sample rate keeps the duration");
+    source.effect->prepareToPlay(96000.0, 512);
+    check(source.looper.engine().length(0) == 48000, "looper: a rate change keeps live loops");
+
+    Loop damaged;
+    damaged.take(0, 4800, 0.5f);
+    juce::MemoryBlock broken(saved.getData(), saved.getSize() / 2);
+    damaged.restore(broken);
+    check(allFinite(damaged.run(4800)), "looper: a truncated state is survived");
+    juce::MemoryBlock garbage(saved);
+    for (std::size_t i = garbage.getSize() - 2000; i < garbage.getSize(); ++i) garbage[i] = static_cast<char>(i * 37);
+    damaged.restore(garbage);
+    check(allFinite(damaged.run(4800)), "looper: a damaged block is survived");
+
+    Loop empty;
+    const auto blank = empty.state();
+    copy.restore(blank);
+    check(copy.looper.engine().state(0) == dsp::Looper::State::empty, "looper: a state with no audio empties the lanes");
+
+    Loop small;
+    small.take(0, 4800, 0.5f);
+    small.run(4800 - 128);
+    auto wild = noise(4800, 0.9);
+    auto wildRight = wild;
+    setParam(*small.effect, stock::looper::record[1], 1);
+    process(*small.effect, wild, wildRight);
+    setParam(*small.effect, stock::looper::record[1], 0);
+    small.run(64);
+    small.press(stock::looper::record[1]);
+    small.looper.saveBudget = 6000;
+    const auto partial = small.state();
+    check(partial.getSize() <= 6000 + 8192, "looper: the saved audio stays inside its budget");
+    check(!small.looper.notSaved(0) && small.looper.notSaved(1), "looper: a lane that does not fit is flagged");
+    Loop restored;
+    restored.restore(partial);
+    check(restored.looper.engine().length(0) == 4800 && restored.looper.engine().length(1) == 0, "looper: and the others are kept");
+
+    Loop triggers;
+    setParam(*triggers.effect, stock::looper::record[0], 1);
+    const auto held = triggers.state();
+    Loop loaded;
+    loaded.restore(held);
+    check(getParam(*loaded.effect, stock::looper::record[0]) == 0, "looper: buttons load released");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1122,6 +1320,10 @@ int main() {
     hostTests();
     editorTests();
     pitchCorrectTests();
+    looperTriggerTests();
+    looperButtonTests();
+    looperStateTests();
+    looperReviewTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: stock effects (parameters, state, racks, latency compensation, real-time safety, editors)");
     return 0;
