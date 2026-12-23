@@ -211,3 +211,28 @@ static void chordViewChecks() {
     rig.viewMenu.done(zoomId);
     require(canvas.scrollTicks() == 0 && rig.seeks.size() == 1, "the menu cannot frame a chord removed after it opened");
 }
+
+// INTEL-01: the chord track's suggestions for what comes next and what could stand in, each one Undo step.
+static void chordSuggestionViewChecks() {
+    Rig rig; auto& canvas = rig.c;
+    const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(canvas.xForTick(tick)), TimelineCanvas::chordTop + 8}; };
+    const auto choose = [&](const juce::String& prefix) {
+        int id = 0; for (const auto& item : rig.menu.items()) if (item.text.startsWith(prefix) && item.enabled && id == 0) id = item.id;
+        require(id && rig.menu.done, "the suggestion is offered"); auto done = rig.menu.done; done(id);
+    };
+    require(alien::command::setProjectScale(rig.controller, 0, alien::ScaleType::major, rig.controller.document().identityScope), "prepare C major");
+    require(alien::test::run(rig.controller, {alien::command::AddSongChord{0, bar, 7, alien::ChordType::dominant7}}), "prepare a G7");
+    rig.view.refresh(); canvas.zoomToFit();
+    const auto before = rig.controller.document();
+    rig.rightClick(at(bar / 2)); choose("Next: C Major");
+    require(rig.t().chords.size() == 2 && rig.t().chords[1].root == 0 && rig.t().chords[1].quality == alien::ChordType::major
+        && rig.t().chords[1].start == bar && rig.t().chords[1].end == 2 * bar, "the next chord follows, as long as the one before");
+    require(rig.controller.undoLabel() == "Add suggested chord" && rig.controller.undo() && alien::sameContent(before, rig.controller.document()),
+        "one Undo removes the suggested chord");
+    rig.view.refresh();
+    rig.rightClick(at(bar / 2)); choose("Instead: C# Dominant 7");
+    require(rig.t().chords.size() == 1 && rig.t().chords[0].root == 1 && rig.t().chords[0].id == before.timeline.chords[0].id,
+        "a replacement keeps the chord's place and identity");
+    require(rig.controller.undo() && alien::sameContent(before, rig.controller.document()), "one Undo restores it");
+    std::cout << "PASS: chord suggestions on the chord track" << std::endl;
+}

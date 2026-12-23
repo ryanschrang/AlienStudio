@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -708,7 +709,7 @@ public:
         *chosen = Voice{};
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
         chosen->note = note; chosen->channel = channel; chosen->age = ++age;
-        chosen->ccGain = channelGain(channel);   // a new note starts at the level; only later changes ramp
+        chosen->ccGain = noteGain(channel, note);   // a new note starts at the level; only later changes ramp
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
         chosen->increment = std::min(0.45, hz / sampleRate);
         chosen->waveform = patch.waveform;
@@ -878,9 +879,14 @@ public:
     // that never receives them plays at full level, as before. Their product is what a voice reads.
     void setVolume(int channel, int value) noexcept { setLevel(volume, channel, value); }
     void setExpressionLevel(int channel, int value) noexcept { setLevel(expressionCc, channel, value); }
+    // PARITY-41: key pressure (polyphonic aftertouch) lifts the notes of one key on one channel, by up to half again.
+    void setKeyPressure(int channel, int note, int value) noexcept {
+        if (channel >= 0 && channel < static_cast<int>(keyPressure.size()) && note >= 0 && note < 128)
+            keyPressure[static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)] = static_cast<std::uint8_t>(std::clamp(value, 0, 127));
+    }
     // What the per-channel state PARITY-06 adds costs each SynthEngine, in bytes (the memory test counts it).
     static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool)
-        + maxVoices * sizeof(double) + sizeof(double);   // each voice's ramped level (with padding) and the ramp rate
+        + maxVoices * sizeof(double) + sizeof(double) + 128 * 128 * sizeof(std::uint8_t);   // PARITY-41: key pressure   // each voice's ramped level (with padding) and the ramp rate
     // CC 64: lifting the pedal releases the notes it was holding.
     void setSustain(int channel, int value) noexcept {
         if (channel < 0 || channel >= static_cast<int>(sustainDown.size())) return;
@@ -931,7 +937,7 @@ public:
     void allSoundOff() noexcept {
         voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
         pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
-        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false);   // PARITY-06
+        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false); std::fill(keyPressure.begin(), keyPressure.end(), std::array<std::uint8_t, 128>{});   // PARITY-06
         chorus.fill(0.0f); chorusTail = 0; chorusPhase = 0.0; chorusWrite = 0; crushHeld = 0.0; crushLeft = 0;
     }
     void allSoundOff(int channel) noexcept {
@@ -941,7 +947,7 @@ public:
             modulation[static_cast<std::size_t>(channel)]=0.0;
             pressure[static_cast<std::size_t>(channel)]=0.0; slide[static_cast<std::size_t>(channel)]=0.0;   // MIDI-08
             const auto i = static_cast<std::size_t>(channel);                                                  // PARITY-06
-            volume[i] = 1.0f; expressionCc[i] = 1.0f; sustainDown[i] = false;
+            volume[i] = 1.0f; expressionCc[i] = 1.0f; sustainDown[i] = false; keyPressure[i] = {};
         }
     }
     std::size_t activeVoices() const noexcept {
@@ -1090,7 +1096,7 @@ public:
                 shaped += std::min(1.0, v.resonance * 4.0) * (low - shaped);
             }
             // PARITY-06: CC 7 and CC 11 changes ramp (about 5 ms), so a controller lane makes no steps in the sound.
-            if (const float target = channelGain(v.channel); v.ccGain != target) {
+            if (const float target = noteGain(v.channel, v.note); v.ccGain != target) {
                 v.ccGain += gainSmoothing * (target - v.ccGain);
                 if (std::abs(target - v.ccGain) < 1e-4f) v.ccGain = target;
             }
@@ -1434,6 +1440,11 @@ private:
         if (channel < 0 || channel >= static_cast<int>(volume.size())) return 1.0f;
         return volume[static_cast<std::size_t>(channel)] * expressionCc[static_cast<std::size_t>(channel)];
     }
+    float noteGain(int channel, int note) const noexcept {
+        if (channel < 0 || channel >= static_cast<int>(keyPressure.size()) || note < 0 || note >= 128) return channelGain(channel);
+        return channelGain(channel) * (1.0f + keyPressure[static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)] / 254.0f);
+    }
+    std::vector<std::array<std::uint8_t, 128>> keyPressure = std::vector<std::array<std::uint8_t, 128>>(128);   // on the heap: engines are made on the stack
     static float gainCoefficient(double rate) noexcept { return static_cast<float>(1.0 - std::exp(-1.0 / (0.005 * rate))); }
     float gainSmoothing{gainCoefficient(44100)};
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
