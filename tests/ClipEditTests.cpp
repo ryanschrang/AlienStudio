@@ -79,6 +79,23 @@ static void normaliseTests() {
     require(!clip_edit::apply(quiet, {{Kind::normalise, 0, 1000, -1.0}}), "silence cannot be normalised");
 }
 
+// A spectral box: `db` below zero lowers it, at or below silentDb removes it.
+static void spectralTests() {
+    auto in = steady(8000);
+    for (std::size_t i = 0; i < in.frames; ++i) in.left[i] = in.right[i] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * static_cast<double>(i) / 8000.0));
+    const auto peak = [](const SessionAudioClip& c, int channel) {
+        float p = 0.0f;
+        for (std::size_t i = 3000; i < 5000; ++i) p = std::max(p, std::abs(c.sampleAt(channel, i)));
+        return p;
+    };
+    const auto removed = clip_edit::apply(in, {{Kind::spectral, 0, 8000, clip_edit::silentDb, 500.0, 1500.0}});
+    require(removed && removed->frames == 8000 && peak(*removed, 0) < 0.005f && peak(*removed, 1) < 0.005f, "a spectral box is removed from both channels");
+    const auto lowered = clip_edit::apply(in, {{Kind::spectral, 0, 8000, -6.0205999, 500.0, 1500.0}});
+    require(lowered && std::abs(peak(*lowered, 0) - 0.25f) < 0.002f, "or lowered by its dB");
+    require(!clip_edit::apply(in, {{Kind::spectral, 0, 8000, 6.0, 500.0, 1500.0}}), "a box cannot be raised");
+    require(!clip_edit::apply(in, {{Kind::spectral, 0, 8000, -6.0, 1500.0, 500.0}}), "a backwards frequency range is refused");
+}
+
 static void sequenceTests() {
     const auto in = ramp();
     const auto out = clip_edit::apply(in, {{Kind::cut, 0, 400}, {Kind::reverse, 0, 600}});
@@ -91,7 +108,7 @@ static void sequenceTests() {
 }
 
 int main() {
-    cutTests(); fadeTests(); gainTests(); reverseTests(); normaliseTests(); sequenceTests();
+    cutTests(); fadeTests(); gainTests(); reverseTests(); normaliseTests(); spectralTests(); sequenceTests();
     std::cout << "ClipEditTests passed\n";
     return 0;
 }

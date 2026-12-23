@@ -7,10 +7,13 @@
 // - fadeIn and fadeOut are straight lines from and to silence across the selection.
 // - gain scales by `db` (up to 24 dB either way), ramped over 2 ms inside each end that is not an end of the clip.
 // - reverse turns the selection round.
+// - spectral lowers (`db` below zero) or removes (`db` at silentDb or less) the box from lowHz to highHz over the
+//   selection (SpectralEdit.h).
 // - normalise gives the gain (ramped the same way) that brings the selection's highest sample to `db` dBFS.
 //
 // Message thread or a worker: it allocates.
 #include "SessionAudioClip.h"
+#include "SpectralEdit.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -19,10 +22,11 @@
 
 namespace alien::clip_edit {
 
-enum class Kind { cut, fadeIn, fadeOut, gain, reverse, normalise };
-struct Edit { Kind kind{}; std::size_t start{}, end{}; double db{}; };
+enum class Kind { cut, fadeIn, fadeOut, gain, reverse, normalise, spectral };
+// lowHz and highHz are the box of a spectral edit.
+struct Edit { Kind kind{}; std::size_t start{}, end{}; double db{}, lowHz{}, highHz{}; };
 
-inline constexpr double maxSeconds = 120.0, maxGainDb = 24.0, edgeSeconds = 0.002;
+inline constexpr double maxSeconds = 120.0, maxGainDb = 24.0, edgeSeconds = 0.002, silentDb = -100.0;
 inline constexpr std::size_t maxEdits = 256;
 
 inline bool readable(const SessionAudioClip& c) noexcept {
@@ -81,6 +85,9 @@ inline bool applyOne(std::vector<float>* channels, int count, double sampleRate,
             case Kind::gain:
             case Kind::normalise: scale(x, e.start, e.end, gain, edge); break;
             case Kind::reverse: std::reverse(from, to); break;
+            case Kind::spectral:
+                if (!spectral::apply(x, sampleRate, e.start, e.end, e.lowHz, e.highHz, e.db <= silentDb ? 0.0 : std::pow(10.0, e.db / 20.0))) return false;
+                break;
         }
     }
     return true;

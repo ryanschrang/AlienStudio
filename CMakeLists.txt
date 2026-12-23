@@ -90,7 +90,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
+target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -282,7 +282,14 @@ if(BUILD_TESTING)
     add_test(NAME SessionAudioClipTests COMMAND SessionAudioClipTests)
     add_executable(ClipEditTests tests/ClipEditTests.cpp)
     target_include_directories(ClipEditTests PRIVATE src)
+    target_compile_definitions(ClipEditTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(ClipEditTests PRIVATE juce::juce_dsp)
     add_test(NAME ClipEditTests COMMAND ClipEditTests)
+    add_executable(SpectralEditTests tests/SpectralEditTests.cpp)
+    target_include_directories(SpectralEditTests PRIVATE src)
+    target_compile_definitions(SpectralEditTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(SpectralEditTests PRIVATE juce::juce_dsp)
+    add_test(NAME SpectralEditTests COMMAND SpectralEditTests)
     add_executable(AssistantTests tests/AssistantTests.cpp)
     target_include_directories(AssistantTests PRIVATE src)
     target_compile_definitions(AssistantTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -527,7 +534,7 @@ if(BUILD_TESTING)
     add_executable(SessionViewTests tests/SessionViewTests.cpp)
     target_include_directories(SessionViewTests PRIVATE src)
     target_compile_definitions(SessionViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(SessionViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
+    target_link_libraries(SessionViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     # Each test keeps a whole engine, controller and view on the stack; larger capacity profiles need more than 1 MiB.
     target_link_options(SessionViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
@@ -1196,7 +1203,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienJuceShared STATIC)
     target_link_libraries(AlienJuceShared PRIVATE
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
-        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc)
+        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
     target_compile_definitions(AlienJuceShared
         PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         INTERFACE $<TARGET_PROPERTY:AlienJuceShared,COMPILE_DEFINITIONS>)

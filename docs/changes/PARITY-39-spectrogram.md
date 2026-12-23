@@ -1,0 +1,2 @@
+checklist-id: PITCH-01
+checklist: PARITY-39: spectrogram box edits. The audio clip editor's Spectrogram button swaps the waveform for a spectrogram (20 Hz to Nyquist, log scale); a dragged time and frequency box can be lowered by 12 dB or removed, with Undo edit and Save as new clip as for the other edits. juce::dsp::FFT, 2048-sample frames; audio no frame of the box reaches is unchanged. Time edges are soft over about a quarter frame. Analysis and renders run on a worker thread. SpectralEditTests, ClipEditTests and SessionViewTests cover it. Not tried in the app, not heard.
