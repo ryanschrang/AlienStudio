@@ -5,6 +5,9 @@
 // on the audio rings. getState answers with the plugin's current state so the host can restore a replacement
 // worker after a crash. A VST3 instrument is hosted too: its MIDI arrives in the audio frame of each block, and
 // only its main stereo output comes back. Editors are a later part.
+#include "AraHost.h"
+#include "AraSharedAudio.h"
+#include "AraWire.h"
 #include "PluginHost.h"
 #include "SandboxProtocol.h"
 #include <cstdlib>
@@ -23,6 +26,8 @@ namespace {
 using namespace alien;
 using namespace alien::sandbox;
 using namespace alien::sandbox::proto;
+namespace proto = alien::sandbox::proto;
+namespace ara = alien::ara;
 
 void replyOk(Channel& channel, const void* payload = nullptr, std::uint32_t payloadBytes = 0) {
     std::vector<std::uint8_t> frame;
@@ -37,8 +42,67 @@ void replyError(Channel& channel, const juce::String& why) {
     channel.workerToHostEvents().tryPush(frame.data(), static_cast<std::uint32_t>(frame.size()));
 }
 
+// An ARA slot (PARITY-38 part 5): the document controller lives here, beside the one instance bound to it.
+struct AraSlot {
+    bool bound{};
+#if JUCE_PLUGINHOST_ARA
+    struct Head final : juce::AudioPlayHead {
+        ara::BlockPosition now;
+        double rate{44100.0};
+        juce::Optional<PositionInfo> getPosition() const override {
+            PositionInfo info;
+            info.setTimeInSamples(now.samples);
+            info.setTimeInSeconds(static_cast<double>(now.samples) / rate);
+            info.setIsPlaying(now.playing != 0);
+            return info;
+        }
+    } head;
+    std::map<std::uint64_t, std::shared_ptr<const juce::AudioBuffer<float>>> audio;
+    std::vector<std::uint8_t> pending;   // saved ARA data waiting for the document it belongs to
+    std::unique_ptr<ara::Session> session;
+
+    bool bind(juce::AudioProcessor& plugin, juce::String& error) {
+        auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin);
+        if (instance == nullptr) { error = "The plug-in cannot be bound for ARA"; return false; }
+        session = ara::Session::create(*instance, "Alien Studio", [this](std::uint64_t key) {
+            const auto found = audio.find(key);
+            return found == audio.end() ? nullptr : found->second;
+        }, error);
+        if (session == nullptr || !session->bind(*instance, 0, error)) return false;
+        plugin.setPlayHead(&head);
+        return bound = true;
+    }
+    bool apply(const ara::DocumentMessage& message, juce::String& error) {
+        for (const auto& file : message.files)
+            if (audio.count(file.key) == 0) {
+                auto samples = ara::openSharedAudio(juce::File(juce::String(juce::CharPointer_UTF8(file.path.c_str()))));
+                if (samples == nullptr) { error = "Could not read the shared audio " + juce::String(file.path); return false; }
+                audio[file.key] = std::move(samples);
+            }
+        session->apply(message.document);
+        if (!pending.empty() && !message.document.regions.empty()) {
+            if (!session->load({pending.data(), pending.size()})) { error = "The plug-in could not restore its ARA data"; return false; }
+            pending.clear();
+        }
+        return true;
+    }
+    std::vector<std::uint8_t> archive() {
+        if (!pending.empty()) return pending;
+        if (session->document().sources.empty()) return {};
+        const auto data = session->save();
+        const auto* bytes = static_cast<const std::uint8_t*>(data.getData());
+        return {bytes, bytes + data.getSize()};
+    }
+    // Before the instance it is bound to goes, which must be released by now.
+    void reset() { session.reset(); audio.clear(); pending.clear(); bound = false; }
+#else
+    void reset() {}
+#endif
+};
+
 bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugin,
-                  double& sampleRate, int& blockSize, bool& prepared, bool& instrumentLoaded, juce::AudioBuffer<float>& work) {
+                  double& sampleRate, int& blockSize, bool& prepared, bool& instrumentLoaded, juce::AudioBuffer<float>& work,
+                  AraSlot& araSlot) {
     std::vector<std::uint8_t> frame(channel.header().eventCapacity);
     std::uint32_t size = 0;
     while (channel.hostToWorkerEvents().tryPop(frame.data(), static_cast<std::uint32_t>(frame.size()), size)) {
@@ -50,14 +114,20 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
 
         if (type == Msg::load) {
             std::string xml, stateB64;
-            bool instrument = false;
-            if (!parseLoadPayload(payload, payloadBytes, xml, stateB64, instrument)) {
+            bool instrument = false, forAra = false;
+            if (!parseLoadPayload(payload, payloadBytes, xml, stateB64, instrument, &forAra)) {
                 replyError(channel, "Malformed load message");
                 continue;
             }
             PluginState state;
             state.descriptionXml = juce::String(xml);
-            state.stateBase64 = juce::String(stateB64);
+            // The saved state may hold ARA data after the plug-in's own, which is set only once it is bound.
+            ara::SlotState saved;
+            juce::MemoryBlock bytes;
+            if (!stateB64.empty() && bytes.fromBase64Encoding(juce::String(stateB64)))
+                saved = ara::unpackSlotState(static_cast<const std::uint8_t*>(bytes.getData()), bytes.getSize());
+            const juce::MemoryBlock own(saved.plugin.data(), saved.plugin.size());
+            state.stateBase64 = forAra || own.isEmpty() ? juce::String() : own.toBase64Encoding();
             juce::String error;
             fault::Fault fault;
             auto created = instantiatePlugin(state, instrument, sampleRate > 0.0 ? sampleRate : 44100.0, error, &createVst3Instance, &fault, false);
@@ -65,9 +135,29 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 replyError(channel, error.isNotEmpty() ? error : juce::String("Could not load the plugin"));
                 continue;
             }
+            if (plugin != nullptr && prepared) plugin->releaseResources();
+            araSlot.reset();
             plugin = std::move(created);
             instrumentLoaded = instrument;
             prepared = false;
+            if (forAra) {
+               #if JUCE_PLUGINHOST_ARA
+                bool ok = false;
+                if (!fault::guarded([&] {
+                        ok = araSlot.bind(*plugin, error);
+                        if (ok && !own.isEmpty()) plugin->setStateInformation(own.getData(), static_cast<int>(own.getSize()));
+                    }, fault)) {
+                    replyError(channel, "Plugin crashed while joining the ARA document (" + juce::String(fault::describe(fault)) + ")");
+                    std::_Exit(4);
+                }
+                if (!ok) { replyError(channel, error); araSlot.reset(); plugin.reset(); continue; }
+                araSlot.pending = std::move(saved.archive);
+               #else
+                replyError(channel, "This build cannot host ARA");
+                plugin.reset();
+                continue;
+               #endif
+            }
             replyOk(channel);
         } else if (type == Msg::getState) {
             if (plugin == nullptr) {
@@ -76,18 +166,50 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             }
             juce::MemoryBlock block;
             fault::Fault fault;
-            if (!fault::guarded([&] { plugin->getStateInformation(block); }, fault)) {
+            if (!fault::guarded([&] {
+                    plugin->getStateInformation(block);
+                   #if JUCE_PLUGINHOST_ARA
+                    if (araSlot.bound) {
+                        const auto* own = static_cast<const std::uint8_t*>(block.getData());
+                        const auto packed = ara::packSlotState({{own, own + block.getSize()}, araSlot.archive()});
+                        block.replaceAll(packed.data(), packed.size());
+                    }
+                   #endif
+                }, fault)) {
                 replyError(channel, "Plugin crashed while saving its state (" + juce::String(fault::describe(fault)) + ")");
                 std::_Exit(4);   // like a crash while processing: the host sees a dead worker and restores a new one
             }
             const auto text = block.toBase64Encoding().toStdString();
-            if (sizeof(Envelope) + text.size() > channel.header().eventCapacity) {
+            if (sizeof(proto::Envelope) + text.size() > channel.header().eventCapacity) {
                 replyError(channel, "State too large for the event ring");
                 continue;
             }
             std::vector<std::uint8_t> out;
             encode(Msg::state, text.data(), static_cast<std::uint32_t>(text.size()), out);
             channel.workerToHostEvents().tryPush(out.data(), static_cast<std::uint32_t>(out.size()));
+        } else if (type == Msg::araDocument) {
+           #if JUCE_PLUGINHOST_ARA
+            const auto message = ara::decodeDocument(payload, payloadBytes);
+            if (plugin == nullptr || !araSlot.bound || !message) {
+                replyError(channel, "No ARA plugin to give the document to");
+                continue;
+            }
+            juce::String error;
+            fault::Fault fault;
+            bool ok = false;
+            if (!fault::guarded([&] {
+                    // A renderer's regions change only while it is not processing.
+                    if (prepared) plugin->releaseResources();
+                    ok = araSlot.apply(*message, error);
+                    if (prepared) plugin->prepareToPlay(sampleRate, blockSize);
+                }, fault)) {
+                replyError(channel, "Plugin crashed while editing the ARA document (" + juce::String(fault::describe(fault)) + ")");
+                std::_Exit(4);
+            }
+            if (ok) replyOk(channel); else replyError(channel, error);
+           #else
+            replyError(channel, "This build cannot host ARA");
+           #endif
         } else if (type == Msg::prepare) {
             if (payloadBytes < sizeof(PreparePayload)) {
                 replyError(channel, "Malformed prepare message");
@@ -100,6 +222,9 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 continue;
             }
             sampleRate = prep.sampleRate > 0.0 ? prep.sampleRate : 44100.0;
+           #if JUCE_PLUGINHOST_ARA
+            araSlot.head.rate = sampleRate;
+           #endif
             blockSize = prep.blockSize > 0 ? prep.blockSize : 512;
             work.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), blockSize, false, false, true);
             work.clear();
@@ -113,8 +238,7 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             }, fault);
             if (!ok) {
                 replyError(channel, "Plugin crashed while preparing (" + juce::String(fault::describe(fault)) + ")");
-                plugin.reset();
-                continue;
+                std::_Exit(4);
             }
             prepared = true;
             PrepareInfo info;
@@ -142,6 +266,7 @@ int workerMain(const std::string& channelName) {
     port.setState(WorkerState::starting);
 
     std::unique_ptr<juce::AudioProcessor> plugin;
+    AraSlot araSlot;
     juce::AudioBuffer<float> work(2, 512);
     std::vector<float> planar(static_cast<std::size_t>(channel->header().maxChannels) * channel->header().maxFrames);
     double sampleRate = 44100.0;
@@ -158,7 +283,7 @@ int workerMain(const std::string& channelName) {
         if (hb != lastHostBeat) { lastHostBeat = hb; lastHostChange = nowMicros(); }
         else if (nowMicros() - lastHostChange > 10'000'000) return 3;   // 10s: host may block on another plugin load
 
-        handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work);
+        handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work, araSlot);
         if (plugin != nullptr && prepared)
             port.setState(WorkerState::ready);
         else
@@ -204,6 +329,9 @@ int workerMain(const std::string& channelName) {
             forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
                 midi.addEvent(bytes, static_cast<int>(length), static_cast<int>(std::min<std::uint32_t>(at, std::max<std::uint32_t>(block.frames, 1u) - 1u)));
             });
+       #if JUCE_PLUGINHOST_ARA
+        if (araSlot.bound && block.midiBytes == sizeof(ara::BlockPosition)) std::memcpy(&araSlot.head.now, block.midi, sizeof(ara::BlockPosition));
+       #endif
         fault::Fault fault;
         const bool ok = fault::guarded([&] { plugin->processBlock(work, midi); }, fault);
         if (!ok) {
@@ -228,12 +356,18 @@ int workerMain(const std::string& channelName) {
                 else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
             }
         }
+        // An ARA renderer replaces its input with the regions it was given. What the host still plays itself (a warped
+        // clip, monitoring) arrives as that input, so it is added back.
+        if (araSlot.bound)
+            for (int c = 0; c < channels; ++c)
+                juce::FloatVectorOperations::add(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
+                                                 block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
         port.respond(block.sequence, block.channels, block.frames, planar.data());
     }
 
     if (plugin) {
         fault::Fault fault;
-        fault::guarded([&] { plugin->releaseResources(); }, fault);
+        fault::guarded([&] { plugin->releaseResources(); araSlot.reset(); }, fault);
         auto* raw = plugin.release();
         fault::guarded([&] { delete raw; }, fault);
     }

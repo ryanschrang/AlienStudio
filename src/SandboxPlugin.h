@@ -11,6 +11,8 @@
 // walks load (with that state) -> prepare -> ready without blocking the message thread. The audio
 // thread hears silence meanwhile. A stalled worker is killed and replaced, which also drops any stale
 // queued blocks. After too many restarts in a minute the slot is given up and reported as failed.
+#include "AraSharedAudio.h"
+#include "AraWire.h"
 #include "PluginRuntime.h"
 #include "PluginState.h"
 #include "SandboxProtocol.h"
@@ -52,13 +54,15 @@ public:
                     int preparedBlock,
                     int latencySamples,
                     float tailSeconds,
-                    bool isInstrumentPlugin = false)
+                    bool isInstrumentPlugin = false,
+                    bool boundForAra = false)
         : juce::AudioProcessor(isInstrumentPlugin
                                    ? BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)
                                    : BusesProperties()
                                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
           instrument(isInstrumentPlugin),
+          araBound(boundForAra),
           sandbox(std::move(owned)),
           description(std::move(descriptionToKeep)),
           cachedState(std::move(initialState)),
@@ -92,7 +96,7 @@ public:
     void getStateInformation(juce::MemoryBlock& dest) override {
         if (const auto* mm = juce::MessageManager::getInstanceWithoutCreating();
             mm != nullptr && mm->isThisTheMessageThread() && recovery == Recovery::none && !hasFailed())
-            takeSnapshot(250'000);
+            takeSnapshot(araBound ? 5'000'000 : 250'000);   // an ARA archive can take a while to write
         dest = cachedState;
     }
     void setStateInformation(const void* data, int sizeInBytes) override {
@@ -144,8 +148,15 @@ public:
         std::uint32_t midiBytes = 0;
         if (instrument) midiBytes = packMidi(midi, frames, sandbox->hostPort()->midiCapacity());
         midi.clear();   // nothing is passed back: an instrument's MIDI output is not carried over yet
+        // An ARA renderer works from the song position, not from its input: it rides where an instrument's MIDI would.
+        ara::BlockPosition position;
+        if (araBound) {
+            if (auto* head = getPlayHead())
+                if (const auto now = head->getPosition()) position = {now->getTimeInSamples().orFallback(0), now->getIsPlaying() ? 1 : 0};
+        }
+        const std::uint8_t* extra = araBound ? reinterpret_cast<const std::uint8_t*>(&position) : (midiBytes > 0 ? midiOut.data() : nullptr);
         const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, exchangeWaitMicros,
-                                                          midiBytes > 0 ? midiOut.data() : nullptr, midiBytes);
+                                                          extra, araBound ? static_cast<std::uint32_t>(sizeof position) : midiBytes);
         if (instrument) settleMidi(result);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
             buffer.clear(c, 0, frames);
@@ -166,7 +177,8 @@ public:
             recoveryDeadline = now + 10'000;
             return false;
         }
-        if (now - lastSnapshotMillis >= snapshotIntervalMillis) {
+        // Writing an ARA archive holds up the worker's audio, so an ARA slot is asked far less often.
+        if (now - lastSnapshotMillis >= (araBound ? 12 * snapshotIntervalMillis : snapshotIntervalMillis)) {
             lastSnapshotMillis = now;
             takeSnapshot(150'000);
         }
@@ -180,6 +192,19 @@ public:
     int restartCount() const noexcept { return totalRestarts; }
     // MIDI events that did not fit a block (dropped; their note-offs are carried to the next block).
     std::uint32_t droppedMidiEvents() const noexcept { return midiDropped.load(std::memory_order_relaxed); }
+
+    bool isAra() const noexcept { return araBound; }
+    // Message thread: what the plug-in is to render. The audio files it names must stay until this is replaced or the
+    // plug-in is destroyed. Kept, so a replacement worker is told again.
+    bool setAraDocument(const ara::DocumentMessage& message, juce::String& error) {
+        if (!araBound) { error = "This slot is not bound for ARA"; return false; }
+        document = ara::encodeDocument(message);
+        if (recovery != Recovery::none) return true;   // the replacement is given it
+        if (sandbox == nullptr || hasFailed() || !pushDocument()) { error = "Could not send the ARA document to the worker"; return false; }
+        const auto reply = sandbox::proto::waitReply(*sandbox, 60'000'000);
+        if (!reply.ok) error = juce::String(reply.error);
+        return reply.ok;
+    }
 
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }
     sandbox::Sandbox* supervisor() noexcept { return sandbox.get(); }
@@ -253,10 +278,14 @@ private:
         if (result == Result::unavailable) panicNext.store(true, std::memory_order_release);
     }
 
-    enum class Recovery { none, starting, loading, preparing, readying };
+    enum class Recovery { none, starting, loading, documenting, preparing, readying };
     static constexpr std::int64_t snapshotIntervalMillis = 5'000;
     static constexpr int maxRestartsPerWindow = 3;
     static constexpr std::int64_t restartWindowMillis = 60'000;
+
+    bool pushDocument() {
+        return sandbox::proto::push(*sandbox, sandbox::proto::Msg::araDocument, document.data(), static_cast<std::uint32_t>(document.size()));
+    }
 
     bool giveUp() {
         recovery = Recovery::none;
@@ -293,13 +322,28 @@ private:
         case Recovery::starting:
             if (!sandbox->workerAlive()) return false;
             if (!sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(),
-                                          cachedState.toBase64Encoding().toStdString(), instrument)
-                && !sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(), loadedStateBase64.toStdString(), instrument))
+                                          cachedState.toBase64Encoding().toStdString(), instrument, araBound)
+                && !sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(), loadedStateBase64.toStdString(), instrument, araBound))
                 return giveUp();
             recovery = Recovery::loading;
             recoveryDeadline = now + 30'000;
             break;
         case Recovery::loading: {
+            sandbox::proto::Reply reply;
+            if (!sandbox::proto::tryReadReply(*sandbox, replyFrame, reply, false)) break;
+            if (!reply.ok) return giveUp();
+            if (!document.empty()) {
+                if (!pushDocument()) return giveUp();
+                recovery = Recovery::documenting;
+                recoveryDeadline = now + 60'000;
+                break;
+            }
+            if (!sandbox::proto::pushPrepare(*sandbox, sampleRate, blockSize)) return giveUp();
+            recovery = Recovery::preparing;
+            recoveryDeadline = now + 15'000;
+            break;
+        }
+        case Recovery::documenting: {
             sandbox::proto::Reply reply;
             if (!sandbox::proto::tryReadReply(*sandbox, replyFrame, reply, false)) break;
             if (!reply.ok || !sandbox::proto::pushPrepare(*sandbox, sampleRate, blockSize)) return giveUp();
@@ -332,6 +376,8 @@ private:
     }
 
     const bool instrument;
+    const bool araBound;
+    std::vector<std::uint8_t> document;   // the last ARA document, encoded
     std::unique_ptr<sandbox::Sandbox> sandbox;
     juce::PluginDescription description;
     juce::String descriptionXml, loadedStateBase64;
@@ -356,7 +402,7 @@ private:
 // Starts AlienPluginWorker, loads a VST3 effect or instrument into it, and returns a SandboxedPlugin already
 // prepared. Stock devices are refused (they stay on the in-process path). `instrument` must match the plugin.
 inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
-    const PluginState& state, bool instrument, double rate, const juce::File& workerExecutable, juce::String& error) {
+    const PluginState& state, bool instrument, double rate, const juce::File& workerExecutable, juce::String& error, bool forAra = false) {
     error.clear();
     if (!workerExecutable.existsAsFile()) { error = "Plugin worker not found: " + workerExecutable.getFullPathName(); return {}; }
 
@@ -370,18 +416,20 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     if (description.isInstrument != instrument) { error = "Choose an instrument for the instrument slot, or an effect for FX"; return {}; }
 
     const auto loadPayload = sandbox::proto::makeLoadPayload(
-        state.descriptionXml.toStdString(), state.stateBase64.toStdString(), instrument);
+        state.descriptionXml.toStdString(), state.stateBase64.toStdString(), instrument, forAra);
     // One event frame must hold the whole load payload (description + state). Size the ring for it.
     const auto needEvents = static_cast<std::uint32_t>(sizeof(sandbox::proto::Envelope) + loadPayload.size() + 64);
     constexpr std::uint32_t minEvents = 256 * 1024;
-    const std::uint32_t eventBytes = std::max(minEvents, needEvents);
+    // An ARA document and archive cross the same ring, and an archive can run to megabytes.
+    const std::uint32_t eventBytes = std::max(forAra ? 16u * 1024 * 1024 : minEvents, needEvents);
 
     sandbox::Sandbox::Settings settings;
     settings.channel.maxChannels = 2;
     settings.channel.maxFrames = static_cast<std::uint32_t>(PluginRuntime::blockSize);
     settings.channel.audioBlocks = 4;
     settings.channel.eventBytes = eventBytes;
-    settings.channel.midiBytes = instrument ? SandboxedPlugin::midiBytesPerBlock : 0;
+    settings.channel.midiBytes = instrument ? SandboxedPlugin::midiBytesPerBlock
+                                             : (forAra ? static_cast<std::uint32_t>(sizeof(ara::BlockPosition)) : 0);
     settings.watchdog.startMillis = 15000;
     settings.watchdog.stallMillis = 2000;
     settings.executable = workerExecutable.getFullPathName().toStdString();
@@ -468,7 +516,7 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     sandbox::proto::unregisterSandbox(sandbox.get());
     auto plugin = std::make_unique<SandboxedPlugin>(std::move(sandbox), description, std::move(initialState),
                                                     rate, PluginRuntime::blockSize,
-                                                    reply.info.latencySamples, reply.info.tailSeconds, instrument);
+                                                    reply.info.latencySamples, reply.info.tailSeconds, instrument, forAra);
     plugin->setDescriptionXml(state.descriptionXml);
     plugin->setLoadedState(state.stateBase64);
     return plugin;
