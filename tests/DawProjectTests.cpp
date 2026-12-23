@@ -1,5 +1,6 @@
 // REQ-30: reading DAWproject (github.com/bitwig/dawproject, version 1.0).
 #include "DawProjectImport.h"
+#include "PluginStateConvert.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -215,7 +216,24 @@ static void refusals() {
     require(dp::read(*xml, context(seen), p, error), "circular references are survived");
 }
 
+static void pluginStates() {
+    namespace ps = alien::plugin_state;
+    ps::Vst3Chunks chunks, again, third;
+    chunks.classId = "0123456789ABCDEF0123456789ABCDEF";
+    chunks.component.append("processor", 9);
+    chunks.controller.append("editor", 6);
+    require(ps::readVstPreset(ps::writeVstPreset(chunks), again), "preset is read back");
+    require(again.classId == chunks.classId && again.component == chunks.component && again.controller == chunks.controller, "preset chunks");
+    require(ps::fromJuceVst3State(ps::juceVst3State(again), third), "host state is read back");
+    require(third.component == chunks.component && third.controller == chunks.controller, "host state chunks");
+    auto cut = ps::writeVstPreset(chunks);
+    cut.setSize(cut.getSize() - 7);
+    require(!ps::readVstPreset(cut, again), "a truncated preset is refused");
+    require(!ps::readVstPreset(juce::MemoryBlock("nonsense", 8), again), "other bytes are refused");
+}
+
 int main() {
+    pluginStates();
     structure();
     arrangement();
     plugins();
