@@ -12,6 +12,28 @@ inline juce::File resolveProjectAudio(const juce::File& projectFile, const juce:
     return file.isAChildOf(parent) ? file : juce::File{};
 }
 
+// Every file a project names, in one list: clip audio, the video reference, drum pads and Channel Rack samples.
+// `visit(path)` may change the path; it answers false to stop, and then so does this.
+template <class Visit>
+bool forEachProjectFile(SessionProjectData& project, Visit&& visit) {
+    for (auto& scene : project.clips) for (auto& clip : scene)
+        if (!visit(clip.audioFilePath)) return false;
+    if (!visit(project.scoring.videoPath)) return false;   // PARITY-43: the video travels too
+    for (auto& kit : project.drumPaths) for (auto& path : kit)
+        if (!visit(path)) return false;
+    // Channel Rack samples: built-in sounds are regenerated, so only files are referenced.
+    for (int c = 0; c < project.channelRack.channelCount; ++c) {
+        bool going = true;   // its sample and a multisample's files
+        project.channelRack.info[static_cast<std::size_t>(c)].moveFiles([&](const std::string& stored) {
+            auto path = juce::String::fromUTF8(stored.c_str(), static_cast<int>(stored.size()));
+            going = going && visit(path);
+            return going ? path.toStdString() : stored;
+        });
+        if (!going) return false;
+    }
+    return true;
+}
+
 // Worker-thread operation. Copy into a new, owned media directory before
 // atomically replacing the project JSON. Existing projects/media stay intact on
 // failure, and filenames never collide with one another or older project saves.
@@ -57,21 +79,7 @@ inline bool writeSessionProjectFile(const juce::File& target, SessionProjectData
         }
         return true;
     };
-    for (auto& scene : project.clips) for (auto& clip : scene)
-        if (!collectPath(clip.audioFilePath)) return false;
-    if (!collectPath(project.scoring.videoPath)) return false;   // PARITY-43: the video travels too
-    for (auto& kit : project.drumPaths) for (auto& path : kit)
-        if (!collectPath(path)) return false;
-    // Channel Rack samples: built-in sounds are regenerated, so only files are referenced.
-    for (int c = 0; c < project.channelRack.channelCount; ++c) {
-        bool collected = true;   // its sample and a multisample's files
-        project.channelRack.info[static_cast<std::size_t>(c)].moveFiles([&](const std::string& stored) {
-            auto path = juce::String::fromUTF8(stored.c_str(), static_cast<int>(stored.size()));
-            collected = collected && collectPath(path);
-            return collected ? path.toStdString() : stored;
-        });
-        if (!collected) return false;
-    }
+    if (!forEachProjectFile(project, collectPath)) return false;
     const auto json = serializeSessionProject(project);
     if (json.isNotEmpty() && static_cast<juce::int64>(json.getNumBytesAsUTF8()) > maxProjectFileBytes)
         return fail("The project is larger than the 128 MiB limit this version can reopen. Remove large plugin state or audio references.");

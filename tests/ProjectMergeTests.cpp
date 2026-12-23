@@ -1,6 +1,7 @@
 // PARITY-42: the three-way merge matches tracks, scenes, clips and notes by identity, applies a one-sided change,
 // reports a both-sided change as a conflict, and its result passes the normal project load.
-#include "ProjectMerge.h"
+#include "ProjectMergeFiles.h"
+#include "ProjectMergeView.h"
 #include "ProjectDocument.h"
 #include "SceneCommands.h"
 #include "TrackStructureCommands.h"
@@ -67,7 +68,175 @@ static ProjectDocument merged(const juce::String& base, const juce::String& mine
     return open(result.project);
 }
 
+// --- With files: three copies in their own folders, each with its own media ---
+static juce::File scratch(const juce::String& name) {
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-merge-tests").getChildFile(name);
+    folder.deleteRecursively();
+    require(folder.createDirectory().wasOk(), "a scratch folder");
+    return folder;
+}
+static juce::File media(const juce::File& folder, const juce::String& path, const juce::String& content) {
+    const auto file = folder.getChildFile(path);
+    require(file.create().wasOk() && file.replaceWithText(content), "write media");
+    return file;
+}
+static void setAudio(ProjectDocument& d, int track, int scene, const juce::String& path) {
+    SessionClip clip; clip.audioFilePath = path;
+    d.setClip(track, scene, clip);
+}
+static juce::File saveAs(const juce::File& folder, const ProjectDocument& d) {
+    const auto file = folder.getChildFile("Song.alienstudio");
+    require(file.replaceWithText(save(d)), "write a project");
+    return file;
+}
+static project_merge::Side side(const juce::File& file) { return {file, file.loadFileAsString()}; }
+
+static void mergeWithFiles() {
+    const auto a = scratch("base"), b = scratch("mine"), c = scratch("theirs");
+    // The same kick under three names, as three collected saves leave it.
+    media(a, "Song_media_1/1_kick.wav", "kick"); media(b, "Song_media_2/1_kick.wav", "kick"); media(c, "Song_media_3/1_kick.wav", "kick");
+    auto base = ProjectDocument::createDefault(3, 3);
+    setAudio(base, 0, 0, "Song_media_1/1_kick.wav");
+    auto mine = base, theirs = base;
+    setAudio(mine, 0, 0, b.getChildFile("Song_media_2/1_kick.wav").getFullPathName());   // the open project holds full paths
+    mine.bpm = 141.0;
+    const auto myTake = media(b, "take.wav", "mine only");
+    setAudio(mine, 1, 1, myTake.getFullPathName());
+    setAudio(theirs, 0, 0, "Song_media_3/1_kick.wav");
+    media(c, "Song_media_3/2_vox.wav", "vocals");
+    setAudio(theirs, 1, 0, "Song_media_3/2_vox.wav");
+    setAudio(theirs, 2, 0, "Song_media_3/2_vox.wav");
+    theirs.tracks[1].drumPaths.edit(0) = "Song_media_3/2_vox.wav";
+    const auto baseFile = saveAs(a, base), mineFile = saveAs(b, mine), theirsFile = saveAs(c, theirs);
+
+    juce::String error;
+    project_merge::Prepared prepared;
+    require(project_merge::prepare(side(baseFile), side(mineFile), side(theirsFile), prepared, error), "prepare: " + error);
+    const auto result = project_merge::merge(prepared);
+    require(result.ok && result.conflicts.empty(), "one recording under three paths is no change: " + result.error);
+
+    const auto inputs = mineFile.loadFileAsString() + theirsFile.loadFileAsString() + baseFile.loadFileAsString();
+    int copied = -1;
+    for (const auto& input : {baseFile, mineFile, theirsFile})
+        require(!project_merge::write(prepared, result.project, input, copied, error) && error.isNotEmpty(), "an input is never the target");
+    require(inputs == mineFile.loadFileAsString() + theirsFile.loadFileAsString() + baseFile.loadFileAsString(), "the inputs are unchanged");
+
+    const auto target = b.getChildFile("Song merged.alienstudio");
+    require(project_merge::write(prepared, result.project, target, copied, error), "write: " + error);
+    require(copied == 1, "their one new file is copied once, however often it is used");
+    const auto out = open(target.loadFileAsString());
+    const auto at = [&](int track, int scene) { return resolveProjectAudio(target, out.clip(track, scene).audioFilePath); };
+    require(out.bpm == 141.0, "my tempo is in the result");
+    require(at(0, 0) == b.getChildFile("Song_media_2/1_kick.wav") && at(1, 1) == myTake, "my files stay where they are");
+    require(at(1, 0).loadFileAsString() == "vocals" && at(1, 0).isAChildOf(b) && at(2, 0) == at(1, 0), "their recording is beside the merged project");
+    require(!juce::File::isAbsolutePath(out.clip(1, 0).audioFilePath), "and named from it, so the folder can be moved");
+    require(!target.loadFileAsString().contains(project_merge::detail::mediaPrefix), "no internal name is saved");
+
+    // Both sides replaced the same recording: the conflict names the files plainly, and either can be kept.
+    media(b, "loud.wav", "loud"); media(c, "soft.wav", "soft");
+    auto mineSwap = mine, theirsSwap = theirs;
+    setAudio(mineSwap, 0, 0, b.getChildFile("loud.wav").getFullPathName());
+    setAudio(theirsSwap, 0, 0, "soft.wav");
+    require(project_merge::prepare(side(baseFile), {mineFile, save(mineSwap)}, {theirsFile, save(theirsSwap)}, prepared, error), "prepare: " + error);
+    const auto swap = project_merge::merge(prepared);
+    require(swap.ok && swap.conflicts.size() == 1, "one conflict, got " + juce::String(static_cast<int>(swap.conflicts.size())));
+    require(swap.conflicts[0].mine.contains("loud.wav") && swap.conflicts[0].theirs.contains("soft.wav")
+            && !swap.conflicts[0].mine.contains(project_merge::detail::mediaPrefix), "file names, not internal ones: " + swap.conflicts[0].mine);
+    const auto taken = project_merge::merge(prepared, {swap.conflicts[0].id});
+    const auto second = b.getChildFile("Taken.alienstudio");
+    require(taken.ok && project_merge::write(prepared, taken.project, second, copied, error), "write theirs: " + error);
+    require(resolveProjectAudio(second, open(second.loadFileAsString()).clip(0, 0).audioFilePath).loadFileAsString() == "soft", "their recording is used");
+
+    // They sent only the project file: the audio both copies started with is still found.
+    const auto alone = scratch("alone");
+    auto bare = base;
+    bare.bpm = 99.0;
+    const auto bareFile = saveAs(alone, bare);
+    auto still = base;
+    setAudio(still, 0, 0, b.getChildFile("Song_media_2/1_kick.wav").getFullPathName());
+    require(project_merge::prepare(side(baseFile), {mineFile, save(still)}, side(bareFile), prepared, error), "prepare: " + error);
+    const auto third = b.getChildFile("Alone.alienstudio");
+    const auto kept = project_merge::merge(prepared);
+    require(kept.ok && kept.conflicts.empty() && project_merge::write(prepared, kept.project, third, copied, error) && copied == 0, "write: " + error);
+    const auto keptDoc = open(third.loadFileAsString());
+    require(keptDoc.bpm == 99.0 && resolveProjectAudio(third, keptDoc.clip(0, 0).audioFilePath).existsAsFile(), "their tempo, with my audio");
+
+    // A recording that is missing everywhere does not stop the merge; it loads as missing.
+    auto lost = base;
+    setAudio(lost, 2, 2, "gone/lost.wav");
+    require(project_merge::prepare(side(baseFile), {mineFile, save(still)}, {theirsFile, save(lost)}, prepared, error), "prepare: " + error);
+    const auto fourth = b.getChildFile("Lost.alienstudio");
+    const auto gap = project_merge::merge(prepared);
+    require(gap.ok && project_merge::write(prepared, gap.project, fourth, copied, error), "write with a gap: " + error);
+    require(open(fourth.loadFileAsString()).clip(2, 2).audioFilePath.contains("lost.wav"), "the missing file is still named");
+
+    // A copy that fails leaves nothing behind.
+    auto more = base;
+    media(c, "late.wav", "late");
+    setAudio(more, 1, 2, "late.wav");
+    require(project_merge::prepare(side(baseFile), {mineFile, save(still)}, {theirsFile, save(more)}, prepared, error), "prepare: " + error);
+    const auto late = project_merge::merge(prepared);
+    require(c.getChildFile("late.wav").deleteFile(), "the file goes away");
+    const auto before = b.getNumberOfChildFiles(juce::File::findFilesAndDirectories);
+    require(!project_merge::write(prepared, late.project, b.getChildFile("Fails.alienstudio"), copied, error) && error.contains("late.wav"), "a failed copy is named");
+    require(b.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == before, "and leaves no folder or project");
+    std::cout << "PASS: merging with audio files\n";
+}
+
+static void mergeWindow() {
+    const auto folder = scratch("window");
+    auto base = ProjectDocument::createDefault(2, 2);
+    auto mine = base, theirs = base;
+    mine.bpm = 141.0; theirs.bpm = 97.0;
+    structure(theirs, {track_structure::Kind::rename, 0, -1, "Drums"});
+    const auto baseFile = folder.getChildFile("base.alienstudio"), otherFile = folder.getChildFile("other.alienstudio");
+    require(baseFile.replaceWithText(save(base)) && otherFile.replaceWithText(save(theirs)), "write the files");
+    ProjectMergeView view([&] { return project_merge::Side{folder.getChildFile("mine.alienstudio"), save(mine)}; });
+    const auto settle = [&] {
+        const auto end = juce::Time::getMillisecondCounter() + 30000;
+        while (view.busy() && juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(!view.busy(), "the merge finishes");
+    };
+    require(!view.canSave(), "nothing to save before the files are chosen");
+    view.setBase(baseFile);
+    require(!view.busy() && !view.canSave(), "one file is not enough");
+    view.setOther(otherFile);
+    settle();
+    require(view.canSave() && view.conflictRows() != nullptr && view.conflictRows()->ids.size() == 1, "one conflict is listed: " + view.statusText());
+    require(view.conflictRows()->choices().empty(), "mine is the default");
+    view.conflictRows()->setAll(true);
+    require(view.conflictRows()->choices().size() == 1, "theirs can be chosen for all");
+    const auto target = folder.getChildFile("merged");
+    view.saveTo(target);
+    settle();
+    require(open(folder.getChildFile("merged.alienstudio").loadFileAsString()).bpm == 97.0, "the choice is saved: " + view.statusText());
+    // An edit made since the check is in the saved file, with the choices shown, while the same things are in question.
+    view.conflictRows()->setAll(false);
+    mine.bpm = 150.0;
+    const auto later = folder.getChildFile("later.alienstudio");
+    view.saveTo(later);
+    settle();
+    const auto moved = open(later.loadFileAsString());
+    require(moved.bpm == 150.0 && trackNamed(moved, "Drums") == 0, "the newest edit is saved: " + view.statusText());
+    // An edit that puts something new in question is shown before anything is written.
+    structure(mine, {track_structure::Kind::rename, 0, -1, "Kick"});
+    const auto last = folder.getChildFile("last.alienstudio");
+    view.saveTo(last);
+    settle();
+    require(!last.exists() && view.canSave() && view.conflictRows()->ids.size() == 2 && view.statusText().contains("changed"), "a new conflict is shown first: " + view.statusText());
+    view.saveTo(last);
+    settle();
+    require(trackNamed(open(last.loadFileAsString()), "Kick") == 0, "and saved the second time: " + view.statusText());
+    view.setOther(folder.getChildFile("missing.alienstudio"));
+    settle();
+    require(!view.canSave() && view.statusText().contains("other copy"), "a missing file is refused by name");
+    std::cout << "PASS: merge window\n";
+}
+
 int main() {
+    juce::ScopedJuceInitialiser_GUI gui;
+    mergeWithFiles();
+    mergeWindow();
     auto start = ProjectDocument::createDefault(4, 4);
     structure(start, {track_structure::Kind::rename, 0, -1, "Drums"});
     structure(start, {track_structure::Kind::rename, 1, -1, "Bass"});

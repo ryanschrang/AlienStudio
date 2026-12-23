@@ -2,6 +2,8 @@
 
 #include "UserScript.h"
 #include "ProjectDiff.h"
+#include "ProjectMergeView.h"
+#include "WindowChrome.h"
 #include "SessionProject.h"
 
 namespace alien {
@@ -20,14 +22,16 @@ public:
         output.setMultiLine(true);
         output.setReadOnly(true);
         output.setTitle("Script preview and results");
-        for (auto* component : std::array<juce::Component*, 10>{
-                 &instructions, &source, &output, &open, &save, &examples, &commands, &compare, &preview, &apply})
+        for (auto* component : std::array<juce::Component*, 11>{
+                 &instructions, &source, &output, &open, &save, &examples, &commands, &compare, &merge, &preview, &apply})
             addAndMakeVisible(component);
 
         apply.setEnabled(false);
         open.onClick = [this] { openFile(); };
         save.onClick = [this] { saveFile(); };
         compare.onClick = [this] { compareWithFile(); };
+        merge.setTooltip("Combine the open project with a copy somebody else changed");
+        merge.onClick = [this] { openMerge(); };
         examples.onClick = [this] { showExamples(); };
         commands.onClick = [this] {
             invalidateReview(script::describeSupportedCommands());
@@ -64,7 +68,7 @@ public:
                                        : alien::script::commandError(result));
         };
 
-        setSize(760, 520);
+        setSize(860, 520);
     }
 
     void resized() override {
@@ -81,6 +85,8 @@ public:
         commands.setBounds(buttons.removeFromLeft(100));
         buttons.removeFromLeft(8);
         compare.setBounds(buttons.removeFromLeft(96));
+        buttons.removeFromLeft(8);
+        merge.setBounds(buttons.removeFromLeft(90));
         apply.setBounds(buttons.removeFromRight(90));
         buttons.removeFromRight(8);
         preview.setBounds(buttons.removeFromRight(100));
@@ -175,6 +181,25 @@ private:
             });
     }
 
+    // PARITY-42: the open project, a copy somebody else changed and the version both started from, merged into a new file.
+    void openMerge() {
+        if (mergeWindow) { mergeWindow->toFront(true); return; }
+        auto view = std::make_unique<ProjectMergeView>([getProject = project] {
+            auto* controller = getProject();
+            SessionProjectData data;   // with the live mixer and plug-in settings, as a save would take them
+            if (controller == nullptr || !controller->snapshotSession(data)) return project_merge::Side{};
+            return project_merge::Side{controller->currentFile(), serializeSessionProject(data)};
+        });
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(view.release());
+        options.dialogTitle = "Merge projects";
+        options.dialogBackgroundColour = ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        mergeWindow = ui::launchThemedDialog(options);
+    }
+
     void openFile() {
         if (fileDialogBusy()) return;
         open.setEnabled(false);
@@ -244,8 +269,9 @@ private:
     juce::Label instructions;
     juce::TextEditor source, output;
     juce::TextButton open{"Open script..."}, save{"Save script..."}, examples{"Examples"},
-        commands{"Commands"}, compare{"Compare..."}, preview{"Preview"}, apply{"Apply"};
+        commands{"Commands"}, compare{"Compare..."}, merge{"Merge..."}, preview{"Preview"}, apply{"Apply"};
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::Component::SafePointer<juce::DialogWindow> mergeWindow;
 };
 
 } // namespace alien

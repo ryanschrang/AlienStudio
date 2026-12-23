@@ -39,6 +39,16 @@ To see what differs between the open project and a saved one:
 
 The list shows what exists only in the file (-), what exists only in the open project (+) and what has changed (~). The comparison does not change either project.
 
+To combine the open project with a copy somebody else changed:
+
+1. Choose **Tools › Script Console...** and click **Merge...**.
+2. Click **Version you both started from...** and select the project as it was before either of you changed it.
+3. Click **The other copy...** and select the file you got back.
+4. Where both of you changed the same thing, choose **Mine** or **Theirs**.
+5. Click **Save merged project...** and choose a new file name.
+
+Audio that only the other copy has is copied into a folder beside the merged project, so keep the other copy's media folder next to it until you have saved. The merge does not change any of the three projects.
+
 > **Caution:** Autosave and version history are stored on the same computer. They do not replace a backup. Copy important projects and their media to another drive or a cloud service regularly.
 
 > **Note:** A newer version of Alien Studio can save projects that an older version cannot open. Keep a copy of the project before you open it in a newer version.
