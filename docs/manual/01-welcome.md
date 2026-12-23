@@ -1,6 +1,6 @@
 # Welcome to Alien Studio
 
-Alien Studio is an original, open-source digital audio workstation (DAW) for Windows 11. It brings pattern-based beat making, clip-based live performance, linear arrangement, audio recording, mixing and VST3 plugin hosting together in one application and one shared project. This manual explains how each part of Alien Studio works and how the parts fit together.
+Alien Studio is an original, open-source digital audio workstation (DAW) for Windows 11. It brings pattern-based beat making, clip-based live performance, linear arrangement, audio recording, mixing and plugin hosting (VST3 and CLAP) together in one application and one shared project. This manual explains how each part of Alien Studio works and how the parts fit together.
 
 ## About this manual
 
@@ -8,7 +8,7 @@ This manual is written for musicians, producers and engineers of every level. If
 
 The appendices list keyboard shortcuts, troubleshooting steps, specifications and a glossary of terms. An index of controls and features follows the appendices.
 
-This edition describes Alien Studio as of December 19, 2026 (main branch commit ab770e67). The screenshots show the Windows application. Some of them were taken from an earlier installed build, so a few controls in your version can look slightly different.
+This edition describes Alien Studio as of December 23, 2026 (main branch commit 6068cc0c). The screenshots show the Windows application. Some of them were taken from an earlier installed build, so a few controls in your version can look slightly different.
 
 ## Conventions used in this manual
 
@@ -37,9 +37,9 @@ Numbered lists describe procedures. Complete the steps in order. Bulleted lists 
 | Operating system | Windows 11, 64-bit (x64) |
 | Audio | A Windows audio device. A dedicated audio interface is recommended for recording and low-latency playing. |
 | MIDI (optional) | A USB MIDI keyboard, pad controller or MIDI interface recognised by Windows |
-| Plugins (optional) | 64-bit (x64) VST3 instruments and effects |
+| Plugins (optional) | 64-bit (x64) VST3 and CLAP instruments and effects |
 | Storage | Space for the application, the Starter Pack and your recordings. Recording streams audio to disk, so use a fast local drive. |
-| Optional tools | A separate FFmpeg executable for MP3 and M4A export |
+| Optional tools | A separate FFmpeg executable for MP3 and M4A export. The DJ module, which has its own installer (Chapter 15). |
 
 ## Licence
 

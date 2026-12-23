@@ -17,14 +17,18 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | Pad Bank pads | 4, 8, 12 or 16 |
 | Visible controller lanes in the Piano Roll | 4 |
 | Track and marker notes | 2,000 characters |
-| Undo history | 200 steps |
+| Undo history | 200 states, including branches |
+| Parallel chains per rack | 4 |
+| Macros per rack | 8 |
+| Track delay | -500 to +500 ms |
 
 ## Audio
 
 | Item | Specification |
 | --- | --- |
-| Plugin format | VST3, 64-bit (x64) |
-| Export formats | WAV, FLAC, AIFF; optional Ogg Vorbis, MP3 (320 kbps) and M4A/AAC (256 kbps stereo, 128 kbps mono) copies |
+| Plugin formats | VST3 and CLAP, 64-bit (x64) |
+| SoundFonts | `.sf2`, in the Channel Rack |
+| Export formats | WAV, FLAC, AIFF; optional Ogg Vorbis, MP3 (128 to 320 kbps, or variable) and M4A/AAC (256 kbps stereo, 128 kbps mono) copies |
 | Export bit depths | 16-bit, 24-bit, 32-bit floating point |
 | Export sample rates | 44.1, 48, 88.2 and 96 kHz |
 | Recording | Streams to disk as WAV |
@@ -38,17 +42,24 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | MIDI 1.0 | Notes, controllers, pressure, program change, pitch bend, MPE, SysEx (librarian) |
 | MIDI 2.0 | UMP input and output through Windows MIDI Services, where available |
 | Control surfaces | Mackie Control (MCU), HUI, Launchpad X, Ableton Push 2 (clips and scenes); dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
-| Synchronisation | Ableton Link, MIDI clock, OSC |
+| Synchronisation | Ableton Link, MIDI clock, MIDI Time Code (sent at 30 fps, non-drop), OSC |
 | MIDI file exchange | Standard MIDI File (.mid), MusicXML |
+| Project exchange | Imports Ableton Live (.als), FL Studio (.flp) and DAWproject; exports DAWproject |
 
 ## Feature status in this edition
 
 Alien Studio is developed in the open and changes often. Every feature in this manual is included in the edition described in Chapter 1 and is covered by automated tests. Some recently added features have not yet been tested by hand with all hardware:
 
 - The hardware profiles for the Akai MPD218 and the Novation FLkey 2 Mini have been tested with automated MIDI tests, not with every physical unit.
-- MIDI 2.0, Ableton Link, MIDI clock and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
+- The Ableton Push 2 profile has not been tried on Push hardware.
+- MIDI 2.0, Ableton Link, MIDI clock, MIDI Time Code and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
 - Of the MDA plugin suite, DX10 and Delay have passed the Windows compatibility check. The other plugins in the suite have not yet been checked individually.
-- The new Live Stretch, plugin library, separate-process plugin hosting, synth sound editors, Session envelopes and note-pitch editing, and track grooves have been tested with automated tests. They have not all been listened to or tried on real recordings, hardware or plugin collections.
+- Live Stretch, the plugin library, separate-process plugin hosting, synth sound editors, Session envelopes and note-pitch editing, and track grooves have been tested with automated tests. They have not all been listened to or tried on real recordings, hardware or plugin collections.
+- The Drum Bus, Echo, Frequency Shifter, Looper and Vocoder effects, parallel chains, the macro modulation sources, the synth filter, modulation and effect settings, and note timing editing have passed automated tests but have not been checked by ear.
+- CLAP hosting has been tested with test plugins, not with a range of commercial plugins. CLAP plugins that have no editor window of their own show no editor.
+- Project import has been tested with a small number of files. Ableton Live import has not been tested with a set saved by Live, and DAWproject files have not been exchanged with other programs.
+- The chord assistant has not yet been used with a live request to either provider.
+- The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
 - A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 64 scenes.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.
 - Stem separation needs a separate model and runtime and is not part of the standard installation.

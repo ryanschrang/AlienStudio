@@ -32,7 +32,7 @@ The **More** selector opens additional workspaces:
 | --- | --- |
 | **Drums** | Load and edit samples on the Drum Sampler pads (Chapter 7) |
 | **Audio lab** | Record takes and match the tempo of audio files (Chapter 10) |
-| **Plugins** | Scan, manage and test VST3 plugins (Chapter 13) |
+| **Plugins** | Scan, manage and test plugins, and build effect chains (Chapter 13) |
 
 ## The Steps workspace
 
@@ -60,6 +60,18 @@ When the project has a key (set it in Piano Roll > Scale), its notes are shaded 
 - **BPM** sets the project tempo. Drag or scroll the value, click minus or plus, or click **Tap** repeatedly in time with the music.
 - The position display shows the current bar, beat and time signature.
 - **Undo** and **Redo** show the name of the edit that they will reverse or repeat. Press `Ctrl+Z` to undo and `Ctrl+Shift+Z` or `Ctrl+Y` to redo.
+
+### The undo history
+
+**Edit › Undo history...** lists every state of the project since you opened it, newest first. If you undo a few steps and then make a different edit, the steps you undid are kept as a branch instead of being lost.
+
+- Double-click a state, or select it and press `Enter`, to go to it.
+- Type in **Search the history** to find an edit by name.
+- Type a name in **Snapshot name** and click **Name this state** to keep the current state as a snapshot.
+
+The history holds up to 200 states. When it is full, the oldest states that have no name and are not on the current branch are dropped first.
+
+> **Note:** The undo history lasts until you close the project. It is not saved in the project file. To keep a version permanently, use **Save as...** or version history (see Section 14.2).
 
 ## The Devices panel
 
@@ -103,6 +115,6 @@ The **Appearance** settings change how Alien Studio looks and responds. The sett
 
 - **Shortcuts** lists the keyboard shortcuts for the main commands. Select a command and press a new key combination to change it. `Esc` and `Enter` are reserved for dialogs.
 - **Mouse wheel moves faders and knobs** controls whether faders and knobs respond to the mouse wheel. Turn it off to scroll lists, the Piano Roll, the Song timeline and waveforms without accidentally changing a value.
-- **Open plugin editors in one tabbed window** groups plugin editors as tabs in one window (see Section 13.5).
+- **Open plugin editors in one tabbed window** groups plugin editors as tabs in one window (see Section 13.6).
 - **Language** sets the language of the user interface, English or Español.
-- An option to colour tracks automatically when you rename them (see Section 8.6).
+- An option to colour tracks automatically when you rename them (see Section 8.7).

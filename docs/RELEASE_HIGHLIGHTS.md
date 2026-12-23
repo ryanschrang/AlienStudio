@@ -1,11 +1,109 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit ab770e67 on December 19, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 6068cc0c on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
 Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
+
+The next section, Newest additions, covers what was merged after the previous edition of December 19, 2026. The later sections cover the rest of the comparison range.
+
+## Newest additions (December 19 to 23, 2026)
+### Highlights
+- Open projects from Ableton Live (.als), FL Studio (.flp) and DAWproject files, and export to DAWproject (#1054, #1060, #1062).
+- Mix complete tracks on two decks with the optional DJ module, which has its own installer (from #958).
+- Use CLAP instruments and effects beside VST3 plugins (#956, #1036, #1047, #1058).
+- Add five new stock effects: Alien Drum Bus, Echo, Frequency Shifter, Looper and Vocoder (#1048 to #1052).
+- Shape the built-in synth with a filter envelope, two LFOs, a modulation matrix and built-in effects (#1022, #1026, #1028).
+- Clean, denoise, retune and retime audio clips without leaving Session (#939, #942, #1046, #1057).
+
+### Projects and files
+| Addition | Interaction |
+| --- | --- |
+| #1054, #1060, #1062 project exchange | File > Import project from another DAW... and File > Export to DAWproject... A report lists what did not come across. FL Studio plugins load with default settings. |
+| #1005 branching undo history | Edit > Undo history...: search every state, return to any branch, and name a state as a snapshot. It lasts for the session. |
+| #1004 project preview | The Open dialog plays the first 20 seconds of a project. Export the Song, or choose File > Save preview for the Open dialog. |
+| #1009 file naming | File > File naming... sets names for takes, loops, renders, exports and stems with wildcards such as {project} and {bpm} |
+| #1045 project comparison | Tools > Script Console... > Compare... lists the differences between the open project and a saved one |
+
+### Beats, notes and chords
+| Addition | Interaction |
+| --- | --- |
+| #1012 Steps note grid | Draw notes on pitch rows beside a keyboard, with a velocity lane and Snap to key |
+| #1017 faster Rack editing | Shift-drag a step for pitch, Alt-drag for velocity, Ctrl-drag to select, or use the arrow keys. The Pitch tab shows note names. |
+| #975, #976 SoundFonts | Channel menu > Sound > Load sample file..., then SoundFont preset |
+| #977 Piano Roll entry | Right-drag to erase notes. A slide note bends only the nearest voice. |
+| #1011 controller drawing | Lane menu > Draw controllers: Freehand, Steps on the grid, or Line, click to click |
+| #1044, #1067 key pressure | Lane menu > Key pressure draws polyphonic aftertouch, with one lane for each key |
+| #1007, #1015, #1024 controller points | Controller points follow the notes you move, copy or delete, also when you edit several clips |
+| #944 chords from the scale | Chord stamp > Chord from scale |
+| #1064 suggestions | Chord track menu > Suggest next chord or Suggest a replacement. Piano Roll tools > Suggest a pattern. |
+| #1064 chord assistant | Tools > Chord assistant... It is off by default and needs your own Claude or OpenAI key. You see what will be sent, then accept or reject the proposal. |
+
+### Audio clips
+| Addition | Interaction |
+| --- | --- |
+| #939 clean sample | Session audio clip menu > Clean sample: Speech, Vocal, Field recording or Music (gentle) |
+| #942 denoise | Session audio clip menu > Denoise...: name a stretch that holds only the noise |
+| #1057, #1066 note pitch | Edit note pitch... now also sets vibrato depth and keeps the tone colour of a voice |
+| #1046, #1057 note timing | Edit note timing... moves notes and changes their length |
+| #1033 stretch modes | Song audio clip menu > Warp mode > Live Stretch: Tones, Beats or Texture. They also work on audio that streams from disk. |
+| #968, #1041 audio grooves | Song audio clip menu > Groove audio (from transients), with Strength and Humanize |
+| #952, #962 stems | Replace the original clip with its stems, or separate only a selected time range |
+
+### Song, automation and export
+- #964, #1039: automate the Master volume and the volume and pan of returns and buses, and record fader moves with Write, Latch or Touch.
+- #1030, #1029: automate built-in synth settings, or control them from hardware with the MIDI map's Synth list.
+- #951: Time skew bends the timing of automation without moving its ends.
+- #974: edit one linked automation stamp, then choose Update linked clip from this range to change every copy.
+- #997: Ctrl-drag on the Song ruler to draw a tempo ramp.
+- #1008: normalize an export to a loudness target from -14 to -23 LUFS.
+- #949, #966: choose the MP3 bit rate, including variable rates, and add album, copyright and tempo tags.
+- #1043, #1038: export left and right as two mono files, or add Ogg, MP3 and M4A copies to stems.
+
+### Mixer, effects and modulation
+| Addition | Interaction |
+| --- | --- |
+| #1048 Alien Drum Bus | Drive, compression, transient control and low-end boost in one effect |
+| #1050 Alien Echo | Filtered and modulated repeats with stereo spread |
+| #1051 Alien Frequency Shifter | Shift, fine tune, stereo spread and mix |
+| #1052 Alien Looper | Four lanes with overdub and undo. Loops are saved in the project. |
+| #1049, #1055 Alien Vocoder | 4 to 32 bands, a sidechain modulator and formant shift |
+| #1034, #1035, #1037 rack routing | Plugins > Chains...: frequency split, Mid / Side chains, or the Patcher for free connections |
+| #994 post-fader effects | Plugins > Chains... > Run FX n and after post-fader |
+| #985 monitor keys | Mono, Dim and Mute on the Master strip change only what you hear |
+| #1032 track delay | Up to 500 ms either way on each track strip, in ms or samples |
+| #1040 collapsed folders | A folder that is collapsed in the Song also folds in the Mixer |
+| #948 plugin CPU | Click the CPU readout on a strip to list the load of each plugin |
+| #954, #967, #981, #983, #998, #1042 macro sources | Move a macro, or one parameter, with an LFO, follower, note envelope, Shaper or Formula |
+| #1002, #1003 channel macros | Rack channel menu > Macros... for a channel that plays a plugin |
+| #990, #1006 mastering assistant | Strength and compressor character. Running it again replaces its earlier effects, and the project saves its settings. |
+
+### Instruments, plugins and content
+- #1022, #1026, #1028: Edit synth gains filter resonance, a filter envelope, two LFOs, four modulation slots, drive, bit crush and chorus.
+- #950, #1013, #1067: the built-in synth follows volume (CC 7), expression (CC 11), the sustain pedal (CC 64) and key pressure.
+- #956, #1036, #1047, #1058: CLAP effects and instruments load like VST3 plugins, with embedded or floating editors. The scan button is now called Scan plugins...
+- #941, #953: Plug Studio builds your own effect from stock tools, with up to eight macros.
+- #1018: the Starter Pack adds EDM and pop samples, loops, MIDI clips and 14 synth presets.
+
+### DJ module
+The DJ module has its own installer. It installs beside Alien Studio and opens from Tools > DJ module...
+
+- #961, #965: two decks with keylock, tempo and key analysis, sync and quantized start.
+- #970, #972: eight hot cues, loops, beat jump, EQ with kills, filter and three effect slots for each deck.
+- #980, #982, #984: gain, headphone cue mix, set recording, key matching, bend, slip, roll, brake and reverse.
+- #986, #999: eight sampler pads.
+- #993: MIDI Learn, a ready-made MPK mini IV layout and keyboard control.
+
+### Controllers and synchronization
+- #1025: an Ableton Push 2 profile launches Session clips and scenes.
+- #973: Mixer > Map MIDI links a knob or pad to the control under the pointer.
+- #1014, #1016: Ableton Link sends tempo and play and stop as well as following them.
+- #1019, #1023: a track's MIDI output can send MIDI clock and MIDI Time Code.
+- #959, #1001: the project saves its sync source, and OSC feedback reaches your custom addresses.
+
+These additions pass automated tests. Most have not yet been checked by ear or with physical hardware. The specifications appendix of the manual lists the details.
 
 ## Drum Sampler and pad playback
 ![Drum Sampler with 128-pad kit support shown in groups of 16.](manual/screenshots/drums.png)
@@ -49,7 +147,7 @@ New stock effects include cabinet/amp (#870), beat repeat (#879) and grain delay
 - #887/#893 add groove files and audio groove extraction; #884 adds bass-line generation.
 - #843 adds fractional scene tempo; #878 adds track playlists; #857 adds MIDI takes/comp workflows.
 - #899 and #895 add device-specific profile behavior and note/pressure routing.
-- #920/#926 add Session MIDI clip envelopes: Edit velocity envelope... and Edit CC1 envelope... in the clip menu, with optional independent repeats.
+- #920/#926 add Session MIDI clip envelopes: Edit velocity envelope... and Edit CC envelope... in the clip menu, with optional independent repeats. #992 lets the CC envelope drive any controller.
 - #936 plays a Groove Pool groove on a whole Session track (Groove Pool > Play <groove> on the whole track...); the groove is saved with the project (format 131).
 - #916 adds Edit note pitch... to a Session audio clip: move each detected note up to 12 semitones and render a new clip.
 - #914 adds six chord qualities (Major 6, Minor 6, Diminished 7, Half-diminished 7, Minor-major 7, 7sus4) to chord detection, the Song chord track and the Piano Roll chord stamp.
@@ -86,10 +184,10 @@ Every control auditions as you change it, and Save keeps the sound in the user p
 #932 corrects how a MIDI 2.0 program change is read and adds System Exclusive over UMP as a building block (not yet wired to a device). UMP fixture tests exist; physical MIDI 2.0, controller and peer-sync validation remains pending. Use standard MIDI 1.0 for known compatible hardware.
 
 ## Plugins and MDA
-The current Windows plugin host scans VST3 effects and instruments with compatibility checks. Open More > Plugins, scan a folder or standard folders, then assign the plugin to an instrument or FX rack. Review blocked plugins in the safety logs.
+The current Windows plugin host scans VST3 and CLAP effects and instruments with compatibility checks. Open More > Plugins, scan a folder or standard folders, then assign the plugin to an instrument or FX rack. Review blocked plugins in the safety logs.
 
 - #927/#929 add the Plugin Library (Plugins > Library): one searchable list of every plugin file with its state, remembered scan folders (Add folder...), and Rescan, Allow, Show in folder and Remove from list per plugin.
-- #924 and earlier work add optional separate-process hosting. Scan VST3 > Run effect plugins in a separate process (experimental) and Run instrument plugins in a separate process (experimental, stereo output only) are off by default; a crashed worker restarts with the plugin's recent settings. Not yet run on Windows with real instruments.
+- #924 and earlier work add optional separate-process hosting. Scan plugins... > Run effect plugins in a separate process (experimental) and Run instrument plugins in a separate process (experimental, stereo output only) are off by default; a crashed worker restarts with the plugin's recent settings. Not yet run on Windows with real instruments.
 - #907 adds an optional build of 24 MDA JUCE VST3 plugins (four instruments, twenty effects). Delay and DX10 passed actual Windows quick compatibility tests including audio and state restoration; the other 22 binaries and editors await runtime testing.
 
 The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-effects) uses legacy VST2 wrappers. See the full manual for the suite list and optional build commands.

@@ -40,7 +40,28 @@ A scene can also set the project tempo when it launches. The scene tempo accepts
 ## MIDI clip envelopes and audio note pitch
 
 - **Edit velocity envelope...** and **Edit CC envelope...** in a MIDI clip's menu add envelope points that shape velocity or a MIDI controller while the clip plays. The CC envelope drives CC1 (modulation) unless you enter another controller number (0 to 119) in its dialog; on a Song clip, pick it from **Edit CC envelope** in the clip's menu. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC envelope on that placement takes precedence over the clip's own.
-- **Edit note pitch...** in an audio clip's menu finds the notes of a melody, lists each with its note name and time span, and gives each a slider of up to 12 semitones either way. **Apply** renders the moved notes into a new file in the next empty cell and keeps the original. Large moves have the artefacts of a simple pitch shifter, and polyphonic or noisy audio is detected poorly.
+- **Edit note pitch...** in an audio clip's menu finds the notes of a melody and lists each with its note name and time span. One slider moves the note by up to 12 semitones either way. A second slider sets the depth of its vibrato, from 0 (flat) to 200%.
+- **Edit note timing...** lists the same notes. One slider moves a note up to one second earlier or later, and another makes it 50% to 200% as long. The place that a note leaves becomes silent.
+
+Both dialogs work on one voice or one instrument at a time. Double-click a slider to reset it. **Apply** renders the result as a new clip in the next empty cell and keeps the original clip. The tone colour (the formants) of a voice stays in place when you change its pitch. Large moves can still sound unnatural, and chords or noisy audio are detected poorly.
+
+### Cleaning up an audio clip
+
+Two commands in an audio clip's menu remove unwanted sound. Each creates a new clip in the next empty cell, and one Undo removes it.
+
+- **Clean sample** removes rumble, offset and quiet noise. Choose the preset that matches the recording: **Speech**, **Vocal**, **Field recording** or **Music (gentle)**. It does not remove steady hiss.
+- **Denoise...** removes steady noise, such as hiss or hum, from a clip of up to two minutes.
+
+To denoise a clip:
+
+1. Find a stretch of the clip that contains only the noise, for example a pause before the sound starts.
+2. Right-click the clip and choose **Denoise...**.
+3. Enter where the noise starts and ends, in seconds, and an amount from 0 to 100 percent.
+4. Click **Denoise** and compare the new clip with the original.
+
+> **Tip:** Start with a moderate amount. Strong settings can make the remaining sound dull or watery.
+
+> **Note:** Note editing and clean-up need audio that is loaded into memory. They are not available for a long file that streams from disk.
 
 ## Capturing and recording a performance
 

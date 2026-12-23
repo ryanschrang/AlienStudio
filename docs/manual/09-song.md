@@ -70,19 +70,47 @@ Each ramp is a single edit that you can undo.
 
 Automation changes a parameter over time, for example a filter cutoff, a send level or a fader.
 
-1. Open **Automation** and choose a parameter lane.
-2. Draw points in the lane. Select an interpolation to set the shape between points.
-3. Play the song and listen to the change.
+1. Open **Automation** and choose what to automate: a track, the Master, a return or a bus.
+2. Choose a parameter lane. The Master has a volume lane. Returns and buses have volume and pan lanes.
+3. Draw points in the lane. Select an interpolation to set the shape between points.
+4. Play the song and listen to the change.
 
-When **Automation follows clips** is on, automation moves with clips when you move them.
+A track that plays the built-in synth also has lanes for the synth's cutoff, resonance, filter envelope, drive, bit crush and chorus, when its sound uses them.
 
-The automation tools transform a loop range or a whole lane:
+### Recording automation
+
+To record the movement of a fader or control instead of drawing it:
+
+1. Choose the lane and set its write mode.
+2. Play the song and move the control. For a volume or pan lane, use the fader or pan control in the Mixer.
+3. Stop playback. The recorded movement is one undo step.
+
+| Mode | What it records |
+| --- | --- |
+| **Write** | Replaces the automation for as long as the song plays |
+| **Latch** | Starts when you move the control and continues until you stop |
+| **Touch** | Records only while you hold the control |
+| **Off** | Nothing. The lane plays back. |
+
+### Automation tools
+
+The **Tools** menu transforms the loop range, or the whole lane when the loop is off:
 
 - **Flip upside down** inverts the values.
 - **Reverse** plays the automation backwards in time.
 - **Tilt** adds a gradual rise or fall across the range.
+- **Time skew** moves the points earlier or later inside the range without moving its ends.
+- **Thin out points** removes points that hardly change the shape.
+- **Scale or compress** makes the movement larger or smaller.
+- **Stamp an LFO (needs a loop)** draws a repeating wave across the loop.
 
-To reuse automation, select a range and choose **Save range as automation clip...**.
+When **Automation follows clips** is on, automation moves with clips when you move them.
+
+### Automation clips
+
+To reuse automation, set a loop range and choose **Save range as automation clip...**. Insert it elsewhere with **Stamp automation clip**.
+
+A linked stamp stays connected to its clip. Insert one with **Stamp linked automation clip**. To change every linked copy at once, edit the points of one copy and choose **Update linked clip from this range**. **Unlink stamps on this lane** keeps the points but ends the connection. Linked stamps work on track and plugin lanes, not on macro or MIDI effect lanes.
 
 ## Takes, playlists and comping
 
@@ -101,13 +129,26 @@ To make an audio loop follow the project tempo, first set the loop's original te
 In the menu of an audio clip, open **Warp mode** to choose how the clip follows the tempo:
 
 - **Live Re-Pitch** speeds the clip up or slows it down by resampling, so its pitch changes with the tempo.
-- **Live Stretch (keeps pitch, follows tempo live)** stretches the clip in real time and keeps its pitch. It follows tempo changes and marker edits as you make them, and there is no cache to prepare.
+- **Live Stretch: Tones** stretches the clip in real time and keeps its pitch. It suits melodic and full-mix material.
+- **Live Stretch: Beats** does the same but keeps attacks sharp. Use it for drums and percussion.
+- **Live Stretch: Texture** gives a smoother result for pads and ambience.
+- **Pitch-preserving** renders the stretched audio in advance.
 
-Both modes need decoded audio, so they are not available for a long file that streams from disk. Live Stretch is also not available for a reversed or transposed clip; such a clip uses its cached warp. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
+The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on long files that stream from disk. They are not available for a reversed or transposed clip, which uses its cached warp. Live Re-Pitch needs audio that is loaded into memory. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
 
 ### Quantizing audio
 
 In the menu of a warped audio clip, choose **Quantize audio to grid (from transients)**. Alien Studio detects the transients and moves warp markers toward the nearest grid lines. The original file and the clip boundaries do not change, and the operation is one undo step.
+
+### Applying a groove to audio
+
+A warped audio clip can take its feel from the Groove Pool.
+
+1. Right-click the clip and open **Groove audio (from transients)**.
+2. Set **Strength** to choose how far the transients move toward the groove, and **Humanize** to add a small random shift.
+3. Choose a groove.
+
+The original file does not change, and one Undo restores the earlier timing.
 
 ### Splitting stereo to mono
 
@@ -117,7 +158,31 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 
 - **REX import** loads sliced REX loops.
 - **Audio to MIDI** and **Detect chords** create notes, and chords on the chord track, from audio. Check and correct the generated notes.
-- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, as one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate time selection into stems...** processes only a part of the song. `Shift`-drag across the ruler to select a time range, then right-click the ruler and choose the command. Choose **At the selected range** to place the stems exactly under that part.
+
+## Chord suggestions
+
+The chord track can suggest chords that fit your song. Right-click it to open its menu:
+
+- **Suggest next chord** lists chords that can follow the earlier chords.
+- **Suggest a replacement** lists chords that can take the place of the chord you clicked.
+
+Each suggestion shows a short reason. The suggestions use the key of the project and are worked out on your computer.
+
+### The chord assistant
+
+**Tools › Chord assistant...** asks an online AI service for a chord progression that you describe in words. It is optional and off by default. You need your own account and API key with the provider, which can charge you for each request.
+
+1. Turn on **Use an online assistant**.
+2. Choose the **Provider** and enter the **Model**.
+3. Paste your API key and click **Save key**. The key is stored in Windows Credential Manager, never in a project.
+4. Type a request, for example *four bars that lift into the chorus*. Check the text under **What will be sent**.
+5. Click **Send**. Read the proposal, then click **Accept** to add the chords to the chord track, or **Reject** to leave the song unchanged.
+
+One Undo removes the accepted chords.
+
+> **Note:** A request contains your text and the song's tempo, time signature, key and chord track. It does not contain audio, file names or track names. Nothing is sent until you click **Send**.
 
 ## Exporting the song
 
@@ -128,21 +193,33 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 
 | Option | Choices |
 | --- | --- |
-| Range | The selected bar range |
-| Format | WAV, FLAC or AIFF, optionally with Ogg Vorbis, MP3 and M4A (AAC) copies |
-| Bit depth | 16-bit, 24-bit or 32-bit floating point |
+| Range | **From bar** and **To bar (included)** |
+| Lossless format | WAV, FLAC or AIFF |
+| Deliverables | The lossless file only, or with Ogg Vorbis, MP3 and M4A (AAC) copies |
+| Bit depth | 16-bit, 24-bit or, for WAV, 32-bit floating point |
 | Sample rate | 44.1, 48, 88.2 or 96 kHz |
 | Dither | On or off, for integer bit depths |
 | Normalize | Off, a -1 dBTP true peak, or a loudness of -14, -16, -18 or -23 LUFS |
-| Channels | Stereo or **Mono** |
-| Tags | Optional **Title** and **Artist** |
+| Channels | **Stereo**, **Mono** or **Split mono (left and right files)** |
+| MP3 bit rate | 320, 256, 192 or 128 kbps, or a variable rate: V0 (best), V2 or V4 |
+| Tempo tag | None, or the project tempo in MP3 and M4A copies |
+| Render | **Offline (faster than real time)** or **Real time (plays through the audio device)** |
+| Tags | Optional **Title**, **Artist**, **Album** and **Copyright** |
 
-5. Choose the file or the parent folder and start the export.
+5. Click **Choose destination...** and choose the file or the parent folder. The export starts.
 
 A loudness target turns the whole song up or down by one amount. It never takes the true peak above -1 dBTP, and nothing is limited. If the peak limit stops the song short of the target, the export message says which loudness it reached. To get closer, use a limiter on the Master (see Chapter 12).
 
-When you add compressed copies, Alien Studio renders the song once and writes all files together into a new export folder. MP3 is encoded at 320 kbps and M4A at 256 kbps stereo or 128 kbps mono.
+When you add compressed copies, Alien Studio renders the song once and writes all files together into a new export folder. M4A is encoded at 256 kbps stereo or 128 kbps mono. **Split mono** cannot be combined with tags or compressed copies. Ogg Vorbis copies do not carry the copyright tag.
 
 > **Note:** MP3 and M4A export need a separate FFmpeg executable with MP3 and AAC encoding. Alien Studio looks for FFmpeg on the system path, or asks you to select the executable.
+
+### Exporting stems
+
+The export menu in Song exports each track and return as a separate file. Choose **Track and return stems** for the whole song, the loop range or a section. In the **Export stems** dialog, choose whether to add compressed copies, then choose a folder. Each stem is a 48 kHz, 24-bit WAV file.
+
+To change how exported files and folders are named, see Section 14.7.
+
+### Render behaviour
 
 A cancelled or failed export leaves existing files and folders unchanged. Stems, freezes and consolidation render offline. Realtime export records the song through the audio device, which is useful when the song uses external hardware.

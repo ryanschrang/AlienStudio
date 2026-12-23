@@ -1,6 +1,6 @@
 # User manual source
 
-Edition: December 2026, describing main commit ab770e67 (December 19, 2026).
+Edition: December 2026, describing main commit 6068cc0c (December 23, 2026).
 
 - [User Manual PDF](../Alien_Studio_User_Manual.pdf)
 - [What's New PDF](../Alien_Studio_README.pdf), with the full merged-change register as its appendix
@@ -12,7 +12,7 @@ Edition: December 2026, describing main commit ab770e67 (December 19, 2026).
 | File | Content |
 | --- | --- |
 | `01-welcome.md` – `04-interface.md` | Introduction, installation and setup, quick-start tutorial, interface overview |
-| `05-channel-rack.md` – `14-projects.md` | Reference chapters, one per workspace or task |
+| `05-channel-rack.md` – `15-dj.md` | Reference chapters, one per workspace or task |
 | `A-shortcuts.md` – `D-glossary.md` | Appendices: keyboard shortcuts, troubleshooting, specifications and feature status, glossary |
 | `screenshots/` | Workspace captures from an installed Windows build, plus current-source renders of the Pad Bank and FX dock |
 

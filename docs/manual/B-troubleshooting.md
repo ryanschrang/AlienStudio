@@ -33,7 +33,7 @@ This appendix lists solutions to common problems. Start with the first check in 
 | Problem | What to check |
 | --- | --- |
 | An input is not available | The interface, the driver, the enabled input channel and the arm button |
-| A plugin is blocked or not loaded | The scan log, the plugin architecture (64-bit VST3), and **Scan VST3 › Blocked plugins** |
+| A plugin is blocked or not loaded | The scan log, the plugin format (64-bit VST3 or CLAP), and **Scan plugins... › Blocked plugins (crashed while playing)** |
 | A project does not open because of a plugin | **File › Open project with plugins off...** |
 | Media is missing | The original location of the files, or the media folder of a portable copy |
 | The window layout is confusing | **View › Dock all views**, `Shift+Tab`, or **Reset window layout** |

@@ -26,6 +26,19 @@ Click **Add return** or **Add bus** to add a strip. Open **Routing** to see how 
 
 The **Solo dim** selector on the Master strip sets what happens to tracks that are not soloed: they can be muted, or lowered by 12, 18 or 24 dB. Solo dim is a monitoring setting. It does not affect exports.
 
+### Stereo image, polarity and delay
+
+Each track strip has controls for the stereo image and timing of the track:
+
+- **Balance** is the normal pan mode. Click the button to change it to **Split L/R**, which places the left and right channels separately.
+- **WIDTH** sets the stereo width. 0% is mono, 100% is the original width and 200% is the widest setting.
+- The **Ø** button inverts the polarity of both channels.
+- The track delay plays a track up to 500 ms late, or early with a negative value. Click **ms** to enter the delay in samples instead. Double-click the value to reset it. A negative delay works by holding back the other Session tracks.
+
+### Monitor keys
+
+The **Mono**, **Dim** and **Mute** keys on the Master strip change only what you hear from the main speakers. **Mono** lets you check the mix in mono, **Dim** lowers the speakers by 20 dB and **Mute** silences them. Meters, exports, the cue output and direct hardware outputs do not change. The keys are off each time Alien Studio starts.
+
 > **Caution:** Always clear all solo and mute buttons and listen to the full mix before you export.
 
 ## Routing, buses and sends
@@ -51,7 +64,7 @@ Send effects process a copy of the signal. Insert effects, described in the next
 Click **Show FX** to open the device dock below the editor. The dock shows the effect chain of the selected Session track. You can also choose **Master FX**, a return or a bus. The cards are shown in processing order and show which effects run in parallel.
 
 1. Select the track or rack.
-2. Click **+ FX** and choose a stock effect or a scanned VST3 effect.
+2. Click **+ FX** and choose a stock effect or a scanned plugin effect.
 3. Adjust the dry/wet **Mix** and the parameters shown on the card. Each stock effect card shows two automatable parameters with live values.
 4. Click **On** to bypass the effect and compare the sound with and without it.
 5. Click **Editor** to open all of the effect's controls.
@@ -59,25 +72,74 @@ Click **Show FX** to open the device dock below the editor. The dock shows the e
 
 The order of effects changes the sound. For example, distortion before a reverb sounds different from distortion after it. The dock and the **Plugins** workspace edit the same effect chains.
 
+### Parallel chains
+
+A rack can split its signal into parallel chains, process each one with different effects and mix the results. Choose **More › Plugins**, select the rack and click **Chains...**.
+
+| Choice | What each chain receives |
+| --- | --- |
+| **No parallel chains (series)** | All effects run one after another |
+| **2 parallel chains** to **4 parallel chains** | A copy of the full signal |
+| **Mid / Side chains (2)** | The centre of the stereo image, and the sides |
+| **Frequency split** | One frequency band each, with 2 to 4 bands. Set the upper edge of each band in the same menu. |
+
+To move an effect to another chain, select it and choose **Move FX n to chain**. Each chain has a level, a pan position and a mute. **Chain selector** plays one chain at a time or blends between neighbouring chains.
+
+**Patcher** connects the effects freely. Each effect, the rack input and the rack output is a node, and you choose which nodes are connected and at what level. You edit the connections in the menu. Connections that would create a feedback loop are refused.
+
+### Effects after the fader
+
+The effects of a track normally run before its fader. To run the last effects of a track after the fader and pan, select the first of them and choose **Chains... › Run FX n and after post-fader**. To return to the normal order, choose **Run every FX pre-fader**. Post-fader effects are available on tracks only, and not together with parallel chains.
+
 ## Stock effects
 
 Alien Studio includes the following stock effects. Each effect has a full editor, and its main parameters can be automated.
 
 | Category | Effects |
 | --- | --- |
-| Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO) |
-| Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper** |
+| Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO), **Alien Vocoder** (shapes one sound with another, see below) |
+| Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
-| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Grain Delay**, **Alien Beat Repeat** |
-| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator** |
+| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below) |
+| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz) |
 | Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
+
+### Using the Alien Vocoder
+
+A vocoder gives one sound (the carrier) the changing tone of another (the modulator), for example to make a synth speak.
+
+1. Add the **Alien Vocoder** to the track that plays the carrier, such as a sustained synth chord.
+2. In the **Plugins** workspace, set the effect's sidechain input to the track that carries the voice.
+3. Play both tracks. **Bands** sets how much detail of the voice comes through. **Formant** moves its tone colour up or down.
+
+### Using the Alien Looper
+
+The **Alien Looper** records up to four loops from the signal that reaches it.
+
+1. Add the **Alien Looper** to a track with a live input or an instrument, and open its editor.
+2. Click **Record** on a lane to start recording. Click it again to close the loop, and again to overdub.
+3. Use **Undo** to remove the last overdub, **Mute** to silence a lane and **Clear** to empty it. **Stop all** stops every lane.
+
+Each loop can be up to 30 seconds long. **Feedback** sets how much of the loop remains on each pass, and **Dry** sets the level of the direct signal. The loops are saved in the project. A lane that is too long to save shows a message. You can assign the buttons with MIDI Learn to a footswitch that sends control changes and springs back when you release it.
 
 ## Macros and modulation
 
 Rack macros control several device parameters with one knob. Map the parameters to a macro, then turn the macro or automate it in the Song workspace.
 
-An envelope follower turns the level of an audio signal into a modulation source. In the rack macro menu, choose a **Response curve** (five shapes, from Square to Square root) and a **Threshold** (Off, 5%, 10%, 25% or 50%). Play an audio loop and listen to the modulation.
+Each macro can also move by itself. In the **Plugins** workspace, click a macro's name to open its menu.
+
+| Source | What moves the macro |
+| --- | --- |
+| **LFO** | A repeating wave, free-running or **Synced to the tempo** |
+| **Envelope follower** | The level of a track, a return or the Master |
+| **Note envelope** | An attack, decay, sustain and release that starts with each note on a chosen Session track |
+| **Shaper** | A pattern of steps that repeats in time with the tempo, with **Depth** and **Smoothing** |
+| **Formula** | A calculation that changes the macro's value, from a preset or typed with **Write a formula...** |
+
+To move a single parameter without mapping it first, choose **Move one parameter with the LFO** or **Move one parameter with a follower**. You can also move a control in a plugin's window, open the variations menu beside the macros and choose **Modulate**. Alien Studio attaches a free macro to that control.
+
+An envelope follower turns the level of an audio signal into a modulation source. In the macro menu, open **Envelope follower** and choose the track with **Follow track**, or a return or the Master with **Follow return or master**. Then choose a **Response curve** (five shapes, from Square to Square root) and a **Threshold** (Off, 5%, 10%, 25% or 50%). Play an audio loop and listen to the modulation.
 
 ## Linked parameters
 
@@ -89,7 +151,7 @@ When a track folder is collapsed in the Song view, the Mixer shows only the fold
 
 ## CPU and latency readouts
 
-When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Use these readouts to find tracks to freeze (see Section 13.6).
+When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Click the readout to list the load of each plugin on the track, highest first. Use these readouts to find tracks to freeze (see Section 13.7).
 
 ## Mastering
 
