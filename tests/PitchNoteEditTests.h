@@ -101,6 +101,44 @@ static void pitchNoteCurveChecks() {
         const auto found = pn::detect(*shifted);
         require(found.size() == 1 && std::abs(found[0].midi - (69.0 + 12.0 * std::log2(up / 440.0))) < 0.15, "and the pitch moves");
     }
+
+    // Formants on their own: the resonance moves, the pitch and the level stay.
+    const auto level = [](const alien::SessionAudioClip& clip) {
+        double sum = 0.0;
+        for (std::size_t i = 12000; i < 36000; ++i) sum += clip.sampleAt(0, i) * static_cast<double>(clip.sampleAt(0, i));
+        return 10.0 * std::log10(sum / 24000.0);
+    };
+    const auto formantMove = [&](double f0, double semitones, double formant) {
+        const auto from = formantClip(f0);
+        const auto out = pn::render(*from, {{0, from->frames, semitones, 1.0, formant}});
+        require(out != nullptr && out->frames == from->frames, "a formant move renders at the same length");
+        if (!out) return;
+        const double pitch = f0 * std::exp2(semitones / 12.0), wanted = 1000.0 * std::exp2(formant / 12.0);
+        const double centre = harmonicCentre(*out, pitch), change = level(*out) - level(*from);
+        const auto found = pn::detect(*out);
+        std::cout << "formant " << formant << " st at " << f0 << " Hz moved " << semitones << " st: centre " << centre << " Hz (wanted " << wanted << "), level " << change << " dB" << std::endl;
+        require(std::abs(centre / wanted - 1.0) < 0.12, "the formant moves by its own semitones");
+        require(found.size() == 1 && std::abs(found[0].midi - (69.0 + 12.0 * std::log2(pitch / 440.0))) < 0.15, "and the pitch is the one asked for");
+        require(std::abs(change) < 3.0, "and the level stays");
+    };
+    formantMove(200.0, 0.0, 5.0); formantMove(200.0, 0.0, -5.0); formantMove(130.0, 0.0, 5.0); formantMove(200.0, 4.0, -4.0); formantMove(200.0, -4.0, 4.0);
+    require(!pn::render(*voice, {{0, voice->frames, 0.0, 1.0, 12.5}}) && !pn::render(*voice, {{0, voice->frames, 0.0, 1.0, std::nan("")}}), "formants past twelve semitones are refused");
+    {
+        const auto same = pn::render(*voice, {{0, voice->frames, 0.0, 1.0, 0.0}});
+        require(same && std::equal(same->left.begin(), same->left.end(), voice->left.begin()), "no move at all leaves every sample");
+        // Sound near the top of the band does not fold back down when the formants go up.
+        const auto high = sineClip(48000.0, 200.0, 1.0, 1);
+        for (std::size_t i = 0; i < high->frames; ++i) high->left[i] += static_cast<float>(0.2 * std::sin(2.0 * 3.141592653589793 * 17000.0 * static_cast<double>(i) / 48000.0));
+        const auto up = pn::render(*high, {{0, high->frames, 0.0, 1.0, 12.0}});
+        double top = 0.0;   // 17 kHz an octave up folds to 14 kHz
+        for (int hz = 13000; hz <= 15000; hz += 200) {
+            double re = 0.0, im = 0.0;
+            for (std::size_t i = 12000; i < 36000 && up; ++i) { const double a = 2.0 * 3.141592653589793 * hz * static_cast<double>(i) / 48000.0; re += up->left[i] * std::cos(a); im += up->left[i] * std::sin(a); }
+            top = std::max(top, std::hypot(re, im) / 12000.0);
+        }
+        std::cout << "folded top " << top << std::endl;
+        require(up && top < 0.005, "nothing folds back");
+    }
     std::cout << "PASS: pitch curves, vibrato depth and formants" << std::endl;
 }
 
