@@ -1,7 +1,7 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 12dfee8d on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 65906d7f on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
@@ -65,6 +65,7 @@ The next section, Newest additions, covers what was merged after the previous ed
 - #1030, #1029: automate built-in synth settings, or control them from hardware with the MIDI map's Synth list.
 - #951: Time skew bends the timing of automation without moving its ends.
 - #974: edit one linked automation stamp, then choose Update linked clip from this range to change every copy.
+- #1077: click Tempo below the Song timeline to open the tempo lane. Click to add a tempo change, drag to move it, right-click to remove it, or Shift-drag to draw.
 - #997: Ctrl-drag on the Song ruler to draw a tempo ramp.
 - #1008: normalize an export to a loudness target from -14 to -23 LUFS.
 - #949, #966: choose the MP3 bit rate, including variable rates, and add album, copyright and tempo tags.
@@ -217,7 +218,7 @@ The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-
 | Hardware/listening pending | Physical MIDI, interface, driver or musical listening acceptance remains |
 | Draft or partial | Feature branch, optional adapter or unfinished integration |
 
-This booklet uses actual core installed-build screenshots and component-rendered previews from main for Pad Bank and FX dock. Controls in earlier screenshots can differ from the current release. The previous feature-summary PDF remains an archive. Use the new full manual, release register and linked repository docs for current setup.
+The workspace screenshots in this booklet were taken from a Release build on December 23, 2026. The Pad Bank and FX dock pictures are component-rendered previews from main and are older. The previous feature-summary PDF remains an archive. Use the new full manual, release register and linked repository docs for current setup.
 
 - [Full User Manual PDF](https://github.com/ryanschrang/AlienStudio/blob/main/docs/Alien_Studio_User_Manual.pdf)
 - [Full documentation repository](https://github.com/ryanschrang/AlienStudio/tree/main/docs)

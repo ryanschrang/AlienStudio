@@ -67,6 +67,24 @@ You can also draw a ramp on the ruler. Hold **Ctrl** (**Cmd** on macOS) and drag
 
 Each ramp is a single edit that you can undo.
 
+### The tempo lane
+
+The tempo lane shows the tempo of the whole song as a line below the tracks. Click **Tempo** below the timeline to show or hide it.
+
+![The tempo lane below the tracks, with tempo changes at bars 5, 7 and 9. The ruler shows the same changes.](screenshots/tempo-lane.png)
+
+| Action | How to do it |
+| --- | --- |
+| Add a tempo change | Click in the lane. The height sets the tempo. |
+| Move a change or set its tempo | Drag its point |
+| Remove a change | Right-click its point |
+| Draw a series of changes | `Shift`-drag across the lane. Each grid step gets its own change. |
+| Set the project tempo | Drag the point at the start of the song up or down |
+
+New points snap to the grid and to whole BPM values. Hold `Alt` to place a point exactly and to use two decimals. Each action is one undo step.
+
+The line moves in steps because the tempo stays the same until the next change.
+
 ## Automation
 
 Automation changes a parameter over time, for example a filter cutoff, a send level or a fader.
