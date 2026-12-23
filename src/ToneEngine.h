@@ -193,6 +193,9 @@ public:
     std::array<std::atomic<std::uint32_t>, sessionTracks> automationWriting{};
     // PARITY-33 part 6: the mixer lanes (master, returns, buses) being written now, bit automation::mixSlot; the Song plays their faders.
     std::atomic<std::uint64_t> mixWriting{0};
+    // PARITY-33: the Channel Rack lanes being written now: for volume, pan and mute, bit `row` set.
+    std::array<std::atomic<std::uint64_t>, alien::automation::channelParameters> channelWriting{};
+    static_assert(alien::automation::maxChannelStrips == alien::rack::maxChannels);
     // The macro lanes being written now, by their rack's track identity (bit `macro` set); a slot with mask 0 is free.
     // The message thread clears a slot's mask before it changes the slot's rack, so a reader sees at worst one block
     // of a stale or missing entry. The audio thread only reads, with no lock.
@@ -861,6 +864,11 @@ private:
     // the returns' and the buses' volume and pan can follow a lane once per block (their own smoothing glides between blocks).
     double mixAutomationTick{-1.0};
     const std::vector<alien::automation::MixLane>* mixAutomationLanes{nullptr};
+    void applyChannelAutomation(double tick) noexcept;
+    // A strip's mute as its mute lane has it, or `manual` with no lane playing.
+    bool mixMuted(alien::automation::MixStage stage, int index, bool manual) const noexcept {
+        return mixAutomated(stage, index, alien::automation::Parameter::mute, manual ? 1.0f : 0.0f) >= 0.5f;
+    }
     float mixAutomated(alien::automation::MixStage stage, int index, alien::automation::Parameter parameter, float manual) const noexcept {
         if (mixAutomationTick < 0.0 || mixAutomationLanes == nullptr) return manual;
         if ((mixWriting.load(std::memory_order_relaxed) >> static_cast<unsigned>(alien::automation::mixSlot(stage, index, parameter))) & 1u) return manual;

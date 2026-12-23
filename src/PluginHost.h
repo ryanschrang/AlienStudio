@@ -459,7 +459,7 @@ public:
     // channel's plugin instrument (T1-09), one submenu per channel.
     struct ParameterChoice { automation::ParameterTarget target; juce::String plugin, parameter; };
     static constexpr int channelRackChoices = PluginRuntime::channelBase + PluginRuntime::maxRackChannels;
-    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0) {
+    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0, bool withBypass = false) {
         std::vector<ParameterChoice> choices;
         if ((rack < 0 || rack >= PluginRuntime::rackCount) && rack != channelRackChoices) return choices;
         auto collect = [&](PluginRuntime::Slot& slot, int index, int at = -1) {
@@ -473,6 +473,7 @@ public:
                                  : "FX " + juce::String(PluginRuntime::fxIndex(index) + 1) + ": ") + slot.name;
             std::vector<ParameterChoice> found;
             fault::Fault fault;
+            if (withBypass) found.push_back({{slot.instanceId, automation::bypassParameterId}, plugin, "Bypass"});   // PARITY-33
             if (!fault::guarded([&] {
                 for (auto* p : slot.processor->getParameters()) {
                     auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p);
@@ -653,14 +654,20 @@ public:
             if (const auto& bus = d.buses[static_cast<std::size_t>(b)]; bus.used)
                 targets.push_back({PluginRuntime::busIndex(b), bus.name.isNotEmpty() ? bus.name : "Bus " + juce::String(b + 1)});
         targets.push_back({channelRackChoices, "Channel Rack"});
+        // PARITY-33: each channel by itself, for its volume, pan and mute lanes.
+        for (int c = 0; c < d.channelRack.channelCount; ++c)
+            targets.push_back({PluginRuntime::channelBase + c, "Channel " + juce::String(c + 1) + ": "
+                + juce::String::fromUTF8(d.channelRack.info[static_cast<std::size_t>(c)].name.c_str())});
         return targets;
     }
     // Message thread only; callers detach audio, as for restore/snapshot. Never
     // invent an index-based ID for plugins without persistent parameter IDs.
     std::vector<automation::ParameterBinding> parameterBindings() {
         std::vector<automation::ParameterBinding> bindings;
+        runtime.bypassBindings.clear();
         auto collect = [&](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get() || slot.instanceId == 0) return;
+            runtime.bypassBindings.push_back({slot.instanceId, automation::bypassParameterId, rack, index, 0});
             fault::Fault fault;
             std::vector<automation::ParameterBinding> found;
             if (!fault::guarded([&] {
@@ -687,6 +694,7 @@ public:
         }
         for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
             collect(runtime.rackChannels[static_cast<std::size_t>(c)], PluginRuntime::channelBase + c, -1);
+        automation::sortBindings(runtime.bypassBindings);
         return bindings;
     }
     // The Channel Rack's plugin instruments (T1-09), by channel: loaded like a track's instrument (the safety

@@ -93,7 +93,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-30` | Tier 4 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | MIDI & Piano Roll | Medium | Medium | Yes | Done |
 | `PARITY-31` | Tier 4 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Live Session Performance | Medium | Medium | Yes | Done |
 | `PARITY-32` | Tier 4 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Arrangement & Comping | Medium | Medium | Yes | Partial: left: folding a collapsed folder in the Mixer (heights, Song folders, versions and playlists are in) |
-| `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Partial: left: mute and bypass lanes, Channel Rack volume, pan and mute lanes |
+| `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Partial: left: a tempo automation lane (mute, bypass and Channel Rack lanes are in, project format 158; not heard in the app) |
 | `PARITY-34` | Tier 4 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Sound Design & Modulation | Medium | Medium | Yes | Implemented: LFO, envelope follower (the peak controller role), Shaper and formula remapper (project format 155); not heard in the app (owner check) |
 | `PARITY-35` | Tier 4 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | AI / Audio Tooling | Medium | Medium | None | Done |
 | `PARITY-36` | Tier 4 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Export & Delivery | Medium | Medium | Optional | Partial: left: split mono, and stems rendered in the same pass as the copies |
@@ -387,7 +387,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** UI geometry/hit-testing tests with variable row heights and collapsed folders, playlist/version swap command/undo tests ensuring audio playback updates without losing hidden versions.
 
 ### `PARITY-33` — Automation Drawing/Transform Tools & Expanded Targets (Master/Bus/Return, Tempo, Bypass, Channel Rack)
-- **Area:** Automation & Mixing | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: mute and bypass lanes, Channel Rack volume, pan and mute lanes
+- **Area:** Automation & Mixing | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Partial: left: a tempo automation lane (mute, bypass and Channel Rack lanes are in, project format 158; not heard in the app)
 - **Confidence:** `Inferred` (`src/Automation.h:10` covers only Track volume/pan/sendA..H/macro/plugin; `src/TimelineView.h:3076-3084` restricts Master/Bus/Returns to plugin parameters)
 - **What it does:** Expands `automation::Target` to **Master/Group Bus/Return Volume, Pan, Mute & Bypass**, **Effect Slot Bypass**, **Channel Rack Channel Volume/Pan/Mute**, and adds **Pencil Draw, LFO Sine/Saw/Square Stamp Tool, Scale/Compress Handles, and Breakpoint Thinning** after Touch/Write passes.
 - **Trigger / Inputs / Expected Output:** Producer automates `Master Volume` fade-out, `Delay Bypass` throws, or `Rack Channel 3 Pan` sweeps, and applies `Insert LFO Wave` or `Thin Points` to a noisy fader pass. Expected output: targets play back smoothly in sync with audio/PDC and simplify cleanly with minimal audible deviation.

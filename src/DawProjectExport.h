@@ -384,6 +384,7 @@ struct Writer {
                 else if (l.parameter == automation::Parameter::pan) automationPoints(*lane, ids.pan, l.points, true, l.enabled);
                 else if (send >= 0 && data.returns[static_cast<std::size_t>(send)].used)
                     automationPoints(*lane, ids.send[static_cast<std::size_t>(send)], l.points, false, l.enabled);
+                else if (l.parameter == automation::Parameter::mute) say("Mute automation was not exported.");
                 else say("Automation of built-in synth settings is not part of DAWproject.");
             }
             if (lane->getNumChildElements() > 0) lanes->addChildElement(lane.release());
@@ -395,7 +396,7 @@ struct Writer {
                 lane->setAttribute("id", id());
                 lane->setAttribute("track", master.track);
                 automationPoints(*lane, master.volume, l.points, false, l.enabled);
-            } else say("Automation of groups and returns was not exported.");
+            } else say("Automation of groups, returns, Channel Rack channels and mutes was not exported.");
         }
         if (!timeline_.markers.empty()) {
             auto* markers = child(*a, "Markers");
