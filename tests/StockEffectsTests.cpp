@@ -809,6 +809,8 @@ static void editorTests() {
         for (std::size_t k = 0; k < base->knobCount(); ++k) { // every control has been laid out inside the window
             const auto bounds = base->knob(k).getBounds();
             check(bounds.getWidth() >= 40 && bounds.getHeight() >= 60 && editor->getLocalBounds().contains(bounds), std::string(info.id) + ": knob " + std::to_string(k) + " is laid out inside the editor");
+            for (std::size_t other = 0; other < k; ++other)
+                check(!bounds.intersects(base->knob(other).getBounds()), std::string(info.id) + ": knob " + std::to_string(k) + " does not cover knob " + std::to_string(other));
         }
         for (int step = 0; step < 4; ++step) { // the editor repaints without trouble while the sound runs
             auto l = noise(512, 0.5, static_cast<unsigned>(step)), r = l; process(*e, l, r); base->repaint();
