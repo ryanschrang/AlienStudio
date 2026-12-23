@@ -604,6 +604,27 @@ static void mpeInstrumentTests() {
 }
 
 // MIDI-08 part 2: recorded expression plays on channels of its own and applies whether or not live MPE is on.
+// PARITY-41: key pressure lifts the level of its own key's notes, by up to half again.
+static void keyPressureTests() {
+    using namespace alien;
+    const Patch plain{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    const auto played = [&](auto before, auto after) {
+        SynthEngine synth; synth.prepare(48000.0); synth.setPatch(plain);
+        before(synth);
+        synth.noteOn(57, 0.5f, 2); after(synth); render(synth, 4800); return rms(render(synth, 9600));
+    };
+    const auto nothing = [](SynthEngine&) {};
+    const double base = played(nothing, nothing);
+    require(std::abs(played(nothing, [](SynthEngine& s) { s.setKeyPressure(2, 57, 127); }) / base - 1.5) < 0.03, "full key pressure on a held note");
+    require(std::abs(played([](SynthEngine& s) { s.setKeyPressure(2, 57, 127); }, nothing) / base - 1.5) < 0.03, "pressure set before the note counts");
+    require(std::abs(played(nothing, [](SynthEngine& s) { s.setKeyPressure(2, 58, 127); s.setKeyPressure(3, 57, 127); }) / base - 1.0) < 0.01, "another key or channel is not touched");
+    require(std::abs(played([](SynthEngine& s) { s.setKeyPressure(2, 57, 127); s.allSoundOff(); }, nothing) / base - 1.0) < 0.01, "all sound off clears it");
+    SynthEngine checked; checked.prepare(48000.0);
+    checked.setKeyPressure(-1, 57, 1); checked.setKeyPressure(500, 57, 1); checked.setKeyPressure(2, -1, 1); checked.setKeyPressure(2, 500, 1);
+    std::puts("PASS: key pressure lifts its own key");
+}
+
 static void recordedExpressionTests() {
     using namespace alien;
     const double rate = 48000.0, a = 220.0;   // note 57
@@ -1213,6 +1234,7 @@ int main() {
     slideTargetTests();
     channelControllerTests();
     layerTests();
+    keyPressureTests();
     recordedExpressionTests();
     stringTests();
     filterTests();
