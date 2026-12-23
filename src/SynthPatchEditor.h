@@ -83,6 +83,7 @@ public:
             box.onChange = [this, i] {
                 const auto& edited = user_synth::intControls[i];
                 preset.patch.*edited.field = choices[i].getSelectedId() - 1 + edited.min;
+                if (std::string_view(edited.key) == "fmAlgorithm") listOperators();   // 4 or 6 operators
                 if (onAudition) onAudition(preset.patch, true);
             };
             if (!inMatrix) addAndMakeVisible(choiceLabels[i]);
@@ -135,6 +136,32 @@ public:
                 addAndMakeVisible(*c);
             showFrame(); updateTableLabel();
             tableHeight = 34 + 34 + 124;
+        }
+        if (preset.patch.waveform == Waveform::operators) {   // INST-04: one operator's settings at a time
+            operatorBox.setName("FM operator");
+            operatorLabel.setText("Operator", juce::dontSendNotification);
+            operatorBox.onChange = [this] { showOperator(operatorBox.getSelectedId() - 1); };
+            for (std::size_t k = 0; k < operatorSliders.size(); ++k) {
+                const auto& control = user_synth::operatorControls[k];
+                auto& slider = operatorSliders[k];
+                operatorLabels[k].setText(juce::String(control.label).fromFirstOccurrenceOf("Operator ", false, false), juce::dontSendNotification);
+                slider.setName(control.label);
+                slider.setSliderStyle(juce::Slider::LinearHorizontal);
+                slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 22);
+                slider.setRange(control.min, control.max, control.step);
+                if (control.min >= 0) slider.setSkewFactorFromMidPoint(control.midpoint);
+                slider.setTooltip("Retriggers the audition note to hear this change.");
+                slider.onValueChange = [this, k] {
+                    preset.patch.fmOps[static_cast<std::size_t>(shownOperator)].*user_synth::operatorControls[k].field = operatorSliders[k].getValue();
+                    if (onAudition) onAudition(preset.patch, true);
+                };
+                addAndMakeVisible(operatorLabels[k]);
+                addAndMakeVisible(slider);
+            }
+            addAndMakeVisible(operatorLabel);
+            addAndMakeVisible(operatorBox);
+            listOperators();
+            tableHeight = static_cast<int>(operatorSliders.size() + 1) * 34;
         }
         name.setName("Preset name");
         name.setInputRestrictions(64);
@@ -189,7 +216,16 @@ public:
                 sliderFor("modAmount" + number).setBounds(row);
             }
         }
-        if (tableHeight > 0) {
+        if (preset.patch.waveform == Waveform::operators) {
+            auto operatorRow = area.removeFromTop(34);
+            operatorLabel.setBounds(operatorRow.removeFromLeft(150));
+            operatorBox.setBounds(operatorRow.reduced(0, 3));
+            for (std::size_t k = 0; k < operatorSliders.size(); ++k) {
+                auto row = area.removeFromTop(34);
+                operatorLabels[k].setBounds(row.removeFromLeft(150));
+                operatorSliders[k].setBounds(row);
+            }
+        } else if (tableHeight > 0) {
             auto tableRow = area.removeFromTop(34);
             builtInButton.setBounds(tableRow.removeFromRight(100));
             tableRow.removeFromRight(6);
@@ -311,12 +347,26 @@ private:
     // The name shown for option `option` of whole-number choice `i`.
     static juce::String choiceName(std::size_t i, int option) {
         const std::string_view key = user_synth::intControls[i].key;
+        if (key == "fmAlgorithm") return fm::algorithms[static_cast<std::size_t>(option)].name;
         if (key == "material") return modal::materials[static_cast<std::size_t>(option)].name;
         if (key == "layerWave") { static constexpr const char* names[]{"Off", "Sine", "Saw", "Square"}; return names[option]; }
         if (key.substr(0, 3) == "lfo") { static constexpr const char* names[]{"Sine", "Triangle", "Saw", "Square"}; return names[option]; }
         if (key.substr(0, 9) == "modSource") { static constexpr const char* names[]{"Off", "LFO 1", "LFO 2", "Filter env", "Velocity", "Mod wheel"}; return names[option]; }
         if (key.substr(0, 9) == "modTarget") { static constexpr const char* names[]{"Off", "Pitch", "Cutoff", "Level", "Wave / FM", "Resonance", "Pulse width"}; return names[option]; }
         return juce::String(option);
+    }
+    void listOperators() {
+        const int count = fm::algorithms[static_cast<std::size_t>(std::clamp(preset.patch.fmAlgorithm, 0, fm::algorithmCount - 1))].operators;
+        operatorBox.clear(juce::dontSendNotification);
+        for (int i = 1; i <= count; ++i) operatorBox.addItem("Operator " + juce::String(i), i);
+        showOperator(std::min(shownOperator, count - 1));
+    }
+    void showOperator(int index) {
+        shownOperator = std::clamp(index, 0, fm::operators - 1);
+        operatorBox.setSelectedId(shownOperator + 1, juce::dontSendNotification);
+        for (std::size_t k = 0; k < operatorSliders.size(); ++k)
+            operatorSliders[k].setValue(preset.patch.fmOps[static_cast<std::size_t>(shownOperator)].*user_synth::operatorControls[k].field,
+                                        juce::dontSendNotification);
     }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 
@@ -331,6 +381,11 @@ private:
     std::array<juce::Label, 6> matrixLabels;
     std::array<juce::Slider, 8> levelSliders;
     std::array<juce::Label, 8> levelLabels;
+    int shownOperator{};   // INST-04
+    juce::ComboBox operatorBox;
+    juce::Label operatorLabel;
+    std::array<juce::Slider, user_synth::operatorControls.size()> operatorSliders;
+    std::array<juce::Label, user_synth::operatorControls.size()> operatorLabels;
     wavetable::Harmonics working{};
     int workingFrames{1}, shownFrame{0}, tableHeight{0};
     juce::Label tableLabel;
