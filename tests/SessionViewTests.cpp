@@ -921,6 +921,85 @@ static void noteTimingRows() {
     require(rows.lengths[2]->getValue() == 50.0, "length stops at half");
 }
 
+// PARITY-39: the audio clip editor renders off the message thread; Save makes a new clip as one Undo step.
+static void writePng(const juce::Image& image, const char* directory, const juce::String& name);
+static void clipEditorChecks() {
+    Rig rig;
+    auto& c = rig.controller;
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-clip-editor-test");
+    folder.deleteRecursively();
+    rig.view.generatedAudioFolder = [folder] { return folder; };
+    auto audio = std::make_shared<SessionAudioClip>();
+    audio->sampleRate = 8000; audio->channels = 1; audio->frames = 8000;
+    audio->left.assign(8000, 0.25f); audio->buildWaveform();
+    require(command::installDecodedAudio(c, folder.getSiblingFile("alien-clip-editor-source.wav"), 0, 0, audio).ok, "install the clip editor fixture");
+    c.selectClip(0, 0);
+    std::function<void(int)> choose;
+    std::unique_ptr<juce::Component> window;
+    rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        bool offered = false;
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) offered = offered || (it.getItem().itemID == 24 && it.getItem().isEnabled);
+        require(offered, "a decoded audio clip offers Edit audio");
+        choose = std::move(done);
+    };
+    rig.view.windowLauncher = [&](std::unique_ptr<juce::Component> content, const juce::String&) { window = std::move(content); };
+    rig.view.showLinkMenu();
+    choose(24);
+    auto* editor = dynamic_cast<ClipEditorView*>(window.get());
+    require(editor != nullptr && editor->working() == audio, "Edit audio opens the editor on the clip's audio");
+    const auto wait = [editor] { for (int i = 0; i < 200 && editor->busy(); ++i) pump(10); require(!editor->busy(), "the render finishes"); };
+
+    const auto area = editor->waveArea();
+    const auto y = area.getCentreY();
+    editor->mouseDown(mouse(*editor, {area.getX(), y}));
+    editor->mouseDrag(mouse(*editor, {area.getCentreX(), y}, leftButton, 1, true));
+    editor->mouseUp(mouse(*editor, {area.getCentreX(), y}));
+    require(editor->selectionStart() == 0 && std::abs(static_cast<int>(editor->selectionEnd()) - 4000) < 40, "a drag over the waveform selects frames");
+
+    editor->select(0, 4000);
+    clickButton(editor->cut);
+    wait();
+    require(editor->working()->frames == 4000 && c.document().clip(0, 0).audio == audio, "Cut changes the editor's copy, not the clip");
+    clickButton(editor->undo);
+    wait();
+    require(editor->working()->frames == 8000, "Undo edit takes the last edit back");
+    editor->select(0, 0);   // nothing selected: the whole clip
+    editor->gainDb.setValue(6.0, juce::dontSendNotification);
+    clickButton(editor->gain);
+    wait();
+    require(std::abs(editor->working()->left[4000] - 0.498816f) < 1.0e-4f, "Gain with no selection changes the whole clip");
+    clickButton(editor->normalise);
+    wait();
+    require(std::abs(editor->working()->left[4000] - 0.891251f) < 1.0e-4f, "Normalise brings the peak to -1 dBFS");
+    clickButton(editor->fadeIn); wait();
+    require(editor->working()->left[0] == 0.0f, "Fade in starts from silence");
+    clickButton(editor->fadeOut); wait();
+    clickButton(editor->reverse); wait();
+    require(editor->working()->left[7999] == 0.0f, "Fade out and Reverse run on the whole clip");
+
+    const auto* before = c.document().clip(0, 1).audio.get();
+    require(before == nullptr, "the next cell is empty before saving");
+    clickButton(editor->save);
+    require(c.document().clip(0, 1).audio && c.document().clip(0, 0).audio == audio, "Save makes a new clip in the next empty cell and keeps the original");
+    require(c.undo() && !c.document().clip(0, 1).audio, "one Undo removes the edited clip");
+    window.reset();
+    folder.deleteRecursively();
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // the editor's layout, to look at
+        ui::StudioLookAndFeel look;
+        juce::LookAndFeel::setDefaultLookAndFeel(&look);
+        auto tone = std::make_shared<SessionAudioClip>();
+        tone->sampleRate = 8000; tone->channels = 2; tone->frames = 16000;
+        for (int i = 0; i < 16000; ++i) {
+            const float s = 0.6f * std::sin(0.3f * static_cast<float>(i)) * std::abs(std::sin(0.0011f * static_cast<float>(i)));
+            tone->left.push_back(s); tone->right.push_back(0.5f * s);
+        }
+        ClipEditorView shot(tone);
+        shot.select(3000, 7000);
+        writePng(shot.createComponentSnapshot(shot.getLocalBounds()), directory, "clip-editor.png");
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+    }
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -2062,6 +2141,7 @@ int main() {
     headerLook();
     notePitchRows();
     noteTimingRows();
+    clipEditorChecks();
     tileLook();
     sceneAndTrackLook();
     linkMenu();
