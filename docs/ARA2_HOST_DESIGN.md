@@ -50,7 +50,10 @@ sequences, regions), then region updates. A region moved to another track or sou
 ## 4. Where it runs
 
 ADR-style decision: the document controller and every instance bound to it must live in **one process**. The
-sandbox worker (`AlienPluginWorker`, one process per plug-in file) already gives that for one plug-in product.
+sandbox worker (`AlienPluginWorker`) is one process per plug-in **slot**, so each ARA insert has its own document
+holding one track's regions (decided in part 5). Tracks therefore share no document and no analysis. The plug-in's
+ARA archive is kept inside that slot's saved plug-in state (an "ARA1" container), so the project format is unchanged.
+An insert is an ARA plug-in in a Session track's first effect slot; it is sandboxed whatever the sandbox option says.
 Audio access then crosses the process boundary: the worker reads sample data through a shared-memory view of the
 decoded source (the sandbox already has a shared-memory transport) rather than a call back to the host per read.
 An ARA plug-in is therefore only offered through the sandbox once part 5 below exists; the in-process path is not
@@ -68,7 +71,8 @@ used for ARA, so a crashing Melodyne cannot take the project down.
    where a track first has ARA data to keep.
 4. **Bind instances**: one instance per track whose regions the plug-in edits, bound with all roles; the track's
    insert point is the plug-in; its playback regions replace the track's own playback for those regions.
-5. **Sandbox**: document and source audio over the worker transport; restore after a worker restart.
+5. **Sandbox**: document and source audio over the worker transport; restore after a worker restart. Done:
+   `AraWire.h`, `AraSharedAudio.h`, `AraCoordinator.h`; playback, export and freeze use it (`SandboxAraTests`).
 6. **Editor view**: the plug-in's editor (Melodyne window) opens from the clip; selection exchange.
 7. **Content exchange**: tempo, key and note content, so a Melodyne note edit can feed PARITY-39 (note-level editor).
 8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`.

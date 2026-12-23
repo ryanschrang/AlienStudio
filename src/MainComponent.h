@@ -15,6 +15,7 @@
 #include "FxDock.h"
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
+#include "AraCoordinator.h"
 #include "StepSequencerView.h"
 #include "ChannelRackView.h"
 #include "HistoryPanel.h"
@@ -414,6 +415,10 @@ public:
         };
         if (auto xml = juce::parseXML(pluginListFile())) knownPlugins.recreateFromXml(*xml);
         controller.onBeforeSnapshot = [this] { snapshotPlugins(SnapshotReason::save); };
+        controller.decorateSong = [this](alien::ArrangementPlayback& song) {
+            const auto errors = decorateAra(song, pluginHost, *araCoordinator);
+            if (errors.isNotEmpty()) timelineView.setStatus("ARA: " + errors.trim());
+        };
         controller.onBeforeAutosaveSnapshot = [this] { snapshotPlugins(SnapshotReason::autosave); };
         controller.beforeStructureEdit = [this] { snapshotPlugins(SnapshotReason::whenEdited); };
         tabs.setTabBarDepth(0); // The top-bar view switch drives the tabs.
@@ -2593,6 +2598,11 @@ private:
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);
         pluginHost.poll();   // plugins that failed on the audio thread are reported here, never from it
         if (pluginHost.changed.exchange(false)) controller.runtimePluginEdited();
+        {   // PARITY-38: an ARA insert that came, went, was bypassed or failed changes who plays its track.
+            std::vector<std::uint64_t> loaded;
+            for (const auto& insert : pluginHost.araInserts()) loaded.push_back(insert.instance);
+            if (loaded != araInstances && !projectBusy) { araInstances = std::move(loaded); controller.republishSong(); }
+        }
         if (workspace.isFxDockVisible()) {
             const int destination = fxDockTarget();
             if (!isCurrentFxDock(destination) || fxDockEditable != fxDockCanEdit(destination))
@@ -3634,18 +3644,20 @@ private:
         racks[static_cast<std::size_t>(track)]=assets.tracks[static_cast<std::size_t>(track)].plugins;
         auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},48000);
         errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);   // rack instruments played on this track
+        std::shared_ptr<alien::ara::Coordinator> renderAra=newAraCoordinator();
+        if(errors.isEmpty())errors=decorateAra(*song,*renderHost,*renderAra);
         if(errors.isNotEmpty()){timelineView.setStatus("Freeze stopped: "+errors);return;}
         alien::DrumSamplePointers drums{};
         for(int t=0;t<assets.trackCount();++t)for(int p=0;p<alien::drumPadCount;++p)drums[t][p]=assets.tracks[t].drumAssets[p].get();
         exportCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=exportCancellation;
         setProjectBusy(true);timelineView.setExporting(true);timelineView.setStatus("Freezing track. Cancel export stops this operation.");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,target,file,song,project,assets,options,drums,cancel,renderEngine,renderHost]()mutable{
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,target,file,song,project,assets,options,drums,cancel,renderEngine,renderHost,renderAra]()mutable{
             juce::String error;
             const bool rendered=alien::exportArrangementWav(file,*project,*song,drums,*cancel,error,renderEngine.get(),options);
             auto result=std::make_shared<alien::AudioClipImportResult>();
             if(rendered && !cancel->load())*result=alien::importSessionAudioClip(file);
-            juce::MessageManager::callAsync([safe,target,file,cancel,result,error,engine=std::move(renderEngine),host=std::move(renderHost)]{
+            juce::MessageManager::callAsync([safe,target,file,cancel,result,error,engine=std::move(renderEngine),host=std::move(renderHost),ara=std::move(renderAra)]{
                 if(!safe){file.deleteFile();return;}
                 safe->exportCancellation.reset();safe->setProjectBusy(false);safe->timelineView.setExporting(false);
                 // Plugins that failed during the render, and chains past the latency limit (T1-04 D18).
@@ -4008,11 +4020,13 @@ private:
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
         const bool withMaster = !stems && !analyse && !consolidate;
         options.masterEffects = withMaster;
+        std::shared_ptr<alien::ara::Coordinator> renderAra = newAraCoordinator();
         { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),renderRate);
           errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
               if (withMaster || rack != alien::PluginRuntime::masterIndex) renderHost->applyMacros(rack, state);
 
+          if(errors.isEmpty()) errors = decorateAra(*song, *renderHost, *renderAra);
           if(errors.isNotEmpty()){ timelineView.setStatus((consolidate ? "Consolidation stopped. " : analyse ? "Analysis stopped: " : "Export stopped: ") + errors);return; } }
         auto assets = controller.document();
         alien::DrumSamplePointers drums{};
@@ -4026,7 +4040,7 @@ private:
                                     + (delivery.mono ? " mono" : "") + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, renderAra, options, keepAlive, analyse, scope]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
             bool ok = false;
@@ -4111,6 +4125,9 @@ private:
         }
         snapshotPlugins();
         const auto original = controller.captureArrangement();
+        if (const auto errors = decorateAra(*original, pluginHost, *araCoordinator); errors.isNotEmpty()) {
+            timelineView.setStatus("Export stopped: " + errors.trim()); return;
+        }
         auto song = std::make_shared<alien::ArrangementPlayback>(*original);
         song->timeline.loopEnabled = false;   // the export plays the Song through once
         const auto songEnd = song->timeline.length();
@@ -4250,6 +4267,23 @@ private:
         for (const auto& d : knownPlugins.getTypes())
             if (d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName)) choices.push_back(d);
         return choices;
+    }
+    static std::unique_ptr<alien::ara::Coordinator> newAraCoordinator() {
+        return std::make_unique<alien::ara::Coordinator>(juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("AlienStudio-ara-" + juce::Uuid().toString()));
+    }
+    // PARITY-38: gives the ARA inserts loaded in `host` their part of `song`; the engine then leaves those regions to
+    // them. Returns why a plug-in could not take its part.
+    juce::String decorateAra(alien::ArrangementPlayback& song, alien::PluginHost& host, alien::ara::Coordinator& shared) {
+        std::vector<alien::ara::Coordinator::Insert> inserts;
+        for (const auto& insert : host.araInserts())
+            if (!controller.isTrackFrozen(insert.track)) inserts.push_back({insert.track, insert.plugin});
+        const auto& tracks = controller.document().tracks;
+        juce::String errors;
+        shared.apply(song, inserts, [&](int row) {
+            return row >= 0 && row < static_cast<int>(tracks.size()) ? tracks[static_cast<std::size_t>(row)].name.toStdString() : std::string();
+        }, errors);
+        return errors;
     }
     std::vector<alien::PluginRackState> pluginStates() const {
         std::vector<alien::PluginRackState> states;
@@ -6092,6 +6126,9 @@ private:
     // Members (order matters: construction top to bottom) -------------------
     alien::ui::StudioLookAndFeel studioLookAndFeel;
     juce::TooltipWindow tooltipWindow{this, 650};
+    // PARITY-38: declared before the engine so the audio it shares outlives the plug-in workers that read it.
+    std::unique_ptr<alien::ara::Coordinator> araCoordinator{newAraCoordinator()};
+    std::vector<std::uint64_t> araInstances;
     ToneEngine engine;
     alien::MidiClockSync midiClockSync;
     alien::MtcSync mtcSync;
