@@ -574,6 +574,14 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(ProjectMergeTests tests/ProjectMergeTests.cpp)
+    target_include_directories(ProjectMergeTests PRIVATE src)
+    target_compile_definitions(ProjectMergeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ProjectMergeTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats)
+    add_test(NAME ProjectMergeTests COMMAND ProjectMergeTests)
+endif()
+
+if(BUILD_TESTING)
     add_executable(AudioToolsTests tests/AudioToolsTests.cpp)
     target_include_directories(AudioToolsTests PRIVATE src)
     target_compile_definitions(AudioToolsTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -1198,7 +1206,7 @@ if(BUILD_TESTING)
         SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
-        PianoRollGhostNotesTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
+        PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
@@ -1222,7 +1230,7 @@ endif()
 if(BUILD_TESTING)
     foreach(target IN ITEMS PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
             PianoRollClipboardTests PianoRollTransposeTests PianoRollSplitTests TypingPianoFocusTests
-            MidiRecordingTests SessionProjectTests ToneEngineTests RackIntegrationTests RackPluginInstrumentTests)
+            MidiRecordingTests ProjectMergeTests SessionProjectTests ToneEngineTests RackIntegrationTests RackPluginInstrumentTests)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()

@@ -1,0 +1,2 @@
+checklist-id: CLOUD-01
+checklist: PARITY-42: three-way project merge (src/ProjectMerge.h, ProjectMergeTests). It takes a base, the open project and another copy; matches tracks, scenes, clips, notes, Song regions and Channel Rack channels by identity; applies one-sided changes; reports both-sided changes as conflicts with a mine/theirs choice; and the result passes the normal project load. No server, no accounts, no project format change. No button yet, and not tried on real projects from two computers.

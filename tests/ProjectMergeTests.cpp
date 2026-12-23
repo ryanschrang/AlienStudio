@@ -1,0 +1,306 @@
+// PARITY-42: the three-way merge matches tracks, scenes, clips and notes by identity, applies a one-sided change,
+// reports a both-sided change as a conflict, and its result passes the normal project load.
+#include "ProjectMerge.h"
+#include "ProjectDocument.h"
+#include "SceneCommands.h"
+#include "TrackStructureCommands.h"
+#include <cstdlib>
+#include <iostream>
+
+using namespace alien;
+using project_merge::merge;
+
+static void require(bool ok, const juce::String& message) {
+    if (!ok) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
+}
+
+static juce::String save(const ProjectDocument& doc) {
+    const auto text = serializeSessionProject(toProjectData(doc));
+    require(text.isNotEmpty(), "a test project serializes");
+    return text;
+}
+// Every edit starts from a saved file, as two people's copies do.
+static ProjectDocument open(const juce::String& text) {
+    SessionProjectData data; juce::String error;
+    const bool loaded = parseSessionProject(text, data, error);
+    require(loaded, "load: " + error);
+    return fromProjectData(data);
+}
+static PianoRollNote note(int pitch, double start, float velocity = 0.8f) {
+    PianoRollNote n; n.id = newObjectId(); n.pitch = pitch; n.startStep = start; n.velocity = velocity; return n;
+}
+static void setNotes(ProjectDocument& d, int track, int scene, std::vector<PianoRollNote> notes) {
+    auto pattern = std::make_shared<PianoRollPattern>();
+    for (const auto& n : notes) pattern->notes.push_back(n);
+    SessionClip clip; clip.pattern = pattern;
+    d.setClip(track, scene, clip);
+}
+static std::vector<PianoRollNote> notesOf(const ProjectDocument& d, int track, int scene) {
+    const auto pattern = d.clip(track, scene).pattern;
+    std::vector<PianoRollNote> out(pattern->notes.begin(), pattern->notes.end());
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.startStep != b.startStep ? a.startStep < b.startStep : a.pitch < b.pitch; });
+    return out;
+}
+static void structure(ProjectDocument& d, track_structure::Edit edit) {
+    const auto why = track_structure::apply(d, edit);
+    require(why.isEmpty(), why);
+}
+static int trackNamed(const ProjectDocument& d, const juce::String& name) {
+    for (int t = 0; t < d.trackCount(); ++t) if (d.tracks[static_cast<std::size_t>(t)].name == name) return t;
+    return -1;
+}
+// A merge that must succeed; returns the loaded result.
+static ProjectDocument merged(const juce::String& base, const juce::String& mine, const juce::String& theirs,
+                              int conflicts, const juce::String& what, bool takeTheirs = false) {
+    auto result = merge(base, mine, theirs);
+    require(result.ok, what + ": " + result.error);
+    juce::String found;
+    for (const auto& c : result.conflicts) found << "\n  " << c.label << " | mine " << c.mine << " | theirs " << c.theirs;
+    require(static_cast<int>(result.conflicts.size()) == conflicts, what + ": expected " + juce::String(conflicts) + " conflicts, got "
+            + juce::String(static_cast<int>(result.conflicts.size())) + found);
+    if (takeTheirs) {
+        project_merge::Choices choices;
+        for (const auto& c : result.conflicts) choices.insert(c.id);
+        result = merge(base, mine, theirs, choices);
+        require(result.ok, what + " (theirs): " + result.error);
+    }
+    return open(result.project);
+}
+
+int main() {
+    auto start = ProjectDocument::createDefault(4, 4);
+    structure(start, {track_structure::Kind::rename, 0, -1, "Drums"});
+    structure(start, {track_structure::Kind::rename, 1, -1, "Bass"});
+    structure(start, {track_structure::Kind::rename, 2, -1, "Keys"});
+    structure(start, {track_structure::Kind::rename, 3, -1, "Lead"});
+    setNotes(start, 1, 0, {note(48, 0.0), note(50, 4.0), note(52, 8.0)});
+    const auto base = save(start);
+
+    // Nothing changed on either side.
+    require(save(merged(base, base, base, 0, "identical files")) == save(open(base)), "identical files merge to the base");
+
+    // One-sided changes on both sides apply.
+    {
+        auto mine = open(base), theirs = open(base);
+        mine.bpm = 140.0;
+        structure(theirs, {track_structure::Kind::rename, 2, -1, "Pads"});
+        const auto out = merged(base, save(mine), save(theirs), 0, "separate changes");
+        require(out.bpm == 140.0 && trackNamed(out, "Pads") == 2, "both one-sided changes are in the result");
+    }
+    // The same change on both sides is no conflict; different changes are one.
+    {
+        auto mine = open(base), theirs = open(base);
+        mine.bpm = 140.0; theirs.bpm = 140.0;
+        require(merged(base, save(mine), save(theirs), 0, "same change").bpm == 140.0, "the shared change applies");
+        theirs.bpm = 90.0;
+        require(merged(base, save(mine), save(theirs), 1, "tempo both ways").bpm == 140.0, "a conflict keeps mine by default");
+        require(merged(base, save(mine), save(theirs), 1, "tempo theirs", true).bpm == 90.0, "theirs can be chosen");
+    }
+    // Notes are matched by identity: a note added early does not turn the later ones into changes.
+    {
+        auto mine = open(base), theirs = open(base);
+        setNotes(mine, 1, 0, {note(36, 0.0), note(48, 0.0), note(50, 4.0), note(52, 8.0)});
+        setNotes(theirs, 1, 0, {note(48, 0.0), note(50, 4.0, 0.25f), note(52, 8.0)});
+        const auto out = notesOf(merged(base, save(mine), save(theirs), 0, "note added and note changed"), 1, 0);
+        require(out.size() == 4 && out[2].pitch == 50 && out[2].velocity == 0.25f, "both note edits are in the result");
+    }
+    // A note moved on one side keeps the other side's edit of it.
+    {
+        auto mine = open(base), theirs = open(base);
+        setNotes(mine, 1, 0, {note(48, 0.0), note(50, 6.0), note(52, 8.0)});
+        setNotes(theirs, 1, 0, {note(48, 0.0), note(50, 4.0, 0.25f), note(52, 8.0)});
+        const auto out = notesOf(merged(base, save(mine), save(theirs), 0, "note moved and changed"), 1, 0);
+        require(out.size() == 3 && out[1].startStep == 6.0 && out[1].velocity == 0.25f, "the moved note carries the new velocity");
+    }
+    // Deleting a note the other side edited is a conflict.
+    {
+        auto mine = open(base), theirs = open(base);
+        setNotes(mine, 1, 0, {note(48, 0.0), note(52, 8.0)});
+        setNotes(theirs, 1, 0, {note(48, 0.0), note(50, 4.0, 0.25f), note(52, 8.0)});
+        require(notesOf(merged(base, save(mine), save(theirs), 1, "note deleted and edited"), 1, 0).size() == 2, "mine deletes it");
+        require(notesOf(merged(base, save(mine), save(theirs), 1, "note kept", true), 1, 0).size() == 3, "theirs keeps it");
+    }
+    // Tracks are matched by identity: deleting one does not shift the other side's edits.
+    {
+        auto mine = open(base), theirs = open(base);
+        structure(mine, {track_structure::Kind::remove, 0});
+        structure(theirs, {track_structure::Kind::rename, 1, -1, "Sub"});
+        setNotes(theirs, 1, 1, {note(40, 2.0)});
+        const auto out = merged(base, save(mine), save(theirs), 0, "track deleted and another edited");
+        require(out.trackCount() == 3 && trackNamed(out, "Sub") == 0 && notesOf(out, 0, 1).size() == 1 && notesOf(out, 0, 0).size() == 3,
+                "the edits land on the same track after the delete");
+    }
+    // Deleting a track the other side edited is a conflict about the whole track.
+    {
+        auto mine = open(base), theirs = open(base);
+        structure(mine, {track_structure::Kind::remove, 3});
+        setNotes(theirs, 3, 0, {note(72, 0.0)});
+        require(merged(base, save(mine), save(theirs), 1, "track deleted and edited").trackCount() == 3, "mine deletes the track");
+        const auto out = merged(base, save(mine), save(theirs), 1, "track kept", true);
+        require(out.trackCount() == 4 && notesOf(out, 3, 0).size() == 1, "theirs keeps the track and its clip");
+    }
+    // Both sides add a track: two tracks, though each was given the same identity.
+    {
+        auto mine = open(base), theirs = open(base);
+        structure(mine, {track_structure::Kind::create});
+        structure(mine, {track_structure::Kind::rename, 4, -1, "Mine"});
+        setNotes(mine, 4, 0, {note(60, 0.0)});
+        structure(theirs, {track_structure::Kind::create});
+        structure(theirs, {track_structure::Kind::rename, 4, -1, "Theirs"});
+        setNotes(theirs, 4, 0, {note(65, 0.0)});
+        const auto out = merged(base, save(mine), save(theirs), 0, "two added tracks");
+        require(out.trackCount() == 6 && trackNamed(out, "Mine") >= 0 && trackNamed(out, "Theirs") >= 0, "both tracks are there");
+        require(notesOf(out, trackNamed(out, "Mine"), 0)[0].pitch == 60 && notesOf(out, trackNamed(out, "Theirs"), 0)[0].pitch == 65, "each keeps its clip");
+    }
+    // Scenes are matched by identity: an inserted scene does not shift the other side's edits.
+    {
+        auto mine = open(base), theirs = open(base);
+        require(scene_edit::apply(mine, {scene_edit::Kind::duplicate, 0}).isEmpty(), "duplicate a scene");
+        require(scene_edit::apply(mine, {scene_edit::Kind::rename, 1, -1, "Copy"}).isEmpty(), "name it");
+        require(scene_edit::apply(theirs, {scene_edit::Kind::rename, 1, -1, "Verse"}).isEmpty(), "rename scene 2");
+        setNotes(theirs, 1, 1, {note(41, 0.0)});
+        const auto out = merged(base, save(mine), save(theirs), 0, "scene inserted and scene edited");
+        require(out.sceneCount() == 5 && out.scenes[1].name == "Copy" && out.scenes[2].name == "Verse" && notesOf(out, 1, 2)[0].pitch == 41,
+                "theirs' scene moved down with its clip");
+    }
+    // Song regions and their own clips from both sides are both kept.
+    {
+        auto mine = open(base), theirs = open(base);
+        const auto place = [](ProjectDocument& d, int track, std::uint32_t at, int pitch) {
+            auto pattern = std::make_shared<PianoRollPattern>();
+            pattern->notes.push_back(note(pitch, 0.0));
+            timeline::Region r;
+            r.row = track; r.source = -1; r.start = at; r.length = 96 * 16; r.clip = d.addPlacementClip(pattern, "Part").value;
+            require(d.timeline.place(r), "place a region");
+        };
+        place(mine, 1, 0, 36);
+        place(theirs, 2, 0, 38);
+        const auto out = merged(base, save(mine), save(theirs), 0, "two regions");
+        require(out.timeline.regions.size() == 2 && out.timeline.regions[0].clip != out.timeline.regions[1].clip, "both regions, each with its own clip");
+    }
+    // Project settings changed on either side.
+    {
+        auto mine = open(base), theirs = open(base);
+        mine.masterGain = 0.5f;
+        theirs.launchQuantizationSteps = 4;
+        const auto out = merged(base, save(mine), save(theirs), 0, "project settings");
+        require(out.masterGain == 0.5f && out.launchQuantizationSteps == 4, "settings merge");
+    }
+    // Both sides add a Channel Rack channel and draw steps on it: both channels, though they share a lane number.
+    {
+        auto mine = open(base), theirs = open(base);
+        const auto add = [](ProjectDocument& d, const char* name, int step) {
+            auto next = d.channelRack;
+            require(next.addChannel(name, "builtin:kick"), "add a channel");
+            auto pattern = std::make_shared<rack::Pattern>(*next.patterns[0]);
+            pattern->steps[static_cast<std::size_t>(next.channelCount - 1)][static_cast<std::size_t>(step)].on = true;
+            next.patterns[0] = pattern;
+            require(d.setRack(next), "set the rack");
+        };
+        add(mine, "MineCh", 1);
+        add(theirs, "TheirsCh", 3);
+        const auto out = merged(base, save(mine), save(theirs), 0, "two added channels");
+        const auto& rack = out.channelRack;
+        require(rack.channelCount == start.channelRack.channelCount + 2, "both channels are there");
+        for (int c = start.channelRack.channelCount; c < rack.channelCount; ++c) {
+            const int step = rack.info[static_cast<std::size_t>(c)].name == "MineCh" ? 1 : 3;
+            require(rack.pattern(0).steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(step)].on, "each keeps its step");
+        }
+    }
+    // Both sides add a track folder: two folders, though each was given the same number.
+    {
+        auto mine = open(base), theirs = open(base);
+        const auto group = [](ProjectDocument& d, const char* name, int track) {
+            require(d.trackFolders.create(name, {d.trackId(TrackRole::session, track)}) != 0, "create a folder");
+        };
+        group(mine, "Mine", 0);
+        group(theirs, "Theirs", 1);
+        const auto out = merged(base, save(mine), save(theirs), 0, "two added folders");
+        require(out.trackFolders.all().size() == 2 && out.trackFolders.all()[0].id != out.trackFolders.all()[1].id, "both folders");
+    }
+    // Linked clips: an inserted scene does not break the link or turn the other side's edit into a conflict.
+    {
+        const auto linked = [&](const juce::String& from, float velocity) {
+            SessionProjectData data; juce::String error;
+            require(parseSessionProject(from, data, error), "load: " + error);
+            auto pattern = std::make_shared<PianoRollPattern>();
+            for (auto n : data.clips[0][1].pattern->notes) { if (n.startStep == 0.0) n.velocity = velocity; pattern->notes.push_back(n); }
+            data.clips[0][1].pattern = pattern;
+            data.clips[0][1].link = 77;
+            data.clips[1][1] = data.clips[0][1];
+            return serializeSessionProject(data);
+        };
+        const auto together = linked(base, 0.8f);
+        require(save(merged(together, together, together, 0, "identical linked clips")) == save(open(together)), "identical linked clips keep their link");
+        auto mine = open(together);
+        require(scene_edit::apply(mine, {scene_edit::Kind::duplicate, 3}).isEmpty(), "duplicate a scene");
+        require(scene_edit::apply(mine, {scene_edit::Kind::move, 4, 0}).isEmpty(), "move it above the linked clips");
+        const auto out = merged(together, save(mine), linked(together, 0.25f), 0, "linked clips and a moved scene");
+        require(out.sceneCount() == 5 && notesOf(out, 1, 1)[0].velocity == 0.25f && notesOf(out, 1, 2)[0].velocity == 0.25f
+                && out.linkOf(1, 1) == out.linkOf(1, 2) && out.linkOf(1, 1) != 0, "both linked cells have the new note and stay linked");
+    }
+    // A parked Session playlist that shares a clip with a cell still shares it.
+    {
+        SessionProjectData data, out; juce::String error;
+        require(parseSessionProject(base, data, error), "load: " + error);
+        data.clips[0][1].link = 77;
+        SessionPlaylistData active{1, "A", true, {}}, parked{1, "B", false, std::vector<SessionProjectClip>(data.clips.size())};
+        parked.column[2] = data.clips[0][1];
+        data.sessionPlaylists = {active, parked};
+        const auto text = serializeSessionProject(data);
+        require(text.isNotEmpty() && parseSessionProject(text, out, error), "a project with a shared playlist clip: " + error);
+        const auto result = merge(text, text, text);
+        require(result.ok && parseSessionProject(result.project, out, error), "merge it: " + result.error + error);
+        require(out.sessionPlaylists.size() == 2 && out.clips[0][1].link != 0 && out.sessionPlaylists[1].column[2].link == out.clips[0][1].link,
+                "the playlist clip stays shared with the cell");
+    }
+    // Song regions keep the order the open project lists them in, so a comparison afterwards shows only real changes.
+    {
+        auto mine = open(base);
+        for (const int track : {2, 1}) {
+            auto pattern = std::make_shared<PianoRollPattern>();
+            pattern->notes.push_back(note(36 + track, 0.0));
+            timeline::Region r;
+            r.row = track; r.source = -1; r.length = 96 * 16; r.clip = mine.addPlacementClip(pattern, "Part").value;
+            require(mine.timeline.place(r), "place a region");
+        }
+        const auto text = save(mine);
+        const auto out = merged(text, text, text, 0, "identical arrangement");
+        require(out.timeline.regions.size() == 2 && out.timeline.regions[0].row == 2, "the order is kept");
+    }
+    // So do automation lanes, which the saved file lists across tracks.
+    {
+        SessionProjectData data; juce::String error;
+        const bool loaded = parseSessionProject(base, data, error);
+        require(loaded, "load: " + error);
+        for (const int track : {2, 1}) {
+            automation::Lane lane;
+            lane.track = track;
+            lane.points.push_back({0, 0.0f, automation::Curve{}});
+            data.timeline.automationLanes.push_back(lane);
+        }
+        const auto text = serializeSessionProject(data);
+        require(juce::JSON::parse(text)["timeline"]["automation"].size() == 2, "the project has two lanes");
+        const auto result = merge(text, text, text);
+        require(result.ok, "identical automation: " + result.error);
+        const auto out = juce::JSON::parse(result.project)["timeline"]["automation"];
+        require(out.size() == 2 && static_cast<int>(out[0]["track"]) == 2, "the lane order is kept");
+    }
+    // A lane belonging to a track that is not a Session track (a Channel Rack channel) is not lost.
+    {
+        auto mine = open(base), theirs = open(base);
+        mine.timeline.macroLanes.push_back({mine.trackId(TrackRole::rack, 0).value, 2, true, {{0, 0.25f}}});
+        theirs.bpm = 150.0;
+        const auto out = merged(base, save(mine), save(theirs), 0, "a channel's macro lane");
+        require(out.timeline.macroLanes == mine.timeline.macroLanes && out.bpm == 150.0, "the lane is still there");
+    }
+    // Refusals.
+    {
+        const auto bad = merge("not a project", base, base);
+        require(!bad.ok && bad.error.containsIgnoreCase("base"), "a bad base is refused by name");
+        require(merge(base, "{}", base).error.containsIgnoreCase("open project"), "a bad open project is refused");
+        require(merge(base, base, "[]").error.containsIgnoreCase("other"), "a bad other file is refused");
+    }
+    std::cout << "Project merge tests passed\n";
+    return 0;
+}
