@@ -1,6 +1,5 @@
 // REQ-30: reading DAWproject (github.com/bitwig/dawproject, version 1.0).
-#include "DawProjectImport.h"
-#include "PluginStateConvert.h"
+#include "DawProjectFile.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -232,8 +231,35 @@ static void pluginStates() {
     require(!ps::readVstPreset(juce::MemoryBlock("nonsense", 8), again), "other bytes are refused");
 }
 
+static void archive() {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienDawProject", "", false);
+    require(root.createDirectory().wasOk(), "temp folder");
+    const juce::String xml = R"xml(<Project version="1.0"><Structure><Track id="a" name="A"><Channel role="regular" id="c"/></Track></Structure>
+      <Arrangement><Lanes timeUnit="beats"><Lanes track="a"><Clips><Clip time="0" duration="4">
+        <Audio channels="1" sampleRate="44100" duration="2"><File path="audio/../../escape.wav"/></Audio>
+      </Clip></Clips></Lanes></Lanes></Arrangement></Project>)xml";
+    const auto file = root.getChildFile("Song.dawproject");
+    {
+        juce::ZipFile::Builder builder;
+        builder.addEntry(new juce::MemoryInputStream(xml.toRawUTF8(), xml.getNumBytesAsUTF8(), true), 6, "project.xml", juce::Time::getCurrentTime());
+        builder.addEntry(new juce::MemoryInputStream("RIFFdata", 8, true), 6, "audio/../../escape.wav", juce::Time::getCurrentTime());
+        juce::FileOutputStream out(file);
+        require(out.openedOk() && builder.writeToStream(out, nullptr), "write archive");
+    }
+    const auto media = root.getChildFile("Song media");
+    fp::Project p;
+    juce::String error;
+    require(dp::open(file, media, {}, p, error), "archive opens");
+    const juce::File audio(p.tracks[0].clips[0].audioFile);
+    require(audio.getParentDirectory() == media && audio.loadFileAsString() == "RIFFdata", "audio is extracted inside the media folder only");
+    require(!root.getSiblingFile("escape.wav").existsAsFile() && !root.getChildFile("escape.wav").existsAsFile(), "no path escape");
+    require(file.replaceWithText("not a zip") && !dp::open(file, media, {}, p, error) && error.isNotEmpty(), "damaged file refused");
+    root.deleteRecursively();
+}
+
 int main() {
     pluginStates();
+    archive();
     structure();
     arrangement();
     plugins();
