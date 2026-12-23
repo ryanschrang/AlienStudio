@@ -85,7 +85,17 @@ Press `Shift+Tab` again to return to the editor.
 
 ## The on-screen and computer keyboard
 
-Click the piano button on the toolbar to show the on-screen keyboard. You can also play notes with the computer keyboard:
+The on-screen keyboard is a piano along the bottom of the window. It is hidden when you first start Alien Studio. To show or hide it, click the piano button at the top right of the window, to the left of **Audio settings**. The button is green while the keyboard is shown. You can also choose **View › Show on-screen keyboard**.
+
+![The piano button at the top right of the window, to the left of Audio settings.](screenshots/piano-toggle.png)
+
+![The on-screen keyboard, with its octave buttons at the left.](screenshots/keyboard.png)
+
+Click a key to play a note. Click minus or plus to move the keyboard by an octave. The keyboard works in every workspace. Show it when you want to try or record notes, for example in the Piano Roll. Hide it to give the editor more room.
+
+> **Note:** The piano button shows the keyboard. It does not open the **Piano Roll** workspace, which has its own button at the left of the toolbar.
+
+You can also play notes with the computer keyboard:
 
 | Keys | Function |
 | --- | --- |

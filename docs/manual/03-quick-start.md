@@ -13,7 +13,7 @@ Save regularly while you work. The project title shows an unsaved marker wheneve
 
 ## Program a drum beat
 
-![The Steps workspace with steps 1, 5, 9 and 13 active.](screenshots/steps.png)
+![The Channel Rack, with the Kick, Clap, Hat and Snare channels and sixteen steps for each.](screenshots/rack.png)
 
 1. Click **Rack** on the toolbar to open the Channel Rack.
 2. On the **Kick** channel, click steps 1, 5, 9 and 13. These are the four beats of the bar.

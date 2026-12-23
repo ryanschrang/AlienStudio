@@ -1,10 +1,12 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 12dfee8d (December 23, 2026).
-All 867 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 65906d7f (December 23, 2026).
+All 869 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-23 | [#1078](https://github.com/ryanschrang/AlienStudio/pull/1078) / 65906d7f | Docs: cover video, clip editor, ARA, operator FM and new lanes; main 12dfee8d • claude/user-docs-dec-23 |
+| 2026-12-23 | [#1077](https://github.com/ryanschrang/AlienStudio/pull/1077) / 5e103f74 | PARITY-33: tempo lane under the Song view • claude/parity-33-tempo-lane |
 | 2026-12-23 | [#1056](https://github.com/ryanschrang/AlienStudio/pull/1056) / 12dfee8d | Merge origin/main into claude/parity-42-merge; merge Channel Rack automation lanes by channel • claude/parity-42-merge |
 | 2026-12-23 | [#1071](https://github.com/ryanschrang/AlienStudio/pull/1071) / 3cf98230 | Merge main (PARITY-33, format 158) into claude/parity-43-video • claude/parity-43-video |
 | 2026-12-23 | [#1075](https://github.com/ryanschrang/AlienStudio/pull/1075) / cb753cbc | UI-01: count the Midnight theme in LocalisationTests • claude/splash-beam-up |

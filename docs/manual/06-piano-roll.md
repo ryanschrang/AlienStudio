@@ -4,13 +4,15 @@ The Piano Roll edits the notes and controller data of a MIDI clip or a Channel R
 
 ## Opening the Piano Roll
 
-![The Piano Roll with the note grid, Snap selector, velocity and chance lanes.](screenshots/piano-roll.png)
+![The Piano Roll with the note grid, Snap selector and velocity lane. The on-screen keyboard is shown below.](screenshots/piano-roll.png)
 
 Open the Piano Roll in one of these ways:
 
 - In **Session**, select a clip and click **Edit clip**.
 - In the **Rack**, open a channel's menu and choose its piano roll.
 - Click **Piano Roll** on the toolbar to edit the current clip.
+
+To try notes with the mouse while you edit, click the piano button to the left of **Audio settings**. It shows the on-screen keyboard (see Section 4.6).
 
 ## Creating and editing notes
 
