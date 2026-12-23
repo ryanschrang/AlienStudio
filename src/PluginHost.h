@@ -774,6 +774,13 @@ public:
         const auto& slot=runtime.racks[static_cast<std::size_t>(rack)].effects[static_cast<std::size_t>(index)];
         return slot.processor && slot.processor->getBusCount(true)>=2;
     }
+    // The notes the ARA plug-in in this slot has for a Song clip; `problem` says why there are none to read.
+    std::vector<ara::Note> araNotes(int track,int slot,std::uint32_t region,juce::String& problem) {
+        auto* found=slotAt(track,slot);
+        auto* sandboxed=found!=nullptr?dynamic_cast<SandboxedPlugin*>(found->processor.get()):nullptr;
+        if (sandboxed==nullptr) { problem="No ARA plug-in is ready on this track."; return {}; }
+        return sandboxed->araNotes(region,problem);
+    }
     // Opens (or raises) a plugin's editor. Returns an empty string on success, otherwise a message
     // for the user; the failure is also logged. An editor that crashes while opening is contained.
     // A Channel Rack channel's instrument is rack PluginRuntime::channelBase + channel, slot -1.
