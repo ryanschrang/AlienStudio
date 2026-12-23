@@ -50,6 +50,7 @@ public:
 int main() {
     alien::DiskAudioStreamService streams;
     auto source=std::make_shared<Source>(10000);
+    source->stallFrom.store(0);   // nothing is read until the "not prebuffered yet" check below has run
     require(streams.retain(source)==source.get(),"source retained before audio publication");
 
     alien::SessionAudioClip clip;
@@ -63,6 +64,7 @@ int main() {
     duplicate.bind(streams.reserve(2),streams.reserve(3));
     require(first.queue(&clip,16) && duplicate.queue(&clip,16),"duplicate launches receive independent endpoints");
     require(!first.launchPendingNow(48000),"launch waits instead of replacing the current clip before prebuffer");
+    source->released.store(true);
     require(waitFor([&]{return first.pendingReady()&&duplicate.pendingReady();}),"both playback instances prebuffer");
     require(first.launchPendingNow(48000)&&duplicate.launchPendingNow(48000),"ready streams launch");
     const auto a=first.nextSample(); const auto b=duplicate.nextSample();
@@ -96,10 +98,11 @@ int main() {
         auto dying=std::make_shared<Source>(20000); dying->failFrom.store(2048); dying->stallFrom.store(2048);
         require(streams.retain(dying)==dying.get(),"dying source retained");
         alien::SessionAudioClip clipOf; clipOf.sampleRate=48000; clipOf.channels=2; clipOf.frames=20000; clipOf.streamSource=dying;
-        alien::SessionAudioPlayer player; player.bind(streams.reserve(4),streams.reserve(5));
+        auto* voice=streams.reserve(5);   // the first queue uses the second voice, and is that voice's request 1
+        alien::SessionAudioPlayer player; player.bind(streams.reserve(4),voice);
         require(player.queue(&clipOf,1) && waitFor([&]{return player.pendingReady();}) && player.launchPendingNow(48000),"dying stream starts");
         dying->released.store(true);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // the worker reaches the unreadable part
+        require(waitFor([&]{return voice->failed(1);}),"the worker reaches the unreadable part");
         for(int i=0;i<12000;++i) player.nextSample();
         require(player.failureCount()==1 && player.streamFailed(),"a stream that fails while playing is one failure");
         require(player.underrunCount()==0,"and its silence is not an underrun");
