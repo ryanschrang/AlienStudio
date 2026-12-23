@@ -9,7 +9,7 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive, string, pulse, unison };
+enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive, string, pulse, unison, operators };
 
 // INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
 // one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
@@ -229,6 +229,40 @@ private:
 inline UserRegistry& userTables() { static UserRegistry registry; return registry; }
 }
 
+// INST-04: operator FM (Waveform::operators). Up to six sine operators, each with a frequency ratio, detune, level and
+// envelope of its own. A routing says which operators modulate which; the rest are heard. An operator is only ever
+// modulated by higher-numbered ones, and the highest can also feed back into itself.
+namespace fm {
+inline constexpr int operators = 6;
+struct Operator {
+    double ratio{1.0}, detune{0.0}, level{0.0};   // ratio to the note, detune in cents, level 0..1
+    double attack{0.001}, decay{0.5}, sustain{1.0}, release{0.3};
+    bool operator==(const Operator&) const = default;
+};
+// modulators[i]: bit j set means operator j+1 modulates operator i+1. carriers: the operators that are heard.
+struct Algorithm { const char* name; int operators; std::array<std::uint8_t, 6> modulators; std::uint8_t carriers; };
+inline constexpr std::array<Algorithm, 16> algorithms{{
+    {"4 op: 4>3>2>1",             4, {0b000010, 0b000100, 0b001000}, 0b000001},
+    {"4 op: (3+4)>2>1",           4, {0b000010, 0b001100},           0b000001},
+    {"4 op: 3>2>1, 4>1",          4, {0b001010, 0b000100},           0b000001},
+    {"4 op: 4>3>1, 2>1",          4, {0b000110, 0, 0b001000},        0b000001},
+    {"4 op: 2>1, 4>3",            4, {0b000010, 0, 0b001000},        0b000101},
+    {"4 op: 4>1, 4>2, 4>3",       4, {0b001000, 0b001000, 0b001000}, 0b000111},
+    {"4 op: 4>3, 1, 2",           4, {0, 0, 0b001000},               0b000111},
+    {"4 op: all heard",           4, {},                             0b001111},
+    {"6 op: 6>5>4>3>2>1",         6, {0b000010, 0b000100, 0b001000, 0b010000, 0b100000}, 0b000001},
+    {"6 op: 3>2>1, 6>5>4",        6, {0b000010, 0b000100, 0, 0b010000, 0b100000},        0b001001},
+    {"6 op: 2>1, 4>3, 6>5",       6, {0b000010, 0, 0b001000, 0, 0b100000},               0b010101},
+    {"6 op: 2>1, 6>5>4>3",        6, {0b000010, 0, 0b001000, 0b010000, 0b100000},        0b000101},
+    {"6 op: 6 into all",          6, {0b100000, 0b100000, 0b100000, 0b100000, 0b100000}, 0b011111},
+    {"6 op: 2 to 6 into 1",       6, {0b111110},                                         0b000001},
+    {"6 op: 2>1, 3 to 6 heard",   6, {0b000010},                                         0b111101},
+    {"6 op: all heard",           6, {},                                                 0b111111}
+}};
+inline constexpr int algorithmCount = static_cast<int>(algorithms.size());
+inline constexpr double depth = 4.0 * 3.141592653589793;   // the phase swing, in radians, of a modulator at full level
+}
+
 struct Patch {
     Waveform waveform;
     double attack, decay, sustain, release, cutoff;
@@ -315,6 +349,11 @@ struct Patch {
     // `fxChorus` (0..1) mixes in a copy delayed 7 to 12 ms that sways at `fxChorusRate` Hz. All 0 by default,
     // where the synth sounds exactly as before. Longer echoes and reverb are the track's insert effects.
     double fxDrive{0.0}, fxCrush{0.0}, fxChorus{0.0}, fxChorusRate{0.8};
+    // INST-04: operator FM (Waveform::operators). `fmAlgorithm` picks the routing (fm::algorithms), `fmFeedback`
+    // (0..1) feeds the highest operator of the routing back into itself, `fmOps` are operators 1 to 6.
+    int fmAlgorithm{8};
+    double fmFeedback{0.0};
+    std::array<fm::Operator, fm::operators> fmOps{};
 };
 namespace lfoshape { inline constexpr int sine = 0, triangle = 1, saw = 2, square = 3, count = 4; }
 namespace modsource { inline constexpr int off = 0, lfo1 = 1, lfo2 = 2, filterEnv = 3, velocity = 4, wheel = 5, count = 6; }
@@ -346,6 +385,12 @@ constexpr Patch fmVoice(double attack, double decay, double sustain, double rele
     p.fmRatio = ratio; p.fmIndex = index; p.fmDecay = fall;
     return p;
 }
+constexpr Patch operatorVoice(double attack, double decay, double sustain, double release, double cutoff, int algorithm,
+                              double feedback, std::array<fm::Operator, fm::operators> ops) {
+    auto p = voiced(Waveform::operators, attack, decay, sustain, release, cutoff);
+    p.fmAlgorithm = algorithm; p.fmFeedback = feedback; p.fmOps = ops;
+    return p;
+}
 constexpr Patch drumVoice(int kind, double release, double tune, double decay, double punch, double body, double noise,
                           double noiseDecay, double colour) {
     auto p = voiced(Waveform::drum, 0.001, 0.01, 1.0, release, 16000.0);
@@ -355,7 +400,7 @@ constexpr Patch drumVoice(int kind, double release, double tune, double decay, d
 }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 70> presets{{
+inline constexpr std::array<Patch, 75> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -441,7 +486,27 @@ inline constexpr std::array<Patch, 70> presets{{
     drumVoice(drum::kick,  0.30, 48.0, 0.45, 3.0, 1.0, 0.20, 0.012, 3500.0),  // Big Room Kick
     drumVoice(drum::kick,  0.80, 41.0, 1.20, 1.6, 1.0, 0.05, 0.008, 2500.0),  // Trap 808 Kick
     drumVoice(drum::clap,  0.30, 100.0, 0.01, 0.0, 0.0, 1.00, 0.260, 1700.0),  // EDM Clap
-    drumVoice(drum::hat,   0.04, 520.0, 0.025, 0.0, 0.4, 0.80, 0.025, 9000.0)  // Trap Hat
+    drumVoice(drum::hat,   0.04, 520.0, 0.025, 0.0, 0.4, 0.80, 0.025, 9000.0),  // Trap Hat
+    // INST-04 operator FM: ratio, detune (cents), level, then each operator's attack, decay, sustain, release
+    operatorVoice(0.002, 1.60, 0.20, 0.45, 12000.0, 10, 0.20, {{   // FM6 Tine Piano
+        {1.0, 0.0, 1.00, 0.001, 1.80, 0.20, 0.40}, {1.0, 0.0, 0.45, 0.001, 0.70, 0.10, 0.30},
+        {1.0, 4.0, 0.60, 0.001, 1.50, 0.15, 0.40}, {14.0, 0.0, 0.25, 0.001, 0.08, 0.00, 0.10},
+        {1.0, -4.0, 0.80, 0.001, 1.60, 0.20, 0.40}, {1.0, 0.0, 0.35, 0.001, 0.90, 0.10, 0.30}}}),
+    operatorVoice(0.001, 3.50, 0.00, 1.80, 14000.0, 10, 0.00, {{   // FM6 Tower Bell
+        {1.0, 0.0, 1.00, 0.001, 3.50, 0.00, 1.80}, {3.5, 0.0, 0.55, 0.001, 2.50, 0.00, 1.20},
+        {2.0, 3.0, 0.50, 0.001, 2.00, 0.00, 1.20}, {7.0, 0.0, 0.35, 0.001, 1.20, 0.00, 0.80},
+        {0.5, 0.0, 0.40, 0.001, 3.00, 0.00, 1.60}, {1.41, 0.0, 0.40, 0.001, 1.60, 0.00, 1.00}}}),
+    operatorVoice(0.002, 0.35, 0.60, 0.10, 4000.0, 8, 0.35, {{     // FM6 Slap Bass
+        {1.0, 0.0, 1.00, 0.001, 0.40, 0.70, 0.10}, {1.0, 0.0, 0.55, 0.001, 0.20, 0.25, 0.10},
+        {2.0, 0.0, 0.35, 0.001, 0.12, 0.10, 0.08}, {1.0, 0.0, 0.30, 0.001, 0.10, 0.10, 0.08},
+        {3.0, 0.0, 0.25, 0.001, 0.06, 0.00, 0.05}, {1.0, 0.0, 0.40, 0.001, 0.15, 0.20, 0.08}}}),
+    operatorVoice(0.010, 0.10, 1.00, 0.12, 16000.0, 15, 0.15, {{   // FM6 Drawbar Organ
+        {0.5, 0.0, 0.90, 0.005, 0.10, 1.00, 0.10}, {1.0, 2.0, 1.00, 0.005, 0.10, 1.00, 0.10},
+        {1.5, 0.0, 0.50, 0.005, 0.10, 1.00, 0.10}, {2.0, -2.0, 0.70, 0.005, 0.10, 1.00, 0.10},
+        {4.0, 0.0, 0.40, 0.005, 0.10, 1.00, 0.10}, {6.0, 0.0, 0.25, 0.005, 0.10, 1.00, 0.10}}}),
+    operatorVoice(0.060, 0.30, 0.85, 0.20, 9000.0, 4, 0.40, {{     // FM4 Brass
+        {1.0, -3.0, 1.00, 0.050, 0.30, 0.90, 0.20}, {1.0, 0.0, 0.50, 0.090, 0.40, 0.70, 0.20},
+        {1.0, 3.0, 1.00, 0.070, 0.30, 0.90, 0.20}, {1.0, 0.0, 0.45, 0.110, 0.50, 0.65, 0.20}}})
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -459,7 +524,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "PWM Lead", "PWM Bass", "PWM Pad", "Unison Lead", "Unison Bass", "Unison Pad",
     "EDM Supersaw Lead", "EDM Pluck", "Future Bass Chords", "Trance Gate Pad", "Reese Bass",
     "808 Bass", "Deep House Bass", "Donk Bass", "Pop Keys", "Pop Synth Brass",
-    "Big Room Kick", "Trap 808 Kick", "EDM Clap", "Trap Hat"
+    "Big Room Kick", "Trap 808 Kick", "EDM Clap", "Trap Hat",
+    "FM6 Tine Piano", "FM6 Tower Bell", "FM6 Slap Bass", "FM6 Drawbar Organ", "FM4 Brass"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -585,6 +651,13 @@ public:
         for (double* amount : {&p.modAmount1, &p.modAmount2, &p.modAmount3, &p.modAmount4}) *amount = within(*amount, -1.0, 1.0, 0.0);
         p.fxDrive = within(p.fxDrive, 0.0, 1.0, 0.0); p.fxCrush = within(p.fxCrush, 0.0, 1.0, 0.0);
         p.fxChorus = within(p.fxChorus, 0.0, 1.0, 0.0); p.fxChorusRate = within(p.fxChorusRate, 0.05, 5.0, 0.8);
+        p.fmAlgorithm = std::clamp(p.fmAlgorithm, 0, fm::algorithmCount - 1);   // INST-04
+        p.fmFeedback = within(p.fmFeedback, 0.0, 1.0, 0.0);
+        for (auto& op : p.fmOps) {
+            op.ratio = within(op.ratio, 0.25, 32.0, 1.0); op.detune = within(op.detune, -100.0, 100.0, 0.0);
+            op.level = within(op.level, 0.0, 1.0, 0.0); op.sustain = within(op.sustain, 0.0, 1.0, 1.0);
+            op.attack = seconds(op.attack); op.decay = seconds(op.decay); op.release = seconds(op.release);
+        }
         if (p.fxChorus > 0.0 && patch.fxChorus <= 0.0) chorus.fill(0.0f);
         patch = p;
         modulating = false; envelopeModulates = false;
@@ -643,6 +716,22 @@ public:
             chosen->fmRatio = patch.fmRatio;
             chosen->fmDepth = patch.fmIndex * (0.4 + 0.6 * static_cast<double>(chosen->velocity));
             chosen->fmFade = std::exp(-1.0 / (patch.fmDecay * sampleRate));   // e^-1 after fmDecay seconds
+        }
+        if (patch.waveform == Waveform::operators) {   // INST-04
+            chosen->fmAlgorithm = patch.fmAlgorithm;
+            chosen->opFeedback = patch.fmFeedback * 3.141592653589793;
+            const double soft = 0.4 + 0.6 * static_cast<double>(chosen->velocity);   // a softer note is modulated less
+            const auto carriers = fm::algorithms[static_cast<std::size_t>(patch.fmAlgorithm)].carriers;
+            for (std::size_t k = 0; k < chosen->opRatio.size(); ++k) {
+                const auto& op = patch.fmOps[k];
+                chosen->opRatio[k] = op.ratio * std::exp2(op.detune / 1200.0);
+                chosen->opLevel[k] = op.level;
+                chosen->opDepth[k] = op.level * op.level * fm::depth * soft;
+                chosen->opEnvelope[k].start(op.attack, op.decay, op.sustain, op.release, sampleRate);
+            }
+            int heard = 0;
+            for (int k = 0; k < fm::operators; ++k) if ((carriers >> k) & 1) ++heard;
+            chosen->opMix = 1.0 / std::max(1, heard);
         }
         if (patch.waveform == Waveform::wavetable) {   // INST-03
             chosen->wtPosition = patch.wtPosition;
@@ -933,6 +1022,7 @@ public:
                 v.modulatorPhase += increment * v.fmRatio; v.modulatorPhase -= std::floor(v.modulatorPhase);
                 v.fmDepth *= v.fmFade;
             }
+            if (v.waveform == Waveform::operators) value = operatorSample(v, increment, std::max(0.0, 1.0 + 3.0 * timbre));   // INST-04
             if (v.waveform == Waveform::wavetable) {   // INST-03: the copy that cannot alias at the bent pitch
                 value = wavetable::readFrames(v.wtData, v.wtFrames, v.phase, std::clamp(v.wtPosition + timbre, 0.0, 1.0), wavetable::levelFor(increment));
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
@@ -1247,6 +1337,32 @@ private:
         }
         return bowed(v, value, tilt, plain, tilted);
     }
+    // INST-04: the operators from the highest down, so each hears its modulators' output for this sample.
+    template <typename V> static double operatorSample(V& v, double increment, double brightness) noexcept {
+        const auto& algorithm = fm::algorithms[static_cast<std::size_t>(v.fmAlgorithm)];
+        if (!v.opsReleased && v.envelope.state() == Envelope::Stage::release) {
+            v.opsReleased = true;
+            for (auto& e : v.opEnvelope) e.stop();
+        }
+        std::array<double, fm::operators> out{};   // sine times envelope, before level
+        double heard = 0.0;
+        for (int k = algorithm.operators - 1; k >= 0; --k) {
+            const auto i = static_cast<std::size_t>(k);
+            double shift = 0.0;
+            for (int m = k + 1; m < algorithm.operators; ++m)
+                if ((algorithm.modulators[i] >> m) & 1) shift += out[static_cast<std::size_t>(m)] * v.opDepth[static_cast<std::size_t>(m)];
+            shift *= brightness;
+            const bool loops = k == algorithm.operators - 1;
+            if (loops) shift += v.opFeedback * 0.5 * (v.opLast[0] + v.opLast[1]);
+            const double step = increment * v.opRatio[i];
+            // An operator at or past half the rate would alias into the note: it is silent there.
+            out[i] = step < 0.5 ? std::sin(6.283185307179586 * v.opPhase[i] + shift) * v.opEnvelope[i].next() : 0.0;
+            if (loops) { v.opLast[1] = v.opLast[0]; v.opLast[0] = out[i]; }
+            v.opPhase[i] += step; v.opPhase[i] -= std::floor(v.opPhase[i]);
+            if ((algorithm.carriers >> k) & 1) heard += out[i] * v.opLevel[i];
+        }
+        return heard * v.opMix;
+    }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
         if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
@@ -1260,6 +1376,10 @@ private:
         bool slideClaimed{};
         float portamentoVelocity{}, portamentoVelocityStep{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
+        // INST-04 operator FM.
+        int fmAlgorithm{}; bool opsReleased{}; double opFeedback{}, opMix{1.0}; std::array<double, 2> opLast{};
+        std::array<double, fm::operators> opPhase{}, opRatio{}, opLevel{}, opDepth{};
+        std::array<Envelope, fm::operators> opEnvelope{};
         double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03
         const float* wtData{nullptr}; int wtFrames{wavetable::frames};     // INST-03 part 2: the table this note reads
         // INST-05: one damped resonator per mode (floats keep the voice small), the strike's push, and the pitch the
