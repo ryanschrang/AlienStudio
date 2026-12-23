@@ -71,7 +71,7 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
-target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
+target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
 # A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
 if(APPLE)
@@ -90,7 +90,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
+target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -207,6 +207,10 @@ if(BUILD_TESTING)
     target_include_directories(DrumSamplerTests PRIVATE src)
     add_test(NAME DrumSamplerTests COMMAND DrumSamplerTests)
 
+    add_executable(ChordSuggestTests tests/ChordSuggestTests.cpp)
+    target_include_directories(ChordSuggestTests PRIVATE src)
+    add_test(NAME ChordSuggestTests COMMAND ChordSuggestTests)
+
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
     add_test(NAME SynthEngineTests COMMAND SynthEngineTests)
@@ -276,6 +280,21 @@ if(BUILD_TESTING)
     add_executable(SessionAudioClipTests tests/SessionAudioClipTests.cpp)
     target_include_directories(SessionAudioClipTests PRIVATE src)
     add_test(NAME SessionAudioClipTests COMMAND SessionAudioClipTests)
+    add_executable(ClipEditTests tests/ClipEditTests.cpp)
+    target_include_directories(ClipEditTests PRIVATE src)
+    target_compile_definitions(ClipEditTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(ClipEditTests PRIVATE juce::juce_dsp)
+    add_test(NAME ClipEditTests COMMAND ClipEditTests)
+    add_executable(SpectralEditTests tests/SpectralEditTests.cpp)
+    target_include_directories(SpectralEditTests PRIVATE src)
+    target_compile_definitions(SpectralEditTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(SpectralEditTests PRIVATE juce::juce_dsp)
+    add_test(NAME SpectralEditTests COMMAND SpectralEditTests)
+    add_executable(AssistantTests tests/AssistantTests.cpp)
+    target_include_directories(AssistantTests PRIVATE src)
+    target_compile_definitions(AssistantTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(AssistantTests PRIVATE juce::juce_core)
+    add_test(NAME AssistantTests COMMAND AssistantTests)
     add_executable(SessionProjectTests tests/SessionProjectTests.cpp)
     target_include_directories(SessionProjectTests PRIVATE src)
     target_compile_definitions(SessionProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -515,7 +534,7 @@ if(BUILD_TESTING)
     add_executable(SessionViewTests tests/SessionViewTests.cpp)
     target_include_directories(SessionViewTests PRIVATE src)
     target_compile_definitions(SessionViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(SessionViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
+    target_link_libraries(SessionViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     # Each test keeps a whole engine, controller and view on the stack; larger capacity profiles need more than 1 MiB.
     target_link_options(SessionViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
@@ -919,6 +938,15 @@ if(BUILD_TESTING)
             target_link_libraries(AraHostTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
             add_test(NAME AraHostTests COMMAND AraHostTests "${CMAKE_BINARY_DIR}/ara-examples" $<CONFIG> "${ALIEN_TEST_VST3_FILE}")
             set_tests_properties(AraHostTests PROPERTIES TIMEOUT 300)
+
+            add_executable(SandboxAraTests tests/SandboxAraTests.cpp)
+            add_dependencies(SandboxAraTests AraTestPlugIn AlienPluginWorker)
+            target_include_directories(SandboxAraTests PRIVATE src)
+            target_compile_definitions(SandboxAraTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
+            target_link_libraries(SandboxAraTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_devices juce::juce_audio_formats juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+            target_link_options(SandboxAraTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+            add_test(NAME SandboxAraTests COMMAND SandboxAraTests "$<TARGET_FILE:AlienPluginWorker>" "${CMAKE_BINARY_DIR}/ara-examples" $<CONFIG>)
+            set_tests_properties(SandboxAraTests PROPERTIES TIMEOUT 300)
         endif()
     endif()
 endif()
@@ -1192,7 +1220,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienJuceShared STATIC)
     target_link_libraries(AlienJuceShared PRIVATE
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
-        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc)
+        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
     target_compile_definitions(AlienJuceShared
         PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         INTERFACE $<TARGET_PROPERTY:AlienJuceShared,COMPILE_DEFINITIONS>)
@@ -1226,7 +1254,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
 
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
-    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES} ${ALIEN_SCRIPT_SOURCES})
+    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES} ${ALIEN_SCRIPT_SOURCES})
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared Ableton::Link)
 endif()
@@ -1287,6 +1315,10 @@ if(BUILD_TESTING)
             target_sources(${target} PRIVATE src/SessionProject.cpp)
         endif()
     endforeach()
+    # INTEL-01: its dialog test reaches the assistant's key store. AlienCore has it for shared-JUCE builds.
+    if(TARGET ProjectControllerTests AND NOT ALIEN_SHARED_JUCE)
+        target_sources(ProjectControllerTests PRIVATE src/AssistantKeyStore.cpp)
+    endif()
 endif()
 
 # Timestamped MPE curves enlarge note snapshots; Debug test frames that keep several clips/editors need
@@ -1294,7 +1326,8 @@ endif()
 if(BUILD_TESTING)
     foreach(target IN ITEMS PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
             PianoRollClipboardTests PianoRollTransposeTests PianoRollSplitTests TypingPianoFocusTests
-            MidiRecordingTests ProjectMergeTests SessionProjectTests ToneEngineTests RackIntegrationTests RackPluginInstrumentTests)
+            MidiRecordingTests ProjectMergeTests SessionProjectTests ToneEngineTests RackIntegrationTests RackPluginInstrumentTests
+            SidechainTests)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()

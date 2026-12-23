@@ -135,6 +135,9 @@ public:
     std::function<void(int, int)> onClipContentChanged;
     std::function<void()> onDocumentRestored;     // undo/redo replaced the document
     std::function<void()> onBeforeSnapshot;
+    // Last word on a song before it is published to the engine (the ARA inserts take their regions out of it).
+    std::function<void(ArrangementPlayback&)> decorateSong;
+    void republishSong() { published.known = false; publishArrangement(); }
     // Autosave runs unattended while the user may be playing, so it gets its own
     // hook: the owner can decline to interrupt audio to capture plugin state.
     std::function<void()> onBeforeAutosaveSnapshot;
@@ -732,6 +735,7 @@ public:
         std::vector<std::shared_ptr<const SessionAudioClip>> audio;
         std::vector<std::shared_ptr<const PianoRollPattern>> placements;   // by doc.placementClips()
         std::vector<automation::MacroPlayback> macros;   // a macro mapping change republishes the Song
+        std::vector<automation::ChannelPlayback> channelLanes;   // and a channel moving row
         std::vector<automation::MacroLfoPlayback> lfos;   // so does a macro LFO change
     };
     bool songDiffersFromPublished() const;

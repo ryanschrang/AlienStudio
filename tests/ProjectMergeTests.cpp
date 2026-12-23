@@ -294,6 +294,45 @@ int main() {
         const auto out = merged(base, save(mine), save(theirs), 0, "a channel's macro lane");
         require(out.timeline.macroLanes == mine.timeline.macroLanes && out.bpm == 150.0, "the lane is still there");
     }
+    // Channel Rack automation lanes (format 158) name their channel: lanes on different channels are different lanes.
+    const auto channelLane = [](ProjectDocument& d, int row, automation::Parameter parameter, float value) {
+        automation::MixLane lane;
+        lane.stage = automation::MixStage::channel;
+        lane.parameter = parameter;
+        lane.channel = d.trackId(TrackRole::rack, row).value;
+        require(lane.channel != 0, "the channel has an identity");
+        lane.points.push_back({0, value, automation::Curve{}});
+        d.timeline.mixLanes.push_back(lane);
+    };
+    const auto laneOn = [](const ProjectDocument& d, int row, automation::Parameter parameter) {
+        for (const auto& lane : d.timeline.mixLanes)
+            if (lane.channel == d.trackId(TrackRole::rack, row).value && lane.parameter == parameter) return lane.points.front().value;
+        return -1.0f;
+    };
+    {
+        auto mine = open(base), theirs = open(base);
+        channelLane(mine, 0, automation::Parameter::volume, 0.25f);
+        channelLane(theirs, 1, automation::Parameter::volume, 0.5f);
+        const auto out = merged(base, save(mine), save(theirs), 0, "lanes on two channels");
+        require(out.timeline.mixLanes.size() == 2 && laneOn(out, 0, automation::Parameter::volume) == 0.25f
+                && laneOn(out, 1, automation::Parameter::volume) == 0.5f, "each channel keeps its lane");
+    }
+    // Both sides add a channel and mute it over the Song: each lane follows its own channel.
+    {
+        auto mine = open(base), theirs = open(base);
+        const auto add = [&](ProjectDocument& d, const char* name) {
+            auto next = d.channelRack;
+            require(next.addChannel(name, "builtin:kick"), "add a channel");
+            require(d.setRack(next), "set the rack");
+            channelLane(d, next.channelCount - 1, automation::Parameter::mute, 1.0f);
+        };
+        add(mine, "MineCh");
+        add(theirs, "TheirsCh");
+        const auto out = merged(base, save(mine), save(theirs), 0, "two added channels with lanes");
+        require(out.timeline.mixLanes.size() == 2, "both lanes are there");
+        for (int c = start.channelRack.channelCount; c < out.channelRack.channelCount; ++c)
+            require(laneOn(out, c, automation::Parameter::mute) == 1.0f, "each added channel has its mute lane");
+    }
     // Refusals.
     {
         const auto bad = merge("not a project", base, base);

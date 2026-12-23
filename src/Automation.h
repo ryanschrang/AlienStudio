@@ -9,10 +9,13 @@ namespace alien::automation {
 // A send's lane follows its return's slot (sendA is always return A), so removing a return never moves another's curve.
 enum class Parameter : int { volume = 0, pan = 1, sendA = 2, sendB = 3, sendC = 4, sendD = 5, sendE = 6, sendF = 7, sendG = 8, sendH = 9,
     // PARITY-15: settings of the track's built-in synth; a value is the setting's knob position, 0 to 1.
-    synthCutoff = 10, synthResonance = 11, synthFilterEnv = 12, synthDrive = 13, synthCrush = 14, synthChorus = 15 };
+    synthCutoff = 10, synthResonance = 11, synthFilterEnv = 12, synthDrive = 13, synthCrush = 14, synthChorus = 15,
+    // PARITY-33: a strip's mute switch. A stepped lane: its points are 0 (sounding) or 1 (muted) and each holds until the next.
+    mute = 16 };
 inline constexpr int synthParameterCount = 6;
-inline constexpr int parametersPerTrack = 2 + maxReturns + synthParameterCount;
-static_assert(static_cast<int>(Parameter::synthChorus) == parametersPerTrack - 1, "one send lane per return slot, then the synth's");
+inline constexpr int parametersPerTrack = 2 + maxReturns + synthParameterCount + 1;
+static_assert(static_cast<int>(Parameter::mute) == parametersPerTrack - 1, "one send lane per return slot, then the synth's, then mute");
+inline constexpr bool stepped(Parameter p) noexcept { return p == Parameter::mute; }
 inline bool validParameter(Parameter p) noexcept { return static_cast<int>(p) >= 0 && static_cast<int>(p) < parametersPerTrack; }
 inline int sendIndex(Parameter p) noexcept { return static_cast<int>(p) >= 2 && static_cast<int>(p) < 2 + maxReturns ? static_cast<int>(p) - 2 : -1; }
 // The patch key a synth lane moves; empty for a mixer lane.
@@ -73,7 +76,8 @@ inline bool validShape(const Point& p) noexcept {
     return p.handle1 == defaultHandle1 && p.handle2 == defaultHandle2;
 }
 inline bool validValue(Parameter parameter, float value) noexcept {
-    return validParameter(parameter) && std::isfinite(value) && value >= minimum(parameter) && value <= maximum(parameter);
+    return validParameter(parameter) && std::isfinite(value) && value >= minimum(parameter) && value <= maximum(parameter)
+        && (!stepped(parameter) || value == 0.0f || value == 1.0f);
 }
 struct Lane {
     int track{};
@@ -101,7 +105,7 @@ struct Lane {
             [](double at, const Point& p) { return at < static_cast<double>(p.tick); });
         if (right == points.begin()) return right->value;
         const auto& left = *(right - 1);
-        if (right == points.end() || left.curve == Curve::hold) return left.value;
+        if (right == points.end() || left.curve == Curve::hold || stepped(parameter)) return left.value;
         const double amount = (tick - static_cast<double>(left.tick)) / static_cast<double>(right->tick - left.tick);
         return static_cast<float>(interpolate(left.value, right->value, amount, left.curve, left.handle1, left.handle2));
     }

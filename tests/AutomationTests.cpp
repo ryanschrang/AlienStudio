@@ -93,5 +93,10 @@ int main() {
     check(firstManual < 1 && firstManual > 0.25f, "read bypass glides from automation toward manual");
     for (int i = 0; i < 10000; ++i) ramp.next();
     check(std::abs(ramp.next() - 0.25f) < 0.00001f, "manual target remains intact");
+    // PARITY-33: a mute lane is a switch: 0 or 1, held until the next point, never in between.
+    Lane mute{0, Parameter::mute, true, {}};
+    check(mute.put({0, 0.0f}) && mute.put({100, 1.0f}), "a mute lane takes 0 and 1");
+    check(!mute.put({50, 0.5f}) && !validValue(Parameter::mute, 0.5f), "and nothing between");
+    check(mute.valueAt(99, 0) == 0.0f && mute.valueAt(100, 0) == 1.0f, "it steps at its point, whatever the curve");
     std::puts("Automation tests passed");
 }

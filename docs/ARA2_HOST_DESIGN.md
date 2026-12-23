@@ -50,7 +50,10 @@ sequences, regions), then region updates. A region moved to another track or sou
 ## 4. Where it runs
 
 ADR-style decision: the document controller and every instance bound to it must live in **one process**. The
-sandbox worker (`AlienPluginWorker`, one process per plug-in file) already gives that for one plug-in product.
+sandbox worker (`AlienPluginWorker`) is one process per plug-in **slot**, so each ARA insert has its own document
+holding one track's regions (decided in part 5). Tracks therefore share no document and no analysis. The plug-in's
+ARA archive is kept inside that slot's saved plug-in state (an "ARA1" container), so the project format is unchanged.
+An insert is an ARA plug-in in a Session track's first effect slot; it is sandboxed whatever the sandbox option says.
 Audio access then crosses the process boundary: the worker reads sample data through a shared-memory view of the
 decoded source (the sandbox already has a shared-memory transport) rather than a call back to the host per read.
 An ARA plug-in is therefore only offered through the sandbox once part 5 below exists; the in-process path is not
@@ -68,10 +71,17 @@ used for ARA, so a crashing Melodyne cannot take the project down.
    where a track first has ARA data to keep.
 4. **Bind instances**: one instance per track whose regions the plug-in edits, bound with all roles; the track's
    insert point is the plug-in; its playback regions replace the track's own playback for those regions.
-5. **Sandbox**: document and source audio over the worker transport; restore after a worker restart.
-6. **Editor view**: the plug-in's editor (Melodyne window) opens from the clip; selection exchange.
+5. **Sandbox**: document and source audio over the worker transport; restore after a worker restart. Done:
+   `AraWire.h`, `AraSharedAudio.h`, `AraCoordinator.h`; playback, export and freeze use it (`SandboxAraTests`).
+6. **Editor view**: the plug-in's editor (Melodyne window) opens from the clip; selection exchange. Done: the worker
+   opens the window (every sandboxed plug-in gets its own editor this way, and audio has its own thread there);
+   "Edit in ARA plug-in" on a clip tells the editor which region is selected. The plug-in's selection is not read back.
 7. **Content exchange**: tempo, key and note content, so a Melodyne note edit can feed PARITY-39 (note-level editor).
-8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`.
+   Done: tempo and bars go to the plug-in; its notes are read back per region (`Session::notes`,
+   `SandboxedPlugin::araNotes`). No key is given (the Song has none), and nothing in the app uses the notes yet.
+8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`. Done: a file that leaves
+   the song keeps its source and modification deactivated for the life of the session, so undoing the delete returns the
+   plug-in's edits. This does not survive a save and reload, or a worker restart before the next state snapshot.
 
 Not planned: AAX, ARA1-only plug-ins (the SDK normalises them but we only test ARA2), stem-per-region rendering.
 

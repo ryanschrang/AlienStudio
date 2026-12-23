@@ -87,6 +87,20 @@ public:
     int midiNoteCount() const noexcept { return midiCount; }
     void clearMidiNotes() noexcept { midiCount = 0; midiSample = 0; }
     // A plugin channel's fader and pan as they glide (the same values the rack's own voices follow).
+    // PARITY-33: what the Song's channel lanes set for this block; a field not set leaves the channel's own control.
+    struct ChannelAutomation {
+        bool hasVolume{}, hasPan{}, hasMute{}, muted{};
+        float volume{}, pan{};
+    };
+    void clearAutomation() noexcept { automated = {}; }
+    ChannelAutomation* automationFor(int channel) noexcept { return channel >= 0 && channel < maxChannels ? &automated[static_cast<std::size_t>(channel)] : nullptr; }
+    // Mute and solo applied, with a mute lane standing in for the channel's own mute while it plays.
+    bool audible(const Snapshot& snap, int channel) const noexcept {
+        if (channel < 0 || channel >= snap.channelCount) return false;
+        const auto& a = automated[static_cast<std::size_t>(channel)];
+        if (!a.hasMute) return snap.audible(channel);
+        return !a.muted && (!snap.anySolo || snap.channels[static_cast<std::size_t>(channel)].solo);
+    }
     float channelGain(int channel) const noexcept { return channel >= 0 && channel < maxChannels ? gain[static_cast<std::size_t>(channel)] : 0.0f; }
     float channelPan(int channel) const noexcept { return channel >= 0 && channel < maxChannels ? pan[static_cast<std::size_t>(channel)] : 0.0f; }
 
@@ -357,6 +371,11 @@ private:
     double stepSamples{5512.5};
     std::array<float, maxChannels> gain = [] { std::array<float, maxChannels> g{}; g.fill(1.0f); return g; }();
     std::array<float, maxChannels> pan{};
+    float volumeFor(const Snapshot& snap, std::size_t c) const noexcept {
+        return (automated[c].hasVolume ? automated[c].volume : snap.channels[c].volume) / defaultChannelVolume;
+    }
+    float panFor(const Snapshot& snap, std::size_t c) const noexcept { return automated[c].hasPan ? automated[c].pan : snap.channels[c].pan; }
+    std::array<ChannelAutomation, maxChannels> automated{};
     std::array<bool, maxChannels> wasAudible = [] { std::array<bool, maxChannels> a{}; a.fill(true); return a; }();
     double sampleRate{44100.0};
     float smoothing{0.1f}, releaseCoefficient{0.99f};

@@ -191,6 +191,32 @@ static void projectSettingCommandChecks() {
             require(c.undo(), "undo the patch with effects");
         }
 
+        {   // INST-04: an operator FM patch keeps its routing, feedback and operators, and needs project format 157.
+            int base = 0;
+            while (alien::presets[static_cast<std::size_t>(base)].waveform != alien::Waveform::operators) ++base;
+            auto edited = alien::presets[static_cast<std::size_t>(base)];
+            edited.fmAlgorithm = 13; edited.fmFeedback = 0.625; edited.fmOps[5] = {7.5, -12.0, 0.25, 0.5, 1.5, 0.75, 2.5};
+            const cmd::Command withOperators = cmd::SetLiveUserPatch{base, edited};
+            const auto again = cmd::parse(cmd::name(withOperators), juce::JSON::parse(juce::JSON::toString(cmd::arguments(withOperators))), error);
+            const auto* back = again ? std::get_if<cmd::SetLiveUserPatch>(&*again) : nullptr;
+            require(back != nullptr && back->patch.fmAlgorithm == 13 && back->patch.fmFeedback == 0.625 && back->patch.fmOps == edited.fmOps,
+                    "SetLiveUserPatch keeps the operators through JSON");
+            require(commands.execute(withOperators).changed, "apply the operator patch");
+            const auto saved = alien::serializeSessionProject(alien::toProjectData(c.document()));
+            alien::SessionProjectData parsed; juce::String why;
+            require(alien::parseSessionProject(saved, parsed, why) && parsed.synthPatch.fmOps == edited.fmOps
+                    && parsed.synthPatch.fmAlgorithm == 13 && parsed.synthPatch.fmFeedback == 0.625, "the project keeps the operators");
+            auto early = juce::JSON::parse(saved);
+            early.getDynamicObject()->setProperty("version", 156);
+            why.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(early), parsed, why) && why.contains("157"),
+                    "operators before format 157 are refused");
+            auto broken = juce::JSON::parse(saved);
+            broken.getProperty("synthPatch", {}).getDynamicObject()->setProperty("fmOperators", juce::Array<juce::var>{1, 2});
+            require(!alien::parseSessionProject(juce::JSON::toString(broken), parsed, why), "a damaged operator list is refused");
+            require(c.undo(), "undo the operator patch");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));

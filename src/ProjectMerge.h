@@ -157,7 +157,8 @@ inline Signatures signatures(const Text& kind, const Var& item) {
     if (kind == "midiFxAutomation") return {tuple({"track", "device", "param"})};
     if (kind == "macroAutomation") return {tuple({"track", "macro"})};
     if (kind == "parameterAutomation") return {tuple({"instance", "parameterId"})};
-    if (kind == "mixAutomation") return {tuple({"stage", "index", "parameter"})};
+    // A Channel Rack lane (stage 3) names its channel by track id; the other strips have none.
+    if (kind == "mixAutomation") return {tuple({"stage", "index", "parameter", "track"})};
     if (kind == "slots") return {tuple({"slot"})};
     if (kind == "names") return {tuple({"name"})};
     if (kind == "folders") return {whole, tuple({"id"})};
@@ -384,7 +385,8 @@ inline void separateAddedIds(const std::array<Var, 3>& roots) {
     for (const auto& settings : items(theirs, "trackSettings")) rename(settings, "auxSource");
     for (const auto& m : items(theirs, "controllerMappings")) rename(m, "track");
     for (const auto& s : items(get(theirs, "automationLinks"), "stamps")) rename(s, "track");
-    for (const auto& lane : items(get(theirs, "timeline"), "macroAutomation")) rename(lane, "track");
+    for (const char* name : {"macroAutomation", "mixAutomation"})
+        for (const auto& lane : items(get(theirs, "timeline"), name)) rename(lane, "track");
     const auto folders = get(theirs, "trackFolders");
     for (const auto& folder : items(folders, "folders"))
         if (auto* members = get(folder, "members").getArray())

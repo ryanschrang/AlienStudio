@@ -19,6 +19,9 @@ enum class Msg : std::uint32_t {
     load = 1,       // host -> worker: VST3 description XML + optional state
     prepare = 2,    // host -> worker: sample rate + block size
     getState = 3,   // host -> worker: send the plugin's current state (answered with state, or error)
+    araDocument = 4,   // host -> worker: the ARA document of the slot's track (AraWire.h), answered ok or error
+    araNotes = 6,      // host -> worker: u32 ARA region; answered with a state frame of ara::Note, or error
+    showEditor = 5,    // host -> worker: open the plug-in window; u32 = the ARA region to select (0: none)
     ok = 100,       // worker -> host (optional PrepareInfo after prepare)
     error = 101,    // worker -> host: utf-8 reason
     state = 102,    // worker -> host: the plugin state as base64 utf-8
@@ -52,8 +55,8 @@ inline bool decode(const void* frame, std::uint32_t frameBytes, Msg& type, const
     return true;
 }
 
-// Load payload: uint32 xmlBytes, xml utf-8, uint32 stateBytes, state utf-8 (base64), uint8 instrument (0/1).
-inline std::vector<std::uint8_t> makeLoadPayload(const std::string& descriptionXml, const std::string& stateBase64, bool instrument) {
+// Load payload: uint32 xmlBytes, xml utf-8, uint32 stateBytes, state utf-8 (base64), uint8 instrument (0/1), uint8 ARA (0/1).
+inline std::vector<std::uint8_t> makeLoadPayload(const std::string& descriptionXml, const std::string& stateBase64, bool instrument, bool ara = false) {
     std::vector<std::uint8_t> payload;
     const auto appendU32 = [&](std::uint32_t v) {
         const auto at = payload.size();
@@ -71,11 +74,12 @@ inline std::vector<std::uint8_t> makeLoadPayload(const std::string& descriptionX
     if (!stateBase64.empty())
         std::memcpy(payload.data() + stateAt, stateBase64.data(), stateBase64.size());
     payload.push_back(instrument ? 1 : 0);
+    payload.push_back(ara ? 1 : 0);
     return payload;
 }
 
 inline bool parseLoadPayload(const std::uint8_t* data, std::uint32_t bytes,
-                             std::string& descriptionXml, std::string& stateBase64, bool& instrument) {
+                             std::string& descriptionXml, std::string& stateBase64, bool& instrument, bool* ara = nullptr) {
     if (data == nullptr || bytes < 9) return false;
     std::uint32_t xmlLen = 0, stateLen = 0;
     std::memcpy(&xmlLen, data, 4);
@@ -85,6 +89,7 @@ inline bool parseLoadPayload(const std::uint8_t* data, std::uint32_t bytes,
     if (static_cast<std::size_t>(9 + xmlLen + stateLen) > bytes) return false;
     stateBase64.assign(reinterpret_cast<const char*>(data + 8 + xmlLen), stateLen);
     instrument = data[8 + xmlLen + stateLen] != 0;
+    if (ara != nullptr) *ara = static_cast<std::size_t>(9 + xmlLen + stateLen) < bytes && data[9 + xmlLen + stateLen] != 0;
     return true;
 }
 
@@ -175,8 +180,8 @@ inline bool push(Sandbox& sandbox, Msg type, const void* payload, std::uint32_t 
     return sandbox.tryPushHostEvent(frame.data(), static_cast<std::uint32_t>(frame.size()));
 }
 
-inline bool pushLoad(Sandbox& sandbox, const std::string& descriptionXml, const std::string& stateBase64, bool instrument) {
-    const auto payload = makeLoadPayload(descriptionXml, stateBase64, instrument);
+inline bool pushLoad(Sandbox& sandbox, const std::string& descriptionXml, const std::string& stateBase64, bool instrument, bool ara = false) {
+    const auto payload = makeLoadPayload(descriptionXml, stateBase64, instrument, ara);
     return push(sandbox, Msg::load, payload.data(), static_cast<std::uint32_t>(payload.size()));
 }
 

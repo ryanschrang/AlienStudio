@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace alien::user_synth {
-enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison, modal };
+enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison, modal, operators };
 
 struct Control {
     const char* key;
@@ -30,6 +30,7 @@ struct Control {
             case ControlScope::pulse: return patch.waveform == Waveform::pulse;
             case ControlScope::unison: return patch.waveform == Waveform::unison;
             case ControlScope::modal: return patch.waveform == Waveform::modal;
+            case ControlScope::operators: return patch.waveform == Waveform::operators;
     }
         return false;
     }
@@ -80,7 +81,9 @@ inline constexpr std::array controls{
     Control{"fxDrive", "Drive", &Patch::fxDrive, 0, 1, 0.001, 0.5},
     Control{"fxCrush", "Bit crush", &Patch::fxCrush, 0, 1, 0.001, 0.5},
     Control{"fxChorus", "Chorus", &Patch::fxChorus, 0, 1, 0.001, 0.5},
-    Control{"fxChorusRate", "Chorus rate (Hz)", &Patch::fxChorusRate, 0.05, 5, 0.01, 1}
+    Control{"fxChorusRate", "Chorus rate (Hz)", &Patch::fxChorusRate, 0.05, 5, 0.01, 1},
+    // INST-04 operator FM (the routing and the operators themselves are below).
+    Control{"fmFeedback", "Feedback", &Patch::fmFeedback, 0, 1, 0.001, 0.5, ControlScope::operators, true}
 };
 // PARITY-15: the filter settings are written only once one of them has been changed, so other patches save as before.
 inline bool usesFilter(const Patch& patch) noexcept {
@@ -141,7 +144,8 @@ inline constexpr std::array intControls{
     IntControl{"modTarget1", "Mod 1 target", &Patch::modTarget1, 0, modtarget::count - 1},
     IntControl{"modTarget2", "Mod 2 target", &Patch::modTarget2, 0, modtarget::count - 1},
     IntControl{"modTarget3", "Mod 3 target", &Patch::modTarget3, 0, modtarget::count - 1},
-    IntControl{"modTarget4", "Mod 4 target", &Patch::modTarget4, 0, modtarget::count - 1}
+    IntControl{"modTarget4", "Mod 4 target", &Patch::modTarget4, 0, modtarget::count - 1},
+    IntControl{"fmAlgorithm", "Routing", &Patch::fmAlgorithm, 0, fm::algorithmCount - 1, ControlScope::operators}   // INST-04
 };
 // PARITY-15: the LFO and matrix settings, saved together once any of them has been changed.
 inline bool isModulationKey(std::string_view key) noexcept { return key.substr(0, 3) == "lfo" || key.substr(0, 3) == "mod"; }
@@ -160,6 +164,7 @@ inline bool written(const char* name, const Patch& patch) noexcept {
     if (key == "resonance" || key.substr(0, 6) == "filter") return usesFilter(patch);
     if (isModulationKey(key)) return usesModulation(patch);
     if (key.substr(0, 2) == "fx") return usesEffects(patch);
+    if (key == "fmFeedback") return patch.waveform == Waveform::operators;
     return true;
 }
 inline bool validInts(const Patch& patch) noexcept {
@@ -175,17 +180,41 @@ inline bool validLevels(const Patch& patch) noexcept {
     for (const auto level : patch.addLevels) if (!std::isfinite(level) || level < 0.0f || level > 1.0f) return false;
     return true;
 }
+// INST-04: each operator's settings, saved as "fmOperators" (six rows of these seven numbers) for operator FM patches.
+struct OperatorControl {
+    const char* label;
+    double fm::Operator::* field;
+    double min, max, step, midpoint;
+};
+inline constexpr std::array<OperatorControl, 7> operatorControls{{
+    {"Operator ratio", &fm::Operator::ratio, 0.25, 32, 0.01, 4},
+    {"Operator detune (cents)", &fm::Operator::detune, -100, 100, 0.1, 0},
+    {"Operator level", &fm::Operator::level, 0, 1, 0.001, 0.5},
+    {"Operator attack (s)", &fm::Operator::attack, 0, 10, 0.001, 0.1},
+    {"Operator decay (s)", &fm::Operator::decay, 0, 10, 0.001, 0.5},
+    {"Operator sustain", &fm::Operator::sustain, 0, 1, 0.001, 0.5},
+    {"Operator release (s)", &fm::Operator::release, 0, 10, 0.001, 0.4}
+}};
+inline bool validOperators(const Patch& patch) noexcept {
+    for (const auto& op : patch.fmOps)
+        for (const auto& control : operatorControls) {
+            const double value = op.*control.field;
+            if (!std::isfinite(value) || value < control.min || value > control.max) return false;
+        }
+    return true;
+}
+
 // Editable continuous fields only: waveform and other factory fields come from `base`.
 inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
     for (const auto& control : controls)
         if (a.*control.field != b.*control.field) return false;
     for (const auto& control : intControls)
         if (a.*control.field != b.*control.field) return false;
-    return a.addLevels == b.addLevels && a.wtUser == b.wtUser;
+    return a.addLevels == b.addLevels && a.fmOps == b.fmOps && a.wtUser == b.wtUser;
 }
 
 inline bool validLive(int base, const Patch& patch) noexcept {
-    if (base < 0 || base >= presetCount || !validLevels(patch) || !validInts(patch)) return false;
+    if (base < 0 || base >= presetCount || !validLevels(patch) || !validOperators(patch) || !validInts(patch)) return false;
     for (const auto& control : controls) {
         const auto value = patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;

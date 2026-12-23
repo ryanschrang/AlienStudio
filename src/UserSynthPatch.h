@@ -12,6 +12,35 @@ inline void writeLevels(juce::DynamicObject& object, const Patch& patch) {
     for (const auto level : patch.addLevels) levels.add(static_cast<double>(level));
     object.setProperty(levelsKey, levels);
 }
+// INST-04: the operators of an operator FM patch.
+inline constexpr const char* operatorsKey = "fmOperators";
+inline void writeOperators(juce::DynamicObject& object, const Patch& patch) {
+    if (patch.waveform != Waveform::operators) return;
+    juce::Array<juce::var> operators;
+    for (const auto& op : patch.fmOps) {
+        juce::Array<juce::var> row;
+        for (const auto& control : operatorControls) row.add(op.*control.field);
+        operators.add(row);
+    }
+    object.setProperty(operatorsKey, operators);
+}
+// False when "fmOperators" is present but is not six rows of seven numbers in range (an absent one is fine).
+inline bool readOperators(const juce::var& value, Patch& patch) {
+    if (!value.hasProperty(operatorsKey)) return true;
+    const auto* operators = value.getProperty(operatorsKey, {}).getArray();
+    if (!operators || operators->size() != fm::operators) return false;
+    for (std::size_t i = 0; i < patch.fmOps.size(); ++i) {
+        const auto* row = (*operators)[static_cast<int>(i)].getArray();
+        if (!row || row->size() != static_cast<int>(operatorControls.size())) return false;
+        for (std::size_t k = 0; k < operatorControls.size(); ++k) {
+            const auto& entry = (*row)[static_cast<int>(k)];
+            if (!entry.isDouble() && !entry.isInt()) return false;
+            patch.fmOps[i].*operatorControls[k].field = static_cast<double>(entry);
+        }
+    }
+    return validOperators(patch);
+}
+
 // False when "addLevels" is present but is not eight numbers from 0 to 1 (an absent one is fine).
 inline bool readLevels(const juce::var& value, Patch& patch) {
     if (!value.hasProperty(levelsKey)) return true;
@@ -89,7 +118,7 @@ struct Preset {
 };
 
 inline bool valid(const Preset& preset) noexcept {
-    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch) || !validInts(preset.patch)) return false;
+    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch) || !validOperators(preset.patch) || !validInts(preset.patch)) return false;
     if (preset.patch.wtUser != 0 && wavetable::userTables().get(preset.patch.wtUser) == nullptr) return false;
     for (const auto& control : controls) {
         const auto value = preset.patch.*control.field;
@@ -121,7 +150,7 @@ inline std::optional<std::vector<Preset>> load(const juce::File& file) {
             if (!value.isDouble() && !value.isInt()) return std::nullopt;
             preset.patch.*control.field = static_cast<double>(value);
         }
-        if (!readLevels(entry, preset.patch) || !readInts(entry, preset.patch) || !readTable(entry, preset.patch) || !valid(preset)) return std::nullopt;
+        if (!readLevels(entry, preset.patch) || !readOperators(entry, preset.patch) || !readInts(entry, preset.patch) || !readTable(entry, preset.patch) || !valid(preset)) return std::nullopt;
         result.push_back(std::move(preset));
     }
     return result;
@@ -138,6 +167,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         object->setProperty("base", preset.base);
         for (const auto& control : controls) if (written(control.key, preset.patch)) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);
+        writeOperators(*object, preset.patch);
         writeInts(*object, preset.patch);
         writeTable(*object, preset.patch);
         data.add(value);
@@ -154,6 +184,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     object->setProperty("base", base);
     for (const auto& control : controls) if (written(control.key, patch)) object->setProperty(control.key, patch.*control.field);
     writeLevels(*object, patch);
+    writeOperators(*object, patch);
     writeInts(*object, patch);
     writeTable(*object, patch);
     return value;
@@ -174,7 +205,7 @@ inline std::optional<Preset> fromVar(const juce::var& value) {
         if (!field.isDouble() && !field.isInt()) return std::nullopt;
         preset.patch.*control.field = static_cast<double>(field);
     }
-    if (!readLevels(value, preset.patch) || !readInts(value, preset.patch) || !readTable(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
+    if (!readLevels(value, preset.patch) || !readOperators(value, preset.patch) || !readInts(value, preset.patch) || !readTable(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
     return preset;
 }
 

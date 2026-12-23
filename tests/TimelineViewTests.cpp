@@ -2741,7 +2741,7 @@ static void sendAutomationEditorChecks() {
     editor->setSize(900, 180);
     auto* target = childNamed<juce::ComboBox>(*editor, "Automation parameter");
     auto* read = childNamed<juce::TextButton>(*editor, "Automation read");
-    require(target != nullptr && target->getNumItems() == 6 + 8 + 6 && read != nullptr, "all send targets, the synth's settings, the rack's eight macros and Read are offered");
+    require(target != nullptr && target->getNumItems() == 7 + 8 + 6 && read != nullptr, "all send targets, the synth's settings, the rack's eight macros and Read are offered");
     for (int k = 0; k < 4; ++k) {
         target->setSelectedId(3 + k, juce::sendNotificationSync);
         // Top and bottom of the graph are unity and off for sends.
@@ -3296,6 +3296,7 @@ static void inlineAutomationAlignment() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
+    chordSuggestionViewChecks();
     trackHeightChecks();
     perTrackHeightChecks();
     trackFolderViewChecks();
