@@ -2899,6 +2899,8 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
         else if (controller == 7) trackSynths[track].setVolume(synthChannel, value);         // PARITY-06
         else if (controller == 11) trackSynths[track].setExpressionLevel(synthChannel, value);
         else if (controller == 64) trackSynths[track].setSustain(synthChannel, value);
+        else if (alien::MidiControllerPoint::isPolyPressure(controller))   // PARITY-41
+            trackSynths[track].setKeyPressure(synthChannel, alien::MidiControllerPoint::polyKey(controller), value);
     };
     if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
     if ((control.channels & ~1u) != 0) apply(0);
