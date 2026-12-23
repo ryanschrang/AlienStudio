@@ -39,7 +39,7 @@ public:
         for (int i = 0; i < types.size(); ++i) {
             const auto& d = types.getReference(i);
             // VST3 categories arrive as "Fx|Reverb".
-            scanned.push_back({i + 1, d.name, d.manufacturerName, d.category.replace("|", " / "), d.pluginFormatName, d.isInstrument, false, isBlocked && isBlocked(d)});
+            scanned.push_back({i + 1, d.name, d.manufacturerName, d.category.replace("|", " / "), d.hasARAExtension ? d.pluginFormatName + " ARA" : d.pluginFormatName, d.isInstrument, false, isBlocked && isBlocked(d)});
         }
         std::stable_sort(scanned.begin(), scanned.end(), [](const Entry& a, const Entry& b) { return a.name.compareNatural(b.name) < 0; });
         rows.insert(rows.end(), scanned.begin(), scanned.end());

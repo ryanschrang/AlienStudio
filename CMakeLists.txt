@@ -13,6 +13,16 @@ FetchContent_MakeAvailable(JUCE)
 # CLAP (MIT, header-only): the C headers the CLAP host and the test CLAP plugin are written against (PARITY-38).
 FetchContent_Declare(Clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(Clap)
+# ARA 2 (Apache-2.0, PARITY-38): JUCE's host classes for VST3 and AU are compiled against the SDK's API and Library
+# (docs/ARA2_HOST_DESIGN.md). ARA_Examples holds the SDK's test plug-in, built for the tests further down.
+option(ALIEN_PLUGINHOST_ARA "Host ARA 2 plug-ins (fetches the Apache-2.0 ARA SDK)" ON)
+if(ALIEN_PLUGINHOST_ARA AND (WIN32 OR APPLE))
+    FetchContent_Declare(AraSdk GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git GIT_TAG releases/2.3.0 GIT_SHALLOW TRUE
+        GIT_SUBMODULES ARA_API ARA_Library ARA_Examples)
+    FetchContent_MakeAvailable(AraSdk)
+    juce_set_ara_sdk_path("${arasdk_SOURCE_DIR}")
+    include_directories(SYSTEM "${arasdk_SOURCE_DIR}")
+endif()
 # Ableton Link is header-only. Populate the pinned source without enabling its
 # example targets (which can download the Steinberg ASIO SDK on Windows).
 FetchContent_Declare(AbletonLink GIT_REPOSITORY https://github.com/Ableton/link.git
@@ -62,10 +72,13 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
-# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA remains deferred.
+# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
 if(APPLE)
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
+endif()
+if(ALIEN_PLUGINHOST_ARA AND (WIN32 OR APPLE))
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_ARA=1)
 endif()
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
@@ -268,6 +281,32 @@ if(BUILD_TESTING)
     target_compile_definitions(SessionProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(SessionProjectTests PRIVATE juce::juce_core)
     add_test(NAME SessionProjectTests COMMAND SessionProjectTests)
+    add_executable(ForeignProjectTests tests/ForeignProjectTests.cpp)
+    target_include_directories(ForeignProjectTests PRIVATE src)
+    target_compile_definitions(ForeignProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(ForeignProjectTests PRIVATE juce::juce_core)
+    add_test(NAME ForeignProjectTests COMMAND ForeignProjectTests)
+    add_executable(DawProjectTests tests/DawProjectTests.cpp)
+    target_include_directories(DawProjectTests PRIVATE src)
+    target_compile_definitions(DawProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(DawProjectTests PRIVATE juce::juce_core)
+    add_test(NAME DawProjectTests COMMAND DawProjectTests)
+    add_executable(DawProjectExportTests tests/DawProjectExportTests.cpp)
+    target_include_directories(DawProjectExportTests PRIVATE src)
+    target_compile_definitions(DawProjectExportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(DawProjectExportTests PRIVATE juce::juce_core)
+    add_test(NAME DawProjectExportTests COMMAND DawProjectExportTests)
+    add_executable(AbletonImportTests tests/AbletonImportTests.cpp)
+    target_include_directories(AbletonImportTests PRIVATE src)
+    target_compile_definitions(AbletonImportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(AbletonImportTests PRIVATE juce::juce_core)
+    add_test(NAME AbletonImportTests COMMAND AbletonImportTests)
+    add_executable(FlStudioImportTests tests/FlStudioImportTests.cpp)
+    target_include_directories(FlStudioImportTests PRIVATE src)
+    target_compile_definitions(FlStudioImportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
+        ALIEN_FLP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/flp")
+    target_link_libraries(FlStudioImportTests PRIVATE juce::juce_core)
+    add_test(NAME FlStudioImportTests COMMAND FlStudioImportTests)
     add_executable(AudioClipImportTests tests/AudioClipImportTests.cpp)
     target_include_directories(AudioClipImportTests PRIVATE src tests)
     target_compile_definitions(AudioClipImportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -848,6 +887,31 @@ if(BUILD_TESTING)
         target_link_libraries(SandboxPluginTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME SandboxPluginTests COMMAND SandboxPluginTests "$<TARGET_FILE:AlienPluginWorker>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(SandboxPluginTests PROPERTIES TIMEOUT 300)
+
+        # The ARA SDK's own test plug-in (PARITY-38), as VST3. It needs Steinberg's whole VST3 SDK (MIT since 3.8), which only
+        # this test build fetches. Built as an external project: the SDK's CMake changes global settings, and by default
+        # ARA_Examples installs its plug-ins into the system's plug-in folders, which is switched off here.
+        if(ALIEN_PLUGINHOST_ARA AND WIN32)
+            FetchContent_Declare(Vst3Sdk GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git GIT_TAG v3.8.0_build_66 GIT_SHALLOW TRUE
+                GIT_SUBMODULES base cmake pluginterfaces public.sdk SOURCE_SUBDIR headers-only)
+            FetchContent_MakeAvailable(Vst3Sdk)
+            include(ExternalProject)
+            ExternalProject_Add(AraTestPlugIn
+                SOURCE_DIR "${arasdk_SOURCE_DIR}/ARA_Examples"
+                BINARY_DIR "${CMAKE_BINARY_DIR}/ara-examples"
+                CMAKE_ARGS "-DARA_VST3_SDK_DIR=${vst3sdk_SOURCE_DIR}" -DARA_SETUP_DEBUGGING=OFF
+                    -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+                BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --target ARATestPlugInVST3 --parallel 1
+                INSTALL_COMMAND "")
+
+            add_executable(AraHostTests tests/AraHostTests.cpp)
+            add_dependencies(AraHostTests AraTestPlugIn AlienTestPlugin_VST3)
+            target_include_directories(AraHostTests PRIVATE src)
+            target_compile_definitions(AraHostTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
+            target_link_libraries(AraHostTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+            add_test(NAME AraHostTests COMMAND AraHostTests "${CMAKE_BINARY_DIR}/ara-examples" $<CONFIG> "${ALIEN_TEST_VST3_FILE}")
+            set_tests_properties(AraHostTests PROPERTIES TIMEOUT 300)
+        endif()
     endif()
 endif()
 
@@ -1198,7 +1262,7 @@ if(BUILD_TESTING)
         SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
-        PianoRollGhostNotesTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
+        AbletonImportTests DawProjectExportTests DawProjectTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
