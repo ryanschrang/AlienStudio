@@ -253,6 +253,18 @@ static void archive() {
     const juce::File audio(p.tracks[0].clips[0].audioFile);
     require(audio.getParentDirectory() == media && audio.loadFileAsString() == "RIFFdata", "audio is extracted inside the media folder only");
     require(!root.getSiblingFile("escape.wav").existsAsFile() && !root.getChildFile("escape.wav").existsAsFile(), "no path escape");
+    require(!dp::usableOutsidePath("\\\\server\\share\\a.wav") && !dp::usableOutsidePath("//server/share/a.wav"),
+            "a network path is never touched");
+    require(dp::usableOutsidePath("Samples/a.wav") && !dp::usableOutsidePath("Samples/a.exe"), "only audio files");
+    {
+        const juce::String bomb = R"(<!DOCTYPE p [<!ENTITY a "aaaaaaaaaa">]><Project version="1.0"/>)";
+        juce::ZipFile::Builder builder;
+        builder.addEntry(new juce::MemoryInputStream(bomb.toRawUTF8(), bomb.getNumBytesAsUTF8(), true), 6, "project.xml", juce::Time::getCurrentTime());
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        require(out.openedOk() && builder.writeToStream(out, nullptr), "write archive");
+    }
+    require(!dp::open(file, media, {}, p, error), "entity declarations are refused");
     require(file.replaceWithText("not a zip") && !dp::open(file, media, {}, p, error) && error.isNotEmpty(), "damaged file refused");
     root.deleteRecursively();
 }
