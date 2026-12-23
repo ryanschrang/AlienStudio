@@ -122,6 +122,70 @@ int main(int argc, char** argv) {
         check(session->hasNotes(11), "with the analysis (nothing else could have delivered it: no model update was processed)");
         check(!session->load({}), "an empty archive is refused");
     }
+    // Playback: an instance bound to a track renders that track's unmuted regions from the document.
+    {
+        struct Head final : juce::AudioPlayHead {
+            juce::int64 at{};
+            juce::Optional<PositionInfo> getPosition() const override {
+                PositionInfo info;
+                info.setTimeInSamples(at); info.setTimeInSeconds(static_cast<double>(at) / 48000.0);
+                info.setIsPlaying(true);
+                return info;
+            }
+        } head;
+        std::unique_ptr<juce::AudioPluginInstance> player;
+        for (auto* format : formats.getFormats())
+            if (format->getName() == ara.pluginFormatName) player = format->createInstanceFromDescription(ara, 48000.0, 256, why);
+        check(player != nullptr, "a second instance loads: " + why);
+        if (player == nullptr) return 1;
+        auto session = ara::Session::create(*player, "Test song", supply, why);
+        check(session != nullptr, "a controller for playback: " + why);
+        if (session == nullptr) return 1;
+        session->apply(song);
+        check(session->rendered().empty(), "nothing is taken from the host before an instance is bound");
+        check(session->bind(*player, 0, why), "the instance becomes track 0's renderer: " + why);
+        check(session->rendered() == std::vector<std::uint32_t>{1}, "and renders its region");
+
+        // The largest difference from the source over one block at `position`, or the peak where silence is due.
+        const auto play = [&](juce::int64 position, bool fromSource) {
+            player->setPlayHead(&head);
+            player->setNonRealtime(true);
+            player->prepareToPlay(48000.0, 256);
+            head.at = position;
+            juce::AudioBuffer<float> block(juce::jmax(player->getTotalNumInputChannels(), player->getTotalNumOutputChannels()), 256);
+            block.clear();
+            juce::MidiBuffer midi;
+            player->processBlock(block, midi);
+            float worst = 0.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 256; ++i) {
+                    const float due = fromSource ? samples->getSample(c, static_cast<int>(position) + i) : 0.0f;
+                    worst = std::max(worst, std::abs(block.getSample(c, i) - due));
+                }
+            player->releaseResources();
+            return worst;
+        };
+        check(play(4800, true) < 1.0e-4f, "the bound instance plays the region's audio");
+        check(play(96000, false) == 0.0f, "and nothing outside the region");
+
+        auto muted = song;
+        muted.regions[0].muted = true;
+        session->apply(muted);
+        check(session->rendered().empty() && play(4800, false) == 0.0f, "a muted region is not rendered");
+
+        auto added = song;
+        added.regions.push_back({2, 11, 0, 0.0, 0.5, 2.0, 0.5, false});
+        session->apply(added);
+        check(session->rendered() == std::vector<std::uint32_t>{1, 2}, "a region added to the track joins the renderer");
+        session->apply({});
+        check(session->rendered().empty() && play(4800, false) == 0.0f, "removed regions leave it");
+
+        session->apply(song);
+        session->unbind(*player);
+        check(session->rendered().empty(), "an unbound instance takes nothing");
+        session.reset();
+        player.reset();
+    }
     instance.reset();
 
     if (failures == 0) std::cout << "ARA host passed\n";
