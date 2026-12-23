@@ -354,17 +354,21 @@ public:
         return menu;
     }
     // PARITY-37: the Patcher drawn. The view follows the rack while it is open and edits through onPatcher.
-    std::unique_ptr<PatcherView> makePatcherView() {
-        auto view=std::make_unique<PatcherView>();
+    std::unique_ptr<PatcherPane> makePatcherView() {
+        auto pane=std::make_unique<PatcherPane>();
         juce::Component::SafePointer<PluginPanel> safe(this);
-        view->onEdit=[safe](int op,int from,int to,double gain){ if(safe&&safe->onPatcher)safe->onPatcher(op,from,to,gain); };
-        view->setGraph(parallelRack.patch,effectNames);
-        view->setSize(std::clamp(view->preferredWidth(),340,1100),std::clamp(view->preferredHeight(),120,620));
-        openPatcher=view.get();
-        return view;
+        pane->view().onEdit=[safe](int op,int from,int to,double gain){ if(safe&&safe->onPatcher)safe->onPatcher(op,from,to,gain); };
+        pane->setGraph(parallelRack.patch,effectNames);
+        openPatcher=pane.get();
+        return pane;
     }
     void showPatcherView() {
-        juce::CallOutBox::launchAsynchronously(makePatcherView(),parallel.getScreenBounds(),nullptr);
+        auto pane=makePatcherView();
+        const auto anchor=parallel.getScreenBounds();
+        // Leave room on the screen for the call-out box's own edge and arrow.
+        if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(anchor))
+            pane->setLimit(display->userArea.getWidth()-60,display->userArea.getHeight()-60);
+        juce::CallOutBox::launchAsynchronously(std::move(pane),anchor,nullptr);
     }
     void showParallelMenu() {
         juce::Component::SafePointer<PluginPanel> safe(this);
@@ -1049,7 +1053,7 @@ private:
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     juce::StringArray effectNames;
-    juce::Component::SafePointer<PatcherView> openPatcher;
+    juce::Component::SafePointer<PatcherPane> openPatcher;
     bool shownTrack{}; int shownPostFader{};   // REQ-27
     PluginBrowser browser;
     PluginLibraryView library;
