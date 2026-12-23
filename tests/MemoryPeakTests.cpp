@@ -728,6 +728,9 @@ static void rackQueueTests() {
             // SynthEngine's Patch gains the user table's slot number.
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * (alien::SynthEngine::maxVoices * (sizeof(const float*) + sizeof(int) + 4) + 2 * sizeof(alien::Patch))
+            // INST-04: every synth voice holds six operators' phase, ratio, level, depth and envelope, plus feedback state.
+            + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
+                * alien::SynthEngine::maxVoices * (6 * (4 * sizeof(double) + sizeof(alien::Envelope)) + 6 * sizeof(double))
             // PARITY-06: every SynthEngine holds per-channel volume, expression and sustain-pedal state.
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * alien::SynthEngine::controllerStateBytes

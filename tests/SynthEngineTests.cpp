@@ -1227,7 +1227,103 @@ static void channelControllerTests() {
     std::cout << "Built-in synth volume, expression and sustain pedal passed\n";
 }
 
+namespace {
+using namespace alien;
+// INST-04: operator FM. Every routing, against its own table written here ("2>1" is operator 2 modulating operator 1;
+// the list after ';' is what is heard).
+static std::vector<float> operatorRender(const Patch& patch, int samples, int releaseAt = -1) {
+    SynthEngine synth; synth.prepare(48000.0); synth.setPatch(patch); synth.noteOn(57, 1.0f);
+    std::vector<float> out;
+    for (int i = 0; i < samples; ++i) { if (i == releaseAt) synth.noteOff(57); out.push_back(synth.nextSample()); }
+    return out;
+}
+static Patch operatorPatch(int algorithm) {
+    Patch p{Waveform::operators, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    p.fmAlgorithm = algorithm;
+    for (auto& op : p.fmOps) op = {1.0, 0.0, 0.0, 0.001, 0.01, 1.0, 0.05};
+    return p;
+}
+static double difference(const std::vector<float>& a, const std::vector<float>& b) {
+    double sum = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) sum += std::abs(static_cast<double>(a[i] - b[i]));
+    return sum;
+}
+static void operatorFmTests() {
+    static constexpr const char* expected[]{
+        "2>1 3>2 4>3;1", "2>1 3>2 4>2;1", "2>1 3>2 4>1;1", "2>1 3>1 4>3;1", "2>1 4>3;13", "4>1 4>2 4>3;123", "4>3;123", ";1234",
+        "2>1 3>2 4>3 5>4 6>5;1", "2>1 3>2 5>4 6>5;14", "2>1 4>3 6>5;135", "2>1 4>3 5>4 6>5;13", "6>1 6>2 6>3 6>4 6>5;12345",
+        "2>1 3>1 4>1 5>1 6>1;1", "2>1;13456", ";123456"};
+    require(fm::algorithmCount == 16, "sixteen routings");
+    for (int a = 0; a < fm::algorithmCount; ++a) {
+        const std::string spec = expected[a];
+        const auto semicolon = spec.find(';');
+        const std::string heard = spec.substr(semicolon + 1), edges = spec.substr(0, semicolon);
+        const int count = a < 8 ? 4 : 6;
+        require(fm::algorithms[static_cast<std::size_t>(a)].operators == count, "4- then 6-operator routings");
+        for (int c = 0; c < count; ++c) {
+            auto alone = operatorPatch(a); alone.fmOps[static_cast<std::size_t>(c)].level = 1.0;
+            const bool carrier = heard.find(static_cast<char>('1' + c)) != std::string::npos;
+            const auto base = operatorRender(alone, 2000);
+            require((difference(base, std::vector<float>(2000, 0.0f)) > 0.5) == carrier, "exactly the carriers are heard");
+            for (int m = 0; m < count && carrier; ++m) {
+                if (m == c) continue;
+                auto both = alone; both.fmOps[static_cast<std::size_t>(m)] = {2.0, 0.0, 0.5, 0.001, 0.01, 1.0, 0.05};
+                const std::string edge{static_cast<char>('1' + m), '>', static_cast<char>('1' + c)};
+                const bool changes = edges.find(edge) != std::string::npos || heard.find(static_cast<char>('1' + m)) != std::string::npos;
+                require((difference(base, operatorRender(both, 2000)) > 0.01) == changes, "operator routing");
+            }
+        }
+    }
+    // Operators 5 and 6 do not exist in a 4-operator routing.
+    auto four = operatorPatch(7); four.fmOps[4].level = 1.0; four.fmOps[5].level = 1.0;
+    require(difference(operatorRender(four, 500), std::vector<float>(500, 0.0f)) == 0.0, "four operators only");
+
+    // One carrier alone is a plain sine.
+    auto one = operatorPatch(8); one.fmOps[0].level = 1.0; one.fmOps[0].attack = 0.0;
+    Patch sine{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    require(difference(operatorRender(one, 4000), operatorRender(sine, 4000)) < 0.05, "a lone operator is a sine");
+
+    // Feedback works on the last operator of the routing.
+    auto loop = operatorPatch(15); loop.fmOps[5].level = 1.0;
+    auto fed = loop; fed.fmFeedback = 0.8;
+    require(difference(operatorRender(loop, 2000), operatorRender(fed, 2000)) > 1.0, "feedback");
+
+    // A modulator with its own envelope dies away: a stack that has decayed is the carrier alone.
+    auto plucked = operatorPatch(8); plucked.fmOps[0].level = 1.0;
+    auto bright = plucked; bright.fmOps[1] = {2.0, 0.0, 0.7, 0.001, 0.02, 0.0, 0.05};
+    const auto with = operatorRender(bright, 24000), without = operatorRender(plucked, 24000);
+    require(difference({with.begin(), with.begin() + 960}, {without.begin(), without.begin() + 960}) > 1.0, "bright attack");
+    require(difference({with.begin() + 12000, with.end()}, {without.begin() + 12000, without.end()}) < 0.01, "then plain");
+
+    // Releasing the note releases the operators: a held modulator fades once the key lifts.
+    auto held = bright; held.release = 2.0; held.fmOps[0].release = 2.0; held.fmOps[1] = {2.0, 0.0, 0.7, 0.001, 0.01, 1.0, 0.01};
+    auto heldPlain = held; heldPlain.fmOps[1].level = 0.0;
+    const auto released = operatorRender(held, 9600, 2400), releasedPlain = operatorRender(heldPlain, 9600, 2400);
+    require(difference({released.begin() + 4800, released.end()}, {releasedPlain.begin() + 4800, releasedPlain.end()}) < 0.01,
+            "operator release");
+
+    // Values out of range are held in range, and playing allocates nothing.
+    auto wild = operatorPatch(999); wild.fmFeedback = 1.0e9;
+    for (auto& op : wild.fmOps) op = {1.0e9, 1.0e9, 9.0, -1.0, -1.0, 5.0, -1.0};
+    for (const float v : operatorRender(wild, 4000)) require(std::isfinite(v) && std::abs(v) <= 1.0f, "bounded");
+    SynthEngine synth; synth.prepare(48000.0);
+    int operatorPresets = 0;
+    for (int i = 0; i < presetCount; ++i) {
+        if (presets[static_cast<std::size_t>(i)].waveform != Waveform::operators) continue;
+        ++operatorPresets;
+        const auto before = allocations;
+        synth.allSoundOff(); synth.setPatch(presets[static_cast<std::size_t>(i)]);
+        for (int n = 0; n < 16; ++n) synth.noteOn(40 + n * 3, 0.9f);
+        double e = 0; for (int s = 0; s < 4800; ++s) e += std::abs(synth.nextSample());
+        synth.noteOff(40);
+        require(allocations == before && e > 1.0, "the operator presets sound without allocating");
+    }
+    require(operatorPresets >= 5, "operator presets");
+}
+} // namespace
+
 int main() {
+    operatorFmTests();
     using namespace alien;
     controllerSmoothingTests();
     mpeInstrumentTests();
@@ -1319,11 +1415,11 @@ int main() {
         const double quiet = energy(synth, 4096);
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
-        // FM (INST-04) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
+        // FM (INST-04, two-operator and operator FM) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
         // Drums (INST-06) also start higher with velocity, additive notes (INST-04) darker when soft, and plucked and
         // bowed strings (INST-05) brighter when harder.
         if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal || patch.waveform == Waveform::drum
-            || patch.waveform == Waveform::additive || patch.waveform == Waveform::string)
+            || patch.waveform == Waveform::additive || patch.waveform == Waveform::string || patch.waveform == Waveform::operators)
             require(quiet > 0 && loud > 2 * quiet, "velocity makes FM, struck and drum notes louder");
         else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
