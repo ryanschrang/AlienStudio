@@ -1224,6 +1224,10 @@ if(BUILD_TESTING)
             target_sources(${target} PRIVATE src/SessionProject.cpp)
         endif()
     endforeach()
+    # INTEL-01: its dialog test reaches the assistant's key store. AlienCore has it for shared-JUCE builds.
+    if(TARGET ProjectControllerTests AND NOT ALIEN_SHARED_JUCE)
+        target_sources(ProjectControllerTests PRIVATE src/AssistantKeyStore.cpp)
+    endif()
 endif()
 
 # Timestamped MPE curves enlarge note snapshots; Debug test frames that keep several clips/editors need
