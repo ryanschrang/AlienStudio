@@ -261,6 +261,36 @@ struct Reader {
         clip.notes.push_back(note);
     }
 
+    // Controllers, bend and pressure written inside a clip.
+    void expression(const juce::XmlElement& e, foreign::Clip& clip, double shift, double from, double to) {
+        const auto* target = e.getChildByName("Target");
+        if (target == nullptr) return;
+        const auto kind = target->getStringAttribute("expression");
+        int controller = -1;
+        if (kind == "channelController") {
+            const int cc = target->getIntAttribute("controller", -1);
+            if (cc >= 0 && cc < 128) controller = cc;
+        } else if (kind == "pitchBend") controller = MidiControllerPoint::pitchBend;
+        else if (kind == "channelPressure") controller = MidiControllerPoint::channelPressure;
+        else if (kind == "programChange") controller = MidiControllerPoint::programChange;
+        else if (kind == "polyPressure") {
+            const int key = target->getIntAttribute("key", -1);
+            if (key >= 0 && key < 128) controller = MidiControllerPoint::polyPressure(key);
+        }
+        if (controller < 0) { say("Some note expression was left out."); return; }
+        const bool normalized = e.getStringAttribute("unit") == "normalized";
+        for (const auto* point : e.getChildIterator()) {
+            if (!point->hasTagName("RealPoint") && !point->hasTagName("IntegerPoint")) continue;
+            if (++items > maxItems) break;
+            const double at = number(*point, "time") + shift;
+            if (at < from - 1.0e-9 || at >= to - 1.0e-9) continue;
+            double value = number(*point, "value");
+            if (normalized) value *= MidiControllerPoint::maxValue(controller);
+            clip.controllers.push_back({at, controller, static_cast<int>(std::lround(std::clamp(
+                value, 0.0, static_cast<double>(MidiControllerPoint::maxValue(controller)))))});
+        }
+    }
+
     // The content element of a clip, or of a lanes element, into `clip`. `shift` moves it into the outer clip's
     // content time and [from, to) is the part of that time the nesting clips show.
     void content(const juce::XmlElement& e, foreign::Clip& clip, double shift, double from, double to, bool seconds, int depth) {
@@ -295,6 +325,8 @@ struct Reader {
         } else if (tag == "Audio") {
             media(e, clip);
             clip.audioOffsetSeconds = std::max(0.0, -shift);
+        } else if (tag == "Points") {
+            if (!seconds) expression(e, clip, shift, from, to);
         } else if (tag == "Video") {
             say("Video clips were not imported.");
         }
