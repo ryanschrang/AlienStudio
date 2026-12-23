@@ -3,7 +3,7 @@ title: Video reference track, SMPTE timecode ruler and scoring workflow
 agent: claude
 branch: claude/parity-43-video
 status: in-progress
-pr: 
+pr: 1071
 cloud-agent: 
 files: src/Timecode.h, src/Video*.h, src/Timeline.h, src/TimelineView.h, src/SessionProject.h, src/ProjectController.{h,cpp}, src/MainComponent.h, src/ApplicationToolbar.h, CMakeLists.txt, tests/
 format-bump: 159

@@ -211,6 +211,10 @@ if(BUILD_TESTING)
     target_include_directories(ChordSuggestTests PRIVATE src)
     add_test(NAME ChordSuggestTests COMMAND ChordSuggestTests)
 
+    add_executable(TimecodeTests tests/TimecodeTests.cpp)
+    target_include_directories(TimecodeTests PRIVATE src)
+    add_test(NAME TimecodeTests COMMAND TimecodeTests)
+
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
     add_test(NAME SynthEngineTests COMMAND SynthEngineTests)
