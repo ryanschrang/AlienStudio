@@ -76,7 +76,7 @@ int main() {
         alien::prefs::Appearance englishAppearance;
         alien::AppearancePanel panel(englishAppearance, alien::keys::Keymap::stock());
         require(panel.languageBox().getNumItems() == 2, "AppearancePanel lists English and Español");
-        require(panel.themeBox().getNumItems() == 10, "AppearancePanel still lists themes plus custom skin");
+        require(panel.themeBox().getNumItems() == static_cast<int>(alien::prefs::builtinThemes.size()) + 1, "AppearancePanel still lists themes plus custom skin");
     }
 
     // Every catalogue id must resolve in both languages (Spanish may fall back to English).
