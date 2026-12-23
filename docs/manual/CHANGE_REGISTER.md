@@ -1,10 +1,13 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 65906d7f (December 23, 2026).
-All 869 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to ba541a32 (December 23, 2026).
+All 872 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-23 | [#1081](https://github.com/ryanschrang/AlienStudio/pull/1081) / ba541a32 | Docs: tempo lane, and screenshots without the on-screen keyboard • claude/user-docs-tempo-lane-screenshots |
+| 2026-12-23 | [#1080](https://github.com/ryanschrang/AlienStudio/pull/1080) / 6aa75d7f | Merge remote-tracking branch 'origin/main' into claude/parity-38-ara-to-midi • claude/parity-38-ara-to-midi |
+| 2026-12-23 | [#1079](https://github.com/ryanschrang/AlienStudio/pull/1079) / de487b91 | PARITY-37: drawn Patcher view • claude/parity-37-patcher-view |
 | 2026-12-23 | [#1078](https://github.com/ryanschrang/AlienStudio/pull/1078) / 65906d7f | Docs: cover video, clip editor, ARA, operator FM and new lanes; main 12dfee8d • claude/user-docs-dec-23 |
 | 2026-12-23 | [#1077](https://github.com/ryanschrang/AlienStudio/pull/1077) / 5e103f74 | PARITY-33: tempo lane under the Song view • claude/parity-33-tempo-lane |
 | 2026-12-23 | [#1056](https://github.com/ryanschrang/AlienStudio/pull/1056) / 12dfee8d | Merge origin/main into claude/parity-42-merge; merge Channel Rack automation lanes by channel • claude/parity-42-merge |

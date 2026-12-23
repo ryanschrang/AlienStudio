@@ -832,7 +832,7 @@ RenderedClipResult saveAndPlaceClip(ProjectController& controller, int track, in
 
 struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; };
 // Note-level pitch editing (PITCH-01 part 2): the notes found in a Session audio clip (PitchNotes.h) moved by the
-// given semitones and their vibrato scaled, keeping formants, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
+// given semitones, their vibrato scaled and their formants kept or moved on their own, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
 PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits);
 // Note timing editing (PARITY-39): the same notes moved earlier or later by up to a second, or made half to twice as long,
 // instead of changing pitch. A note cannot land on another note it was not asked to edit. Same placement and Undo as editNotePitch.

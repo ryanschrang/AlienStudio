@@ -2180,7 +2180,7 @@ PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, i
     const auto clip = d.clip(track, scene);
     if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Note pitch editing needs the clip's audio decoded in memory.");
     if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > pitch_notes::maxSeconds) return refuse("Note pitch editing reads at most one minute of audio.");
-    if (!pitch_notes::validEdits(edits, clip.audio->frames)) return refuse("Each note can move up to 12 semitones either way, with vibrato from 0 to 200%, and notes cannot overlap.");
+    if (!pitch_notes::validEdits(edits, clip.audio->frames)) return refuse("Each note and its formants can move up to 12 semitones either way, with vibrato from 0 to 200%, and notes cannot overlap.");
     out.scene = nextEmptyCell(d, track, scene);
     if (out.scene < 0) return refuse("There is no empty cell on this track for the edited clip. Add a scene first.");
     const int target = out.scene;

@@ -8,7 +8,7 @@ This manual is written for musicians, producers and engineers of every level. If
 
 The appendices list keyboard shortcuts, troubleshooting steps, specifications and a glossary of terms. An index of controls and features follows the appendices.
 
-This edition describes Alien Studio as of December 23, 2026 (main branch commit 65906d7f). The screenshots show the Windows application on that date. The pictures of the Pad Bank and the FX device dock are older, so a few of their controls can look slightly different in your version.
+This edition describes Alien Studio as of December 23, 2026 (main branch commit ba541a32). The screenshots show the Windows application on that date. The pictures of the Pad Bank and the FX device dock are older, so a few of their controls can look slightly different in your version.
 
 ## Conventions used in this manual
 
