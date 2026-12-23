@@ -3,7 +3,7 @@ title: Operator FM (4 and 6 operators)
 agent: claude
 branch: claude/inst-04-operators
 status: in-progress
-pr: 
+pr: 1063
 cloud-agent: 
 files: src/SynthEngine.h, src/UserSynthPatch*.h, src/SynthPatchEditor.h, src/PresetBrowser.h, src/CommandScript.cpp, src/SessionProject.*, tests
 format-bump: 157
