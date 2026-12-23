@@ -60,7 +60,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The Drum Bus, Echo, Frequency Shifter, Looper and Vocoder effects, parallel chains, the macro modulation sources, the synth filter, modulation and effect settings, and note timing editing have passed automated tests but have not been checked by ear.
 - CLAP hosting has been tested with test plugins, not with a range of commercial plugins. CLAP plugins that have no editor window of their own show no editor.
 - Project import has been tested with a small number of files. Ableton Live import has not been tested with a set saved by Live, and DAWproject files have not been exchanged with other programs.
-- ARA hosting has been tested with the ARA test plugin, not with a commercial one such as a pitch editor.
+- ARA hosting has been tested with the ARA test plugin, not with a commercial one such as a pitch editor. Turning a plugin's notes into a MIDI track has been tested with automated tests only.
 - Video playback and video export have not yet been run on a Windows computer. Check an exported file from start to end before you deliver it.
 - The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
 - The chord assistant has not yet been used with a live request to either provider.
