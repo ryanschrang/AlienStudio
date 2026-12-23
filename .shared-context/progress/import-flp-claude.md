@@ -3,7 +3,7 @@ title: Import FL Studio .flp projects
 agent: claude
 branch: claude/import-flp
 status: in-progress
-pr: 
+pr: 1062
 cloud-agent: 
 files: src/FlStudioImport.h, src/ForeignImport.h, tests/FlStudioImportTests.cpp, tests/fixtures/flp/, CMakeLists.txt
 format-bump: none
