@@ -1,4 +1,5 @@
 #pragma once
+#include "PatcherView.h"
 #include "MasteringTargets.h"
 #include "MasteringSettings.h"
 #include "SpectrumView.h"
@@ -278,6 +279,7 @@ public:
         const int fx=static_cast<int>(effectChains.size());
         menu.addItem(50,g.on?"Patcher on":"Patcher off (turn on)",true,g.on);
         if(!g.on)return menu;
+        menu.addItem(51,"Show the Patcher view...");
         menu.addSeparator();
         for(int from=patcher::inputNode;from<fx;++from){
             juce::PopupMenu to;
@@ -351,6 +353,19 @@ public:
         }
         return menu;
     }
+    // PARITY-37: the Patcher drawn. The view follows the rack while it is open and edits through onPatcher.
+    std::unique_ptr<PatcherView> makePatcherView() {
+        auto view=std::make_unique<PatcherView>();
+        juce::Component::SafePointer<PluginPanel> safe(this);
+        view->onEdit=[safe](int op,int from,int to,double gain){ if(safe&&safe->onPatcher)safe->onPatcher(op,from,to,gain); };
+        view->setGraph(parallelRack.patch,effectNames);
+        view->setSize(std::clamp(view->preferredWidth(),340,1100),std::clamp(view->preferredHeight(),120,620));
+        openPatcher=view.get();
+        return view;
+    }
+    void showPatcherView() {
+        juce::CallOutBox::launchAsynchronously(makePatcherView(),parallel.getScreenBounds(),nullptr);
+    }
     void showParallelMenu() {
         juce::Component::SafePointer<PluginPanel> safe(this);
         parallelMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&parallel),[safe](int choice){ if(safe&&choice)safe->chooseParallel(choice); });
@@ -360,6 +375,8 @@ public:
         const auto& p=parallelRack;
         if(id>=1&&id<=maxParallelChains){
             if(onParallelRack)onParallelRack(id==1?0:id,id>=2&&p.selectorOn,id>=2&&p.selectorOn?p.selector:0.0,0);
+        } else if(id==51){
+            if(p.patch.on)showPatcherView();
         } else if(id==50){
             if(onPatcher)onPatcher(p.patch.on?0:1,patcher::inputNode,patcher::outputNode,1.0);
         } else if(id>=10000&&id<20000){
@@ -596,6 +613,8 @@ public:
         shownTrack=!bus; shownPostFader=shownTrack?rack.postFader:0;
         mixEffects = rack.effects;
         for(const auto& effect:rack.effects)effectChains.push_back(effect.chain);
+        effectNames.clear(); for(const auto& effect:rack.effects)effectNames.add(name(effect));
+        if(openPatcher!=nullptr)openPatcher->setGraph(parallelRack.patch,effectNames);
         for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+(rack.parallel.active()?" ["+chainName(rack.effects[i].chain)+"]":juce::String())+(static_cast<int>(i)>=static_cast<int>(rack.effects.size())-shownPostFader?" (post-fader)":"")+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
         const bool keptLayer=(s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size()))
@@ -1029,6 +1048,8 @@ private:
     bool mixDragging{};
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
+    juce::StringArray effectNames;
+    juce::Component::SafePointer<PatcherView> openPatcher;
     bool shownTrack{}; int shownPostFader{};   // REQ-27
     PluginBrowser browser;
     PluginLibraryView library;

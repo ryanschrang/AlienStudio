@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Parallel chains, a Mid / Side split, a 2 to 4 band frequency split and a Patcher signal graph per rack (up to 16 FX and 24 connections, loop-free, latency-aligned) are in (PatcherGraphTests, CrossoverTests, ParallelChainRuntimeTests, ParallelChainCommandTests). Up to 4 connections per rack that must wait for a slower path are lined up. Not built: a drawn node-graph view (the Patcher is edited from the Parallel menu) and Patcher connections on Channel Rack channels. Not heard in the app; Windows hand check pending.
+status-state: done
+status-evidence: parallel chains, Mid / Side and frequency splits, the Patcher signal graph and its drawn view (#1079; PatcherGraphTests, CrossoverTests, ParallelChainRuntimeTests, ParallelChainCommandTests, PluginPanelTests). Channel Rack channels have no FX rack, so there is nothing to patch there; they play into a track whose rack can be patched. Not heard in the app; Windows hand check pending.

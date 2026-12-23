@@ -469,6 +469,47 @@ int main() {
     pluginPresetTests();
     layerPanelTests();
     {
+        // PARITY-37: the Patcher drawn. Columns follow the signal; drags, Delete and a cable's choices send SetPatcher ops.
+        namespace pg = alien::patcher;
+        auto branched = pg::Graph::serial(3);
+        branched.disconnect(0, 1); branched.connect(pg::inputNode, 1, 1.0f, 3);
+        check(PatcherView::columns(branched, 3) == std::vector<int>({0, 1, 1, 2, 3}), "parallel FX share a column and the output comes last");
+        PluginPanel panel; panel.setSize(900, 700);
+        juce::KnownPluginList known;
+        PluginRackState rack;
+        rack.effects = {vst3("Dry"), vst3("Saturator"), vst3("High pass")};
+        rack.parallel.patch = pg::Graph::serial(3);
+        panel.refresh({"Track 1"}, rack, known);
+        int calls = 0, lastOp = -1, lastFrom = 9, lastTo = 9; double lastGain = 0;
+        panel.onPatcher = [&](int op, int from, int to, double gain) { ++calls; lastOp = op; lastFrom = from; lastTo = to; lastGain = gain; };
+        auto view = panel.makePatcherView();
+        check(view && view->fxCount() == 3 && view->shownGraph() == rack.parallel.patch && view->getWidth() > 300, "the view shows the rack's graph");
+        const auto event = [&](juce::Point<float> at, juce::ModifierKeys mods) {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, view.get(), view.get(), now, at, now, 1, false);
+        };
+        const juce::ModifierKeys left{juce::ModifierKeys::leftButtonModifier};
+        const auto drag = [&](int from, int to) {
+            const auto a = view->nodeBounds(from).getCentre().toFloat(), b = view->nodeBounds(to).getCentre().toFloat();
+            view->mouseDown(event(a, left)); view->mouseDrag(event(b, left)); view->mouseUp(event(b, left));
+        };
+        drag(pg::inputNode, 2);
+        check(calls == 1 && lastOp == 2 && lastFrom == pg::inputNode && lastTo == 2 && lastGain == 1.0, "dragging from one box to another connects them");
+        drag(pg::outputNode, 0);
+        check(calls == 2 && lastOp == 2 && lastFrom == 0 && lastTo == pg::outputNode, "a cable drawn backwards still runs forwards");
+        drag(pg::inputNode, 0);
+        check(calls == 2, "dragging over an existing connection does nothing");
+        const auto first = view->cable(0);
+        view->mouseDown(event(first.getPointAlongPath(first.getLength() * 0.5f), left));
+        check(view->selectedEdge() == 0, "a click on a cable chooses it");
+        check(view->keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && calls == 3 && lastOp == 3 && lastFrom == pg::inputNode && lastTo == 0, "Delete removes it");
+        view->chooseLevel(3);
+        check(calls == 4 && lastOp == 2 && std::abs(lastGain - std::pow(10.0, -3.0 / 20.0)) < 1e-9, "a cable's level choice sets it");
+        rack.parallel.patch.disconnect(pg::inputNode, 0);
+        panel.refresh({"Track 1"}, rack, known);
+        check(view->shownGraph() == rack.parallel.patch && view->selectedEdge() == -1, "the open view follows the rack");
+    }
+    {
         PluginPanel responsePanel; responsePanel.setSize(900, 500);
         juce::KnownPluginList known;
         PluginRackState effects;
