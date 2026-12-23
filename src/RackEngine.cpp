@@ -163,6 +163,12 @@ void RackPlayer::render(const Snapshot& snap, const SampleTable& clips, bool run
     adoptPending();
     if (running && !wasRunning) { clock.reset(); random = seed; instanceRandom.fill(seed); lastStep = -1; pendingCount = 0; }
     if (!running && wasRunning) { releaseAll(); lastStep = -1; pendingCount = 0; }
+    // A run starts with every fader where it belongs, so a Song lane holds from the first hit (PARITY-33).
+    if (running && !wasRunning)
+        for (int c = 0; c < snap.channelCount; ++c) {
+            const auto i = static_cast<std::size_t>(c);
+            gain[i] = volumeFor(snap, i); pan[i] = panFor(snap, i);
+        }
     wasRunning = running;
     syncChannels(snap);
     if (!running && !busy()) {
@@ -170,7 +176,7 @@ void RackPlayer::render(const Snapshot& snap, const SampleTable& clips, bool run
         // fader and pan exactly where it should be for the next hit.
         for (int c = 0; c < snap.channelCount; ++c) {
             const auto i = static_cast<std::size_t>(c);
-            gain[i] = snap.channels[i].volume / defaultChannelVolume; pan[i] = snap.channels[i].pan;
+            gain[i] = volumeFor(snap, i); pan[i] = panFor(snap, i);
         }
         return;
     }
@@ -216,8 +222,8 @@ void RackPlayer::syncChannels(const Snapshot& snap) noexcept {
         if (!voice.active) continue;
         if (voice.channel < 0 || voice.channel >= snap.channelCount) { releaseVoice(voice); continue; }
         const auto c = static_cast<std::size_t>(voice.channel);
-        const bool audible = snap.audible(voice.channel);
-        if ((!voice.preview && wasAudible[c] && !audible)
+        const bool heard = audible(snap, voice.channel);
+        if ((!voice.preview && wasAudible[c] && !heard)
             || voice.synthPreset != snap.channels[c].instrumentPreset || voice.plugin != snap.channels[c].plugin) releaseVoice(voice);
         if (voice.sequence != 0) {
             const auto* pattern = snap.pattern(voice.patternClip != 0 ? snap.indexOfClip(voice.patternClip) : voice.pattern);
@@ -225,14 +231,14 @@ void RackPlayer::syncChannels(const Snapshot& snap) noexcept {
         }
     }
     for (int channel = 0; channel < maxChannels; ++channel)
-        wasAudible[static_cast<std::size_t>(channel)] = snap.audible(channel);
+        wasAudible[static_cast<std::size_t>(channel)] = audible(snap, channel);
 }
 
 void RackPlayer::updateControl(const Snapshot& snap) noexcept {
     for (int c = 0; c < snap.channelCount; ++c) {
         const auto i = static_cast<std::size_t>(c);
-        gain[i] += (snap.channels[i].volume / defaultChannelVolume - gain[i]) * smoothing;
-        pan[i] += (snap.channels[i].pan - pan[i]) * smoothing;
+        gain[i] += (volumeFor(snap, i) - gain[i]) * smoothing;
+        pan[i] += (panFor(snap, i) - pan[i]) * smoothing;
     }
     for (auto& v : voices) {
         if (!v.active) continue;
@@ -261,7 +267,7 @@ void RackPlayer::triggerStep(const Snapshot& snap, const SampleTable& clips, con
     for (int c = 0; c < snap.channelCount; ++c) {
         const auto& sequence = p->notes[static_cast<std::size_t>(c)];
         if (sequence) {
-            if (!snap.audible(c)) continue;
+            if (!audible(snap, c)) continue;
             const auto token = p->noteRevisions[static_cast<std::size_t>(c)];
             for (std::size_t n = 0; n < sequence->notes.size(); ++n) {
                 const auto& note = sequence->notes[n];
@@ -281,7 +287,7 @@ void RackPlayer::triggerStep(const Snapshot& snap, const SampleTable& clips, con
         }
         // PROD-04: a shorter row loops inside the pattern (and starts again with it); a row at another rate plays
         // `up` of its steps every `down` pattern steps, each `rowSamples` long.
-        if (elapsedSamples > 0 || !snap.audible(c)) continue;
+        if (elapsedSamples > 0 || !audible(snap, c)) continue;
         const int rate = p->rowRate(c), up = rowRateUp[static_cast<std::size_t>(rate)], down = rowRateDown[static_cast<std::size_t>(rate)];
         if (step % down != 0) continue;
         const int own = std::max(1, p->rowLength(c));
@@ -344,7 +350,7 @@ void RackPlayer::firePending(const Snapshot& snap, const SampleTable& clips) noe
                 }
             }
         }
-        if (current && snap.audible(due.channel))
+        if (current && audible(snap, due.channel))
             play(snap, clips, due.channel, due.velocity, due.pan, due.pitch, due.gate,
                  due.patternClip != 0 ? snap.indexOfClip(due.patternClip) : due.pattern, due.sequence, due.instance, expression, length, performance);
     }

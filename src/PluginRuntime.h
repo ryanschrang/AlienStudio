@@ -87,6 +87,9 @@ public:
         EffectSlotMix mix;
         std::unique_ptr<juce::AudioProcessor> processor;
         bool bypass{}, prepared{};
+        // PARITY-33: a Song bypass lane's value for the block numbered `laneBlock` (audio thread).
+        std::uint32_t laneBlock{};
+        bool laneBypass{};
         std::uint64_t instanceId{}; // assigned by the host off the audio thread
         Flag faulted;               // set by whichever thread saw the failure; cleared only by unloading the slot
         juce::String name;          // for reports; the host fills it in when it loads the plugin
@@ -269,6 +272,13 @@ public:
     // Which plugin parameter each automation target is, sorted (ParameterAutomation.h). Replaced by the
     // host while the device callback is detached, after every restore; read by the audio thread.
     std::vector<automation::ParameterBinding> parameterBindings;
+    // PARITY-33: where each plugin with an identity is, under the bypass parameter ID, for bypass lanes. Sorted like the above.
+    std::vector<automation::ParameterBinding> bypassBindings;
+    // Audio thread: once a block, before any lane is applied, so a bypass lane holds only while it keeps being applied.
+    void beginAutomationBlock() noexcept { if (++automationBlock == 0) automationBlock = 1; }
+    bool laneHolds(const Slot& slot) const noexcept { return slot.laneBlock == automationBlock; }
+    bool bypassed(const Slot& slot) const noexcept { return laneHolds(slot) ? slot.laneBypass : slot.bypass; }
+    std::uint32_t automationBlock{1};
     std::atomic<std::uint32_t> faultCount{0};   // every fault ever recorded here; an export compares before and after
 
     PluginRuntime() { prepare(44100); }
@@ -614,12 +624,19 @@ public:
     // working. Answers 1 when the value changed. The call into the plugin is contained.
     template <class ValueFor>
     int setAutomated(const automation::ParameterTarget& target, ValueFor&& valueFor) noexcept {
-        const auto* binding = automation::findSorted(target, parameterBindings);
+        const bool bypass = automation::isBypass(target);
+        const auto* binding = automation::findSorted(target, bypass ? bypassBindings : parameterBindings);
         if (binding == nullptr || binding->rack < 0 || (binding->rack >= rackCount && !isRackChannel(binding->rack))) return 0;
         // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
         auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
                    : racks[static_cast<std::size_t>(binding->rack)].slotAt(binding->slot);
         if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) return 0;
+        if (bypass) {
+            const bool value = valueFor(bypassed(slot) ? 1.0f : 0.0f) >= 0.5f;
+            const int flipped = value != bypassed(slot) ? 1 : 0;
+            slot.laneBlock = automationBlock; slot.laneBypass = value;
+            return flipped;
+        }
         int changed = 0;
         fault::Fault fault;
         const bool completed = fault::guarded([&] {
@@ -950,7 +967,7 @@ public:
             LoadTimer timer{loadTicks[t]};
             tracks[t].clear();   // the instrument and layers replace the built-in sound
             processMidiEffect(rack.midiEffect, static_cast<int>(t), midi[t], samples);
-            if (rack.instrumentAssigned && slot.processor && !slot.bypass) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
+            if (rack.instrumentAssigned && slot.processor && (laneHolds(slot) || !slot.bypass)) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
             if (rack.layerCount == 0) continue;
             const int slowest = instrumentLatency(rack);
             auto& lines = layerDelays[t];
@@ -959,7 +976,7 @@ public:
                 auto& layer = rack.layers[static_cast<std::size_t>(l)];
                 const auto& settings = rack.layerSettings[static_cast<std::size_t>(l)];
                 layerScratch.clear(0, samples);
-                if (layer.processor && !layer.bypass) {
+                if (layer.processor && (laneHolds(layer) || !layer.bypass)) {
                     layerMidi.clear();
                     for (const auto metadata : midi[t]) {
                         // Read the bytes rather than make a MidiMessage: a note on or off (0x9n, 0x8n) outside the range is skipped.
@@ -1354,7 +1371,7 @@ public:
     // All notes off and all sound off reach the instrument even when the plugin swallows them; a plugin that fails
     // is switched off and every channel is told all notes off, so nothing it started stays sounding.
     void processMidiEffect(Slot& slot, int rack, juce::MidiBuffer& messages, int samples) noexcept {
-        if (!slot.processor || slot.bypass || slot.faulted.get()) return;
+        if (!slot.processor || bypassed(slot) || slot.faulted.get()) return;
         const int wide = std::max(slot.processor->getTotalNumInputChannels(), slot.processor->getTotalNumOutputChannels());
         if (wide > maxPluginChannels - 2) return;
         unsigned notesOff = 0, soundOff = 0;   // a bit per MIDI channel
@@ -1383,7 +1400,11 @@ public:
     }
 private:
     void process(Slot& slot,int rack,int index,juce::AudioBuffer<float>& buffer,juce::MidiBuffer& messages,int samples) {
-        if (!slot.processor || slot.bypass || slot.faulted.get()) return;
+        const bool off = bypassed(slot);
+        const bool isEffect = index>=0 && !isLayerSlot(index);
+        // A bypass lane (PARITY-33) reaches the plugin as its bypassed block, so one with a latency can keep it; an instrument
+        // so bypassed goes on hearing its notes (none is left hanging) and is silenced.
+        if (!slot.processor || slot.faulted.get() || (off && !laneHolds(slot))) return;
         // A keyed effect takes its sidechain as channels 2 and 3 (a copy, so it cannot spoil the key for another).
         // Only a key the mix has made by the time this rack runs is handed over.
         const auto* key=index>=0 && !isLayerSlot(index) && slot.keyIndex>=0 && slot.keyIndex<keySlots(slot.keyFrom) && keyReady(stageOf(rack),slot.keyFrom)
@@ -1410,7 +1431,10 @@ private:
         juce::AudioBuffer<float> view(pointers.data(),keyed?4:std::max(2,wide),samples);
         fault::Fault fault;
         const auto started=juce::Time::getHighResolutionTicks();
-        const bool completed=fault::guarded([&]{ slot.processor->processBlock(view,messages); },fault);
+        const bool completed=fault::guarded([&]{
+            if (off && isEffect) slot.processor->processBlockBypassed(view,messages);
+            else { slot.processor->processBlock(view,messages); if (off) view.clear(); }
+        },fault);
         if (rack>=0 && rack<rackCount && index>=-1 && index<=midiEffectSlot) {   // REQ-22: one store, no lock
             auto& load=slotLoad[static_cast<std::size_t>(rack)*loadCodes+static_cast<std::size_t>(index+1)];
             load.store(track_load::smoothed(load.load(std::memory_order_relaxed),

@@ -433,7 +433,8 @@ static void automationFormatTests() {
     alien::SessionProjectData full;
     for (int r = 0; r < alien::maxReturns; ++r) full.returns[static_cast<std::size_t>(r)] = {true, alien::defaultReturnName(r), {}};   // a send lane needs its return
     for (int t = 0; t < full.trackCount(); ++t) for (int p = 0; p < alien::automation::parametersPerTrack; ++p)
-        full.timeline.automationLanes.push_back({t, static_cast<alien::automation::Parameter>(p), true, {{0, 0.5f}}});
+        full.timeline.automationLanes.push_back({t, static_cast<alien::automation::Parameter>(p), true,
+            {{0, alien::automation::stepped(static_cast<alien::automation::Parameter>(p)) ? 1.0f : 0.5f}}});   // a mute lane holds 0 or 1
     require(alien::parseSessionProject(alien::serializeSessionProject(full), loaded, error)
         && loaded.timeline.automationLanes == full.timeline.automationLanes, "every lane of every track (volume, pan and eight sends) survives save and load");
     auto legacy = juce::JSON::parse(json);
@@ -1338,6 +1339,30 @@ static void mixLaneFormatTests() {
     require(!bad.valid(), "a bus slot past the last is refused");
 }
 
+// PARITY-33, format 158: mute lanes and Channel Rack lanes.
+static void channelLaneFormatTests() {
+    using namespace alien::automation;
+    alien::SessionProjectData source;
+    MixLane channel{MixStage::channel, 0, Parameter::volume, true, {{0, 0.5f, Curve::linear}}, WriteMode::read};
+    channel.channel = 9;
+    MixLane mute = channel; mute.parameter = Parameter::mute; mute.points = {{0, 1.0f, Curve::hold}};
+    source.timeline.mixLanes = {channel, mute, {MixStage::bus, 1, Parameter::mute, true, {{0, 1.0f, Curve::hold}}, WriteMode::read}};
+    source.timeline.automationLanes.push_back({0, Parameter::mute, true, {{0, 1.0f, Curve::hold}}, WriteMode::read});
+    source.timeline.parameterLanes.push_back({{5, bypassParameterId}, true, {{0, 1.0f, Curve::hold}}});
+    require(source.timeline.valid(), "the lanes are valid");
+    juce::String error;
+    alien::SessionProjectData restored;
+    require(alien::parseSessionProject(alien::serializeSessionProject(source), restored, error)
+            && restored.timeline.mixLanes == source.timeline.mixLanes && restored.timeline.automationLanes == source.timeline.automationLanes
+            && restored.timeline.parameterLanes == source.timeline.parameterLanes, "channel, mute and bypass lanes round-trip");
+    auto bad = source.timeline; bad.mixLanes[0].channel = 0;
+    require(!bad.valid(), "a channel lane names its channel");
+    bad = source.timeline; bad.mixLanes.push_back(bad.mixLanes[0]);
+    require(!bad.valid(), "one lane per channel and parameter");
+    bad = source.timeline; bad.parameterLanes[0].points[0].value = 0.5f;
+    require(!bad.valid(), "a bypass lane holds only 0 and 1");
+}
+
 static void midiFxLaneFormatTests() {
     using namespace alien::midifx;
     alien::SessionProjectData source;
@@ -1608,6 +1633,7 @@ int main() {
     slotMixFormatChecks();
     midiFxLaneFormatTests();
     mixLaneFormatTests();
+    channelLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();
     masteringSettingsFormatTests();

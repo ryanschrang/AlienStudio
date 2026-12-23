@@ -305,6 +305,33 @@ static void loopTests() {
 
 // ---- Channel Rack patterns on the timeline ---------------------------------------------------------
 
+// PARITY-33: a Channel Rack channel's volume, pan and mute lanes, played while the Song plays.
+static void channelLaneTests() {
+    using alien::automation::Parameter;
+    const auto rack = [](bool manualMute) { auto project = rackWith({{0, 0}}); if (manualMute) project.channels[0].mute = true; return project; };
+    const auto energyWith = [&](std::optional<Parameter> parameter, float value, bool manualMute) {
+        Rig rig;
+        auto song = newSong(2);
+        place(*song, regionOf(rackRowBase, 0, 0, ticksPerBar));
+        if (parameter) {
+            alien::automation::MixLane lane;
+            lane.stage = alien::automation::MixStage::channel; lane.parameter = *parameter; lane.channel = 1;
+            lane.points = {{0, value, alien::automation::Curve::hold}};
+            song->channelLanes.push_back({0, lane});
+        }
+        rig.publishRack(rack(manualMute)); rig.publish(song); rig.seek(0); rig.play();
+        rig.render(stepFrames);
+        return rig.energy(0, stepFrames);
+    };
+    const double plain = energyWith(std::nullopt, 0, false);
+    require(plain > 0.0001, "the channel sounds with no lane");
+    require(energyWith(Parameter::volume, 0.0f, false) < plain * 0.01, "a volume lane at zero silences the channel");
+    require(energyWith(Parameter::mute, 1.0f, false) < plain * 0.01, "a mute lane silences it");
+    require(energyWith(Parameter::mute, 0.0f, true) > plain * 0.5, "a mute lane at 0 overrides the channel's own mute");
+    require(energyWith(Parameter::pan, 1.0f, false) < plain * 0.01, "a pan lane hard right leaves the left output silent");
+    std::cout << "Channel Rack lanes passed\n";
+}
+
 static void rackLaneTests() {
     // A pattern on the first lane plays its steps from the region start.
     {
@@ -1877,6 +1904,7 @@ int main() {
     timed("time signatures", meterPlaybackTests);
     timed("start from anywhere", startFromAnywhereTests);
     timed("loops", loopTests);
+    timed("channel lanes", channelLaneTests);
     timed("rack lanes", rackLaneTests);
     timed("audio", audioTests);
     timed("externally rendered", externallyRenderedTests);

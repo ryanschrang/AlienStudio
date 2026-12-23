@@ -488,7 +488,8 @@ struct Timeline {
     static constexpr std::size_t maxMidiFxLanes = 1024;
     std::vector<automation::MidiFxLane> midiFxLanes;
     // The master's, the returns' and the group buses' volume and pan lanes (PARITY-33, format 133), one per strip and parameter.
-    static constexpr std::size_t maxMixLanes = 1 + 2 * maxReturns + 2 * maxBuses;
+    // Every strip's lanes, and room for the Channel Rack's (a removed channel's lanes are kept).
+    static constexpr std::size_t maxMixLanes = 2 + 3 * maxReturns + 3 * maxBuses + 512;
     std::vector<automation::MixLane> mixLanes;
     // The tempo before the first tempo change. The owner keeps it equal to the
     // project tempo; it is not part of the timeline's content.
@@ -630,7 +631,8 @@ struct Timeline {
         for (std::size_t i = 0; i < mixLanes.size(); ++i) {
             if (!mixLanes[i].valid(length())) return false;
             for (std::size_t j = 0; j < i; ++j)
-                if (mixLanes[i].stage == mixLanes[j].stage && mixLanes[i].index == mixLanes[j].index && mixLanes[i].parameter == mixLanes[j].parameter) return false;
+                if (mixLanes[i].stage == mixLanes[j].stage && mixLanes[i].index == mixLanes[j].index && mixLanes[i].parameter == mixLanes[j].parameter
+                    && mixLanes[i].channel == mixLanes[j].channel) return false;
         }
         std::vector<const Region*> order;
         order.reserve(regions.size());

@@ -777,6 +777,29 @@ static void mixLaneEngineTests() {
     require(quiet < plain * 0.5 && quiet > plain * 0.05, "a master volume lane at half turns it down");
 }
 
+// PARITY-33: mute lanes on a track and on the master while the Song plays.
+static void muteLaneEngineTests() {
+    const auto energyWith = [](int where, float value) {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        auto song = std::make_shared<alien::ArrangementPlayback>();
+        song->timeline.setLengthBars(2);
+        require(song->timeline.placeBars(0, 0, 0, 1), "mute lane test region");
+        song->clips[0][0].pattern = heldPattern(60);
+        const std::vector<alien::automation::Point> points{{0, value, alien::automation::Curve::hold}};
+        if (where == 0) song->timeline.automationLanes.push_back({0, alien::automation::Parameter::mute, true, points});
+        if (where == 1) song->timeline.mixLanes.push_back({alien::automation::MixStage::master, 0, alien::automation::Parameter::mute, true, points});
+        require(song->timeline.valid(), "the Song with a mute lane is valid");
+        engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song));
+        engine.patternMode.store(2); engine.playing.store(true);
+        offline.render(4096);
+        return offline.render(4096);
+    };
+    const double plain = energyWith(-1, 0.0f);
+    require(energyWith(0, 1.0f) < plain * 0.0001 && energyWith(0, 0.0f) > plain * 0.5, "a track mute lane mutes and unmutes the track");
+    require(energyWith(1, 1.0f) < plain * 0.0001 && energyWith(1, 0.0f) > plain * 0.5, "a master mute lane mutes and unmutes the mix");
+}
+
 static void midiFxEngineTests() {
     using alien::midifx::Kind;
     const auto routeTrack = [](ToneEngine& engine, std::size_t track) {
@@ -1886,6 +1909,7 @@ int main() {
     midiFxEngineTests();
     midiFxLaneEngineTests();
     mixLaneEngineTests();
+    muteLaneEngineTests();
     midiFxLiveInputTests();
     externalSyncTransportTests();
     mtcSongTransportTests();

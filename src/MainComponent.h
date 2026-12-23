@@ -1195,7 +1195,7 @@ private:
         // The automation editor offers the parameters of the plugins on the chosen track (T1-09).
         timelineView.trackAutomation().pluginParameters = [this](int track) {
             std::vector<alien::TrackAutomationEditor::PluginParameter> list;
-            for (auto& choice : pluginHost.parameterChoices(track)) list.push_back({std::move(choice.target), choice.plugin, choice.parameter});
+            for (auto& choice : pluginHost.parameterChoices(track, 0, 0, true)) list.push_back({std::move(choice.target), choice.plugin, choice.parameter});
             return list;
         };
         // ...and on the master, the returns and buses in use, and the Channel Rack's instruments.
@@ -2577,6 +2577,8 @@ private:
         for (std::size_t t = 0; t < ToneEngine::sessionTracks; ++t)
             engine.automationWriting[t].store(automationWriter.writingMask(static_cast<int>(t)), std::memory_order_relaxed);
         engine.mixWriting.store(automationWriter.mixWriting(), std::memory_order_relaxed);
+        const auto channels = automationWriter.channelsWriting();
+        for (std::size_t p = 0; p < channels.size(); ++p) engine.channelWriting[p].store(channels[p], std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();
