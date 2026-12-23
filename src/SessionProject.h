@@ -211,7 +211,9 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
 bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String& error,
                    bool requireAudioEdits = true, bool requireAutomation = false, bool legacyRows = false, bool requireSections = false, bool requireChords = false);
 
+// `rebuildTrackReferences` skips the check of the saved "trackReferences" (the project merge puts tracks in new places
+// and then writes the references afresh); every other check still applies.
 bool parseSessionProject(const juce::String& json, SessionProjectData& destination,
-                         juce::String& error);
+                         juce::String& error, bool rebuildTrackReferences = false);
 
 } // namespace alien

@@ -1737,7 +1737,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
 }
 
 bool parseSessionProject(const juce::String& json, SessionProjectData& destination,
-                         juce::String& error) {
+                         juce::String& error, bool rebuildTrackReferences) {
     const auto root = juce::JSON::parse(json);
     const auto* rootObject = root.getDynamicObject();
     if (rootObject == nullptr) { error = "Project file is not valid JSON."; return false; }
@@ -2800,7 +2800,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         // Compare canonical references only after structural validation has made
         // all existing indices safe to resolve. Never redirect a damaged reference.
         if (!parsed.valid()) { error = "Project settings are outside the supported range."; return false; }
-        if (!sameTrackReferences(rootObject->getProperty("trackReferences"), trackReferencesToVar(parsed))) {
+        if (!rebuildTrackReferences && !sameTrackReferences(rootObject->getProperty("trackReferences"), trackReferencesToVar(parsed))) {
             error = "A saved track reference does not match its owner."; return false;
         }
     } else if (!parsed.trackRegistry.synchronize(parsed.trackOwners())) {
