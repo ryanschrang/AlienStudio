@@ -899,6 +899,12 @@ static void notePitchRows() {
     require(depth.size() == 1 && depth[0].start == 70000 && depth[0].semitones == 0.0 && std::abs(depth[0].vibrato - 0.5) < 1e-9, "a depth change alone is an edit");
     rows.vibratos[2]->setValue(500.0, juce::dontSendNotification);
     require(rows.vibratos[2]->getValue() == 200.0, "depth stops at 200%");
+    rows.vibratos[2]->setValue(100.0, juce::dontSendNotification);
+    require(rows.formants.size() == 3 && rows.formants[0]->getValue() == 0.0 && rows.edits().empty(), "each note has its formants, unmoved at first");
+    rows.formants[0]->setValue(-3.0, juce::dontSendNotification);
+    const auto formant = rows.edits();
+    require(formant.size() == 1 && formant[0].start == 0 && formant[0].semitones == 0.0 && formant[0].vibrato == 1.0 && std::abs(formant[0].formant + 3.0) < 1e-9, "a formant move alone is an edit");
+    require(rows.formants[0]->getRight() <= rows.getWidth() && rows.formants[0]->getWidth() > 150 && rows.vibratos[0]->getRight() <= rows.formants[0]->getX(), "and all three sliders fit the row");
 }
 
 // PARITY-39: the note rows of the Edit note timing dialog report only the sliders that moved, as frames.

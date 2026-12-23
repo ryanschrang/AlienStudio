@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: Note pitch (#916), note timing, vibrato depth, note length and formant-keeping note shifts (PR 1057), an audio clip editor (PR 1069) and its spectrogram view with time and frequency box lower/remove; SpectralEditTests, ClipEditTests, SessionViewTests and CommandEngineTests cover them. Not built: editing formants on their own. Not heard on real vocals; the dialogs and the editor are not tried in the app.
+status-state: done
+status-evidence: Note pitch (#916), note timing, vibrato depth, note length and formant-keeping note shifts (PR 1057), an audio clip editor (PR 1069) and its spectrogram view with time and frequency box lower/remove (PR 1076), and formants moved on their own per note; SpectralEditTests, ClipEditTests, SessionViewTests and CommandEngineTests cover them. Not heard on real vocals; the dialogs and the editor are not tried in the app.

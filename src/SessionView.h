@@ -903,31 +903,39 @@ public:
                 depth->setValue(100.0, juce::dontSendNotification);
                 depth->setTextValueSuffix("% vib");
                 depth->setName("Note " + juce::String(i + 1) + " vibrato depth");
-                addAndMakeVisible(*label); addAndMakeVisible(*slider); addAndMakeVisible(*depth);
-                labels.push_back(std::move(label)); sliders.push_back(std::move(slider)); vibratos.push_back(std::move(depth));
+                auto formant = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+                formant->setRange(-pitch_notes::maxFormant, pitch_notes::maxFormant, 0.01);
+                formant->setDoubleClickReturnValue(true, 0.0);
+                formant->setValue(0.0, juce::dontSendNotification);
+                formant->setTextValueSuffix(" st fmt");
+                formant->setName("Note " + juce::String(i + 1) + " formant semitones");
+                formant->setTooltip("Moves the note's formants (its vowel colour) without its pitch: up is smaller and brighter, down is larger and darker");
+                addAndMakeVisible(*label); addAndMakeVisible(*slider); addAndMakeVisible(*depth); addAndMakeVisible(*formant);
+                labels.push_back(std::move(label)); sliders.push_back(std::move(slider)); vibratos.push_back(std::move(depth)); formants.push_back(std::move(formant));
             }
-            setSize(720, static_cast<int>(notes.size()) * rowHeight);
+            setSize(900, static_cast<int>(notes.size()) * rowHeight);
         }
         void resized() override {
             for (std::size_t i = 0; i < sliders.size(); ++i) {
                 auto row = getLocalBounds().withTrimmedTop(static_cast<int>(i) * rowHeight).removeFromTop(rowHeight).reduced(2);
                 labels[i]->setBounds(row.removeFromLeft(280));
-                sliders[i]->setBounds(row.removeFromLeft(row.getWidth() / 2));
-                vibratos[i]->setBounds(row);
+                sliders[i]->setBounds(row.removeFromLeft(row.getWidth() / 3));
+                vibratos[i]->setBounds(row.removeFromLeft(row.getWidth() / 2));
+                formants[i]->setBounds(row);
             }
         }
         std::vector<pitch_notes::Edit> edits() const {
             std::vector<pitch_notes::Edit> out;
             for (std::size_t i = 0; i < notes.size(); ++i) {
-                const double semitones = sliders[i]->getValue(), vibrato = vibratos[i]->getValue() / 100.0;
-                if (std::abs(semitones) > 1e-9 || std::abs(vibrato - 1.0) > 1e-9) out.push_back({notes[i].start, notes[i].end, semitones, vibrato});
+                const double semitones = sliders[i]->getValue(), vibrato = vibratos[i]->getValue() / 100.0, formant = formants[i]->getValue();
+                if (std::abs(semitones) > 1e-9 || std::abs(vibrato - 1.0) > 1e-9 || std::abs(formant) > 1e-9) out.push_back({notes[i].start, notes[i].end, semitones, vibrato, formant});
             }
             return out;
         }
         static constexpr int rowHeight = 28;
         std::vector<pitch_notes::Note> notes;
         std::vector<std::unique_ptr<juce::Label>> labels;
-        std::vector<std::unique_ptr<juce::Slider>> sliders, vibratos;
+        std::vector<std::unique_ptr<juce::Slider>> sliders, vibratos, formants;
     };
 
     // PARITY-39: the same notes, each with a slider for how far to move it in time (milliseconds, later is positive).
@@ -1082,12 +1090,12 @@ public:
         }
         const auto cell = doc.cellClip(track, scene);
         const auto scope = doc.identityScope;
-        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones, or set their vibrato depth from 0 to 200%. Double-click a slider to reset it. The result is a new clip; the original stays.",
+        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones, set their vibrato depth from 0 to 200%, or move their formants (vowel colour) without the pitch. Double-click a slider to reset it. The result is a new clip; the original stays.",
                                              juce::MessageBoxIconType::NoIcon, this);
         auto* rows = new NotePitchRows(notes, source->sampleRate);
         auto* view = new juce::Viewport();
         view->setViewedComponent(rows, true);
-        view->setSize(740, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
+        view->setSize(920, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
         view->setScrollBarsShown(true, false);
         dialog->addCustomComponent(view);
         dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));

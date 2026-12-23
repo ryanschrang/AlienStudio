@@ -14,6 +14,8 @@
 // - Rendering (PARITY-39): pitch-synchronous overlap-add. Grains two periods long are cut at the clip's own pitch periods
 //   and laid down closer together or farther apart, never resampled, so the spectral envelope (the formants) stays where
 //   it was. Frames outside the edited notes are copied as they are; an edited note is cross-faded in at its ends.
+// - Formants (PARITY-39): a note's formants can be moved by up to 12 semitones on their own. Each grain is then read
+//   faster or slower, which moves its spectral envelope, while the spacing of the grains still sets the pitch.
 // - Vibrato depth: how far a note's pitch curve swings around its middle pitch, from 0% (flat) to 200%.
 // - Timing (PARITY-39): a note found by detect() can be moved earlier or later by up to a second, and made from half to
 //   twice as long (the same grains, repeated or skipped, so the pitch stays). It is laid into its new place with a 2 ms
@@ -31,14 +33,15 @@
 
 namespace alien::pitch_notes {
 
-inline constexpr double maxSeconds = 60.0, maxSemitones = 12.0, maxVibrato = 2.0;
+inline constexpr double maxSeconds = 60.0, maxSemitones = 12.0, maxVibrato = 2.0, maxFormant = 12.0;
 inline constexpr std::size_t maxNotes = 256;
 inline constexpr double maxSwingSemitones = 2.0;   // the most of a pitch curve's swing that vibrato depth scales
 
 // Clip frames, end exclusive; fractional MIDI pitch. `curve` is the pitch through the note, one value per tracking hop.
 struct Note { std::size_t start{}, end{}; double midi{}; std::vector<float> curve{}; };
-// A frame range moved by semitones, its pitch swing scaled by `vibrato` (1 leaves it as it was).
-struct Edit { std::size_t start{}, end{}; double semitones{}; double vibrato{1.0}; };
+// A frame range moved by semitones, its pitch swing scaled by `vibrato` (1 leaves it as it was) and its formants moved
+// by `formant` semitones.
+struct Edit { std::size_t start{}, end{}; double semitones{}; double vibrato{1.0}; double formant{}; };
 
 inline bool validEdits(const std::vector<Edit>& edits, std::size_t frames) noexcept {
     std::size_t previousEnd = 0;
@@ -46,6 +49,7 @@ inline bool validEdits(const std::vector<Edit>& edits, std::size_t frames) noexc
         if (e.start < previousEnd || e.end <= e.start || e.end > frames) return false;
         if (!std::isfinite(e.semitones) || std::abs(e.semitones) > maxSemitones) return false;
         if (!(e.vibrato >= 0.0 && e.vibrato <= maxVibrato)) return false;
+        if (!(std::abs(e.formant) <= maxFormant)) return false;
         previousEnd = e.end;
     }
     return true;
@@ -174,15 +178,29 @@ struct Contour {
 };
 
 // The frames [from, to) laid into `outLength` frames, their pitch multiplied by `ratioAt(source frame)`: two-period
-// grains cut at the clip's own periods and overlapped, never resampled.
+// grains cut at the clip's own periods and overlapped. They are resampled only to move the formants by `formant` (a
+// frequency ratio): each then keeps its two source periods but lasts 1 / formant as long.
 struct Grains { std::vector<float> left, right; };
 template <class RatioAt>
-Grains overlapAdd(const SessionAudioClip& clip, const Contour& contour, std::size_t from, std::size_t to, std::size_t outLength, const RatioAt& ratioAt) {
+Grains overlapAdd(const SessionAudioClip& clip, const Contour& contour, std::size_t from, std::size_t to, std::size_t outLength, const RatioAt& ratioAt, double formant = 1.0) {
+    const bool moveFormants = formant != 1.0;
     const auto mono = [&](std::int64_t i) {
         return i >= 0 && i < static_cast<std::int64_t>(clip.frames) ? 0.5 * (clip.sampleAt(0, static_cast<std::size_t>(i)) + clip.sampleAt(1, static_cast<std::size_t>(i))) : 0.0;
     };
     // Marks a period apart, each placed where the wave best matches the one around the mark before it.
     std::vector<std::int64_t> marks{static_cast<std::int64_t>(from)};
+    if (moveFormants) {
+        // A resampled grain lines up with its neighbours only around its own middle, so the middles go where each
+        // period has its energy: its loudest eighth.
+        const auto p = std::max<std::int64_t>(2, std::llround(contour.periodAt(static_cast<double>(from), clip.sampleRate))), wide = p / 16;
+        double most = -1.0;
+        for (std::int64_t c = 0; c < p; ++c) {
+            double energy = 0.0;
+            for (std::int64_t i = -wide; i <= wide; ++i) { const double x = mono(static_cast<std::int64_t>(from) + c + i); energy += x * x; }
+            if (energy > most) { most = energy; marks[0] = static_cast<std::int64_t>(from) + c; }
+        }
+        marks[0] = std::min(marks[0], static_cast<std::int64_t>(to) - 1);
+    }
     while (marks.back() < static_cast<std::int64_t>(to)) {
         const auto m = marks.back();
         const double period = contour.periodAt(static_cast<double>(m), clip.sampleRate);
@@ -212,13 +230,58 @@ Grains overlapAdd(const SessionAudioClip& clip, const Contour& contour, std::siz
         const double a = clip.sampleAt(channel, static_cast<std::size_t>(i)), b = clip.sampleAt(channel, static_cast<std::size_t>(i + 1));
         return a + (b - a) * (at - base);
     };
-    double at = 0.0, half = 0.0;
+    // Formants moved up squeeze the wave, so what would pass the top of the band is taken out of the source first.
+    std::array<std::vector<float>, 2> smooth;
+    const auto margin = static_cast<std::int64_t>(0.05 * clip.sampleRate);
+    const auto smoothFrom = std::max<std::int64_t>(0, static_cast<std::int64_t>(from) - margin), smoothTo = std::min(static_cast<std::int64_t>(clip.frames), static_cast<std::int64_t>(to) + margin);
+    if (formant > 1.0) {
+        constexpr int reach = 24;
+        std::array<double, 2 * reach + 1> taps{};
+        double total = 0.0;
+        for (int k = -reach; k <= reach; ++k) {
+            const double x = 3.141592653589793 * k * 0.95 / formant;
+            total += taps[static_cast<std::size_t>(k + reach)] = (k == 0 ? 1.0 : std::sin(x) / x) * (0.5 + 0.5 * std::cos(3.141592653589793 * k / (reach + 1)));
+        }
+        for (int channel = 0; channel < clip.channels; ++channel) {
+            auto& wave = smooth[static_cast<std::size_t>(channel)];
+            wave.resize(static_cast<std::size_t>(smoothTo - smoothFrom));
+            for (auto i = smoothFrom; i < smoothTo; ++i) {
+                double sum = 0.0;
+                for (int k = -reach; k <= reach; ++k)
+                    if (i + k >= 0 && i + k < static_cast<std::int64_t>(clip.frames)) sum += taps[static_cast<std::size_t>(k + reach)] * clip.sampleAt(channel, static_cast<std::size_t>(i + k));
+                wave[static_cast<std::size_t>(i - smoothFrom)] = static_cast<float>(sum / total);
+            }
+        }
+    }
+    const auto readMoved = [&](int channel, double place) {
+        if (formant < 1.0) return read(channel, place);
+        const double base = std::floor(place);
+        const auto i = static_cast<std::int64_t>(base);
+        if (i < smoothFrom || i + 1 >= smoothTo) return 0.0;
+        const auto& wave = smooth[channel < clip.channels ? static_cast<std::size_t>(channel) : 0];
+        const double a = wave[static_cast<std::size_t>(i - smoothFrom)], b = wave[static_cast<std::size_t>(i + 1 - smoothFrom)];
+        return a + (b - a) * (place - base);
+    };
+    double at = moveFormants ? -static_cast<double>(marks[1] - marks[0]) / formant : 0.0, half = 0.0;
     do {
         const double source = static_cast<double>(from) + std::min(at, static_cast<double>(outLength)) * scale;
         auto next = static_cast<std::size_t>(std::lower_bound(marks.begin(), marks.end(), static_cast<std::int64_t>(source)) - marks.begin());
         next = std::min(next, marks.size() - 1);
         if (next > 0 && source - static_cast<double>(marks[next - 1]) < static_cast<double>(marks[next]) - source) --next;
         half = static_cast<double>(next + 1 < marks.size() ? marks[next + 1] - marks[next] : marks[next] - marks[next - 1]);
+        if (moveFormants) {
+            const double ratio = std::clamp(ratioAt(source), 0.25, 4.0), wide = half / formant, gain = formant / std::max(1.0, ratio);
+            const auto first = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(at - wide)));
+            const auto last = std::min<std::int64_t>(static_cast<std::int64_t>(outLength) - 1, static_cast<std::int64_t>(std::floor(at + wide)));
+            for (auto n = first; n <= last; ++n) {
+                const double u = (static_cast<double>(n) - at) * formant, window = gain * (0.5 + 0.5 * std::cos(3.141592653589793 * u / half));
+                const auto i = static_cast<std::size_t>(n);
+                out.left[i] += static_cast<float>(window * readMoved(0, static_cast<double>(marks[next]) + u));
+                out.right[i] += static_cast<float>(window * readMoved(1, static_cast<double>(marks[next]) + u));
+            }
+            at += half / ratio;
+            continue;
+        }
         const auto low = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(at - half)));
         const auto high = std::min<std::int64_t>(static_cast<std::int64_t>(outLength) - 1, static_cast<std::int64_t>(std::floor(at + half)));
         for (auto n = low; n <= high; ++n) {
@@ -229,7 +292,7 @@ Grains overlapAdd(const SessionAudioClip& clip, const Contour& contour, std::siz
             weight[i] += static_cast<float>(window);
         }
         at += half / std::clamp(ratioAt(source), 0.25, 4.0);
-    } while (at < static_cast<double>(outLength) + half);
+    } while (at < static_cast<double>(outLength) + half / std::min(1.0, formant));
     for (std::size_t i = 0; i < outLength; ++i)
         if (weight[i] > 1.0f) { out.left[i] /= weight[i]; out.right[i] /= weight[i]; }
     return out;
@@ -345,7 +408,7 @@ inline int swingCents(const Note& note) noexcept {
     return static_cast<int>(std::lround(50.0 * (*range.second - *range.first)));
 }
 
-// The clip with each edit's note moved by its semitones and its vibrato scaled; null when the clip or an edit cannot
+// The clip with each edit's note moved by its semitones, its vibrato scaled and its formants moved; null when the clip or an edit cannot
 // be rendered.
 inline std::shared_ptr<SessionAudioClip> render(const SessionAudioClip& input, const std::vector<Edit>& edits, float fadeMs = 6.0f) try {
     if (!detail::readable(input) || !validEdits(edits, input.frames)) return {};
@@ -356,7 +419,7 @@ inline std::shared_ptr<SessionAudioClip> render(const SessionAudioClip& input, c
     if (out->left.size() != input.frames || (input.channels == 2 && out->right.size() != input.frames)) return {};
     const detail::Contour contour(detail::track(input));
     for (const auto& e : edits) {
-        if (e.semitones == 0.0 && e.vibrato == 1.0) continue;
+        if (e.semitones == 0.0 && e.vibrato == 1.0 && e.formant == 0.0) continue;
         const double middle = contour.middle(e.start, e.end);
         const auto ratioAt = [&](double frame) {
             const double pitch = contour.midiAt(frame);
@@ -364,7 +427,7 @@ inline std::shared_ptr<SessionAudioClip> render(const SessionAudioClip& input, c
             return std::exp2((e.semitones + (e.vibrato - 1.0) * swing) / 12.0);
         };
         const auto length = e.end - e.start;
-        const auto grains = detail::overlapAdd(input, contour, e.start, e.end, length, ratioAt);
+        const auto grains = detail::overlapAdd(input, contour, e.start, e.end, length, ratioAt, e.formant == 0.0 ? 1.0 : std::exp2(e.formant / 12.0));
         const auto edge = std::min(static_cast<std::size_t>(fadeMs * 0.001 * input.sampleRate), length / 2);
         for (std::size_t i = 0; i < length; ++i) {
             const float gain = i < edge ? static_cast<float>(i) / static_cast<float>(edge)
