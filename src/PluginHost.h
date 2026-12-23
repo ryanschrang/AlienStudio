@@ -955,6 +955,40 @@ public:
         instanceOut=entry.instanceId;
         return {};
     }
+    // REQ-30: what another program needs to load this plugin: its class ID (VST3) or plugin id (CLAP) and a preset
+    // of its current sound. False when the plugin is not loaded in this process or has failed. Message thread.
+    bool exportIdentity(std::uint64_t instance, juce::String& format, juce::String& id, juce::MemoryBlock& preset) {
+        const auto found = findInstance(instance);
+        if (!found) return false;
+        auto* processor = found->slot->processor.get();
+        fault::Fault fault;
+        bool described = false;
+        const bool completed = fault::guarded([&] {
+#if ALIEN_PLUGINHOST_CLAP
+            if (auto* clap = dynamic_cast<clap::Instance*>(processor)) {
+                format = "CLAP";
+                id = clap->pluginId();
+                clap->getStateInformation(preset);
+                described = id.isNotEmpty();
+                return;
+            }
+#endif
+            if (auto* hosted = dynamic_cast<juce::AudioPluginInstance*>(processor)) {
+                struct Reader final : juce::ExtensionsVisitor {
+                    juce::MemoryBlock preset;
+                    void visitVST3Client(const VST3Client& client) override { preset = client.getPreset(); }
+                } reader;
+                hosted->getExtensions(reader);
+                if (reader.preset.getSize() < 48) return;
+                format = "VST3";
+                id = juce::String::fromUTF8(static_cast<const char*>(reader.preset.getData()) + 8, 32);
+                preset = std::move(reader.preset);
+                described = true;
+            }
+        }, fault);
+        if (!completed) runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::saveState, fault);
+        return completed && described;
+    }
     // The plugin loaded in a slot, or none.
     const juce::AudioProcessor* processorAt(int rack,int slot) { const auto* found=slotAt(rack,slot); return found!=nullptr?found->processor.get():nullptr; }
     // With the callback detached: capture the current sound.

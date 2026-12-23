@@ -557,6 +557,11 @@ public:
 
     const juce::String getName() const override { return description.name; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description; }
+    // REQ-30: the plugin's own id, which the description keeps only as a hash.
+    juce::String pluginId() const {
+        return core != nullptr && core->plugin != nullptr && core->plugin->desc != nullptr
+            ? juce::String::fromUTF8(core->plugin->desc->id) : juce::String();
+    }
     bool acceptsMidi() const override { return isInstrument; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override {
