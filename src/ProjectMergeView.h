@@ -73,21 +73,36 @@ public:
     void setBase(const juce::File& file) { baseFile = file; baseName.setText(file.getFullPathName(), juce::dontSendNotification); check(); }
     void setOther(const juce::File& file) { otherFile = file; otherName.setText(file.getFullPathName(), juce::dontSendNotification); check(); }
 
-    // Writes the merge with the choices now shown. The open project may have moved on since it was read: then it is read
-    // and checked again, and nothing is written.
+    // Writes the merge with the choices now shown. The open project may have moved on since it was read: it is then read
+    // again first, and the choices still stand if both sides changed the same things as before. Otherwise nothing is
+    // written and the new choices are shown.
     void saveTo(juce::File target) {
         if (working || prepared == nullptr) return;
         if (target.getFileExtension().isEmpty()) target = target.withFileExtension("alienstudio");
-        if (project().text != openText) {
-            check("The open project changed, so it was merged again. Look at the choices and save once more.");
-            return;
-        }
+        const auto mine = project();
+        if (mine.text.isEmpty()) { status.setText(waitText, juce::dontSendNotification); return; }
+        const bool moved = mine.text != openText;
+        openText = mine.text;
         const auto choices = rows != nullptr ? rows->choices() : project_merge::Choices{};
-        run("Saving...", [input = prepared, choices, target](Outcome& out) {
-            const auto merged = project_merge::merge(*input, choices);
+        const auto shown = rows != nullptr ? rows->ids : std::vector<juce::String>{};
+        run("Saving...", [input = prepared, choices, shown, target, moved, mine, first = baseFile, other = otherFile](Outcome& out) {
+            auto from = input;
+            if (moved) {
+                compare(mine, first, other, out);
+                if (out.prepared == nullptr) return;
+                std::vector<juce::String> now;
+                for (const auto& c : out.conflicts) now.push_back(c.id);
+                if (now != shown) {
+                    out.message = "The open project changed, so it was merged again. Look at the choices and save once more.";
+                    return;
+                }
+                from = out.prepared;
+                out.keepChoices = true;
+            }
+            const auto merged = project_merge::merge(*from, choices);
             int copied = 0;
             if (!merged.ok) out.message = merged.error;
-            else if (project_merge::write(*input, merged.project, target, copied, out.message))
+            else if (project_merge::write(*from, merged.project, target, copied, out.message))
                 out.message = "Saved " + target.getFileName() + (copied > 0 ? " with " + juce::String(copied) + (copied == 1 ? " audio file" : " audio files") + " from the other copy" : juce::String{})
                             + ". Open it with File > Open to hear it. The project you have open is unchanged.";
         });
@@ -127,6 +142,7 @@ private:
         std::shared_ptr<const project_merge::Prepared> prepared;   // set by a check that worked
         std::vector<project_merge::Conflict> conflicts;
         bool checked{};
+        bool keepChoices{};   // the same conflicts as shown, so the rows stay
     };
 
     void layoutRows() {
@@ -153,9 +169,8 @@ private:
         working = false;
         if (out.checked) {
             prepared = out.prepared;
-            viewport.setViewedComponent(nullptr);
-            rows = nullptr;
-            if (prepared != nullptr) {
+            if (!out.keepChoices) { viewport.setViewedComponent(nullptr); rows = nullptr; }
+            if (prepared != nullptr && !out.keepChoices) {
                 rows = new ConflictRows(out.conflicts);
                 viewport.setViewedComponent(rows, true);
                 layoutRows();
@@ -164,29 +179,30 @@ private:
         status.setText(out.message, juce::dontSendNotification);
         enable();
     }
-    void check(const juce::String& note = {}) {
+    static constexpr const char* waitText = "Wait for the project operation or recording to finish, then try again.";
+    void check() {
         if (working || baseFile == juce::File{} || otherFile == juce::File{}) return;
         const auto mine = project();
-        if (mine.text.isEmpty()) { finish({"Wait for the project operation or recording to finish, then choose the files again.", {}, {}, true}); return; }
+        if (mine.text.isEmpty()) { finish({waitText, {}, {}, true}); return; }
         openText = mine.text;
-        run("Comparing the three projects...", [mine, note, first = baseFile, other = otherFile](Outcome& out) {
-            out.checked = true;
-            project_merge::Side base, theirs;
-            auto ready = std::make_shared<project_merge::Prepared>();
-            if (!project_merge::readSide(first, "The version you both started from", base, out.message)
-                || !project_merge::readSide(other, "The other copy", theirs, out.message)
-                || !project_merge::prepare(base, mine, theirs, *ready, out.message)) return;
-            auto merged = project_merge::merge(*ready);
-            // Choosing sides can also solve a merge that does not fit as it stands, so its conflicts are still shown.
-            if (!merged.ok && merged.conflicts.empty()) { out.message = merged.error; return; }
-            out.prepared = std::move(ready);
-            out.conflicts = std::move(merged.conflicts);
-            const auto count = static_cast<int>(out.conflicts.size());
-            out.message = note.isNotEmpty() ? note
-                : !merged.ok ? merged.error + " Try other choices below."
-                : count == 0 ? juce::String("Nothing was changed on both sides. Save the merged project.")
-                : juce::String(count) + (count == 1 ? " thing was" : " things were") + " changed on both sides. Choose which to keep, then save.";
-        });
+        run("Comparing the three projects...", [mine, first = baseFile, other = otherFile](Outcome& out) { compare(mine, first, other, out); });
+    }
+    static void compare(const project_merge::Side& mine, const juce::File& first, const juce::File& other, Outcome& out) {
+        out.checked = true;
+        project_merge::Side base, theirs;
+        auto ready = std::make_shared<project_merge::Prepared>();
+        if (!project_merge::readSide(first, "The version you both started from", base, out.message)
+            || !project_merge::readSide(other, "The other copy", theirs, out.message)
+            || !project_merge::prepare(base, mine, theirs, *ready, out.message)) return;
+        auto merged = project_merge::merge(*ready);
+        // Choosing sides can also solve a merge that does not fit as it stands, so its conflicts are still shown.
+        if (!merged.ok && merged.conflicts.empty()) { out.message = merged.error; return; }
+        out.prepared = std::move(ready);
+        out.conflicts = std::move(merged.conflicts);
+        const auto count = static_cast<int>(out.conflicts.size());
+        out.message = !merged.ok ? merged.error + " Try other choices below."
+            : count == 0 ? juce::String("Nothing was changed on both sides. Save the merged project.")
+            : juce::String(count) + (count == 1 ? " thing was" : " things were") + " changed on both sides. Choose which to keep, then save.";
     }
     void choose(bool base) {
         if (working) return;

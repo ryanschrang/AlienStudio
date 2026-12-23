@@ -188,6 +188,7 @@ static void mergeWindow() {
     auto base = ProjectDocument::createDefault(2, 2);
     auto mine = base, theirs = base;
     mine.bpm = 141.0; theirs.bpm = 97.0;
+    structure(theirs, {track_structure::Kind::rename, 0, -1, "Drums"});
     const auto baseFile = folder.getChildFile("base.alienstudio"), otherFile = folder.getChildFile("other.alienstudio");
     require(baseFile.replaceWithText(save(base)) && otherFile.replaceWithText(save(theirs)), "write the files");
     ProjectMergeView view([&] { return project_merge::Side{folder.getChildFile("mine.alienstudio"), save(mine)}; });
@@ -209,12 +210,23 @@ static void mergeWindow() {
     view.saveTo(target);
     settle();
     require(open(folder.getChildFile("merged.alienstudio").loadFileAsString()).bpm == 97.0, "the choice is saved: " + view.statusText());
-    // An edit made since the check is merged again before anything is written.
+    // An edit made since the check is in the saved file, with the choices shown, while the same things are in question.
+    view.conflictRows()->setAll(false);
     mine.bpm = 150.0;
     const auto later = folder.getChildFile("later.alienstudio");
     view.saveTo(later);
     settle();
-    require(!later.exists() && view.canSave() && view.statusText().contains("changed"), "a changed open project is checked again first");
+    const auto moved = open(later.loadFileAsString());
+    require(moved.bpm == 150.0 && trackNamed(moved, "Drums") == 0, "the newest edit is saved: " + view.statusText());
+    // An edit that puts something new in question is shown before anything is written.
+    structure(mine, {track_structure::Kind::rename, 0, -1, "Kick"});
+    const auto last = folder.getChildFile("last.alienstudio");
+    view.saveTo(last);
+    settle();
+    require(!last.exists() && view.canSave() && view.conflictRows()->ids.size() == 2 && view.statusText().contains("changed"), "a new conflict is shown first: " + view.statusText());
+    view.saveTo(last);
+    settle();
+    require(trackNamed(open(last.loadFileAsString()), "Kick") == 0, "and saved the second time: " + view.statusText());
     view.setOther(folder.getChildFile("missing.alienstudio"));
     settle();
     require(!view.canSave() && view.statusText().contains("other copy"), "a missing file is refused by name");

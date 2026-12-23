@@ -186,8 +186,9 @@ private:
         if (mergeWindow) { mergeWindow->toFront(true); return; }
         auto view = std::make_unique<ProjectMergeView>([getProject = project] {
             auto* controller = getProject();
-            if (controller == nullptr) return project_merge::Side{};
-            return project_merge::Side{controller->currentFile(), serializeSessionProject(toProjectData(controller->document()))};
+            SessionProjectData data;   // with the live mixer and plug-in settings, as a save would take them
+            if (controller == nullptr || !controller->snapshotSession(data)) return project_merge::Side{};
+            return project_merge::Side{controller->currentFile(), serializeSessionProject(data)};
         });
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(view.release());

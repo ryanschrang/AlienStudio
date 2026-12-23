@@ -3,7 +3,7 @@ title: Merge button and audio for a collaborator's copy
 agent: claude
 branch: claude/parity-42-merge-button
 status: in-progress
-pr: 
+pr: 1082
 cloud-agent: 
 files: src/ProjectMergeFiles.h, src/ProjectMergeView.h, src/ScriptConsole.h, src/PortableProject.h, tests/ProjectMergeTests.cpp, CMakeLists.txt
 format-bump: none
