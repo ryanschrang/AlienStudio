@@ -35,6 +35,14 @@ public:
     void apply(const Document& next);
     const Document& document() const noexcept { return current; }
 
+    // Makes an instance that has not been prepared yet the playback renderer of one track: it plays that track's
+    // unmuted regions. From then on apply() and unbind() need that instance released (ARA changes a renderer's regions
+    // only while it is not processing), and unbind() must come before the instance is destroyed.
+    bool bind(juce::AudioPluginInstance& instance, int row, juce::String& error);
+    void unbind(juce::AudioPluginInstance& instance);
+    // The regions some bound instance plays, ascending: the host's own playback leaves these out.
+    std::vector<std::uint32_t> rendered() const;
+
     // The plug-in's data for the whole document, and back. load() expects the same document to have been applied.
     juce::MemoryBlock save();
     bool load(const juce::MemoryBlock& data);
@@ -306,6 +314,10 @@ inline void Session::apply(const Document& next) {
         if (step.op == Op::createSource) s.sources.at(step.id)->enableAudioSourceSamplesAccess(true);
     current = next;
 }
+
+inline bool Session::bind(juce::AudioPluginInstance&, int, juce::String&) { return false; }
+inline void Session::unbind(juce::AudioPluginInstance&) {}
+inline std::vector<std::uint32_t> Session::rendered() const { return {}; }
 
 inline juce::MemoryBlock Session::save() {
     juce::MemoryBlock data;
