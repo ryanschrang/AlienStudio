@@ -883,6 +883,8 @@ private:
                 case Menu::openProject:openProject();break;
                 case Menu::openPluginsOff:openProjectPluginsOff();break;
                 case Menu::importTracks:importProjectTracks();break;
+                case Menu::importForeignProject:importForeignProject();break;
+                case Menu::exportForeignProject:exportForeignProject();break;
                 case Menu::loadOffPlugins:loadSwitchedOffPlugins();break;
                 case Menu::saveTemplate:controller.chooseTemplateToSave();break;
                 case Menu::saveDefaultTemplate:controller.saveAsDefaultTemplate();break;
@@ -2144,6 +2146,55 @@ private:
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
+    // REQ-30: File > Export to DAWproject. Loaded plugins are asked for their presets here, on the message thread.
+    void exportForeignProject() {
+        if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
+        foreignExportChooser = std::make_unique<juce::FileChooser>("Export to DAWproject",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AlienStudioSession.dawproject"),
+            alien::foreign_export::wildcard);
+        const juce::Component::SafePointer<MainComponent> safe(this);
+        foreignExportChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                | juce::FileBrowserComponent::warnAboutOverwriting, [safe](const juce::FileChooser& chooser) {
+            if (safe != nullptr && chooser.getResult() != juce::File{})
+                safe->writeForeignExport(chooser.getResult().withFileExtension("dawproject"));
+        });
+    }
+    void writeForeignExport(const juce::File& file) {
+        alien::SessionProjectData data;
+        if (!controller.snapshotSession(data)) return;
+        alien::foreign_export::PluginIdentities identities;
+        const auto identify = [&](const alien::PluginState& state) {
+            alien::foreign_export::PluginIdentity found;
+            if (state.instanceId != 0 && pluginHost.exportIdentity(state.instanceId, found.format, found.id, found.preset))
+                identities[state.instanceId] = std::move(found);
+        };
+        const auto rack = [&](const alien::PluginRackState& r) {
+            identify(r.instrument);
+            for (const auto& effect : r.effects) identify(effect);
+        };
+        for (const auto& r : data.plugins) rack(r);
+        rack(data.masterPlugins);
+        for (const auto& r : data.returnPlugins) rack(r);
+        for (const auto& r : data.busPlugins) rack(r);
+        controller.writeForeignProject(file, std::move(data), std::move(identities),
+            [](const juce::StringArray& notes, const juce::String& error) {
+                if (error.isNotEmpty() || notes.isEmpty()) return;   // the status line has said it
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Exported, with some things left out",
+                                                       notes.joinIntoString("\n"));
+            });
+    }
+    void importForeignProject() {
+        confirmDiscardChanges("import a project", [this] {
+            controller.onImportReport = [](const juce::File& file, const juce::StringArray& notes) {
+                if (notes.isEmpty()) return;
+                juce::StringArray shown = notes;
+                if (shown.size() > 20) { shown.removeRange(20, shown.size() - 20); shown.add("...and " + juce::String(notes.size() - 20) + " more."); }
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Imported " + file.getFileName(),
+                    "Some things changed or did not come across:\n\n" + shown.joinIntoString("\n"));
+            };
+            controller.chooseForeignProject(knownPlugins.getTypes());
+        });
+    }
     void openProjectPluginsOff() {
         confirmDiscardChanges("open another session", [this] {
             pluginsOffChooser = std::make_unique<juce::FileChooser>("Open a session with plugins off",
@@ -5274,6 +5325,7 @@ private:
     alien::spectrum::Average mixSpectrumAverage;   // the mix's tonal balance since the last Reset
     alien::spectrum::Bands referenceSpectrum;      // the reference's average spectrum, measured when it loads
     std::unique_ptr<juce::FileChooser> referenceChooser;
+    std::unique_ptr<juce::FileChooser> foreignExportChooser;
     int referenceRequest=0;
     alien::reference::Matched referenceLevel() const {
         return alien::reference::chooseMatch(referenceMatch, referenceLufs, engine.masterLoudness.integrated(), pluginPanel.masteringAnalysisTarget().lufs);
