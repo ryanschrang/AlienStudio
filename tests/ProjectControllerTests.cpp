@@ -1815,6 +1815,7 @@ static void transientHistoryTests() {
 #include "DoubleEditorTests.h"
 #include "StretchEditorTests.h"
 #include "InKeyEditorTests.h"
+#include "ScoringControllerTests.h"
 
 
 int main() {
@@ -1836,6 +1837,7 @@ int main() {
     doubleEditorTests();
     stretchEditorTests();
     inKeyEditorTests();
+    scoringControllerTests();
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();

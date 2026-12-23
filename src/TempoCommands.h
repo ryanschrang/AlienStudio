@@ -1,4 +1,5 @@
 #pragma once
+#include "MarkerLock.h"
 #include "ProjectDocument.h"
 #include <algorithm>
 #include <cmath>
@@ -110,10 +111,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
     if (changesNothing(d, e)) return {};
     if (changesTempo(e) && anyFrozen(d)) unfreezeAll(d);
-    if (e.kind == Kind::projectTempo) { d.bpm = e.bpm; return {}; }
+    // PARITY-43: locked hit markers keep their song time through a tempo edit.
+    const auto held = changesTempo(e) ? marker_lock::hold(d.timeline, d.bpm) : marker_lock::Held{};
+    if (e.kind == Kind::projectTempo) { d.bpm = e.bpm; marker_lock::restore(d.timeline, held, d.bpm); return {}; }
     const auto bars = d.timeline.lengthBars;
     d.timeline.tempo = d.bpm;
     if (!editSong(d.timeline, e)) return "The song could not take that edit.";
+    marker_lock::restore(d.timeline, held, d.bpm);
     // A frozen track gets its length back when it unfreezes; a time signature can lengthen the song meanwhile.
     if (anyFrozen(d) && d.timeline.lengthBars != bars) d.timeline.freezeBaseLengthBars = d.timeline.lengthBars;
     return {};

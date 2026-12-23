@@ -59,6 +59,7 @@ inline bool writeSessionProjectFile(const juce::File& target, SessionProjectData
     };
     for (auto& scene : project.clips) for (auto& clip : scene)
         if (!collectPath(clip.audioFilePath)) return false;
+    if (!collectPath(project.scoring.videoPath)) return false;   // PARITY-43: the video travels too
     for (auto& kit : project.drumPaths) for (auto& path : kit)
         if (!collectPath(path)) return false;
     // Channel Rack samples: built-in sounds are regenerated, so only files are referenced.

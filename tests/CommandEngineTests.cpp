@@ -1626,6 +1626,17 @@ static void importTrackChecks() {
     require(c.undo() && sameContent(c.document(), before), "one Undo removes all of it");
 }
 
+// PARITY-43: the two scoring commands as a script writes and reads them.
+static void scoringCommandScriptChecks() {
+    alien::scoring::Settings settings{alien::timecode::Rate::fps2997Drop, 108000, true, "clips/scene.mp4", -1.5};
+    juce::String error;
+    const auto read = cmd::parse("SetScoringSettings", cmd::arguments(cmd::SetScoringSettings{settings}), error);
+    require(read && std::get<cmd::SetScoringSettings>(*read).settings == settings, "the scoring settings round-trip through a script");
+    const auto lock = cmd::parse("SetSongMarkerLock", cmd::arguments(cmd::SetSongMarkerLock{7, false}), error);
+    require(lock && std::get<cmd::SetSongMarkerLock>(*lock).marker == 7 && !std::get<cmd::SetSongMarkerLock>(*lock).locked,
+        "the marker lock round-trips through a script");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
@@ -1772,6 +1783,7 @@ int main() {
     crossFamilyPluginTransactionChecks();
     instrumentLayerCommandChecks();
     parallelChainCommandChecks();
+    scoringCommandScriptChecks();
     previewTests();
     invalidArgumentTests();
     parseTests();

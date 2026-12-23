@@ -71,7 +71,7 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
-target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
+target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/VideoMedia.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
 # A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
 if(APPLE)
@@ -214,6 +214,11 @@ if(BUILD_TESTING)
     add_executable(TimecodeTests tests/TimecodeTests.cpp)
     target_include_directories(TimecodeTests PRIVATE src)
     add_test(NAME TimecodeTests COMMAND TimecodeTests)
+
+    add_executable(VideoDecoderTests tests/VideoDecoderTests.cpp)
+    target_include_directories(VideoDecoderTests PRIVATE src)
+    target_link_libraries(VideoDecoderTests PRIVATE Threads::Threads)
+    add_test(NAME VideoDecoderTests COMMAND VideoDecoderTests)
 
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)

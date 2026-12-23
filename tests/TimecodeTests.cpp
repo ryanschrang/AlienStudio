@@ -1,5 +1,6 @@
 // PARITY-43: SMPTE timecode math at every offered frame rate, including 29.97 drop-frame.
 #include "Timecode.h"
+#include "MarkerLock.h"
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -9,6 +10,52 @@ using namespace alien::timecode;
 namespace {
 void require(bool ok, const std::string& what) {
     if (!ok) { std::cerr << "FAILED: " << what << '\n'; std::exit(1); }
+}
+
+// A locked hit marker keeps its song time when the tempo changes around it.
+void markerLock() {
+    namespace tl = alien::timeline;
+    namespace lock = alien::marker_lock;
+    tl::Timeline song; song.lengthBars = 8; song.tempo = 120.0;
+    const auto hit = song.addMarker(3840, "cut"), free = song.addMarker(3840, "verse");   // 2.0 s at 120
+    require(lock::set(song, hit, true, 120.0), "a marker locks");
+    require(!lock::set(song, hit, true, 120.0), "locking twice changes nothing");
+    const auto at = [&](std::uint32_t id) { return *song.findMarker(id); };
+
+    auto held = lock::hold(song, 120.0);
+    lock::restore(song, held, 90.0);
+    require(at(hit).tick == 2880 && at(free).tick == 3840, "only the locked marker moves to stay at 2 s");
+    require(song.markers.front().id == hit, "markers stay sorted by tick");
+
+    // A hundred tempo edits and back again: no drift from rounding ticks.
+    double bpm = 90.0;
+    for (int i = 0; i < 100; ++i) {
+        const double next = 60.0 + (i * 37) % 160 + 0.37;
+        auto h = lock::hold(song, bpm); lock::restore(song, h, next); bpm = next;
+    }
+    auto back = lock::hold(song, bpm); lock::restore(song, back, 120.0);
+    require(at(hit).tick == 3840 && at(hit).lockSeconds == 2.0, "rounding never accumulates");
+
+    // A tempo change before the marker moves it in ticks, not in seconds.
+    held = lock::hold(song, 120.0);
+    song.tempoChanges.push_back({1920, 60.0});
+    lock::restore(song, held, 120.0);
+    require(at(hit).tick == 1920 + 960, "1 s at 120, then 1 s at 60");
+
+    // A marker moved by hand (or by a section move) takes its new time.
+    song.tempoChanges.clear();
+    song.moveMarker(hit, 7680);
+    held = lock::hold(song, 120.0);
+    lock::restore(song, held, 240.0);
+    require(at(hit).tick == 15360 && at(hit).lockSeconds == 4.0, "the lock follows a moved marker");
+
+    // Faster than the song is long: the song grows to keep the hit.
+    require(song.length() >= at(hit).tick, "the song is long enough for its locked markers");
+    held = lock::hold(song, 240.0);
+    lock::restore(song, held, 960.0);
+    require(at(hit).tick == 61440 && song.lengthBars >= 16, "the song grows past its old end");
+
+    require(lock::set(song, hit, false, 960.0) && at(hit).lockSeconds < 0, "a marker unlocks");
 }
 }
 
@@ -52,6 +99,7 @@ int main() {
     require(rateNamed("29.97df") == Rate::fps2997Drop && rateNamed("23.976") == Rate::fps23976 && !rateNamed("48"), "rates have stable names");
     for (const auto rate : {Rate::fps23976, Rate::fps2997Drop, Rate::fps60}) require(rateNamed(info(rate).id) == rate, "a rate's name reads back");
 
+    markerLock();
     std::cout << "PASS: timecode\n";
     return 0;
 }

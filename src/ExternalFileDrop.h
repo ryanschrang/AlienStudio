@@ -37,6 +37,7 @@ enum Tab { pianoRollTab = 1, sessionTab = 2, songTab = 5, channelRackTab = 8 };
 template <typename IsDrums>
 int landingTab(const juce::StringArray& paths, int currentTab, bool devicesShown, IsDrums&& drums) {
     if (paths.size() != 1) return -1;
+    if (anyWithExtension(paths, "mp4;mov;m4v")) return !devicesShown && currentTab == songTab ? -1 : static_cast<int>(songTab);   // PARITY-43
     if (anySample(paths)) return !devicesShown && (currentTab == sessionTab || currentTab == songTab) ? -1 : static_cast<int>(sessionTab);
     if (anyMidi(paths)) {
         if (!devicesShown && (currentTab == pianoRollTab || currentTab == channelRackTab)) return -1;

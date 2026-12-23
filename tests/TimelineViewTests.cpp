@@ -3039,6 +3039,7 @@ static void recordingCommandViewChecks() {
 
 #include "SongSectionViewTests.h"
 #include "SongChordViewTests.h"
+#include "ScoringViewTests.h"
 #include "SongChordDetectViewTests.h"
 #include "SongChordFitViewTests.h"
 static void automationFollowsSongClips() {
@@ -3296,6 +3297,7 @@ static void inlineAutomationAlignment() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
+    scoringViewChecks();
     chordSuggestionViewChecks();
     trackHeightChecks();
     perTrackHeightChecks();
