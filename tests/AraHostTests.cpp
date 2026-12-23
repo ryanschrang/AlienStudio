@@ -92,6 +92,14 @@ int main(int argc, char** argv) {
         check(session->analyse(11, 20000), "the plug-in analyses the source");
         check(session->samplesRead() >= 48000, "reading it through the host (" + juce::String(session->samplesRead()) + " samples)");
         check(session->hasNotes(11), "and has note content afterwards");
+        session->apply({});   // every clip of the file deleted, then the delete undone
+        session->apply(song);
+        check(session->document() == song && session->hasNotes(11),
+              "a file that comes back with an undo keeps what the plug-in knew about it");
+        const auto notes = session->notes(1, 20000);
+        check(!notes.empty() && notes.front().duration > 0.0 && notes.front().start >= 0.0 && notes.front().start < 1.0,
+              "the region's notes are read back in song time (" + juce::String(static_cast<int>(notes.size())) + ")");
+        check(session->notes(99, 100).empty(), "a region that is not there has none");
 
         // Editing: move and trim the region, add a second one on another track, change the tempo, take it away again.
         auto edited = song;
@@ -100,7 +108,7 @@ int main(int argc, char** argv) {
         edited.regions.push_back({2, 11, 1, 0.0, 1.0, 4.0, 1.0, false});
         edited.tempo = {{0.0, 0.0}, {1.0, 4.0}};
         session->apply(edited);
-        check(session->document() == edited && reads == 1, "an edit keeps the source");
+        check(session->document() == edited && reads == 2, "an edit keeps the source");   // once, and once more after the undo
         edited.regions[0].sequence = 1;   // moved to the other track: destroyed and created again
         edited.sequences.erase(edited.sequences.begin());
         session->apply(edited);
@@ -167,6 +175,8 @@ int main(int argc, char** argv) {
         };
         check(play(4800, true) < 1.0e-4f, "the bound instance plays the region's audio");
         check(play(96000, false) == 0.0f, "and nothing outside the region");
+
+        check(session->select(*player, 1) && !session->select(*player, 99), "the plug-in's view is told which clip is selected");
 
         auto muted = song;
         muted.regions[0].muted = true;

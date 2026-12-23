@@ -194,4 +194,24 @@ static void automationWriterChecks() {
         std::cout << "Recorded mixer automation (master, return) passed\n";
     }
 
+    // PARITY-33: a Channel Rack channel's knob and a track's mute switch record too.
+    {
+        alien::automation_edit::LaneRef channel; channel.mixStage = 3; channel.mixIndex = 1; channel.parameter = au::Parameter::volume;
+        alien::automation_edit::LaneRef mute; mute.track = 0; mute.parameter = au::Parameter::mute;
+        require(commands.execute(cmd::SetRackChannelVolume{1, 0.5}).ok && commands.execute(cmd::SetTrackMute{0, false}).ok, "a known channel and track");
+        setMode(channel, au::WriteMode::write);
+        setMode(mute, au::WriteMode::write);
+        require(play(0, 40000) == 0 && writer.channelsWriting()[0] == (1ull << 1), "the engine is told which channels are written");
+        require((writer.writingMask(0) & (1u << static_cast<unsigned>(au::Parameter::mute))) != 0, "and the track's mute");
+        require(commands.execute(cmd::SetRackChannelVolume{1, 1.0}).ok && commands.execute(cmd::SetTrackMute{0, true}).ok, "both move");
+        require(play(480, 40050) == 0 && stop(40100) == 2, "stop commits both passes");
+        const auto* volume = alien::automation_edit::pointsOf(c.document(), channel);
+        const auto* muted = alien::automation_edit::pointsOf(c.document(), mute);
+        require(volume != nullptr && volume->back().value == 1.0f && muted != nullptr && muted->back().value == 1.0f, "recorded");
+        require(c.document().channelRack.channels[1].volume == 0.5f && !c.document().tracks[0].settings.mute, "and put back");
+        setMode(channel, au::WriteMode::read);
+        setMode(mute, au::WriteMode::read);
+        std::cout << "Recorded channel and mute automation passed\n";
+    }
+
 }

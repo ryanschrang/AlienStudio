@@ -1,5 +1,6 @@
 // PARITY-38 part 3: the ARA document model built from a Song. No JUCE, no ARA SDK.
 #include "AraDocumentModel.h"
+#include "AraWire.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -124,6 +125,32 @@ int main() {
         check(r.steps.size() == 4, "deleting the only region of a source drops region, modification, source and sequence");
         t = song; t.tempo = 90.0;
         check(ara::diff(doc, ara::buildDocument(t, resolver, namer)).musicalContextChanged, "tempo change flags the musical context");
+    }
+
+    {   // Part 5: one track's part of the document, which is what its sandbox worker is told.
+        const auto one = ara::forTrack(doc, 1);
+        check(one.sequences.size() == 1 && one.sequences[0].row == 0 && one.sequences[0].name == "Track 2", "the track's sequence, as row 0");
+        check(one.regions.size() == 1 && one.regions[0].id == 3 && one.regions[0].sequence == 0, "only its regions");
+        check(one.sources.size() == 1 && one.sources[0].info.key == 101 && one.modifications.size() == 1, "and the sources they use");
+        check(one.tempo == doc.tempo && one.bars == doc.bars, "with the whole musical context");
+        check(ara::forTrack(doc, 7).regions.empty() && ara::forTrack(doc, 7).sources.empty(), "an empty track has none");
+
+        // It crosses to the worker as bytes, with the files the decoded audio is shared through.
+        ara::DocumentMessage message{one, {{101, "C:/temp/take 101.pcm"}}};
+        const auto bytes = ara::encodeDocument(message);
+        const auto back = ara::decodeDocument(bytes.data(), bytes.size());
+        check(back && back->document == one && back->files == message.files, "a document survives the wire");
+        for (std::size_t length = 0; length < bytes.size(); ++length)
+            if (ara::decodeDocument(bytes.data(), length)) { check(false, "a cut message is refused"); break; }
+
+        // A slot's saved state holds the plug-in's own state and the ARA archive.
+        const std::vector<std::uint8_t> plugin{1, 2, 3}, archive{4, 5};
+        const auto packed = ara::packSlotState({plugin, archive});
+        const auto slot = ara::unpackSlotState(packed.data(), packed.size());
+        check(slot.plugin == plugin && slot.archive == archive, "both parts come back");
+        const auto plain = ara::unpackSlotState(plugin.data(), plugin.size());
+        check(plain.plugin == plugin && plain.archive.empty(), "a state without ARA data is the plug-in's own");
+        check(ara::packSlotState({plugin, {}}) == plugin, "and is written as it was");
     }
 
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }

@@ -154,7 +154,8 @@ int main() {
 
     {
         alien::AppearancePanel panel(alien::prefs::Appearance{}, stock);
-        require(panel.themeBox().getNumItems() == 10, "AppearancePanel lists all 9 built-in themes plus Custom skin");
+        require(panel.themeBox().getNumItems() == 11, "AppearancePanel lists all 10 built-in themes plus Custom skin");
+        require(alien::prefs::themeFromId("midnight") != alien::prefs::ThemeId::graphite, "Midnight is a built-in theme");
     }
 
     {
@@ -182,6 +183,7 @@ int main() {
         const auto nebulaShot = splash.createComponentSnapshot(splash.getLocalBounds(), false, 1.0f);
         require(nebulaShot.getWidth() == 720 && nebulaShot.getHeight() == 380, "Nebula splash snapshot is 720x380");
         require(countNonUniform(nebulaShot) > 1000, "Nebula splash renders varied pixels");
+        require(nebulaShot.getPixelAt(180, 80).getBrightness() > 0.85f, "splash draws the UFO's lit hatch above the beam");
 
         alien::ui::applyPalette(alien::ui::frostStudioPalette());
         const auto frostShot = splash.createComponentSnapshot(splash.getLocalBounds(), false, 1.0f);

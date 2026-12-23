@@ -161,6 +161,43 @@ static void presetBrowserChecks() {
         require(slider(sawEditor, "Harmonic 1 level") == nullptr, "a saw has no harmonic sliders");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // INST-04: an operator FM patch's routing and each operator are editable, auditioned and saved.
+        int base = 0;
+        while (alien::presets[static_cast<std::size_t>(base)].waveform != alien::Waveform::operators) ++base;
+        alien::user_synth::Preset tines{"User tines", base, alien::presets[static_cast<std::size_t>(base)]};
+        tines.patch.fmAlgorithm = 10;
+        tines.patch.fmOps[2] = {3.0, 5.0, 0.5, 0.25, 0.75, 0.5, 1.25};
+        require(alien::user_synth::save(patchFile, {tines}), "writes an operator patch");
+        const auto loaded = alien::user_synth::load(patchFile);
+        require(loaded && loaded->front().patch.fmOps == tines.patch.fmOps && loaded->front().patch.fmAlgorithm == 10, "round trips the operators");
+        auto other = tines.patch; other.fmOps[5].release += 0.5;
+        require(!alien::user_synth::sameEditable(other, tines.patch), "an operator change is an edit");
+        alien::Patch heard{}; alien::user_synth::Preset kept;
+        alien::SynthPatchEditor editor(tines, [&](alien::Patch patch, bool) { heard = patch; },
+                                       [&](alien::user_synth::Preset preset) { kept = std::move(preset); return true; }, {});
+        const auto named = [&](const juce::String& name) -> juce::Component* {
+            for (auto* child : editor.getChildren()) if (child->getName() == name) return child;
+            return nullptr;
+        };
+        auto* operatorBox = dynamic_cast<juce::ComboBox*>(named("FM operator"));
+        auto* routing = dynamic_cast<juce::ComboBox*>(named("Routing"));
+        auto* ratio = dynamic_cast<juce::Slider*>(named("Operator ratio"));
+        auto* level = dynamic_cast<juce::Slider*>(named("Operator level"));
+        require(operatorBox && routing && ratio && level && operatorBox->getNumItems() == 6 && named("Operator release (s)"),
+                "an operator patch shows the routing and the operator controls");
+        operatorBox->setSelectedId(3, juce::sendNotificationSync);
+        require(std::abs(ratio->getValue() - 3.0) < 1e-9 && std::abs(level->getValue() - 0.5) < 1e-9, "shows the chosen operator");
+        level->setValue(0.875, juce::sendNotificationSync);
+        require(heard.fmOps[2].level == 0.875 && heard.fmOps[0].level == tines.patch.fmOps[0].level, "edits only that operator");
+        operatorBox->setSelectedId(6, juce::sendNotificationSync);
+        routing->setSelectedId(1, juce::sendNotificationSync);
+        require(heard.fmAlgorithm == 0 && operatorBox->getNumItems() == 4 && operatorBox->getSelectedId() == 4,
+                "a 4-operator routing offers four operators");
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(kept.patch.fmOps[2].level == 0.875 && kept.patch.fmAlgorithm == 0, "Save keeps the operators");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-04: a two-operator FM patch's ratio, index and decay are editable, auditioned, saved and loaded; other patches show none.
         int fmBase = 0;
         while (alien::presets[static_cast<std::size_t>(fmBase)].waveform != alien::Waveform::fm) ++fmBase;

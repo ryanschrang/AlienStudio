@@ -1,4 +1,5 @@
 #pragma once
+#include "MarkerLock.h"
 #include "ProjectDocument.h"
 #include <algorithm>
 #include <cstdint>
@@ -11,14 +12,14 @@ namespace alien::song_edit {
 inline constexpr int markerColours = 8;
 
 enum class Kind { addMarker, moveMarker, renameMarker, colourMarker, removeMarker, setLoop,
-                  addSection, editSection, removeSection, addChord, editChord, removeChord, setLength, noteMarker };
+                  addSection, editSection, removeSection, addChord, editChord, removeChord, setLength, noteMarker, lockMarker };
 struct Edit {
     Kind kind{Kind::addMarker};
     std::uint32_t marker{};          // the marker's, section's or chord's id (a new one's id for the adds)
     std::int64_t tick{}, end{};      // a marker's tick; the loop, a section or a chord runs from `tick` to `end`
     std::string name;                // addMarker, renameMarker, sections
     int colour{};                    // addMarker, colourMarker, sections
-    bool enabled{};                  // setLoop
+    bool enabled{};                  // setLoop, lockMarker
     int root{};                      // chords: 0 (C) to 11 (B)
     ChordType quality{};             // chords
     int bars{};                      // setLength
@@ -43,6 +44,7 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     case Kind::renameMarker: return m != nullptr && m->name == timeline::Timeline::markerName(e.name);
     case Kind::colourMarker: return m != nullptr && m->colour == e.colour;
     case Kind::noteMarker: return m != nullptr && m->note == e.name;
+    case Kind::lockMarker: return m != nullptr && (m->lockSeconds >= 0.0) == e.enabled;
     case Kind::setLoop: return song.loopStart == e.tick && song.loopEnd == e.end && song.loopEnabled == e.enabled;
     case Kind::editSection: { const auto* s = song.findSection(e.marker); return s != nullptr && *s == sectionOf(e); }
     case Kind::editChord: { const auto* c = song.findChord(e.marker); return c != nullptr && *c == chordOf(e); }
@@ -123,6 +125,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::colourMarker: done = song.colourMarker(e.marker, static_cast<std::uint8_t>(e.colour)); break;
     case Kind::removeMarker: done = song.removeMarker(e.marker); break;
     case Kind::noteMarker: done = song.noteMarker(e.marker, e.name); break;
+    case Kind::lockMarker: done = marker_lock::set(song, e.marker, e.enabled, d.bpm); break;
     case Kind::addSection: done = song.addSectionWithId(e.marker, e.tick, e.end, e.name, static_cast<std::uint8_t>(e.colour)); break;
     case Kind::editSection: done = song.setSection(sectionOf(e)); break;
     case Kind::removeSection: done = song.removeSection(e.marker); break;

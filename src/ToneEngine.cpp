@@ -887,6 +887,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
         }
     }
+    plugins->beginAutomationBlock();
     // Plugin parameter and rack macro automation (Song), set from where the song is at the start of the block.
     if (modeNow == 2 && (!song->timeline.parameterLanes.empty() || !song->macros.empty()))
         for (int i = 0; i < samples; ++i)
@@ -1001,6 +1002,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
     addTrackInputs(samples, outputOffset);
     if (modeNow == 2) captureSongTake(samples, outputOffset);
+    applyChannelAutomation(modeNow == 2 && playNow && samples > 0 ? automationTicks[0] : -1.0);
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
@@ -1022,6 +1024,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         auto strip = returns[r].snapshot().asTrack();
         strip.gain = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::volume, strip.gain);
         strip.pan = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::pan, strip.pan);
+        strip.mute = mixMuted(alien::automation::MixStage::returnTrack, static_cast<int>(r), strip.mute);
         returnMixers[r].setTarget(strip, false);
     }
     // Skip idle manual sends, but keep tracks with send automation active even
@@ -1052,7 +1055,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
     const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
-                                std::array<bool, alien::maxReturns>& automatedSends) -> const alien::TrackSettings& {
+                                std::array<bool, alien::maxReturns>& automatedSends, bool& muteLane) -> const alien::TrackSettings& {
         const double automationTick = automationTicks[static_cast<std::size_t>(i)];
         if (modeNow != 2 || automationTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
         automatedSettings = blockSettings[t];
@@ -1069,6 +1072,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 automated = true; settings.gain = lane.valueAt(automationTick, settings.gain) * trackDim[t];
             } else if (lane.parameter == alien::automation::Parameter::pan) {
                 automated = true; settings.pan = lane.valueAt(automationTick, settings.pan);
+            } else if (lane.parameter == alien::automation::Parameter::mute) {
+                // The lane stands in for the track's own mute; a muted VCA still silences it.
+                muteLane = true;
+                settings.mute = lane.valueAt(automationTick, 0.0f) >= 0.5f;
+                float unused = 1.0f;
+                alien::applyVca(blockVcas, settings.vca, unused, settings.mute);
             }
         }
         return settings;
@@ -1079,11 +1088,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         for (int i = 0; i < samples; ++i) {
             float l = plugins->tracks[t].getSample(0,i), r = plugins->tracks[t].getSample(1,i);
             alien::TrackSettings automatedSettings;
-            bool automated = false;
+            bool automated = false, muteLane = false;
             std::array<bool, alien::maxReturns> automatedSends{};
-            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends);
+            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends, muteLane);
             if (automated) trackMixers[t].processAutomated(l, r, settings, anySolo);
-            else trackMixers[t].process(l,r);
+            else { if (muteLane) trackMixers[t].setTarget(settings, anySolo); trackMixers[t].process(l,r); }   // a mute glides
             plugins->tracks[t].setSample(0,i,l); plugins->tracks[t].setSample(1,i,r);
         }
         plugins->runPostFader(t, samples);
@@ -1100,12 +1109,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             const bool faded = postInserts[t];   // its fader and post-fader inserts ran above
             const float preLeft = faded ? plugins->preFader[t].getSample(0,i) : l, preRight = faded ? plugins->preFader[t].getSample(1,i) : r;
             alien::TrackSettings automatedSettings;
-            bool automated = false;
+            bool automated = false, muteLane = false;
             std::array<bool, alien::maxReturns> automatedSends{};
-            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends);
+            const auto& settings = settingsAt(t, i, automatedSettings, automated, automatedSends, muteLane);
             if (!faded) {
                 if (automated) trackMixers[t].processAutomated(l, r, settings, anySolo);
-                else trackMixers[t].process(l,r);
+                else { if (muteLane) trackMixers[t].setTarget(settings, anySolo); trackMixers[t].process(l,r); }
             }
             plugins->keyPostFader(t, i, l, r);   // a sidechain key for the buses', returns' and master's FX
             if (stemCapture) { stemCapture->buses[t].setSample(0,i,stemCapture->freezeTrack==static_cast<int>(t)?preLeft:l); stemCapture->buses[t].setSample(1,i,stemCapture->freezeTrack==static_cast<int>(t)?preRight:r); }
@@ -1153,8 +1162,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
-    const float masterTarget = alien::sanitizedMasterGain(mixAutomated(alien::automation::MixStage::master, 0, alien::automation::Parameter::volume,
-                                                                       masterControls.gain.load(std::memory_order_relaxed)));
+    const float masterTarget = mixMuted(alien::automation::MixStage::master, 0, false) ? 0.0f
+        : alien::sanitizedMasterGain(mixAutomated(alien::automation::MixStage::master, 0, alien::automation::Parameter::volume,
+                                                  masterControls.gain.load(std::memory_order_relaxed)));
     float masterPeak = 0.0f;
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
@@ -1322,6 +1332,7 @@ void ToneEngine::mixBuses(int samples) noexcept {
         auto strip = buses[index].snapshot().asTrack();
         strip.gain = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::volume, strip.gain);   // PARITY-33 part 5
         strip.pan = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::pan, strip.pan);
+        strip.mute = mixMuted(alien::automation::MixStage::bus, b, strip.mute);
         {   // ROADMAP 7.2: a bus that follows a VCA fader is scaled and muted by it (the bus's own settings are untouched)
             const int vca = buses[index].vca.load(std::memory_order_relaxed);
             if (vca >= 0 && vca < alien::maxVcas) alien::applyVca(vcas[static_cast<std::size_t>(vca)].snapshot(), strip.gain, strip.mute);
@@ -1377,6 +1388,25 @@ void ToneEngine::cancelRackRequests() noexcept {
     }
 }
 
+// PARITY-33: the Song's Channel Rack lanes, once per block; the rack's own smoothing glides between blocks. A lane being
+// written plays the channel's own control. With no tick (not playing the Song) every channel goes back to its controls.
+void ToneEngine::applyChannelAutomation(double tick) noexcept {
+    rackPlayer.clearAutomation();
+    if (tick < 0.0 || song == nullptr) return;
+    std::array<std::uint64_t, alien::automation::channelParameters> writing{};
+    for (std::size_t p = 0; p < writing.size(); ++p) writing[p] = channelWriting[p].load(std::memory_order_relaxed);
+    for (const auto& channel : song->channelLanes) {
+        const auto& lane = channel.lane;
+        auto* into = rackPlayer.automationFor(channel.slot);
+        if (into == nullptr || !lane.enabled || lane.points.empty()) continue;
+        if ((writing[static_cast<std::size_t>(alien::automation::channelParameter(lane.parameter))] >> static_cast<unsigned>(channel.slot)) & 1u) continue;
+        const float value = lane.valueAt(tick, 0.0f);
+        if (lane.parameter == alien::automation::Parameter::volume) { into->hasVolume = true; into->volume = std::clamp(value, 0.0f, 1.0f); }
+        else if (lane.parameter == alien::automation::Parameter::pan) { into->hasPan = true; into->pan = std::clamp(value, -1.0f, 1.0f); }
+        else { into->hasMute = true; into->muted = value >= 0.5f; }
+    }
+}
+
 void ToneEngine::renderRack(int samples, bool running, bool timelineRunning, bool startSelected) noexcept {
     auto& buses = *rackBuses;
     std::array<float*, alien::rack::RackPlayer::busCount> left{}, right{};
@@ -1428,7 +1458,7 @@ void ToneEngine::renderRackPlugins(int samples) noexcept {
         auto& previous = rackPluginGains[static_cast<std::size_t>(c)];
         if (out == nullptr || c >= snap.channelCount) { previous = {}; continue; }
         const auto& channel = snap.channels[static_cast<std::size_t>(c)];
-        const float level = snap.audible(c) ? rackPlayer.channelGain(c) : 0.0f;
+        const float level = rackPlayer.audible(snap, c) ? rackPlayer.channelGain(c) : 0.0f;
         const float angle = (std::clamp(rackPlayer.channelPan(c), -1.0f, 1.0f) + 1.0f) * 0.78539816339744830962f;
         const std::array<float, 2> target{std::cos(angle) * level, std::sin(angle) * level};
         const auto bus = static_cast<std::size_t>(alien::rack::RackPlayer::busFor(channel.output, static_cast<int>(tracksInUse)));   // this block's tracks, as renderBlock read them

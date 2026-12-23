@@ -1,5 +1,6 @@
 #pragma once
 #include "DiagnosticLog.h"
+#include "AraWire.h"
 #include "PluginRuntime.h"
 #include "PluginScan.h"
 #include "PluginPresets.h"
@@ -126,7 +127,9 @@ inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state
     juce::MemoryBlock bytes;
     if (state.stateBase64.isNotEmpty()) {
         if (!bytes.fromBase64Encoding(state.stateBase64)) { error="Invalid plugin state data"; return false; }
-        plugin.setStateInformation(bytes.getData(),static_cast<int>(bytes.getSize()));
+        // A slot that was an ARA insert also holds ARA data (PARITY-38), which only the sandbox reads.
+        const auto own = ara::unpackSlotState(static_cast<const std::uint8_t*>(bytes.getData()), bytes.getSize()).plugin;
+        plugin.setStateInformation(own.data(),static_cast<int>(own.size()));
     }
     if (!supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), instrument)) { error="Plugin state requested an unsupported bus layout"; return false; }
     if (plugin.getLatencySamples() > PluginRuntime::maxDelay) { error="Plugin latency exceeds the 96,000-sample host limit"; return false; }
@@ -459,7 +462,7 @@ public:
     // channel's plugin instrument (T1-09), one submenu per channel.
     struct ParameterChoice { automation::ParameterTarget target; juce::String plugin, parameter; };
     static constexpr int channelRackChoices = PluginRuntime::channelBase + PluginRuntime::maxRackChannels;
-    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0) {
+    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0, bool withBypass = false) {
         std::vector<ParameterChoice> choices;
         if ((rack < 0 || rack >= PluginRuntime::rackCount) && rack != channelRackChoices) return choices;
         auto collect = [&](PluginRuntime::Slot& slot, int index, int at = -1) {
@@ -473,6 +476,7 @@ public:
                                  : "FX " + juce::String(PluginRuntime::fxIndex(index) + 1) + ": ") + slot.name;
             std::vector<ParameterChoice> found;
             fault::Fault fault;
+            if (withBypass) found.push_back({{slot.instanceId, automation::bypassParameterId}, plugin, "Bypass"});   // PARITY-33
             if (!fault::guarded([&] {
                 for (auto* p : slot.processor->getParameters()) {
                     auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p);
@@ -653,14 +657,20 @@ public:
             if (const auto& bus = d.buses[static_cast<std::size_t>(b)]; bus.used)
                 targets.push_back({PluginRuntime::busIndex(b), bus.name.isNotEmpty() ? bus.name : "Bus " + juce::String(b + 1)});
         targets.push_back({channelRackChoices, "Channel Rack"});
+        // PARITY-33: each channel by itself, for its volume, pan and mute lanes.
+        for (int c = 0; c < d.channelRack.channelCount; ++c)
+            targets.push_back({PluginRuntime::channelBase + c, "Channel " + juce::String(c + 1) + ": "
+                + juce::String::fromUTF8(d.channelRack.info[static_cast<std::size_t>(c)].name.c_str())});
         return targets;
     }
     // Message thread only; callers detach audio, as for restore/snapshot. Never
     // invent an index-based ID for plugins without persistent parameter IDs.
     std::vector<automation::ParameterBinding> parameterBindings() {
         std::vector<automation::ParameterBinding> bindings;
+        runtime.bypassBindings.clear();
         auto collect = [&](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get() || slot.instanceId == 0) return;
+            runtime.bypassBindings.push_back({slot.instanceId, automation::bypassParameterId, rack, index, 0});
             fault::Fault fault;
             std::vector<automation::ParameterBinding> found;
             if (!fault::guarded([&] {
@@ -687,6 +697,7 @@ public:
         }
         for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
             collect(runtime.rackChannels[static_cast<std::size_t>(c)], PluginRuntime::channelBase + c, -1);
+        automation::sortBindings(runtime.bypassBindings);
         return bindings;
     }
     // The Channel Rack's plugin instruments (T1-09), by channel: loaded like a track's instrument (the safety
@@ -766,7 +777,7 @@ public:
     // Opens (or raises) a plugin's editor. Returns an empty string on success, otherwise a message
     // for the user; the failure is also logged. An editor that crashes while opening is contained.
     // A Channel Rack channel's instrument is rack PluginRuntime::channelBase + channel, slot -1.
-    juce::String openEditor(int track,int slot) {
+    juce::String openEditor(int track,int slot,std::uint32_t araRegion=0) {
         auto* found=slotAt(track,slot);
         if (found==nullptr) return {};
         auto& entry=*found;
@@ -774,6 +785,10 @@ public:
         if (!processor) return {};
         const auto label=slotLabel(entry,track,slot);
         if (entry.faulted.get()) return report("warn",label+" has failed and is switched off, so its editor cannot be opened. Remove it, or reload the plugins, to try it again.");
+        if (auto* sandboxed=dynamic_cast<SandboxedPlugin*>(processor)) {   // its window belongs to the worker
+            juce::String error;
+            return sandboxed->showEditor(araRegion,error) ? juce::String() : report("error",label+": "+error);
+        }
         if (brokenEditors.count(processor)!=0) return report("warn",label+"'s editor crashed earlier in this session and is not opened again. Restart Alien Studio to try it again.");
         // One editor per processor. Closing hides it; rack restore destroys it
         // before the processor, avoiding editor/instance lifetime races.
@@ -813,6 +828,20 @@ public:
         if (window) editors.emplace_back(processor,std::move(window));
         return {};
     }
+    // The tracks whose first FX slot is a working, unbypassed ARA insert.
+    struct AraInsert { int track{}; SandboxedPlugin* plugin{}; std::uint64_t instance{}; };
+    std::vector<AraInsert> araInserts() {
+        std::vector<AraInsert> found;
+        for (int t = 0; t < maxSessionTracks; ++t)
+            for (auto& slot : runtime.racks[static_cast<std::size_t>(t)].effects) {
+                auto* plugin = dynamic_cast<SandboxedPlugin*>(slot.processor.get());
+                if (plugin != nullptr && plugin->isAra() && !slot.bypass && !slot.faulted.get() && !plugin->hasFailed())
+                    found.push_back({t, plugin, slot.instanceId});
+                break;   // only the first slot
+            }
+        return found;
+    }
+
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
@@ -1300,7 +1329,12 @@ private:
             slot.bypass=state.bypass;
         }
         bool usedSandbox = index==PluginRuntime::midiEffectSlot;
-        if (index!=PluginRuntime::midiEffectSlot && (instrument ? sandboxInstruments : sandboxEnabled)) {
+        // An ARA plug-in in a track's first FX slot renders that track's audio clips. That only happens in the worker,
+        // so it goes there whatever the sandbox option says: loading it here would drop its saved edits (PARITY-38).
+        juce::PluginDescription hosted;
+        const bool araInsert = !instrument && rack >= 0 && rack < maxSessionTracks && index == PluginRuntime::fxSlot(0)
+            && [&] { auto xml = juce::parseXML(state.descriptionXml); return xml && hosted.loadFromXml(*xml) && hosted.hasARAExtension; }();
+        if (index!=PluginRuntime::midiEffectSlot && (araInsert || (instrument ? sandboxInstruments : sandboxEnabled))) {
             juce::PluginDescription description;
             if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
                 && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
@@ -1308,7 +1342,7 @@ private:
                 if (!worker.existsAsFile())
                     error = "Out-of-process plugins are enabled, but AlienPluginWorker was not found beside the app";
                 else
-                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error);
+                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error, araInsert);
             }
         }
         if (!usedSandbox)

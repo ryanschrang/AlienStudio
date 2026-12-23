@@ -199,7 +199,7 @@ juce::var arguments(const Command& command) {
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
         if (r.isMix()) {
-            object->setProperty("stage", r.mixStage == 0 ? "master" : r.mixStage == 1 ? "return" : "bus"); object->setProperty("rack", r.mixIndex);
+            object->setProperty("stage", r.mixStage == 0 ? "master" : r.mixStage == 1 ? "return" : r.mixStage == 2 ? "bus" : "channel"); object->setProperty("rack", r.mixIndex);
             object->setProperty("parameter", juce::String(automation_edit::parameterName(r.parameter)));
         } else if (r.isMidiFx()) {
             object->setProperty("track", r.track); object->setProperty("device", r.fxDevice); object->setProperty("param", r.fxParam);
@@ -398,6 +398,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
+    if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("locked", c->locked); return result; }
+    if (const auto* c = std::get_if<SetScoringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
@@ -405,6 +407,7 @@ juce::var arguments(const Command& command) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
         user_synth::writeLevels(*object, c->patch);
+        user_synth::writeOperators(*object, c->patch);
         user_synth::writeInts(*object, c->patch);
         return result;
     }
@@ -412,6 +415,7 @@ juce::var arguments(const Command& command) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
         user_synth::writeLevels(*object, c->patch);
+        user_synth::writeOperators(*object, c->patch);
         user_synth::writeInts(*object, c->patch);
         return result;
     }
@@ -731,6 +735,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray livePatchArgs{"base"};
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
         livePatchArgs.add(user_synth::levelsKey);
+        livePatchArgs.add(user_synth::operatorsKey);
         for (const auto& control : user_synth::intControls) livePatchArgs.add(control.key);
         allowed[226] = livePatchArgs;
     }
@@ -742,6 +747,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray trackPatchArgs{"track", "base"};
         for (const auto& control : user_synth::controls) trackPatchArgs.add(control.key);
         trackPatchArgs.add(user_synth::levelsKey);
+        trackPatchArgs.add(user_synth::operatorsKey);
         for (const auto& control : user_synth::intControls) trackPatchArgs.add(control.key);
         allowed[231] = trackPatchArgs;
     }
@@ -759,6 +765,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[242] = juce::StringArray{"take", "loop", "render", "export", "stem", "stemsFolder", "takesFolder"};
     allowed[244] = juce::StringArray{"stage", "rack", "macro", "on", "steps", "division", "depth", "smooth", "phase"};
     allowed[245] = juce::StringArray{"stage", "rack", "macro", "on", "text"};
+    allowed[246] = juce::StringArray{"marker", "locked"};
+    allowed[247] = juce::StringArray{"frameRate", "startFrame", "showTimecode", "video", "videoStart"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -830,7 +838,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     // string, as arguments() writes it) and "parameterId", or a rack macro's "stage", "rack" and "macro" (0 to 7).
     auto automationLane = [&] {
         automation_edit::LaneRef lane;
-        // A mixer strip's lane (PARITY-33 part 5): "stage" master, return or bus, its "rack" slot, and a "parameter" (volume or pan).
+        // A mixer strip's lane (PARITY-33 part 5): "stage" master, return, bus or channel, its "rack" slot (the channel row), and a "parameter" (volume, pan or mute).
         if (object != nullptr && object->hasProperty("stage") && object->hasProperty("parameter") && !object->hasProperty("macro")) {
             if (ok && (object->hasProperty("track") || object->hasProperty("instance") || object->hasProperty("parameterId") || object->hasProperty("device") || object->hasProperty("param"))) {
                 error = commandName + " takes a mixer strip's stage, rack and parameter, not a track, plugin or MIDI effect lane as well."; ok = false; return lane;
@@ -842,8 +850,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (stageText == "master") lane.mixStage = 0;
             else if (stageText == "return") lane.mixStage = 1;
             else if (stageText == "bus") lane.mixStage = 2;
-            else { error = commandName + " needs a \"stage\" of master, return or bus for a mixer lane."; ok = false; return lane; }
-            if (!parameter || (*parameter != automation::Parameter::volume && *parameter != automation::Parameter::pan)) { error = commandName + " needs a mixer lane's \"parameter\" to be volume or pan."; ok = false; return lane; }
+            else if (stageText == "channel") lane.mixStage = 3;
+            else { error = commandName + " needs a \"stage\" of master, return, bus or channel for a mixer lane."; ok = false; return lane; }
+            if (!parameter || (*parameter != automation::Parameter::volume && *parameter != automation::Parameter::pan && *parameter != automation::Parameter::mute)) { error = commandName + " needs a mixer lane's \"parameter\" to be volume, pan or mute."; ok = false; return lane; }
             lane.mixIndex = slot; lane.parameter = *parameter;
             return lane;
         }
@@ -1119,6 +1128,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
+                if (ok && !user_synth::readOperators(args, patch)) { error = commandName + " needs \"fmOperators\" as six rows of seven numbers in range."; ok = false; }
                 if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\", LFO shapes, mod sources and targets) in range."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
@@ -1126,6 +1136,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 227: { const int track = integer("track"); command = SetTrackNotes{track, text("text")}; break; }
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
+        case 246: { const auto id = marker("marker"); command = SetSongMarkerLock{id, boolean("locked")}; break; }
+        case 247: {   // SetScoringSettings: every setting is given, as the project file writes it
+            const auto settings = scoring::Settings::read(args);
+            if (!settings) { error = commandName + " takes \"frameRate\", \"startFrame\", \"showTimecode\", \"video\" and \"videoStart\"."; ok = false; break; }
+            command = SetScoringSettings{*settings}; break;
+        }
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
             break;
@@ -1173,6 +1189,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
+                if (ok && !user_synth::readOperators(args, patch)) { error = commandName + " needs \"fmOperators\" as six rows of seven numbers in range."; ok = false; }
                 if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\", LFO shapes, mod sources and targets) in range."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};

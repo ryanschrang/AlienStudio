@@ -9,11 +9,13 @@ crop, stretch or replace these assets with generated art or older versions.
 branding source supplied as `1000005179.png`. It is embedded with `juce_add_binary_data` (target
 `AlienStudioBranding`, header `BrandingData.h`) and used, unmodified, for:
 
-- the startup splash screen (`alien::branding::SplashWindow` in `src/Branding.h`),
-  shown for at least 1.6 s while the main window and audio device start; click
-  it to dismiss as soon as the main window is ready;
 - the logo in the app's top bar;
 - the window icon on non-Windows platforms (Windows uses the ICO resource).
+
+The startup splash (`alien::branding::SplashWindow` in `src/Branding.h`) does not
+use this file: `src/SplashScene.h` draws the alien being beamed up into a UFO in
+code. It is shown for at least 1.6 s while the main window and audio device
+start; click it to dismiss as soon as the main window is ready.
 
 Smaller renderings are high-quality downscales made at runtime; the source file
 is never altered. `tests/test_branding.py` pins the SHA-256 hashes of both files.

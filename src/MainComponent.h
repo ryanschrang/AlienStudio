@@ -1,4 +1,6 @@
 #pragma once
+#include "VideoPreview.h"
+#include "VideoExport.h"
 #include <JuceHeader.h>
 #include "AudioImportFormats.h"
 #include "ToneEngine.h"
@@ -15,6 +17,7 @@
 #include "FxDock.h"
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
+#include "AraCoordinator.h"
 #include "StepSequencerView.h"
 #include "ChannelRackView.h"
 #include "HistoryPanel.h"
@@ -414,6 +417,10 @@ public:
         };
         if (auto xml = juce::parseXML(pluginListFile())) knownPlugins.recreateFromXml(*xml);
         controller.onBeforeSnapshot = [this] { snapshotPlugins(SnapshotReason::save); };
+        controller.decorateSong = [this](alien::ArrangementPlayback& song) {
+            const auto errors = decorateAra(song, pluginHost, *araCoordinator);
+            if (errors.isNotEmpty()) timelineView.setStatus("ARA: " + errors.trim());
+        };
         controller.onBeforeAutosaveSnapshot = [this] { snapshotPlugins(SnapshotReason::autosave); };
         controller.beforeStructureEdit = [this] { snapshotPlugins(SnapshotReason::whenEdited); };
         tabs.setTabBarDepth(0); // The top-bar view switch drives the tabs.
@@ -1182,6 +1189,8 @@ private:
         timelineView.onExport = [this](std::int64_t from, std::int64_t to) { chooseWavExport(from, to); };
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
         timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
+        timelineView.onShowVideo = [this] { showVideoWindow(); };   // PARITY-43
+        timelineView.onExportVideo = [this] { chooseVideoExport(); };
         timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
             return pianoRoll.addGrooveToPool(name, groove);
         };
@@ -1190,7 +1199,7 @@ private:
         // The automation editor offers the parameters of the plugins on the chosen track (T1-09).
         timelineView.trackAutomation().pluginParameters = [this](int track) {
             std::vector<alien::TrackAutomationEditor::PluginParameter> list;
-            for (auto& choice : pluginHost.parameterChoices(track)) list.push_back({std::move(choice.target), choice.plugin, choice.parameter});
+            for (auto& choice : pluginHost.parameterChoices(track, 0, 0, true)) list.push_back({std::move(choice.target), choice.plugin, choice.parameter});
             return list;
         };
         // ...and on the master, the returns and buses in use, and the Channel Rack's instruments.
@@ -1212,6 +1221,14 @@ private:
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
         canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
 #endif
+        canvas.canEditInPlugin = [this](int row) {
+            const auto inserts = pluginHost.araInserts();
+            return std::any_of(inserts.begin(), inserts.end(), [&](const auto& insert) { return insert.track == row; });
+        };
+        canvas.onEditInPlugin = [this](int row, std::uint32_t region) {
+            const auto problem = pluginHost.openEditor(row, alien::fxSlotCode(0), region);
+            if (problem.isNotEmpty()) timelineView.setStatus(problem);
+        };
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;
             if (!controller.canEditMidiClips()) {
@@ -2062,7 +2079,7 @@ private:
 public:
     // Only a file over a part of the window that cannot take it gets here: the views that can are asked first. Open
     // one that can, as a drag out of the browser does, and the next move lands on it.
-    bool isInterestedInFileDrag(const juce::StringArray& files) override { return alien::filedrop::anySample(files) || alien::filedrop::anyMidi(files); }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return alien::filedrop::anySample(files) || alien::filedrop::anyMidi(files) || alien::filedrop::anyWithExtension(files, "mp4;mov;m4v"); }
     void fileDragEnter(const juce::StringArray& files, int, int) override {
         const int tab = alien::filedrop::landingTab(files, tabs.getCurrentTabIndex(), workspace.isDeviceView(), [](const juce::File& file) {
             const auto clip = alien::midi_import::read(file);
@@ -2564,6 +2581,8 @@ private:
         for (std::size_t t = 0; t < ToneEngine::sessionTracks; ++t)
             engine.automationWriting[t].store(automationWriter.writingMask(static_cast<int>(t)), std::memory_order_relaxed);
         engine.mixWriting.store(automationWriter.mixWriting(), std::memory_order_relaxed);
+        const auto channels = automationWriter.channelsWriting();
+        for (std::size_t p = 0; p < channels.size(); ++p) engine.channelWriting[p].store(channels[p], std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();
@@ -2572,6 +2591,7 @@ private:
         const auto stoppedTimecode = syncSource == alien::SyncSource::mtc ? engine.timecodePosition.load() : -1;
         timelineView.setPlayhead(engine.patternMode.load() == alien::songMode
             ? (isPlaying ? engine.timelinePosition.load() : stoppedTimecode) : -1);
+        tickVideo(engine.patternMode.load() == alien::songMode ? (isPlaying ? engine.timelinePosition.load() : stoppedTimecode) : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
         audioTools.setDestination(d.selectedTrack, d.selectedScene);
         if (activeCapture) {
@@ -2593,6 +2613,11 @@ private:
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);
         pluginHost.poll();   // plugins that failed on the audio thread are reported here, never from it
         if (pluginHost.changed.exchange(false)) controller.runtimePluginEdited();
+        {   // PARITY-38: an ARA insert that came, went, was bypassed or failed changes who plays its track.
+            std::vector<std::uint64_t> loaded;
+            for (const auto& insert : pluginHost.araInserts()) loaded.push_back(insert.instance);
+            if (loaded != araInstances && !projectBusy) { araInstances = std::move(loaded); controller.republishSong(); }
+        }
         if (workspace.isFxDockVisible()) {
             const int destination = fxDockTarget();
             if (!isCurrentFxDock(destination) || fxDockEditable != fxDockCanEdit(destination))
@@ -3634,18 +3659,20 @@ private:
         racks[static_cast<std::size_t>(track)]=assets.tracks[static_cast<std::size_t>(track)].plugins;
         auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},48000);
         errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);   // rack instruments played on this track
+        std::shared_ptr<alien::ara::Coordinator> renderAra=newAraCoordinator();
+        if(errors.isEmpty())errors=decorateAra(*song,*renderHost,*renderAra);
         if(errors.isNotEmpty()){timelineView.setStatus("Freeze stopped: "+errors);return;}
         alien::DrumSamplePointers drums{};
         for(int t=0;t<assets.trackCount();++t)for(int p=0;p<alien::drumPadCount;++p)drums[t][p]=assets.tracks[t].drumAssets[p].get();
         exportCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=exportCancellation;
         setProjectBusy(true);timelineView.setExporting(true);timelineView.setStatus("Freezing track. Cancel export stops this operation.");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,target,file,song,project,assets,options,drums,cancel,renderEngine,renderHost]()mutable{
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,target,file,song,project,assets,options,drums,cancel,renderEngine,renderHost,renderAra]()mutable{
             juce::String error;
             const bool rendered=alien::exportArrangementWav(file,*project,*song,drums,*cancel,error,renderEngine.get(),options);
             auto result=std::make_shared<alien::AudioClipImportResult>();
             if(rendered && !cancel->load())*result=alien::importSessionAudioClip(file);
-            juce::MessageManager::callAsync([safe,target,file,cancel,result,error,engine=std::move(renderEngine),host=std::move(renderHost)]{
+            juce::MessageManager::callAsync([safe,target,file,cancel,result,error,engine=std::move(renderEngine),host=std::move(renderHost),ara=std::move(renderAra)]{
                 if(!safe){file.deleteFile();return;}
                 safe->exportCancellation.reset();safe->setProjectBusy(false);safe->timelineView.setExporting(false);
                 // Plugins that failed during the render, and chains past the latency limit (T1-04 D18).
@@ -3958,6 +3985,86 @@ private:
     }
     // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
+    // PARITY-43: the picture window follows the playhead, or the cursor while stopped.
+    void showVideoWindow() {
+        if (videoWindow == nullptr) videoWindow = std::make_unique<alien::VideoWindow>();
+        videoWindow->setVisible(true);
+        videoWindow->toFront(false);
+    }
+    void tickVideo(std::int64_t playing) {
+        if (videoWindow == nullptr || !videoWindow->isVisible()) return;
+        const auto& settings = controller.document().scoring;
+        const auto tick = playing >= 0 ? playing : timelineView.timelineCanvas().cursorTick();
+        const double seconds = controller.songTempo().secondsBetween(0.0, static_cast<double>(tick));
+        videoWindow->view.open(settings.videoPath.isEmpty() ? juce::File{} : juce::File(settings.videoPath));
+        videoWindow->view.follow(seconds - settings.videoStart,
+            juce::String(alien::timecode::label(settings.startFrame + alien::timecode::frameAt(seconds, settings.rate), settings.rate)));
+    }
+    void chooseVideoExport() {
+        if (projectBusy || controller.isBusy()) return;
+        const juce::File source(controller.document().scoring.videoPath);
+        if (!source.existsAsFile()) { timelineView.setStatus("Relink the video before exporting it."); return; }
+        if (!alien::video::supported()) { timelineView.setStatus("Video export needs Windows."); return; }
+        videoExportDialog = std::make_unique<juce::FileChooser>("Export video with the mix",
+            source.getSiblingFile(source.getFileNameWithoutExtension() + " - mix.mp4"), "*.mp4");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        videoExportDialog->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                           | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe, source](const juce::FileChooser& dialog) {
+                auto target = dialog.getResult();
+                if (!safe || target == juce::File{}) return;
+                target = target.withFileExtension("mp4");
+                if (target == source) { safe->timelineView.setStatus("Export to a new file, not over the video itself."); return; }
+                safe->exportVideo(source, target);
+            });
+    }
+    // Renders the Song to a temporary mix, then muxes it with the video (finishVideoExport).
+    void exportVideo(const juce::File& source, const juce::File& target) {
+        if (projectBusy || controller.isBusy()) return;
+        const auto mix = juce::File::createTempFile(".wav");
+        pendingVideo = PendingVideo{source, target, mix, controller.document().scoring.videoStart};
+        exportWav(mix);
+        if (!projectBusy) { pendingVideo.reset(); mix.deleteFile(); }   // the render did not start
+    }
+    void finishVideoExport(bool rendered, const juce::String& error) {
+        const auto job = *pendingVideo;
+        pendingVideo.reset();
+        if (!rendered) { job.mix.deleteFile(); timelineView.setStatus(error.isNotEmpty() ? error : "Video export stopped: the mix could not be rendered."); return; }
+        exportCancellation = std::make_shared<std::atomic<bool>>(false);
+        auto cancel = exportCancellation;
+        setProjectBusy(true); timelineView.setExporting(true);
+        timelineView.setStatus("Writing the video. Click Cancel export to stop.");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        std::function<juce::ThreadPoolJob::JobStatus()> work = [safe, job, cancel]() {
+            juce::String problem;
+            const auto aligned = juce::File::createTempFile(".wav");
+            const juce::TemporaryFile output(job.target);
+            double length = 0.0;
+            {
+                const std::wstring path(job.source.getFullPathName().toWideCharPointer());
+                if (const auto opened = alien::video::openFile(path)) length = opened->info().duration;
+            }
+            bool ok = alien::video::alignMix(job.mix, aligned, job.videoStart, length, problem);
+            if (ok) {
+                std::string why;
+                ok = alien::video::mux(std::wstring(job.source.getFullPathName().toWideCharPointer()),
+                    std::wstring(aligned.getFullPathName().toWideCharPointer()),
+                    std::wstring(output.getFile().getFullPathName().toWideCharPointer()), *cancel, why);
+                if (!ok) problem = juce::String::fromUTF8(why.c_str());
+            }
+            if (ok && !output.overwriteTargetFileWithTemporary()) { ok = false; problem = "Could not replace " + job.target.getFullPathName(); }
+            aligned.deleteFile();
+            job.mix.deleteFile();
+            juce::MessageManager::callAsync([safe, ok, problem, target = job.target] {
+                if (!safe) return;
+                safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
+                safe->timelineView.setStatus(ok ? "Exported " + target.getFullPathName() : problem);
+            });
+            return juce::ThreadPoolJob::jobHasFinished;
+        };
+        audioWorkPool.addJob(std::move(work));
+    }
+
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
                    alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {},
                    const alien::SongExportDelivery& delivery = {}, bool realtime = false) {
@@ -4008,11 +4115,13 @@ private:
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
         const bool withMaster = !stems && !analyse && !consolidate;
         options.masterEffects = withMaster;
+        std::shared_ptr<alien::ara::Coordinator> renderAra = newAraCoordinator();
         { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),renderRate);
           errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
               if (withMaster || rack != alien::PluginRuntime::masterIndex) renderHost->applyMacros(rack, state);
 
+          if(errors.isEmpty()) errors = decorateAra(*song, *renderHost, *renderAra);
           if(errors.isNotEmpty()){ timelineView.setStatus((consolidate ? "Consolidation stopped. " : analyse ? "Analysis stopped: " : "Export stopped: ") + errors);return; } }
         auto assets = controller.document();
         alien::DrumSamplePointers drums{};
@@ -4026,7 +4135,7 @@ private:
                                     + (delivery.mono ? " mono" : "") + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, renderAra, options, keepAlive, analyse, scope]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
             bool ok = false;
@@ -4053,6 +4162,10 @@ private:
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
                 if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
+                if (safe->pendingVideo && safe->pendingVideo->mix == file) {   // PARITY-43
+                    safe->finishVideoExport(ok && pluginFailures.isEmpty() && !cancel->load(), !ok ? error : pluginFailures);
+                    return;
+                }
                 if (safe->keepPreview(file, ok && pluginFailures.isEmpty(), options)) return;
                 juce::String summary = exportSummary(levels ? &*levels : nullptr, options, file);
                 // Channel Rack hits and track MIDI the render had no room for (T1-04 D10, D11): the file is missing them.
@@ -4111,6 +4224,9 @@ private:
         }
         snapshotPlugins();
         const auto original = controller.captureArrangement();
+        if (const auto errors = decorateAra(*original, pluginHost, *araCoordinator); errors.isNotEmpty()) {
+            timelineView.setStatus("Export stopped: " + errors.trim()); return;
+        }
         auto song = std::make_shared<alien::ArrangementPlayback>(*original);
         song->timeline.loopEnabled = false;   // the export plays the Song through once
         const auto songEnd = song->timeline.length();
@@ -4250,6 +4366,23 @@ private:
         for (const auto& d : knownPlugins.getTypes())
             if (d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName)) choices.push_back(d);
         return choices;
+    }
+    static std::unique_ptr<alien::ara::Coordinator> newAraCoordinator() {
+        return std::make_unique<alien::ara::Coordinator>(juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("AlienStudio-ara-" + juce::Uuid().toString()));
+    }
+    // PARITY-38: gives the ARA inserts loaded in `host` their part of `song`; the engine then leaves those regions to
+    // them. Returns why a plug-in could not take its part.
+    juce::String decorateAra(alien::ArrangementPlayback& song, alien::PluginHost& host, alien::ara::Coordinator& shared) {
+        std::vector<alien::ara::Coordinator::Insert> inserts;
+        for (const auto& insert : host.araInserts())
+            if (!controller.isTrackFrozen(insert.track)) inserts.push_back({insert.track, insert.plugin});
+        const auto& tracks = controller.document().tracks;
+        juce::String errors;
+        shared.apply(song, inserts, [&](int row) {
+            return row >= 0 && row < static_cast<int>(tracks.size()) ? tracks[static_cast<std::size_t>(row)].name.toStdString() : std::string();
+        }, errors);
+        return errors;
     }
     std::vector<alien::PluginRackState> pluginStates() const {
         std::vector<alien::PluginRackState> states;
@@ -6092,6 +6225,9 @@ private:
     // Members (order matters: construction top to bottom) -------------------
     alien::ui::StudioLookAndFeel studioLookAndFeel;
     juce::TooltipWindow tooltipWindow{this, 650};
+    // PARITY-38: declared before the engine so the audio it shares outlives the plug-in workers that read it.
+    std::unique_ptr<alien::ara::Coordinator> araCoordinator{newAraCoordinator()};
+    std::vector<std::uint64_t> araInstances;
     ToneEngine engine;
     alien::MidiClockSync midiClockSync;
     alien::MtcSync mtcSync;
@@ -6228,6 +6364,10 @@ private:
         talkbackPrefs.midiSource = engine.talkback.midiSource.load();
         alien::prefs::saveTalkback(talkbackPrefs, alien::prefs::talkbackFile());
     }
+    struct PendingVideo { juce::File source, target, mix; double videoStart{}; };   // PARITY-43
+    std::optional<PendingVideo> pendingVideo;
+    std::unique_ptr<juce::FileChooser> videoExportDialog;
+    std::unique_ptr<alien::VideoWindow> videoWindow;
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     std::shared_ptr<alien::RealtimeBounce> realtimeBounce;   // what the last real-time export listened to (kept: the audio thread may still hold it)
     std::atomic<std::int64_t> deviceDropouts{0};   // the device's dropout count, for the export's worker to read

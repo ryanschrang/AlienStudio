@@ -1,12 +1,13 @@
 #pragma once
 #include "StudioTheme.h"
+#include "SplashScene.h"
 #include "BrandingData.h"
 #include <functional>
 #include <cmath>
 #include <map>
 
 // Approved Alien Studio artwork (assets/branding/AlienStudio_Icon_Corrected.png),
-// embedded as binary data and used for the in-app logo and the startup splash.
+// embedded as binary data and used for the in-app logo.
 // The Windows executable icon comes from the ICO resource, not from here.
 namespace alien::branding {
 
@@ -43,8 +44,8 @@ public:
 };
 
 // Borderless startup splash ("First Contact Transmission"). Renders a theme-aware
-// 60 Hz procedural starfield, counter-rotating orbital neon arcs around the unmodified
-// mascot artwork, 24 spectrum bars, 4-stage boot telemetry, and a 16-pad step-LED
+// 60 Hz procedural starfield, the mascot being beamed up into a UFO (SplashScene.h),
+// 24 spectrum bars, 4-stage boot telemetry, and a 16-pad step-LED
 // progress strip. Clicking it requests early dismissal through onClick.
 class SplashWindow final : public juce::Component, private juce::Timer {
 public:
@@ -131,10 +132,8 @@ public:
             g.setGradientFill(bg);
             g.fillRect(card);
 
-            const float artSize = 212.0f;
-            const float artCx = 176.0f;
+            const float artCx = 180.0f;
             const float artCy = card.getCentreY();
-            const auto artBox = juce::Rectangle<float>(artCx - artSize * 0.5f, artCy - artSize * 0.5f, artSize, artSize);
 
             // Ambient dual nebula glows.
             g.setGradientFill(juce::ColourGradient(colours::accent.withAlpha(0.20f), artCx, artCy,
@@ -179,26 +178,7 @@ public:
                 g.fillRoundedRectangle(bx, by, barWidth, bh, 3.0f);
             }
 
-            // Pulsing radial glow + counter-rotating orbital neon arcs around the mascot.
-            const float pulse = 1.0f + 0.04f * std::sin(animSeconds * 3.5f);
-            juce::ColourGradient halo(colours::accent.withAlpha(0.30f), artCx, artCy,
-                                      colours::accent.withAlpha(0.0f), artCx + 165.0f * pulse, artCy, true);
-            halo.addColour(0.55, colours::solo.withAlpha(0.14f));
-            g.setGradientFill(halo);
-            g.fillEllipse(artCx - 165.0f * pulse, artCy - 165.0f * pulse, 330.0f * pulse, 330.0f * pulse);
-
-            auto drawOrbitalArc = [&](float radius, float startAngle, float spanAngle, juce::Colour colour) {
-                juce::Path arc;
-                arc.addCentredArc(artCx, artCy, radius, radius, 0.0f, startAngle, startAngle + spanAngle, true);
-                g.setColour(colour.withAlpha(0.22f));
-                g.strokePath(arc, juce::PathStrokeType(6.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.setColour(colour.withAlpha(0.92f));
-                g.strokePath(arc, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            };
-            drawOrbitalArc(155.0f, animSeconds * 0.85f, juce::MathConstants<float>::pi * 1.15f, colours::accent);
-            drawOrbitalArc(163.0f, -animSeconds * 0.65f, juce::MathConstants<float>::pi * 0.95f, colours::solo);
-
-            drawArtwork(g, artBox);
+            scene::draw(g, animSeconds);
 
             // Right-column typography and 16-pad step-sequencer LED progress bar.
             auto text = getLocalBounds().reduced(36, 36).withLeft(356);
@@ -249,8 +229,14 @@ public:
             g.drawText(telemetryText(), footer, juce::Justification::centredLeft, true);
         }
 
-        g.setColour(colours::lineStrong);
-        g.drawRoundedRectangle(card.reduced(0.5f), 14.0f, 1.0f);
+        // Neon rim, echoing the icon's border: a soft glow under a crisp edge.
+        juce::ColourGradient rim(colours::accent, card.getX(), card.getY(),
+                                 colours::solo, card.getRight(), card.getBottom(), false);
+        g.setGradientFill(rim);
+        g.setOpacity(0.35f);
+        g.drawRoundedRectangle(card.reduced(3.0f), 12.0f, 6.0f);
+        g.setOpacity(1.0f);
+        g.drawRoundedRectangle(card.reduced(1.0f), 13.0f, 2.0f);
     }
 
     // Target progress; the bar eases towards it.

@@ -1892,6 +1892,12 @@ bool ProjectController::applyMasteringSettings(const mastering::Settings& settin
     return true;
 }
 
+bool ProjectController::applyScoringSettings(const scoring::Settings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.scoring = settings;
+    return true;
+}
+
 bool ProjectController::applySyncSettings(const SyncSettings& settings) {
     if (busy || !settings.valid()) return false;
     doc.sync = settings;
@@ -2407,6 +2413,8 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
             for (int t = 0; t < project.trackCount(); ++t) for (int pad = 0; pad < drumPadCount; ++pad)
                 if (project.drumPaths[t][pad].isNotEmpty())
                     relocated[project.drumPaths[t][pad]] = resolveProjectAudio(target, saved->drumPaths[t][pad]).getFullPathName();
+            if (project.scoring.videoPath.isNotEmpty())
+                relocated[project.scoring.videoPath] = resolveProjectAudio(target, saved->scoring.videoPath).getFullPathName();
             std::map<std::string, std::string> relocatedRack;
             for (int c = 0; c < project.channelRack.channelCount; ++c) {
                 const auto old = project.channelRack.info[static_cast<std::size_t>(c)].files();
@@ -2422,6 +2430,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
                         const auto found = relocatedRack.find(path);
                         return found != relocatedRack.end() ? found->second : path;
                     });
+                if (auto found = relocated.find(document.scoring.videoPath); found != relocated.end()) document.scoring.videoPath = found->second;
                 for (auto& track : document.tracks) for (auto& path : track.drumPaths)
                     if (auto found = relocated.find(path); found != relocated.end()) path = found->second;
                 for (auto& [id, media] : document.media)   // a file moved, not new content
@@ -2717,6 +2726,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
+    song->channelLanes = automation_edit::channelPlayback(doc);
     song->lfos = automation_edit::macroLfoPlayback(doc);
     return song;
 }
@@ -2737,6 +2747,7 @@ bool ProjectController::songDiffersFromPublished() const {
     if (!doc.timeline.macroLanes.empty() || !published.macros.empty())
         if (automation_edit::macroPlayback(doc) != published.macros) return true;
     if (automation_edit::macroLfoPlayback(doc) != published.lfos) return true;
+    if (automation_edit::channelPlayback(doc) != published.channelLanes) return true;
     return false;
 }
 
@@ -2754,6 +2765,7 @@ void ProjectController::rememberPublishedSong() {
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
     published.macros = automation_edit::macroPlayback(doc);
+    published.channelLanes = automation_edit::channelPlayback(doc);
     published.lfos = automation_edit::macroLfoPlayback(doc);
 }
 
@@ -2762,7 +2774,7 @@ void ProjectController::publishArrangement() {
     if (!songDiffersFromPublished()) { if(!warpWorkActive)engine.arrangementPreparing.store(false); return; }
     auto song = captureArrangement();
     const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
-    if (!warped) { if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
+    if (!warped) { if(decorateSong)decorateSong(*song); if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
     // The document is committed immediately; edits wait while a private cache
     // is rendered. Never publish mismatched tempo/audio or do DSP in the GUI.
     engine.arrangementPreparing.store(true); engine.playing.store(false);
@@ -2792,6 +2804,7 @@ void ProjectController::publishArrangement() {
                 // A failed warp is silent, never silently played unstretched.
                 for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
+            if(decorateSong)decorateSong(*song);
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;
             }
@@ -3951,6 +3964,8 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
         if (engine.pianoRollLaunches.reserved(track)) publishStop(track);
 
     auto loaded = fromProjectData(result.project);
+    // PARITY-43: a relative video path is rooted at the project, like audio.
+    if (const auto video = resolveProjectAudio(file, loaded.scoring.videoPath); video != juce::File{}) loaded.scoring.videoPath = video.getFullPathName();
     for (int s = 0; s < loaded.sceneCount(); ++s)
         for (int t = 0; t < loaded.trackCount(); ++t) {
             auto clip = loaded.clip(t, s);

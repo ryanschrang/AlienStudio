@@ -629,7 +629,8 @@ The corrected official icon lives in [`assets/branding`](assets/branding/README.
 Windows builds embed the supplied multi-resolution ICO directly, retaining all
 seven sizes and the complete padded artwork. See that directory's README for
 asset updates, Explorer/title-bar/taskbar checks at different Windows sizes, and
-icon-cache refresh instructions. The approved artwork is used by the startup splash.
+icon-cache refresh instructions. The startup splash draws its own scene: the alien,
+headphones on, being beamed up into a UFO, in the chosen theme's colours.
 
 
 ### Undo, saving and recovery

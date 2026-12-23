@@ -124,7 +124,7 @@ bool SessionProjectData::valid() const noexcept {
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !mastering.valid() || !fileNaming.valid() || !sync.valid() || !automationLinks.valid()
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid() || !mastering.valid() || !scoring.valid() || !fileNaming.valid() || !sync.valid() || !automationLinks.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
         || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
@@ -634,6 +634,11 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         if (e.loudnessTarget != 0) settings->setProperty("loudnessTarget", e.loudnessTarget);   // T2-03 (format 142)
         rootObject->setProperty("export", juce::var(settings));
     }
+    if (!project.scoring.isDefault()) {   // PARITY-43 (format 159)
+        auto* settings = new juce::DynamicObject();
+        project.scoring.write(*settings);
+        rootObject->setProperty("scoring", juce::var(settings));
+    }
     if (!project.mastering.isDefault()) {   // T2-03 (format 141)
         auto* settings = new juce::DynamicObject();
         project.mastering.write(*settings);
@@ -1080,6 +1085,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 o->setProperty("stage", static_cast<int>(lane.stage));
                 o->setProperty("index", lane.index);
                 o->setProperty("parameter", static_cast<int>(lane.parameter));
+                // Format 158: a Channel Rack lane (stage 3) names its channel.
+                if (lane.stage == automation::MixStage::channel) o->setProperty("track", trackIdText(TrackId{lane.channel}));
                 o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
                 juce::Array<juce::var> points;
                 for (const auto& point : lane.points) {
@@ -1100,6 +1107,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             object->setProperty("name", juce::String(juce::CharPointer_UTF8(m.name.c_str())));
             object->setProperty("colour", static_cast<int>(m.colour));
             if (!m.note.empty()) object->setProperty("note", juce::String::fromUTF8(m.note.c_str()));   // format 121
+            if (m.lockSeconds >= 0.0) object->setProperty("lockSeconds", m.lockSeconds);   // format 159
             markers.add(value);
         }
         timelineObject->setProperty("markers", juce::var(markers));
@@ -1496,6 +1504,14 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!note.isString() || note.toString().length() > timeline::maxNoteCharacters) { error = "A timeline marker's note is invalid."; return false; }
             marker.note = note.toString().toStdString();
         }
+        if (m->hasProperty("lockSeconds")) {   // format 159
+            const auto lock = m->getProperty("lockSeconds");
+            const double seconds = static_cast<double>(lock);
+            if (!(lock.isInt() || lock.isInt64() || lock.isDouble()) || !std::isfinite(seconds) || seconds < 0.0 || seconds > 1.0e7) {
+                error = "A timeline marker's locked time is invalid."; return false;
+            }
+            marker.lockSeconds = seconds;
+        }
         parsed.markers.push_back(marker);
     }
     if (requireSections) {
@@ -1685,11 +1701,18 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (o == nullptr || !o->getProperty("stage").isInt() || !o->getProperty("index").isInt() || !o->getProperty("parameter").isInt()
                 || !o->getProperty("enabled").isBool()) { error = "Invalid mixer automation target."; return false; }
             const int stage = static_cast<int>(o->getProperty("stage")), parameter = static_cast<int>(o->getProperty("parameter"));
-            if (stage < 0 || stage > 2 || parameter < 0 || parameter > 1) { error = "Invalid mixer automation target."; return false; }
+            if (stage < 0 || stage > 3 || (parameter != 0 && parameter != 1 && parameter != static_cast<int>(automation::Parameter::mute))) {
+                error = "Invalid mixer automation target."; return false;
+            }
             lane.stage = static_cast<automation::MixStage>(stage);
             lane.parameter = static_cast<automation::Parameter>(parameter);
             lane.index = static_cast<int>(o->getProperty("index"));
             lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (lane.stage == automation::MixStage::channel) {   // format 158: the channel, by identity
+                const auto id = o->getProperty("track").isString() ? library::parseId<TrackKind>(o->getProperty("track").toString().toStdString()) : std::nullopt;
+                if (!id) { error = "Invalid mixer automation target."; return false; }
+                lane.channel = id->value;
+            }
             if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
             const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
             if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid mixer automation points."; return false; }
@@ -1714,7 +1737,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
 }
 
 bool parseSessionProject(const juce::String& json, SessionProjectData& destination,
-                         juce::String& error) {
+                         juce::String& error, bool rebuildTrackReferences) {
     const auto root = juce::JSON::parse(json);
     const auto* rootObject = root.getDynamicObject();
     if (rootObject == nullptr) { error = "Project file is not valid JSON."; return false; }
@@ -1795,6 +1818,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
+    }
+    if (rootObject->hasProperty("scoring")) {   // PARITY-43
+        if (static_cast<int>(version) < 159) { error = "Project scoring settings require format 159."; return false; }
+        const auto settings = scoring::Settings::read(rootObject->getProperty("scoring"));
+        if (!settings) { error = "Invalid project scoring settings."; return false; }
+        parsed.scoring = *settings;
     }
     if (rootObject->hasProperty("mastering")) {   // T2-03
         if (static_cast<int>(version) < 141) { error = "Project mastering settings require format 141."; return false; }
@@ -1961,6 +1990,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (formatVersion < 145 && rootObject->getProperty("synthPatch").hasProperty("resonance")) { error = "A synth patch's filter settings require format 145."; return false; }
         if (formatVersion < 146 && rootObject->getProperty("synthPatch").hasProperty("modSource1")) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
         if (formatVersion < 147 && rootObject->getProperty("synthPatch").hasProperty("fxDrive")) { error = "A synth patch's effects require format 147."; return false; }
+        if (formatVersion < 157 && rootObject->getProperty("synthPatch").hasProperty(user_synth::operatorsKey)) { error = "An operator FM synth patch requires format 157."; return false; }
         const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
         if (!loaded || loaded->base != parsed.synthPreset) {
             error = "Invalid live synth custom patch."; return false;
@@ -2047,6 +2077,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (formatVersion < 145 && object->getProperty("userPatch").hasProperty("resonance")) { error = "A synth patch's filter settings require format 145."; return false; }
                 if (formatVersion < 146 && object->getProperty("userPatch").hasProperty("modSource1")) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
                 if (formatVersion < 147 && object->getProperty("userPatch").hasProperty("fxDrive")) { error = "A synth patch's effects require format 147."; return false; }
+                if (formatVersion < 157 && object->getProperty("userPatch").hasProperty(user_synth::operatorsKey)) { error = "An operator FM synth patch requires format 157."; return false; }
                 const auto loaded = user_synth::fromVar(object->getProperty("userPatch"));
                 if (!loaded || loaded->base != track.preset) { error = "Invalid track user synth patch."; return false; }
                 track.usesCustomPatch = true;
@@ -2586,6 +2617,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (channel.customPatch.value && user_synth::usesModulation(*channel.customPatch.value)) { error = "A synth patch's LFO and modulation settings require format 146."; return false; }
     if (formatVersion < 147) for (const auto& channel : parsed.channelRack.channels)
         if (channel.customPatch.value && user_synth::usesEffects(*channel.customPatch.value)) { error = "A synth patch's effects require format 147."; return false; }
+    if (formatVersion < 157) for (const auto& channel : parsed.channelRack.channels)
+        if (channel.customPatch.value && channel.customPatch.value->waveform == Waveform::operators) { error = "An operator FM synth patch requires format 157."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     if (formatVersion < 51) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
@@ -2767,7 +2800,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         // Compare canonical references only after structural validation has made
         // all existing indices safe to resolve. Never redirect a damaged reference.
         if (!parsed.valid()) { error = "Project settings are outside the supported range."; return false; }
-        if (!sameTrackReferences(rootObject->getProperty("trackReferences"), trackReferencesToVar(parsed))) {
+        if (!rebuildTrackReferences && !sameTrackReferences(rootObject->getProperty("trackReferences"), trackReferencesToVar(parsed))) {
             error = "A saved track reference does not match its owner."; return false;
         }
     } else if (!parsed.trackRegistry.synchronize(parsed.trackOwners())) {
