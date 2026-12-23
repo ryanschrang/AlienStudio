@@ -50,6 +50,7 @@
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
+#include "AssistantHost.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
 #include "SurroundMonitor.h"
@@ -929,6 +930,7 @@ private:
                 case Menu::songMode:setSongMode(!songPlayback);break;
                 case Menu::audioSettings:showAudioSettings();break;
                 case Menu::oscSettings:showOscSettings();break;
+                case Menu::chordAssistant:showChordAssistant();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
                 case Menu::plugins:showView(7);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
@@ -3168,6 +3170,24 @@ private:
         oscFeedbackSnapshot.valid = true;
         oscFeedbackSnapshot.playing = playing;
         oscFeedbackSnapshot.bpm = bpm;
+    }
+
+    // INTEL-01: the optional online chord assistant; off until the user turns it on.
+    void showChordAssistant() {
+        if (projectBusy || activeCapture) return;
+        if (chordAssistantWindow != nullptr) { chordAssistantWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        auto* panel = new alien::assistant::Panel(
+            alien::assistant::projectHost(controller, [safe] { if (safe != nullptr) safe->timelineView.refresh(); }),
+            juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Assistant.json"));
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = "Chord assistant";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        chordAssistantWindow = alien::ui::launchThemedDialog(options);
     }
 
     void showOscSettings() {
@@ -6185,7 +6205,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, chordAssistantWindow;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;

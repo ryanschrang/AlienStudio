@@ -71,7 +71,7 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
-target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
+target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
 # A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
 if(APPLE)
@@ -207,6 +207,10 @@ if(BUILD_TESTING)
     target_include_directories(DrumSamplerTests PRIVATE src)
     add_test(NAME DrumSamplerTests COMMAND DrumSamplerTests)
 
+    add_executable(ChordSuggestTests tests/ChordSuggestTests.cpp)
+    target_include_directories(ChordSuggestTests PRIVATE src)
+    add_test(NAME ChordSuggestTests COMMAND ChordSuggestTests)
+
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
     add_test(NAME SynthEngineTests COMMAND SynthEngineTests)
@@ -276,6 +280,11 @@ if(BUILD_TESTING)
     add_executable(SessionAudioClipTests tests/SessionAudioClipTests.cpp)
     target_include_directories(SessionAudioClipTests PRIVATE src)
     add_test(NAME SessionAudioClipTests COMMAND SessionAudioClipTests)
+    add_executable(AssistantTests tests/AssistantTests.cpp)
+    target_include_directories(AssistantTests PRIVATE src)
+    target_compile_definitions(AssistantTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(AssistantTests PRIVATE juce::juce_core)
+    add_test(NAME AssistantTests COMMAND AssistantTests)
     add_executable(SessionProjectTests tests/SessionProjectTests.cpp)
     target_include_directories(SessionProjectTests PRIVATE src)
     target_compile_definitions(SessionProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -1218,7 +1227,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
 
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
-    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES} ${ALIEN_SCRIPT_SOURCES})
+    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES} ${ALIEN_SCRIPT_SOURCES})
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared Ableton::Link)
 endif()
@@ -1279,6 +1288,10 @@ if(BUILD_TESTING)
             target_sources(${target} PRIVATE src/SessionProject.cpp)
         endif()
     endforeach()
+    # INTEL-01: its dialog test reaches the assistant's key store. AlienCore has it for shared-JUCE builds.
+    if(TARGET ProjectControllerTests AND NOT ALIEN_SHARED_JUCE)
+        target_sources(ProjectControllerTests PRIVATE src/AssistantKeyStore.cpp)
+    endif()
 endif()
 
 # Timestamped MPE curves enlarge note snapshots; Debug test frames that keep several clips/editors need

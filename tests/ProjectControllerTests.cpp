@@ -1802,6 +1802,8 @@ static void transientHistoryTests() {
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
 #include "BassLineEditorTests.h"
+#include "PatternSuggestEditorTests.h"
+#include "AssistantPanelTests.h"
 #include "LegatoEditorTests.h"
 #include "FlamEditorTests.h"
 #include "RecombineEditorTests.h"
@@ -1822,7 +1824,7 @@ int main() {
     fileNamingChecks();
     euclideanEditorTests();
     seedMelodyEditorTests();
-    bassLineEditorTests();
+    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests();
     legatoEditorTests();
     flamEditorTests();
     recombineEditorTests();

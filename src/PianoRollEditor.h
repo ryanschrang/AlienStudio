@@ -1,4 +1,5 @@
 #pragma once
+#include "PatternSuggest.h"
 
 #include "Articulations.h"
 #include "UiPhrases.h"
@@ -160,6 +161,7 @@ public:
         tools.addItem("Double", 22);        // MIDI-05
         tools.addItem("Stretch", 23);       // MIDI-05
         tools.addItem("Bass line", 24);     // INTEL-01: from the Song chords
+        tools.addItem("Suggest a pattern", 25);   // INTEL-01: what fits this clip
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -428,6 +430,8 @@ public:
     // Positive velocity starts a preview; zero releases that same pitch.
     std::function<void(int, float)> onAudition;
     std::function<std::optional<timeline::SongChord>(std::int64_t, std::int64_t)> songChordAtCursor;
+    // INTEL-01: shows the pattern suggestions. Unset: a popup menu. The tests answer for the user.
+    std::function<void(juce::PopupMenu, std::function<void(int)>)> suggestMenuLauncher;
     void setSongChordAvailable(bool available) {
         songChordAvailable = available;
         chordSnap.setEnabled(available);
@@ -3246,8 +3250,42 @@ private:
         }
     }
     // Tools without settings run as soon as they are chosen.
-    static bool isImmediateTool(int tool) noexcept { return (tool >= 7 && tool <= 9) || tool == 21; }
+    static bool isImmediateTool(int tool) noexcept { return (tool >= 7 && tool <= 9) || tool == 21 || tool == 25; }
+    // INTEL-01: lists the generators that fit this clip; choosing one opens it, ready for Apply.
+    void showPatternSuggestions() {
+        tools.setSelectedId(25, juce::dontSendNotification);
+        music::PatternContext context;
+        context.scale = projectMusicalScale;
+        context.loopSteps = pattern.loopSteps;
+        context.chordsOverClip = songChordAvailable && !songChordSpans().empty();
+        const auto suggestions = music::suggestPatterns(context, pattern);
+        juce::PopupMenu menu;
+        for (std::size_t i = 0; i < suggestions.size(); ++i)
+            menu.addItem(static_cast<int>(i) + 1, juce::String(suggestions[i].title) + "  -  " + juce::String(suggestions[i].reason));
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        std::function<void(int)> chosen = [safe, suggestions, context](int id) {
+            if (safe != nullptr && id > 0 && id <= static_cast<int>(suggestions.size()))
+                safe->openSuggestedPattern(suggestions[static_cast<std::size_t>(id - 1)], context.chordsOverClip);
+        };
+        if (suggestMenuLauncher) suggestMenuLauncher(std::move(menu), std::move(chosen));
+        else menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&tools), std::move(chosen));
+    }
+    void openSuggestedPattern(const music::PatternSuggestion& suggestion, bool chords) {
+        using Kind = music::PatternKind;
+        if (suggestion.kind == Kind::bassLine) { bassLineSettings.style = suggestion.bass; openToolPanel(24); return; }
+        if (suggestion.kind == Kind::seedMelody) {
+            seedMelodySettings.pitches = chords ? SeedMelodyPitches::songChords : SeedMelodyPitches::projectScale;
+            openToolPanel(13); return;
+        }
+        if (suggestion.kind == Kind::euclidean) {
+            euclideanSettings.steps = 16; euclideanSettings.hits = suggestion.hits; euclideanSettings.rotation = suggestion.rotation;
+            openToolPanel(12); return;
+        }
+        progressionMode.setSelectedId(suggestion.kind == Kind::chords ? 4 : 3, juce::dontSendNotification);
+        openToolPanel(11);
+    }
     void runImmediateTool(int tool) {
+        if (tool == 25) { showPatternSuggestions(); return; }
         endEdit();
         releaseAudition();
         drag = Drag::none;
