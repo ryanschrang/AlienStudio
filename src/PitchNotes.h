@@ -9,6 +9,8 @@
 //   unpitched frames, and at least ten frames long. A swing outside that half semitone which comes back within about a
 //   tenth of a second (a little longer near a note's start, where its middle is not yet settled) stays in the note: a
 //   vibrato of up to about 80 cents either way, and so a shorter ornament too. Each note keeps its pitch curve.
+// - Edges: pitch is read over a window, so it places a note's ends a few milliseconds late. Where silence lies within
+//   40 ms of an end, the end moves to where the sound starts or stops (and 2 ms beyond, for the fades).
 // - Rendering (PARITY-39): pitch-synchronous overlap-add. Grains two periods long are cut at the clip's own pitch periods
 //   and laid down closer together or farther apart, never resampled, so the spectral envelope (the formants) stays where
 //   it was. Frames outside the edited notes are copied as they are; an edited note is cross-faded in at its ends.
@@ -233,6 +235,27 @@ Grains overlapAdd(const SessionAudioClip& clip, const Contour& contour, std::siz
     return out;
 }
 
+// A note edge moved to the silence next to the sound: `direction` is -1 to seek a start backwards, +1 an end forwards.
+// Unchanged when no 5 ms of silence (below `floor`) is found within 40 ms or before `limit`.
+inline std::size_t soundEdge(const SessionAudioClip& clip, std::size_t edge, std::size_t limit, int direction, float floor) noexcept {
+    const auto reach = static_cast<std::size_t>(0.04 * clip.sampleRate), quietRun = static_cast<std::size_t>(0.005 * clip.sampleRate),
+               margin = static_cast<std::size_t>(0.002 * clip.sampleRate);
+    const auto room = direction < 0 ? edge - std::min(edge, limit) : std::max(edge, limit) - edge;
+    std::size_t quiet = 0;
+    for (std::size_t step = 0; step <= std::min(reach, room); ++step) {
+        const auto at = direction < 0 ? edge - step : edge + step;   // the sample just outside a note that ends there
+        const auto frame = direction < 0 ? (at > 0 ? at - 1 : 0) : at;
+        const bool silent = frame >= clip.frames || std::max(std::abs(clip.sampleAt(0, frame)), std::abs(clip.sampleAt(1, frame))) < floor;
+        quiet = silent ? quiet + 1 : 0;
+        if (quiet >= quietRun || (silent && (direction < 0 ? at == 0 : at >= clip.frames))) {
+            const auto sound = direction < 0 ? at + quiet - 1 : at - std::min(at, quiet - 1);
+            const auto wide = direction < 0 ? sound - std::min(sound, margin) : sound + margin;
+            return direction < 0 ? std::max(wide, limit) : std::min(wide, limit);
+        }
+    }
+    return edge;
+}
+
 } // namespace detail
 
 inline std::vector<Note> detect(const SessionAudioClip& clip) try {
@@ -303,6 +326,15 @@ inline std::vector<Note> detect(const SessionAudioClip& clip) try {
     close();
     // Neighbouring notes meet exactly where the later one starts.
     for (std::size_t i = 1; i < notes.size(); ++i) if (notes[i - 1].end > notes[i].start) notes[i - 1].end = notes[i].start;
+    // The ends take in all of the sound, so that an edit leaves no sliver of it behind.
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        auto& note = notes[i];
+        float peak = 0.0f;
+        for (auto f = note.start; f < note.end; ++f) peak = std::max(peak, std::max(std::abs(clip.sampleAt(0, f)), std::abs(clip.sampleAt(1, f))));
+        const float floor = 0.02f * peak;
+        note.start = detail::soundEdge(clip, note.start, i > 0 ? notes[i - 1].end : 0, -1, floor);
+        note.end = detail::soundEdge(clip, note.end, i + 1 < notes.size() ? notes[i + 1].start : clip.frames, 1, floor);
+    }
     return notes;
 } catch (const std::bad_alloc&) { return {}; }
 
