@@ -3,7 +3,7 @@ title: Chord and pattern suggestions (offline, plus an optional assistant)
 agent: claude
 branch: claude/intel-01-suggestions
 status: in-progress
-pr: 
+pr: 1064
 cloud-agent: 
 files: src/ChordSuggest.h, src/PatternSuggest.h, src/Assistant*.h, src/PianoRollEditor.h, src/TimelineView.h, tests, CMakeLists.txt
 format-bump: none
