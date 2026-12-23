@@ -446,7 +446,7 @@ inline std::vector<Note> Session::notes(std::uint32_t regionId, int timeoutMs) {
     for (const auto& r : current.regions)
         if (r.id == regionId)
             for (const auto& m : current.modifications)
-                if (m.id == r.modification) source = m.source;
+                if (m.id == r.modification) source = m.sourceKey;
     if (!analyse(source, timeoutMs)) return {};
     const auto ref = region->second->getPluginRef();
     if (!state->dc().isPlaybackRegionContentAvailable(ref, ARA::kARAContentTypeNotes)) return {};
