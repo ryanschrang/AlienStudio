@@ -183,6 +183,7 @@ int main(int argc, char** argv) {
             auto again = timeline;
             coordinator.apply(again, audioOf, {{0, sandboxed}}, names, errors);
             check(again.regions[0].araRendered && errors.isEmpty(), "an unchanged song is marked again");
+            plugin.reset();   // the worker maps the files, and not every Windows deletes a mapped one
         }
         check(files.getNumberOfChildFiles(juce::File::findFiles) == 0, "the files go with the coordinator");
     }
