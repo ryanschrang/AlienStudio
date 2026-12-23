@@ -77,6 +77,8 @@ used for ARA, so a crashing Melodyne cannot take the project down.
    opens the window (every sandboxed plug-in gets its own editor this way, and audio has its own thread there);
    "Edit in ARA plug-in" on a clip tells the editor which region is selected. The plug-in's selection is not read back.
 7. **Content exchange**: tempo, key and note content, so a Melodyne note edit can feed PARITY-39 (note-level editor).
+   Done: tempo and bars go to the plug-in; its notes are read back per region (`Session::notes`,
+   `SandboxedPlugin::araNotes`). No key is given (the Song has none), and nothing in the app uses the notes yet.
 8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`.
 
 Not planned: AAX, ARA1-only plug-ins (the SDK normalises them but we only test ARA2), stem-per-region rendering.

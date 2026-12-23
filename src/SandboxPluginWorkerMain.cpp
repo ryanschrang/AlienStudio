@@ -251,6 +251,24 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
            #else
             replyError(channel, "This build cannot host ARA");
            #endif
+        } else if (type == Msg::araNotes) {
+           #if JUCE_PLUGINHOST_ARA
+            std::uint32_t region = 0;
+            if (payloadBytes >= sizeof region) std::memcpy(&region, payload, sizeof region);
+            if (!araSlot.bound) { replyError(channel, "No ARA plug-in loaded"); continue; }
+            std::vector<ara::Note> notes;
+            fault::Fault fault;
+            if (!fault::guarded([&] { notes = araSlot.session->notes(region, 20000); }, fault)) {
+                replyError(channel, "Plugin crashed while reading its notes (" + juce::String(fault::describe(fault)) + ")");
+                std::_Exit(4);
+            }
+            std::vector<std::uint8_t> out;
+            encode(Msg::state, notes.data(), static_cast<std::uint32_t>(notes.size() * sizeof(ara::Note)), out);
+            if (!channel.workerToHostEvents().tryPush(out.data(), static_cast<std::uint32_t>(out.size())))
+                replyError(channel, "Too many notes to return");
+           #else
+            replyError(channel, "This build cannot host ARA");
+           #endif
         } else if (type == Msg::showEditor) {
             std::uint32_t region = 0;
             if (payloadBytes >= sizeof region) std::memcpy(&region, payload, sizeof region);

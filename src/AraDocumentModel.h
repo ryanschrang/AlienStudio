@@ -48,6 +48,14 @@ struct BarSignature { double quarter{}; int numerator{4}, denominator{4}; bool o
 enum class Exclusion : std::uint8_t { notAudio, parkedVersion, warped, reversed, pitchShifted, looped, noSource, outsideSource };
 struct Excluded { std::uint32_t region{}; Exclusion why{}; bool operator==(const Excluded&) const = default; };
 
+// A note the plug-in found or the user edited in it, in song seconds (ARA note content).
+struct Note {
+    double start{}, duration{};
+    float frequency{}, volume{};
+    std::int32_t pitch{};   // MIDI note number
+    std::int32_t unused{};
+};
+
 struct Document {
     std::vector<Source> sources;                // ascending by key
     std::vector<Modification> modifications;    // ascending by id
