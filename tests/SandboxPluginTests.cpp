@@ -275,6 +275,37 @@ static void testLoadAndProcess(const juce::File& worker, const juce::File& bundl
     plugin.reset();
 }
 
+// PARITY-38 part 6: the window is opened by the worker, where the plug-in is.
+static void testEditorWindow(const juce::File& worker, const juce::File& bundle) {
+   #if JUCE_WINDOWS
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+    for (const char* behaviour : {"", "throw-editor"}) {
+        setTestBehaviour(behaviour);
+        juce::String error;
+        auto plugin = instantiateSandboxedPlugin(stateFrom(description), false, 44100.0, worker, error);
+        clearTestBehaviour();
+        auto* sandboxed = dynamic_cast<SandboxedPlugin*>(plugin.get());
+        check(sandboxed != nullptr, "editor test load: " + error);
+        if (sandboxed == nullptr) return;
+        plugin->prepareToPlay(44100.0, PluginRuntime::blockSize);
+        const bool throwing = juce::String(behaviour) == "throw-editor";
+        check(sandboxed->showEditor(0, error) != throwing && error.isEmpty() != throwing,
+              (throwing ? "an editor that throws is reported: " : "the worker opens the editor: ") + error);
+        if (!throwing) check(sandboxed->showEditor(0, error), "and shows it again: " + error);
+        juce::AudioBuffer<float> buffer(2, PluginRuntime::blockSize);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < buffer.getNumSamples(); ++i) { buffer.setSample(0, i, 0.4f); buffer.setSample(1, i, 0.4f); }
+        plugin->setNonRealtime(true);
+        plugin->processBlock(buffer, midi);
+        check(std::abs(buffer.getSample(0, 0) - 0.3f) < 1.0e-5f && !sandboxed->hasFailed(), "audio still runs with it open");
+    }
+   #else
+    juce::ignoreUnused(worker, bundle);
+   #endif
+}
+
 static void testInstrumentMismatchRefused(const juce::File& worker) {
     PluginState state;
     state.descriptionXml = "<PLUGIN name=\"Fake\" format=\"VST3\" category=\"Synth\"/>";
@@ -310,6 +341,7 @@ int main(int argc, char* argv[]) {
     testCrashRestoresState(worker, bundle);
     testInstrumentMidi(worker, bundle);
     testInstrumentCrashLeavesNoStuckNote(worker, bundle);
+    testEditorWindow(worker, bundle);
 
     if (failures == 0) std::cout << "SandboxPluginTests: all passed\n";
     else std::cerr << "SandboxPluginTests: " << failures << " failure(s)\n";

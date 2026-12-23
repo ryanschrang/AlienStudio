@@ -125,6 +125,9 @@ public:
     std::function<void(std::int64_t)> onSeek;                  // the play position was set (a click on the ruler, a marker...)
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onConsolidate;
+    // PARITY-38: offered on an audio clip of a track whose ARA plug-in renders it.
+    std::function<bool(int row)> canEditInPlugin;
+    std::function<void(int row, std::uint32_t region)> onEditInPlugin;
     // PARITY-35: separate the selected time range of a Song audio clip into stems (set only when stem separation is built in).
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onSeparateRange;
     std::function<bool(std::uint32_t)> canSplitStereo;
@@ -1468,7 +1471,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
@@ -2511,6 +2514,7 @@ private:
             menu.addItem(cmdGroup, "Group", selected.size() > 1); menu.addItem(cmdUngroup, "Ungroup", anyGrouped);
             menu.addSeparator();
             menu.addItem(cmdOpen, r != nullptr && r->isPattern() ? "Open in Channel Rack" : "Open clip");
+            if (r != nullptr && !r->isPattern() && canEditInPlugin && canEditInPlugin(r->row)) menu.addItem(cmdEditInPlugin, "Edit in ARA plug-in");
             if (r != nullptr) menu.addItem(cmdMakeUnique, "Make this placement unique", controller.placementShared(hit.region));
             if (r != nullptr && !r->isPattern() && !controller.document().placementContent(*r).isAudioClip())
             {
@@ -2660,6 +2664,7 @@ private:
                 case cmdCut: cutSelection(); break; case cmdDelete: deleteSelection(); break;
                 case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;
                 case cmdOpen: if (const auto* r = committed().find(region); r != nullptr) openRegion(*r); break;
+                case cmdEditInPlugin: if (const auto* r = committed().find(region); r != nullptr && onEditInPlugin) onEditInPlugin(r->row, r->id); break;
                 case cmdMakeUnique: makePlacementUnique(region); break;
                 case cmdDetectChords:
                     if (scope == controller.document().identityScope) detectChords(region);

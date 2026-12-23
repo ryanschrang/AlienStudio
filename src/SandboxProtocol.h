@@ -20,6 +20,7 @@ enum class Msg : std::uint32_t {
     prepare = 2,    // host -> worker: sample rate + block size
     getState = 3,   // host -> worker: send the plugin's current state (answered with state, or error)
     araDocument = 4,   // host -> worker: the ARA document of the slot's track (AraWire.h), answered ok or error
+    showEditor = 5,    // host -> worker: open the plug-in window; u32 = the ARA region to select (0: none)
     ok = 100,       // worker -> host (optional PrepareInfo after prepare)
     error = 101,    // worker -> host: utf-8 reason
     state = 102,    // worker -> host: the plugin state as base64 utf-8

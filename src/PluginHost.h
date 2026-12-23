@@ -769,7 +769,7 @@ public:
     // Opens (or raises) a plugin's editor. Returns an empty string on success, otherwise a message
     // for the user; the failure is also logged. An editor that crashes while opening is contained.
     // A Channel Rack channel's instrument is rack PluginRuntime::channelBase + channel, slot -1.
-    juce::String openEditor(int track,int slot) {
+    juce::String openEditor(int track,int slot,std::uint32_t araRegion=0) {
         auto* found=slotAt(track,slot);
         if (found==nullptr) return {};
         auto& entry=*found;
@@ -777,6 +777,10 @@ public:
         if (!processor) return {};
         const auto label=slotLabel(entry,track,slot);
         if (entry.faulted.get()) return report("warn",label+" has failed and is switched off, so its editor cannot be opened. Remove it, or reload the plugins, to try it again.");
+        if (auto* sandboxed=dynamic_cast<SandboxedPlugin*>(processor)) {   // its window belongs to the worker
+            juce::String error;
+            return sandboxed->showEditor(araRegion,error) ? juce::String() : report("error",label+": "+error);
+        }
         if (brokenEditors.count(processor)!=0) return report("warn",label+"'s editor crashed earlier in this session and is not opened again. Restart Alien Studio to try it again.");
         // One editor per processor. Closing hides it; rack restore destroys it
         // before the processor, avoiding editor/instance lifetime races.

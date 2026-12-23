@@ -168,6 +168,8 @@ int main(int argc, char** argv) {
         check(play(4800, true) < 1.0e-4f, "the bound instance plays the region's audio");
         check(play(96000, false) == 0.0f, "and nothing outside the region");
 
+        check(session->select(*player, 1) && !session->select(*player, 99), "the plug-in's view is told which clip is selected");
+
         auto muted = song;
         muted.regions[0].muted = true;
         session->apply(muted);
