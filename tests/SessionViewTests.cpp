@@ -1000,6 +1000,71 @@ static void clipEditorChecks() {
     }
 }
 
+// PARITY-39: the editor's spectrogram view: a time and frequency box, then lower or remove it.
+static void spectrogramChecks() {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto audio = std::make_shared<SessionAudioClip>();
+    audio->sampleRate = 16000; audio->channels = 1; audio->frames = 16000;
+    for (int i = 0; i < 16000; ++i) {
+        const double t = 2.0 * juce::MathConstants<double>::pi * i / 16000.0;
+        audio->left.push_back(static_cast<float>(0.25 * std::sin(500.0 * t) + 0.25 * std::sin(3000.0 * t)));
+    }
+    audio->buildWaveform();
+    ClipEditorView editor(audio);
+    const auto wait = [&editor] {
+        for (int i = 0; i < 300 && (editor.busy() || !editor.pictureReady()); ++i) pump(10);
+        require(!editor.busy() && editor.pictureReady(), "the spectrogram and its render finish");
+    };
+    require(!editor.removeBox.isVisible() && !editor.lowerBox.isVisible(), "the box buttons belong to the spectrogram");
+    clickButton(editor.spectrogram);
+    wait();
+    require(editor.removeBox.isVisible() && editor.lowerBox.isVisible(), "Spectrogram shows the box buttons");
+    {   // A row of the picture covers many bins at the top of a log scale: a steady tone must still show brightly.
+        const auto area = editor.waveArea();
+        const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
+        for (const double hz : {500.0, 3000.0}) {
+            const int y = area.getBottom() - juce::roundToInt(std::log(hz / 20.0) / std::log(8000.0 / 20.0) * area.getHeight());
+            float brightest = 0.0f;
+            for (int row = y - 2; row <= y + 2; ++row) brightest = std::max(brightest, image.getPixelAt(area.getCentreX(), row).getBrightness());
+            require(brightest > 0.75f, "each tone shows as a bright line");
+        }
+    }
+
+    const auto area = editor.waveArea();
+    const juce::Point<int> corner(area.getX() + area.getWidth() / 4, area.getY() + 10), other(area.getRight() - area.getWidth() / 4, area.getCentreY());
+    editor.mouseDown(mouse(editor, corner));
+    editor.mouseDrag(mouse(editor, other, leftButton, 1, true));
+    editor.mouseUp(mouse(editor, other));
+    require(std::abs(static_cast<int>(editor.selectionStart()) - 4000) < 40 && std::abs(static_cast<int>(editor.selectionEnd()) - 12000) < 40, "the box's sides are times");
+    require(editor.boxHighHz() > 5000.0 && editor.boxHighHz() < 8000.0 && editor.boxLowHz() > 200.0 && editor.boxLowHz() < 800.0, "and its top and bottom frequencies, on a log scale");
+
+    const auto level = [&editor](double hz) {
+        double re = 0.0, im = 0.0;
+        for (int i = 4000; i < 12000; ++i) {
+            const double phase = 2.0 * juce::MathConstants<double>::pi * hz * i / 16000.0;
+            re += editor.working()->left[static_cast<std::size_t>(i)] * std::cos(phase); im += editor.working()->left[static_cast<std::size_t>(i)] * std::sin(phase);
+        }
+        return 2.0 * std::sqrt(re * re + im * im) / 8000.0;
+    };
+    editor.selectBox(0, 16000, 2500.0, 3500.0);
+    clickButton(editor.lowerBox);
+    wait();
+    require(std::abs(level(3000.0) - 0.25 * 0.251189) < 0.002 && std::abs(level(500.0) - 0.25) < 0.002, "Lower box takes 12 dB off what is in the box");
+    clickButton(editor.removeBox);
+    wait();
+    require(level(3000.0) < 0.002 && editor.selectionEnd() == 16000, "Remove box takes it out and keeps the box");
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        clickButton(editor.undo); wait();
+        clickButton(editor.undo); wait();
+        editor.selectBox(3000, 11000, 2000.0, 4500.0);
+        writePng(editor.createComponentSnapshot(editor.getLocalBounds()), directory, "clip-editor-spectrogram.png");
+    }
+    clickButton(editor.spectrogram);
+    require(!editor.removeBox.isVisible(), "Spectrogram again goes back to the waveform");
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -2142,6 +2207,7 @@ int main() {
     notePitchRows();
     noteTimingRows();
     clipEditorChecks();
+    spectrogramChecks();
     tileLook();
     sceneAndTrackLook();
     linkMenu();
