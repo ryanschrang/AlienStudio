@@ -880,36 +880,47 @@ public:
                 auto label = std::make_unique<juce::Label>();
                 const int midi = static_cast<int>(std::lround(notes[i].midi));
                 const int cents = static_cast<int>(std::lround((notes[i].midi - midi) * 100.0));
+                const int swing = pitch_notes::swingCents(notes[i]);
                 label->setText(juce::String(i + 1) + ".  " + juce::MidiMessage::getMidiNoteName(midi, true, true, 3) + (cents == 0 ? juce::String{} : (cents > 0 ? " +" : " ") + juce::String(cents) + " c")
-                               + "   " + juce::String(static_cast<double>(notes[i].start) / rate, 2) + " - " + juce::String(static_cast<double>(notes[i].end) / rate, 2) + " s", juce::dontSendNotification);
+                               + "   " + juce::String(static_cast<double>(notes[i].start) / rate, 2) + " - " + juce::String(static_cast<double>(notes[i].end) / rate, 2) + " s"
+                               + (swing > 0 ? "   swing " + juce::String(swing) + " c" : juce::String{}), juce::dontSendNotification);
                 auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
                 slider->setRange(-pitch_notes::maxSemitones, pitch_notes::maxSemitones, 0.01);
                 slider->setDoubleClickReturnValue(true, 0.0);
                 slider->setValue(0.0, juce::dontSendNotification);
                 slider->setTextValueSuffix(" st");
                 slider->setName("Note " + juce::String(i + 1) + " semitones");
-                addAndMakeVisible(*label); addAndMakeVisible(*slider);
-                labels.push_back(std::move(label)); sliders.push_back(std::move(slider));
+                auto depth = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+                depth->setRange(0.0, pitch_notes::maxVibrato * 100.0, 1.0);
+                depth->setDoubleClickReturnValue(true, 100.0);
+                depth->setValue(100.0, juce::dontSendNotification);
+                depth->setTextValueSuffix("% vib");
+                depth->setName("Note " + juce::String(i + 1) + " vibrato depth");
+                addAndMakeVisible(*label); addAndMakeVisible(*slider); addAndMakeVisible(*depth);
+                labels.push_back(std::move(label)); sliders.push_back(std::move(slider)); vibratos.push_back(std::move(depth));
             }
-            setSize(480, static_cast<int>(notes.size()) * rowHeight);
+            setSize(720, static_cast<int>(notes.size()) * rowHeight);
         }
         void resized() override {
             for (std::size_t i = 0; i < sliders.size(); ++i) {
                 auto row = getLocalBounds().withTrimmedTop(static_cast<int>(i) * rowHeight).removeFromTop(rowHeight).reduced(2);
-                labels[i]->setBounds(row.removeFromLeft(190));
-                sliders[i]->setBounds(row);
+                labels[i]->setBounds(row.removeFromLeft(280));
+                sliders[i]->setBounds(row.removeFromLeft(row.getWidth() / 2));
+                vibratos[i]->setBounds(row);
             }
         }
         std::vector<pitch_notes::Edit> edits() const {
             std::vector<pitch_notes::Edit> out;
-            for (std::size_t i = 0; i < notes.size(); ++i)
-                if (std::abs(sliders[i]->getValue()) > 1e-9) out.push_back({notes[i].start, notes[i].end, sliders[i]->getValue()});
+            for (std::size_t i = 0; i < notes.size(); ++i) {
+                const double semitones = sliders[i]->getValue(), vibrato = vibratos[i]->getValue() / 100.0;
+                if (std::abs(semitones) > 1e-9 || std::abs(vibrato - 1.0) > 1e-9) out.push_back({notes[i].start, notes[i].end, semitones, vibrato});
+            }
             return out;
         }
         static constexpr int rowHeight = 28;
         std::vector<pitch_notes::Note> notes;
         std::vector<std::unique_ptr<juce::Label>> labels;
-        std::vector<std::unique_ptr<juce::Slider>> sliders;
+        std::vector<std::unique_ptr<juce::Slider>> sliders, vibratos;
     };
 
     // PARITY-39: the same notes, each with a slider for how far to move it in time (milliseconds, later is positive).
@@ -926,23 +937,32 @@ public:
                 slider->setValue(0.0, juce::dontSendNotification);
                 slider->setTextValueSuffix(" ms");
                 slider->setName("Note " + juce::String(i + 1) + " milliseconds");
-                addAndMakeVisible(*label); addAndMakeVisible(*slider);
-                labels.push_back(std::move(label)); sliders.push_back(std::move(slider));
+                auto length = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+                length->setRange(50.0, 200.0, 1.0);
+                length->setDoubleClickReturnValue(true, 100.0);
+                length->setValue(100.0, juce::dontSendNotification);
+                length->setTextValueSuffix("% long");
+                length->setName("Note " + juce::String(i + 1) + " length");
+                addAndMakeVisible(*label); addAndMakeVisible(*slider); addAndMakeVisible(*length);
+                labels.push_back(std::move(label)); sliders.push_back(std::move(slider)); lengths.push_back(std::move(length));
             }
-            setSize(480, static_cast<int>(notes.size()) * rowHeight);
+            setSize(640, static_cast<int>(notes.size()) * rowHeight);
         }
         void resized() override {
             for (std::size_t i = 0; i < sliders.size(); ++i) {
                 auto row = getLocalBounds().withTrimmedTop(static_cast<int>(i) * rowHeight).removeFromTop(rowHeight).reduced(2);
                 labels[i]->setBounds(row.removeFromLeft(190));
-                sliders[i]->setBounds(row);
+                sliders[i]->setBounds(row.removeFromLeft(row.getWidth() / 2));
+                lengths[i]->setBounds(row);
             }
         }
         std::vector<pitch_notes::TimingEdit> edits() const {
             std::vector<pitch_notes::TimingEdit> out;
             for (std::size_t i = 0; i < notes.size(); ++i) {
                 const auto frames = static_cast<std::int64_t>(std::llround(sliders[i]->getValue() * 0.001 * sampleRate));
-                if (frames != 0) out.push_back({notes[i].start, notes[i].end, frames});
+                const auto length = static_cast<std::int64_t>(notes[i].end - notes[i].start);
+                const auto grow = std::clamp(static_cast<std::int64_t>(std::llround(static_cast<double>(length) * (lengths[i]->getValue() - 100.0) / 100.0)), -(length / 2), length);
+                if (frames != 0 || grow != 0) out.push_back({notes[i].start, notes[i].end, frames, grow});
             }
             return out;
         }
@@ -950,7 +970,7 @@ public:
         std::vector<pitch_notes::Note> notes;
         double sampleRate{};
         std::vector<std::unique_ptr<juce::Label>> labels;
-        std::vector<std::unique_ptr<juce::Slider>> sliders;
+        std::vector<std::unique_ptr<juce::Slider>> sliders, lengths;
     };
 
     void askNoteTiming(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
@@ -970,12 +990,12 @@ public:
         }
         const auto cell = doc.cellClip(track, scene);
         const auto scope = doc.identityScope;
-        auto* dialog = new juce::AlertWindow("Edit note timing", "Move notes earlier (negative) or later (positive) in milliseconds. Double-click a slider to reset it. The place a note leaves falls silent. The result is a new clip; the original stays.",
+        auto* dialog = new juce::AlertWindow("Edit note timing", "Move notes earlier (negative) or later (positive) in milliseconds, or make them 50 to 200% as long. Double-click a slider to reset it. The place a note leaves falls silent. The result is a new clip; the original stays.",
                                              juce::MessageBoxIconType::NoIcon, this);
         auto* rows = new NoteTimingRows(notes, source->sampleRate);
         auto* view = new juce::Viewport();
         view->setViewedComponent(rows, true);
-        view->setSize(500, std::min(rows->getHeight() + 2, 8 * NoteTimingRows::rowHeight));
+        view->setSize(660, std::min(rows->getHeight() + 2, 8 * NoteTimingRows::rowHeight));
         view->setScrollBarsShown(true, false);
         dialog->addCustomComponent(view);
         dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
@@ -991,7 +1011,7 @@ public:
                 return;
             }
             const auto edits = safeRows->edits();
-            if (edits.empty()) { safe->setImportStatus("No note was moved.", {}); return; }
+            if (edits.empty()) { safe->setImportStatus("No note was changed.", {}); return; }
             const auto made = command::editNoteTiming(safe->controller, track, scene, safe->generatedAudioFolder(), edits);
             safe->setImportStatus(made.result.ok ? "Edited copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it." : made.result.error,
                                   made.result.ok ? made.file.getFullPathName() : juce::String{});
@@ -1016,12 +1036,12 @@ public:
         }
         const auto cell = doc.cellClip(track, scene);
         const auto scope = doc.identityScope;
-        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones. Double-click a slider to reset it. The result is a new clip; the original stays.",
+        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones, or set their vibrato depth from 0 to 200%. Double-click a slider to reset it. The result is a new clip; the original stays.",
                                              juce::MessageBoxIconType::NoIcon, this);
         auto* rows = new NotePitchRows(notes, source->sampleRate);
         auto* view = new juce::Viewport();
         view->setViewedComponent(rows, true);
-        view->setSize(500, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
+        view->setSize(740, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
         view->setScrollBarsShown(true, false);
         dialog->addCustomComponent(view);
         dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
@@ -1037,7 +1057,7 @@ public:
                 return;
             }
             const auto edits = safeRows->edits();
-            if (edits.empty()) { safe->setImportStatus("No note was moved.", {}); return; }
+            if (edits.empty()) { safe->setImportStatus("No note was changed.", {}); return; }
             const auto made = command::editNotePitch(safe->controller, track, scene, safe->generatedAudioFolder(), edits);
             safe->setImportStatus(made.result.ok ? "Edited copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it." : made.result.error,
                                   made.result.ok ? made.file.getFullPathName() : juce::String{});
