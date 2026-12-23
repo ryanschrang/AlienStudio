@@ -660,7 +660,8 @@ struct ScanHooks {
     std::function<void()> checkpoint;       // after every bundle: save the plugin list and database, so a crash loses nothing
 };
 
-inline juce::String describePlugin(const juce::PluginDescription& d) { return d.name + (d.isInstrument ? " [instrument]" : " [FX]"); }
+// "[ARA]" marks a plug-in that offers ARA 2 (docs/ARA2_HOST_DESIGN.md).
+inline juce::String describePlugin(const juce::PluginDescription& d) { return d.name + (d.isInstrument ? " [instrument]" : " [FX]") + (d.hasARAExtension ? " [ARA]" : ""); }
 
 // True when `file` is inside one of `folders` (case-insensitive path prefix on a folder boundary).
 inline bool underAny(const juce::File& file, const std::vector<juce::File>& folders) {
