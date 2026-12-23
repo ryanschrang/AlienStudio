@@ -60,7 +60,8 @@ used for ARA, so a crashing Melodyne cannot take the project down.
 
 1. **Document model** (this PR): `AraDocumentModel.h`, with tests. No SDK.
 2. **SDK in the build**: fetch ARA SDK 2.3, `JUCE_PLUGINHOST_ARA=1`, scan `ARA Main Factory Class` and mark ARA-capable
-   plug-ins in the scan result and plug-in list.
+   plug-ins in the scan result and plug-in list. Done: `ALIEN_PLUGINHOST_ARA` in CMake; `AraHostTests` builds the SDK's
+   VST3 test plug-in (with Steinberg's VST3 SDK, fetched for that build only) and scans it.
 3. **Host controller**: implement audio access (read from the decoded source, silence out of range) and archiving
    (project save/load of the plug-in's document state, kept in the project file); drive a controller from `diff`.
 4. **Bind instances**: one instance per track whose regions the plug-in edits, bound with all roles; the track's

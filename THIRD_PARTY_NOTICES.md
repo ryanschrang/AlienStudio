@@ -17,6 +17,14 @@ clips (source `alien` in the manifest) are the project's own, released as CC0 1.
 | free-midi-chords, Copyright (c) 2019 Ludovic Drolez (<https://github.com/ldrolez/free-midi-chords>) | Chord progression MIDI clips | MIT |
 | Groove MIDI Dataset, Google LLC (<https://magenta.tensorflow.org/datasets/groove>) | Drum groove MIDI clips, shortened to four bars | CC BY 4.0 |
 
+## ARA SDK
+
+Alien Studio hosts ARA 2 plug-ins using the ARA SDK 2.3 by Celemony Software GmbH
+(<https://github.com/Celemony/ARA_SDK>), licensed under the Apache License 2.0
+(<https://www.apache.org/licenses/LICENSE-2.0>). It is fetched at build time and not
+modified. ARA is a trademark of Celemony Software GmbH. The test build also fetches
+Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not distributed.
+
 ## JUCE
 
 Alien Studio is built with JUCE 8 (<https://juce.com>), used under the terms of its
