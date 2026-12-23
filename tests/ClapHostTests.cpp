@@ -1,11 +1,16 @@
 // CLAP hosting (PARITY-38): the format finds a CLAP effect and a CLAP instrument, creates them, runs audio through the
 // effect, plays the instrument from MIDI (note on/off at their sample offsets, all-notes-off, controllers, the level
 // parameter), drives parameters, saves and restores state, reports latency, and refuses what it does not host (a note
-// effect, a missing file, a file that is not a CLAP). The plugins are small plain-C++ CLAPs built beside this test; the
+// effect, a missing file, a file that is not a CLAP). A floating-window GUI and an embedded GUI (a native child window of
+// the editor, with resizing) are driven through their editors. The plugins are small plain-C++ CLAPs built beside this test; the
 // path is the first argument.
 #include "PluginScan.h"
 
 #include <iostream>
+
+#if JUCE_WINDOWS
+#include <windows.h>
+#endif
 
 using namespace alien;
 
@@ -39,10 +44,10 @@ int main(int argc, char** argv) {
     check(!format->fileMightContainThisPluginType(juce::File::getSpecialLocation(juce::File::tempDirectory).getFullPathName()), "a folder is not a .clap");
     juce::OwnedArray<juce::PluginDescription> found;
     format->findAllTypesForFile(found, file.getFullPathName());
-    check(found.size() == 2, "a CLAP effect and a CLAP instrument are listed (found " + juce::String(found.size()) + ")");
-    if (found.size() != 2) return 1;
-    juce::PluginDescription description, synthDescription;
-    for (auto* d : found) (d->isInstrument ? synthDescription : description) = *d;
+    check(found.size() == 3, "two CLAP effects and a CLAP instrument are listed (found " + juce::String(found.size()) + ")");
+    if (found.size() != 3) return 1;
+    juce::PluginDescription description, synthDescription, panelDescription;
+    for (auto* d : found) (d->isInstrument ? synthDescription : d->name == "Alien CLAP Panel" ? panelDescription : description) = *d;
     check(synthDescription.name == "Alien CLAP Synth" && synthDescription.isInstrument && synthDescription.category == "Instrument"
               && synthDescription.numInputChannels == 0 && synthDescription.numOutputChannels == 2,
           "the instrument is described as an instrument with no audio input");
@@ -263,6 +268,89 @@ int main(int argc, char** argv) {
                 editor.reset();
                 synth.reset();
                 check(base(3) == destroyed1 + 1 && base(4) == 0, "a window is destroyed once, with its editor");
+            }
+        }
+    }
+
+    // PARITY-38: a plugin whose GUI can only be embedded gets an editor that hands it a native child window, at the
+    // plugin's size, follows resizing from either side, and takes the GUI down with the editor.
+    {
+        juce::DynamicLibrary library(file.getFullPathName());
+        const auto value = reinterpret_cast<int (*)(int)>(library.getFunction("alien_test_panel_value"));
+        const auto window = reinterpret_cast<void* (*)(int)>(library.getFunction("alien_test_panel_window"));
+        const auto request = reinterpret_cast<int (*)(int, int)>(library.getFunction("alien_test_panel_request"));
+        check(value != nullptr && window != nullptr && request != nullptr, "the test panel reports what its GUI was asked to do");
+        juce::String why;
+        auto plugin = format->createInstanceFromDescription(panelDescription, 48000.0, 256, why);
+        check(plugin != nullptr && plugin->hasEditor(), "a plug-in with an embedded GUI has an editor: " + why);
+        if (value != nullptr && window != nullptr && request != nullptr && plugin != nullptr) {
+            const auto pump = [](int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
+            std::unique_ptr<juce::AudioProcessorEditor> editor(plugin->createEditor());
+            check(editor != nullptr && value(0) == 1 && value(6) == 1, "opening the editor creates the GUI");
+            if (editor != nullptr) {
+                check(value(1) == 0, "it is not parented before the editor is on screen");
+                check(editor->isResizable(), "a resizable GUI makes a resizable editor");
+                juce::Component holder;
+                holder.addAndMakeVisible(*editor);
+                holder.setSize(editor->getWidth(), editor->getHeight());
+                holder.addToDesktop(juce::ComponentPeer::windowHasTitleBar);
+                holder.setVisible(true);
+                pump(200);
+                check(value(1) == 1 && value(7) == 1, "on screen, the plug-in is given a parent window and shown");
+                const double scale = value(5) / 100.0;
+                const auto about = [](double a, double b) { return std::abs(a - b) <= 1.5; };
+                check(about(editor->getWidth(), 320 / scale) && about(editor->getHeight(), 200 / scale),
+                      "the editor takes the plug-in's size (" + juce::String(editor->getWidth()) + "x" + juce::String(editor->getHeight()) + ")");
+               #if JUCE_WINDOWS
+                const auto parent = static_cast<HWND>(window(0));
+                const auto top = static_cast<HWND>(holder.getPeer()->getNativeHandle());
+                check(parent != nullptr && parent != top && IsChild(top, parent), "the parent is a native child of the editor's window");
+                RECT client{};
+                const auto parentSize = [&] { client = {}; if (parent != nullptr) GetClientRect(parent, &client); };
+                parentSize();
+                check(about(client.right, value(3)) && about(client.bottom, value(4)),
+                      "the child window has the plug-in's size (" + juce::String((int) client.right) + "x" + juce::String((int) client.bottom) + ")");
+               #endif
+                // The host resizes: the plug-in is offered the size and may round it.
+                editor->setSize(juce::roundToInt(405 / scale), juce::roundToInt(255 / scale));
+                pump(100);
+                check(value(3) % 10 == 0 && value(4) % 10 == 0 && value(3) > 320 && value(4) > 200, "the plug-in gets the new size in its own steps");
+                check(about(editor->getWidth(), value(3) / scale) && about(editor->getHeight(), value(4) / scale), "and the editor follows its rounding");
+               #if JUCE_WINDOWS
+                parentSize();
+                check(about(client.right, value(3)) && about(client.bottom, value(4)), "the child window follows");
+               #endif
+                // The plug-in resizes.
+                check(request(500, 400) == 1, "the host accepts a resize request");
+                pump(300);
+                check(about(editor->getWidth(), 500 / scale) && about(editor->getHeight(), 400 / scale) && value(3) == 500 && value(4) == 400, "the editor grows to it");
+               #if JUCE_WINDOWS
+                parentSize();
+                check(about(client.right, 500) && about(client.bottom, 400), "and so does the child window");
+               #endif
+                // Off the screen (an editor moved out of its window, as between tabs) the GUI goes, and a new window gets a
+                // new one: CLAP allows one set_parent per GUI.
+                holder.removeChildComponent(editor.get());
+                pump(100);
+                check(value(6) == 0 && value(2) == 1, "leaving the window takes the GUI down");
+                juce::Component other;
+                other.setSize(editor->getWidth(), editor->getHeight());
+                other.addToDesktop(juce::ComponentPeer::windowHasTitleBar);
+                other.setVisible(true);
+                other.addAndMakeVisible(*editor);
+                pump(200);
+                check(value(0) == 2 && value(1) == 2 && value(6) == 1, "a new window gets a new, parented GUI");
+                other.removeFromDesktop();
+                other.addToDesktop(juce::ComponentPeer::windowHasTitleBar);
+                pump(200);
+                check(value(0) == 3 && value(1) == 3 && value(6) == 1, "so does the same window made again");
+                other.removeChildComponent(editor.get());
+                holder.addAndMakeVisible(*editor);
+                pump(200);
+                holder.removeChildComponent(editor.get());
+                editor.reset();
+                check(value(6) == 0 && value(2) == value(0), "closing the editor destroys the GUI, once");
+                check(request(300, 300) == 0, "a resize request without an editor is refused");
             }
         }
     }

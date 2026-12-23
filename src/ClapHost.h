@@ -8,12 +8,11 @@
 // processBlock), exposes its non-hidden parameters, and saves/restores its state. An instrument is a plugin with the
 // "instrument" feature and a note input port: the host turns the block's MIDI into CLAP note events (the CLAP dialect
 // when the plugin takes it, raw MIDI otherwise) at their sample offsets, so a CLAP instrument plays wherever a VST3
-// instrument does (Channel Rack plugin channels, track instruments). Editor (PARITY-38 part 2): a plugin that can open
-// a floating window of its own (the CLAP gui extension, with is_floating) gets an editor in the host: a small panel that
-// opens the plugin's window and can show or hide it again; the host offers only the gui host extension (closed, show and
-// hide requests). Plugins that can only embed their GUI in a host window (set_parent) have no editor yet. What it does
-// not do yet: embedded plugin GUIs, other host extensions, note output, parameter output events and sample-accurate
-// parameter timing, 64-bit audio.
+// instrument does (Channel Rack plugin channels, track instruments). Editor (PARITY-38): a plugin that
+// can embed its GUI (the CLAP gui extension, set_parent) gets an editor holding a native child window at the plugin's
+// size, resized from either side; one that can only open a floating window of its own gets a small panel that opens,
+// shows and hides it. The host offers only the gui host extension. What it does not do yet: other host extensions, note
+// output, parameter output events and sample-accurate parameter timing, 64-bit audio.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -100,8 +99,11 @@ struct Core {
     bool processing{};
     std::atomic<bool> restartRequested{false};
     std::atomic<bool> callbackRequested{false};
-    // The plugin's floating window (main thread). `guiClosed` is set when the plugin or its user closes it, for the editor to see.
+    // The plugin's GUI (main thread). `guiClosed` is set when the plugin or its user closes a floating window, for the editor to
+    // see; `guiLost` when the plugin destroyed its GUI, which the host must acknowledge with destroy().
     std::atomic<bool> guiCreated{false}, guiShown{false}, guiClosed{false}, guiShowRequested{false}, guiHideRequested{false};
+    std::atomic<bool> guiEmbedded{false}, guiLost{false}, resizeRequested{false};
+    std::atomic<uint32_t> requestedWidth{0}, requestedHeight{0};   // physical pixels, as the plugin asked
 
     static const char* guiApi() noexcept {
        #if JUCE_WINDOWS
@@ -114,13 +116,21 @@ struct Core {
     }
     // The host side of the gui extension. Member functions, not lambdas in the initialiser: Core is incomplete there (MSVC refuses it).
     static void guiResizeHintsChanged(const clap_host_t*) {}
-    static bool guiRequestResize(const clap_host_t*, uint32_t, uint32_t) { return false; }   // floating windows size themselves
+    // Only an embedded GUI is sized by the host (a floating window sizes itself). Any thread: the editor's timer applies it.
+    static bool guiRequestResize(const clap_host_t* h, uint32_t width, uint32_t height) {
+        auto& core = *static_cast<Core*>(h->host_data);
+        if (!core.guiEmbedded || !core.guiCreated || width == 0 || height == 0) return false;
+        core.requestedWidth = width;
+        core.requestedHeight = height;
+        core.resizeRequested = true;
+        return true;
+    }
     static bool guiRequestShow(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiShowRequested = true; return true; }
     static bool guiRequestHide(const clap_host_t* h) { static_cast<Core*>(h->host_data)->guiHideRequested = true; return true; }
     static void guiClosedByPlugin(const clap_host_t* h, bool destroyed) {
         auto& core = *static_cast<Core*>(h->host_data);
         core.guiShown = false; core.guiClosed = true;
-        if (destroyed) core.guiCreated = false;
+        if (destroyed && core.guiCreated.exchange(false)) core.guiLost = true;
     }
     static inline const clap_host_gui_t hostGui = {guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, guiClosedByPlugin};
 
@@ -130,10 +140,26 @@ struct Core {
         return gui != nullptr && gui->is_api_supported != nullptr && gui->create != nullptr && gui->show != nullptr
             && gui->hide != nullptr && gui->destroy != nullptr && gui->is_api_supported(plugin, guiApi(), true);
     }
+    // Whether the plugin can draw inside a window the host gives it.
+    bool embeddedGuiSupported() const {
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        return gui != nullptr && gui->is_api_supported != nullptr && gui->create != nullptr && gui->destroy != nullptr
+            && gui->get_size != nullptr && gui->set_parent != nullptr && gui->show != nullptr && gui->is_api_supported(plugin, guiApi(), false);
+    }
+    // A new embedded GUI, not yet parented. False if the plugin cannot.
+    bool createEmbeddedGui() {
+        destroyGui();
+        const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        if (gui == nullptr || !embeddedGuiSupported() || !gui->create(plugin, guiApi(), false)) return false;
+        guiCreated = true;
+        guiEmbedded = true;
+        return true;
+    }
     // Opens (creating it the first time) and shows the plugin's window. False if the plugin cannot.
     bool showGui() {
         const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
         if (gui == nullptr || !floatingGuiSupported()) return false;
+        if (guiLost.exchange(false)) gui->destroy(plugin);
         if (!guiCreated) {
             if (!gui->create(plugin, guiApi(), true)) return false;
             guiCreated = true;
@@ -150,8 +176,9 @@ struct Core {
     // The window is gone for good (a plugin must lose its GUI before it is destroyed).
     void destroyGui() {
         const auto* gui = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
-        if (gui != nullptr && guiCreated) { if (guiShown) gui->hide(plugin); gui->destroy(plugin); }
-        guiCreated = false; guiShown = false;
+        const bool lost = guiLost.exchange(false);
+        if (gui != nullptr && (guiCreated || lost)) { if (guiShown && !lost) gui->hide(plugin); gui->destroy(plugin); }
+        guiCreated = false; guiShown = false; guiEmbedded = false; resizeRequested = false;
     }
 
     Core() {
@@ -332,6 +359,147 @@ private:
     juce::TextButton toggle;
 };
 
+// The editor of a plugin whose GUI lives inside a host window: a native child window of the editor's own window is handed
+// to the plugin (set_parent), sized as the plugin asks and following the editor. CLAP allows one set_parent per GUI, so
+// moving to another top-level window makes a new GUI. Sizes cross the API in physical pixels (logical on macOS).
+// Message thread.
+class EmbeddedEditor final : public juce::AudioProcessorEditor, private juce::Timer {
+public:
+    EmbeddedEditor(juce::AudioProcessor& processor, std::shared_ptr<Core> c) : juce::AudioProcessorEditor(processor), core(std::move(c)) {
+        note.setText("The plug-in could not open its window.", juce::dontSendNotification);
+        note.setJustificationType(juce::Justification::centred);
+        addChildComponent(note);
+        sizing = true;
+        setSize(360, 96);
+        sizing = false;
+        if (core->createEmbeddedGui()) {
+            const auto* gui = core->extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+            setResizable(gui->can_resize != nullptr && gui->set_size != nullptr && gui->can_resize(core->plugin), false);
+            takePluginSize();
+        } else note.setVisible(true);
+        watcher = std::make_unique<Watcher>(*this);
+        startTimerHz(30);
+    }
+    ~EmbeddedEditor() override {
+        stopTimer();
+        watcher.reset();
+        core->destroyGui();
+        surface.removeFromDesktop();
+    }
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::black); }
+    void resized() override {
+        note.setBounds(getLocalBounds());
+        if (!sizing && core->guiCreated) hostResized();
+        place();
+    }
+
+private:
+    struct Surface final : juce::Component {
+        Surface() { setOpaque(true); }
+        void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::black); }
+    };
+    struct Watcher final : juce::ComponentMovementWatcher {
+        explicit Watcher(EmbeddedEditor& e) : juce::ComponentMovementWatcher(&e), editor(e) {}
+        void componentMovedOrResized(bool, bool) override { editor.place(); }
+        void componentPeerChanged() override { editor.follow(); }
+        void componentVisibilityChanged() override { editor.follow(); }
+        using juce::ComponentMovementWatcher::componentMovedOrResized;
+        using juce::ComponentMovementWatcher::componentVisibilityChanged;
+        EmbeddedEditor& editor;
+    };
+
+    double scale() const {
+       #if JUCE_MAC
+        return 1.0;
+       #else
+        double platform = 1.0;
+        if (const auto* peer = getPeer()) platform = peer->getPlatformScaleFactor();
+        else if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) platform = display->scale;
+        return platform * juce::Component::getApproximateScaleFactorForComponent(this);
+       #endif
+    }
+    int logical(uint32_t physical) const { return juce::jmax(1, juce::roundToInt(physical / scale())); }
+    uint32_t physical(int size) const { return static_cast<uint32_t>(juce::jmax(1, juce::roundToInt(size * scale()))); }
+
+    // The editor takes this size without offering it back to the plugin.
+    void show(uint32_t width, uint32_t height) {
+        const juce::ScopedValueSetter<bool> guard(sizing, true);
+        setSize(logical(width), logical(height));
+    }
+    void takePluginSize() {
+        const auto* gui = core->extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        uint32_t width = 0, height = 0;
+        if (gui != nullptr && gui->get_size(core->plugin, &width, &height) && width > 0 && height > 0) show(width, height);
+    }
+    // The host's window gave the editor a new size: offer it, in the plugin's own steps, or go back to the plugin's size.
+    void hostResized() {
+        const auto* gui = core->extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        uint32_t width = 0, height = 0;
+        if (gui == nullptr || !gui->get_size(core->plugin, &width, &height)) return;
+        if (logical(width) == getWidth() && logical(height) == getHeight()) return;
+        if (isResizable()) {
+            auto w = physical(getWidth()), h = physical(getHeight());
+            if (gui->adjust_size != nullptr) gui->adjust_size(core->plugin, &w, &h);
+            if (gui->set_size(core->plugin, w, h)) { width = w; height = h; }
+        }
+        show(width, height);
+    }
+    // Follows the editor on and off the screen.
+    void follow() {
+        auto* peer = getPeer();
+        if (attachedTo != nullptr && (peer == nullptr || peer->getNativeHandle() != attachedTo)) detach();
+        if (peer != nullptr && attachedTo == nullptr && isShowing()) attach(*peer);
+        if (attachedTo != nullptr) surface.setVisible(isShowing());
+        place();
+    }
+    void attach(juce::ComponentPeer& peer) {
+        if (!core->guiCreated && !core->createEmbeddedGui()) { note.setVisible(true); return; }
+        const auto* gui = core->extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+        if (gui == nullptr) return;
+       #if !JUCE_MAC
+        if (gui->set_scale != nullptr) gui->set_scale(core->plugin, scale());
+       #endif
+        takePluginSize();
+        attachedTo = peer.getNativeHandle();
+        surface.addToDesktop(0, attachedTo);
+        surface.setVisible(true);
+        place();
+        clap_window_t window{};
+        window.api = Core::guiApi();
+       #if JUCE_WINDOWS
+        window.win32 = surface.getWindowHandle();
+       #elif JUCE_MAC
+        window.cocoa = surface.getWindowHandle();
+       #else
+        window.x11 = static_cast<clap_xwnd>(reinterpret_cast<uintptr_t>(surface.getWindowHandle()));
+       #endif
+        const bool parented = gui->set_parent(core->plugin, &window) && gui->show(core->plugin);
+        core->guiShown = parented;
+        note.setVisible(!parented);
+        if (!parented) surface.setVisible(false);
+    }
+    void detach() {
+        core->destroyGui();
+        surface.removeFromDesktop();
+        attachedTo = nullptr;
+    }
+    void place() {
+        if (attachedTo == nullptr) return;
+        if (const auto* peer = getPeer()) surface.setBounds(peer->getAreaCoveredBy(*this));
+    }
+    void timerCallback() override {
+        if (core->guiLost) core->destroyGui();
+        if (core->resizeRequested.exchange(false)) show(core->requestedWidth, core->requestedHeight);
+    }
+
+    std::shared_ptr<Core> core;
+    juce::Label note;
+    Surface surface;
+    void* attachedTo{};
+    bool sizing{false};
+    std::unique_ptr<Watcher> watcher;
+};
+
 class Instance final : public juce::AudioPluginInstance {
 public:
     // Builds the plugin, or returns null with the reason in `error`.
@@ -399,8 +567,11 @@ public:
             }
         return 0.0;
     }
-    bool hasEditor() const override { return core->floatingGuiSupported(); }
-    juce::AudioProcessorEditor* createEditor() override { return core->floatingGuiSupported() ? new Editor(*this, core) : nullptr; }
+    bool hasEditor() const override { return core->embeddedGuiSupported() || core->floatingGuiSupported(); }
+    juce::AudioProcessorEditor* createEditor() override {
+        if (core->embeddedGuiSupported()) return new EmbeddedEditor(*this, core);
+        return core->floatingGuiSupported() ? new Editor(*this, core) : nullptr;
+    }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
