@@ -54,11 +54,14 @@ static void detectorTests() {
 }
 
 static void effectTests() {
+    constexpr std::size_t vocoderIndex = 33;
+    require(juce::String(alien::stock::catalog[vocoderIndex].id) == "vocoder"
+            && alien::stock::create("vocoder")->getBusCount(true) == 2, "the vocoder takes a modulator on its sidechain");
     auto compressor = alien::stock::create(alien::stock::catalog[1].id);
     require(compressor->getBusCount(true) == 2 && !compressor->getBus(true, 1)->isEnabled() && compressor->getTotalNumInputChannels() == 2,
             "the compressor has a sidechain input, off until the host switches it on");
     for (std::size_t i = 0; i < alien::stock::catalog.size(); ++i)
-        if (i != 1 && i != gateIndex) require(alien::stock::create(alien::stock::catalog[i].id)->getBusCount(true) == 1, "the other stock effects have no sidechain input");
+        if (i != 1 && i != gateIndex && i != vocoderIndex) require(alien::stock::create(alien::stock::catalog[i].id)->getBusCount(true) == 1, "the other stock effects have no sidechain input");
     alien::PluginRuntime::Slot slot; slot.processor = std::move(compressor);
     alien::PluginHost::applySidechain(slot, compressorState(3), 0);
     require(slot.keyIndex == 3 && slot.processor->getTotalNumInputChannels() == 4, "keying it switches the input on in stereo");

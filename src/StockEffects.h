@@ -25,7 +25,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 33> catalog{{
+inline constexpr std::array<Info, 34> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -68,6 +68,8 @@ inline constexpr std::array<Info, 33> catalog{{
     {"freqshift", "Alien Frequency Shifter", "Bode-style frequency shifter with fine tune, stereo spread and mix"},
     // FX-GAP: live looper (append-only).
     {"looper", "Alien Looper", "Four-lane live looper with overdub, undo and footswitch control, saved in the project"},
+    // FX-GAP: Vocoder (append-only).
+    {"vocoder", "Alien Vocoder", "Filter-bank vocoder with sidechain modulator and formant shift"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -198,6 +200,12 @@ inline constexpr const char *time = "time", *feedback = "feedback", *hpHz = "hpH
 }
 namespace freqshift {
 inline constexpr const char *shift = "fs_shift", *fine = "fs_fine", *spread = "fs_spread", *mix = "fs_mix";
+}
+namespace vocoder {
+inline constexpr const char *bands = "bands", *depth = "depth", *formant = "formant",
+    *attack = "attack", *release = "release",
+    *rangeLo = "rangeLo", *rangeHi = "rangeHi",
+    *mix = "mix", *output = "output";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1773,6 +1781,51 @@ private:
     std::uint32_t reported{};
 };
 
+class VocoderEffect final : public Effect {
+public:
+    VocoderEffect() : Effect(catalog[33], layout(), true) {
+        bands = source(vocoder::bands); depth = source(vocoder::depth);
+        formant = source(vocoder::formant); attack = source(vocoder::attack);
+        release = source(vocoder::release); rangeLo = source(vocoder::rangeLo);
+        rangeHi = source(vocoder::rangeHi); mix = source(vocoder::mix);
+        output = source(vocoder::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    double getTailLengthSeconds() const override { return 0; }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        auto* left = buffer.getWritePointer(0);
+        auto* right = buffer.getWritePointer(1);
+        sanitise(left, right, buffer.getNumSamples());
+        const auto key = sidechainKey(buffer);
+        const float* modL = key.first; const float* modR = key.second;
+        engine.process(left, right, buffer.getNumSamples(),
+            {static_cast<int>(value(bands)), value(depth), value(formant),
+             value(attack), value(release), value(rangeLo), value(rangeHi),
+             value(mix), value(output)}, modL, modR);
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(vocoder::bands, "Bands", {4, 32, 16}, 16,
+            Format{[](float v, int) { return juce::String(static_cast<int>(v)) + " bands"; }, [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(vocoder::depth, "Depth", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(vocoder::formant, "Formant", {-24, 24, 0}, 0,
+            Format{[](float v, int) { return juce::String(v, 1) + " st"; }, [](const juce::String& t) { return parseNumber(t); }}));
+        l.add(floatParameter(vocoder::attack, "Attack", {0.1f, 50, 5}, 5, millisecondsFormat()));
+        l.add(floatParameter(vocoder::release, "Release", {1, 200, 30}, 30, millisecondsFormat()));
+        l.add(floatParameter(vocoder::rangeLo, "Range Lo", {20, 2000, 80}, 80, frequencyFormat()));
+        l.add(floatParameter(vocoder::rangeHi, "Range Hi", {500, 20000, 12000}, 12000, frequencyFormat()));
+        l.add(floatParameter(vocoder::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(vocoder::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    Source bands, depth, formant, attack, release, rangeLo, rangeHi, mix, output;
+    dsp::Vocoder engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1816,6 +1869,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[30].id) return std::make_unique<EchoEffect>();
     if (id == catalog[31].id) return std::make_unique<FrequencyShifterEffect>();
     if (id == catalog[32].id) return std::make_unique<LooperEffect>();
+    if (id == catalog[33].id) return std::make_unique<VocoderEffect>();
     return {};
 }
 

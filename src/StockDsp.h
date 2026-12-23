@@ -42,7 +42,7 @@ private:
 
 // ---- Equaliser --------------------------------------------------------------
 
-enum class BiquadKind { lowShelf, peak, highShelf };
+enum class BiquadKind { lowShelf, peak, highShelf, bandpass };
 
 struct BiquadCoefficients {
     double b0{1}, b1{}, b2{}, a1{}, a2{}; // normalised so a0 == 1
@@ -51,6 +51,13 @@ struct BiquadCoefficients {
 
 // RBJ audio-EQ-cookbook filters. A band with no gain is an exact identity.
 inline BiquadCoefficients designBiquad(BiquadKind kind, double frequency, double gainDb, double q, double sampleRate) noexcept {
+    if (kind == BiquadKind::bandpass) {
+        const double f = std::clamp(frequency, 10.0, sampleRate * 0.45);
+        const double w = 2.0 * pi * f / sampleRate, cw = std::cos(w), sw = std::sin(w);
+        const double alpha = sw / (2.0 * std::max(q, 0.05));
+        const double a0 = 1.0 + alpha;
+        return {alpha / a0, 0.0, -alpha / a0, -2.0 * cw / a0, (1.0 - alpha) / a0};
+    }
     if (gainDb == 0.0) return {};
     const double f = std::clamp(frequency, 10.0, sampleRate * 0.45);
     const double A = std::pow(10.0, gainDb / 40.0);
@@ -2154,6 +2161,135 @@ private:
     BiquadState hpL, hpR, lpL, lpR;
     Smoother time, fb, hpFreq, lpFreq, modRate, modDep, sprd, wet;
     bool snapNext{true};
+};
+
+// Filter-bank vocoder. A bank of bandpass filters analyses the modulator's
+// spectral shape; envelope followers track each band's level; those levels
+// scale the matching carrier bands. Zero added latency, no heap after prepare().
+class Vocoder {
+    static constexpr int maxBands = 32;
+public:
+    struct Settings {
+        int bands{16};
+        double depth{1};
+        double formant{};
+        double attackMs{5};
+        double releaseMs{30};
+        double rangeLo{80};
+        double rangeHi{12000};
+        double mix{1};
+        double outputDb{};
+    };
+
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 384000.0) : 44100.0;
+        for (auto* s : {&depthCtl, &mixCtl, &outputCtl})
+            s->configure(rate, 10);
+        ready = true;
+        reset();
+    }
+
+    void reset() noexcept {
+        for (auto& band : modFilter1) for (auto& ch : band) ch = {};
+        for (auto& band : modFilter2) for (auto& ch : band) ch = {};
+        for (auto& band : carFilter1) for (auto& ch : band) ch = {};
+        for (auto& band : carFilter2) for (auto& ch : band) ch = {};
+        for (auto& band : envState) for (auto& ch : band) ch = 0;
+        snapNext = true;
+    }
+
+    void process(float* left, float* right, int count, Settings s,
+                 const float* modL, const float* modR) noexcept {
+        if (!ready || count <= 0) return;
+        const auto bound = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        const int bands = std::clamp(s.bands, 4, maxBands);
+        s.depth     = bound(s.depth, 0, 1, 1);
+        s.formant   = bound(s.formant, -24, 24, 0);
+        s.attackMs  = bound(s.attackMs, 0.1, 50, 5);
+        s.releaseMs = bound(s.releaseMs, 1, 200, 30);
+        s.rangeLo   = bound(s.rangeLo, 20, 2000, 80);
+        s.rangeHi   = bound(s.rangeHi, 500, 20000, 12000);
+        s.mix       = bound(s.mix, 0, 1, 1);
+        s.outputDb  = bound(s.outputDb, -24, 12, 0);
+
+        if (s.rangeHi <= s.rangeLo) s.rangeHi = s.rangeLo * 2;
+
+        if (snapNext) {
+            depthCtl.reset(s.depth); mixCtl.reset(s.mix); outputCtl.reset(s.outputDb);
+            snapNext = false;
+        }
+        depthCtl.setTarget(s.depth); mixCtl.setTarget(s.mix); outputCtl.setTarget(s.outputDb);
+
+        const double attackCoeff  = std::exp(-1.0 / (std::max(s.attackMs, 0.1) * 0.001 * rate));
+        const double releaseCoeff = std::exp(-1.0 / (std::max(s.releaseMs, 1.0) * 0.001 * rate));
+
+        const double logLo = std::log(s.rangeLo), logHi = std::log(s.rangeHi);
+        const double logSpan = logHi - logLo;
+        const double bandWidth = logSpan / bands;
+        const double qPerBand = 1.0 / (std::exp(bandWidth) - 1.0);
+        const double formantOffset = s.formant * bandWidth / 2.0;
+
+        struct BandSpec { BiquadCoefficients modCoeff, carCoeff; };
+        std::array<BandSpec, maxBands> specs{};
+        for (int b = 0; b < bands; ++b) {
+            const double t = (b + 0.5) / bands;
+            const double carFreq = std::exp(logLo + t * logSpan);
+            const double modFreq = std::clamp(carFreq * std::exp(formantOffset), 10.0, rate * 0.45);
+            const double q = std::max(qPerBand * 0.7, 0.5);
+            specs[static_cast<std::size_t>(b)].modCoeff = designBiquad(BiquadKind::bandpass, modFreq, 0, q, rate);
+            specs[static_cast<std::size_t>(b)].carCoeff = designBiquad(BiquadKind::bandpass, carFreq, 0, q, rate);
+        }
+
+        for (int i = 0; i < count; ++i) {
+            const double dryL = finite(left[i])  ? left[i]  : 0;
+            const double dryR = finite(right[i]) ? right[i] : 0;
+
+            const double mL = modL ? (finite(modL[i]) ? modL[i] : 0) : dryL;
+            const double mR = modR ? (finite(modR[i]) ? modR[i] : 0) : dryR;
+
+            double sumL = 0, sumR = 0;
+            for (int b = 0; b < bands; ++b) {
+                const auto bi = static_cast<std::size_t>(b);
+                const auto& mc = specs[bi].modCoeff;
+                const auto& cc = specs[bi].carCoeff;
+
+                double modBandL = modFilter2[bi][0].process(mc, modFilter1[bi][0].process(mc, mL));
+                double modBandR = modFilter2[bi][1].process(mc, modFilter1[bi][1].process(mc, mR));
+
+                double envL = std::abs(modBandL);
+                double envR = std::abs(modBandR);
+                double coeffL = envL > envState[bi][0] ? (1.0 - attackCoeff) : (1.0 - releaseCoeff);
+                double coeffR = envR > envState[bi][1] ? (1.0 - attackCoeff) : (1.0 - releaseCoeff);
+                envState[bi][0] += coeffL * (envL - envState[bi][0]);
+                envState[bi][1] += coeffR * (envR - envState[bi][1]);
+
+                double carBandL = carFilter2[bi][0].process(cc, carFilter1[bi][0].process(cc, dryL));
+                double carBandR = carFilter2[bi][1].process(cc, carFilter1[bi][1].process(cc, dryR));
+
+                sumL += carBandL * envState[bi][0];
+                sumR += carBandR * envState[bi][1];
+            }
+
+            const double d = depthCtl.advance(1);
+            double wetL = dryL * (1.0 - d) + sumL * d;
+            double wetR = dryR * (1.0 - d) + sumR * d;
+
+            const double m = mixCtl.advance(1);
+            const double g = dbToGain(outputCtl.advance(1));
+            left[i]  = static_cast<float>((dryL * (1.0 - m) + wetL * m) * g);
+            right[i] = static_cast<float>((dryR * (1.0 - m) + wetR * m) * g);
+        }
+    }
+
+private:
+    double rate{44100};
+    std::array<std::array<BiquadState, 2>, maxBands> modFilter1{}, modFilter2{};
+    std::array<std::array<BiquadState, 2>, maxBands> carFilter1{}, carFilter2{};
+    std::array<std::array<double, 2>, maxBands> envState{};
+    Smoother depthCtl, mixCtl, outputCtl;
+    bool ready{}, snapNext{true};
 };
 
 // ---- Frequency Shifter -----------------------------------------------------

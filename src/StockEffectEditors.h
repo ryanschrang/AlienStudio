@@ -1128,6 +1128,19 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
 };
 
+class VocoderEditor final : public EffectEditor {
+public:
+    explicit VocoderEditor(VocoderEffect& e) : EffectEditor(e, juce::Colour(0xffb05fe0), 640, 300) {
+        addKnob(vocoder::bands, "Bands"); addKnob(vocoder::depth, "Depth");
+        addKnob(vocoder::formant, "Formant"); addKnob(vocoder::attack, "Attack");
+        addKnob(vocoder::release, "Release"); addKnob(vocoder::rangeLo, "Range Lo");
+        addKnob(vocoder::rangeHi, "Range Hi"); addKnob(vocoder::mix, "Mix");
+        addKnob(vocoder::output, "Output");
+        finishSetup();
+    }
+    void resized() override { auto area = content(); int w = area.getWidth() / 5; layoutKnobs(area, 0, 5, w); layoutKnobs(area, 5, 4, w); }
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1389,6 +1402,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[30].id) return new EchoEditor(static_cast<EchoEffect&>(effect));
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
     if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
+    if (id == catalog[33].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
