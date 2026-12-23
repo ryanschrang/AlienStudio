@@ -7,7 +7,8 @@
 //   between 70 Hz and 1 kHz with the cumulative mean normalised difference of YIN, as the Pitch Correct effect does. A
 //   note is a run of frames within half a semitone of its running middle pitch, bridged over gaps of up to three
 //   unpitched frames, and at least ten frames long. A swing outside that half semitone which comes back within about a
-//   tenth of a second stays in the note (vibrato), so a shorter ornament does too. Each note keeps its pitch curve.
+//   tenth of a second (a little longer near a note's start, where its middle is not yet settled) stays in the note: a
+//   vibrato of up to about 80 cents either way, and so a shorter ornament too. Each note keeps its pitch curve.
 // - Rendering (PARITY-39): pitch-synchronous overlap-add. Grains two periods long are cut at the clip's own pitch periods
 //   and laid down closer together or farther apart, never resampled, so the spectral envelope (the formants) stays where
 //   it was. Frames outside the edited notes are copied as they are; an edited note is cross-faded in at its ends.
@@ -240,7 +241,8 @@ inline std::vector<Note> detect(const SessionAudioClip& clip) try {
     const auto t = detail::track(clip);
     const auto& pitch = t.pitch;
     // Frames of one note run from its first to its last voiced frame; each covers one step centred on noteAt().
-    constexpr std::size_t minFrames = 10, maxGap = 3, maxAway = 18;   // about a tenth of a second
+    // Until a note is about a quarter second old its middle leans to one side of a vibrato, so it may stay away longer.
+    constexpr std::size_t minFrames = 10, maxGap = 3, maxAway = 18, maxAwayYoung = 26, youngFrames = 48;
     constexpr double maxSwing = 1.6;                                  // semitones; farther than this is another note at once
     std::vector<double> run;
     std::vector<std::size_t> away;   // frames outside half a semitone that may yet come back
@@ -267,21 +269,26 @@ inline std::vector<Note> detect(const SessionAudioClip& clip) try {
         run.clear(); gap = 0;
     };
     for (std::size_t f = 0; f < pitch.size() || !away.empty(); ++f) {
-        bool split = f >= pitch.size();
+        const bool ended = f >= pitch.size();
+        bool split = ended, broken = ended;
         if (!split) {
             if (std::isnan(pitch[f])) {
                 if (run.empty() || ++gap <= maxGap) continue;
-                split = true;
+                split = broken = true;
             } else if (!run.empty()) {
                 const double off = std::abs(pitch[f] - middle());
                 if (off > 0.5) {
                     away.push_back(f); gap = 0;
-                    if (off <= maxSwing && away.size() <= maxAway) continue;
+                    if (off <= maxSwing && away.size() <= (run.size() < youngFrames ? maxAwayYoung : maxAway)) continue;
                     split = true;
                 }
             }
         }
         if (split) {
+            if (broken && !away.empty()) {   // a swing cut off by silence or the clip's end belongs to the note it left
+                for (const auto held : away) run.push_back(pitch[held]);
+                last = away.back(); away.clear();
+            }
             close();
             if (away.empty()) continue;
             f = away.front() - 1;   // the next note starts where the pitch first left this one

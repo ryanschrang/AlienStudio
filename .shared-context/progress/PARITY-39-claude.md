@@ -4,7 +4,7 @@ title: Vibrato depth, note length and formant-keeping note edits (39a)
 agent: claude
 branch: claude/parity-39-vibrato-length
 status: in-progress
-pr:
+pr: 1057
 cloud-agent:
 files: src/PitchNotes.h, src/CommandEngine.h, src/CommandEngine.cpp, src/SessionView.h, tests/PitchNoteEditTests.h, tests/NoteTimingEditTests.h, tests/SessionViewTests.cpp, docs/changes/, docs/status-updates/, .shared-context/
 format-bump: none
