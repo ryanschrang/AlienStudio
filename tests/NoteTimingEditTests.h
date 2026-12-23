@@ -34,6 +34,13 @@ static void noteTimingEditChecks() {
     require(notes.size() == 2, "two spaced notes are found");
     if (notes.size() != 2) return;
     const std::int64_t later = 12000;   // a quarter of a second
+    // A note's bounds take in the whole sound, so an edit leaves no sliver of it behind (within 10 ms outside it).
+    require(notes[0].start <= 24000 && notes[0].start >= 23520 && notes[1].start <= 67200 && notes[1].start >= 66720, "a note starts where its sound starts");
+    require(notes[0].end >= 43200 && notes[0].end <= 43680 && notes[1].end >= 86400 && notes[1].end <= 86880, "and ends where it ends");
+    {
+        const auto moved = pn::renderTiming(*input, {{notes[0].start, notes[0].end, later}});
+        require(moved && peakBetween(*moved, 0, 30000) < 1e-6, "moving a note leaves nothing of it behind");
+    }
 
     // Render: the first note moves a quarter second later; where it was is silent, and it keeps its pitch and length.
     const auto out = pn::renderTiming(*input, {{notes[0].start, notes[0].end, later}});
@@ -59,7 +66,7 @@ static void noteTimingEditChecks() {
         for (std::size_t at = notes[0].start + 1000; at + 2000 < end; at += 2000)
             require(peakBetween(*longer, at, at + 2000) > 0.33, "the longer note sounds all the way");
         require(std::abs(toneFrequency(*longer, notes[0].start + 1000, end - 1000, 0) - 440.0) < 3.0 && std::abs(toneFrequency(*longer, notes[0].start + 1000, end - 1000, 1) - 440.0) < 3.0, "at its own pitch on both sides");
-        require(end + 200 < 66000 && peakBetween(*longer, end + 200, 66000) < 1e-6, "and stops at its new end");   // the second note sounds from 67200, a little before its detected start
+        require(peakBetween(*longer, end + 200, notes[1].start) < 1e-6, "and stops at its new end");
         double same = 0.0;
         for (std::size_t i = notes[1].start; i < notes[1].end; ++i) same = std::max(same, static_cast<double>(std::abs(longer->left[i] - input->left[i])));
         require(same == 0.0, "the other note is untouched by a length change");
@@ -69,7 +76,7 @@ static void noteTimingEditChecks() {
     if (shorter) {
         const auto from = notes[0].start + 12000, end = from + static_cast<std::size_t>(length - length / 2);
         require(std::abs(toneFrequency(*shorter, from + 500, end - 500, 0) - 440.0) < 3.0 && peakBetween(*shorter, from + 500, end - 500) > 0.33, "it sounds in its new place");
-        require(peakBetween(*shorter, notes[0].start, from) < 1e-6 && peakBetween(*shorter, end, 66000) < 1e-6, "and nowhere else");
+        require(peakBetween(*shorter, notes[0].start, from) < 1e-6 && peakBetween(*shorter, end, notes[1].start) < 1e-6, "and nowhere else");
     }
     require(!pn::renderTiming(*input, {{notes[0].start, notes[0].end, 0, length + 10}}), "more than twice as long is refused");
     require(!pn::renderTiming(*input, {{notes[0].start, notes[0].end, 0, -length / 2 - 10}}), "less than half as long is refused");
