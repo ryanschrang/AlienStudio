@@ -18,6 +18,7 @@ Open the Piano Roll in one of these ways:
 | --- | --- |
 | Add a note | Click an empty part of the grid |
 | Delete a note | Right-click the note, or select it and press `Delete` |
+| Erase several notes | Right-drag across them |
 | Select notes | Ctrl-click notes, Shift-drag across empty grid, or press `Ctrl+A` |
 | Move notes | Drag the selected notes |
 | Change length | Drag the right edge of a note |
@@ -39,17 +40,28 @@ The note tools transform the selected notes. Select the notes or a range, apply 
 - **Pitch mirror** inverts the melody around a pitch.
 - **Velocity ramps** create a gradual change in velocity.
 - **Melody generators** and the bass-line generator create new notes. They can follow the project scale and chord tools.
+- **Suggest a pattern** lists the generators that fit the clip, each with a short reason. Choose one to open its settings, then apply it. The suggestions are worked out on your computer.
 
 ## Controller lanes
 
-Controller lanes show MIDI data other than notes, such as control change (CC) messages, channel pressure and program changes.
+Controller lanes show MIDI data other than notes, such as control change (CC) messages, channel pressure, key pressure and program changes.
 
-1. Open **Lane below** the note grid and choose a controller.
+1. Open the **Lane below the notes** menu and choose a controller.
 2. To show more than one lane, choose **Add lane**. You can show up to four lanes at the same time.
-3. Draw values in the lane, or record them from a controller.
+3. Draw values in the lane, or record them from a controller. To set how you draw, choose **Draw controllers**: **Freehand**, **Steps on the grid** or **Line, click to click**.
 4. Listen to the receiving instrument.
 
-The choice of visible lanes is a view setting and is not saved in the project.
+To remove a lane, choose **Remove this lane**. The choice of visible lanes is a view setting and is not saved in the project.
+
+When you move, copy or delete notes, the controller points under them follow. This also applies when you edit several clips at once.
+
+### Key pressure
+
+Key pressure, also called polyphonic aftertouch, is a separate pressure value for each key. Choose **Key pressure** in the lane menu and select a key to draw its lane. Key pressure plays plugin instruments and the track's MIDI output. On the built-in synth, it raises the level of the note.
+
+### Controllers and the built-in synth
+
+The built-in synth follows CC 7 (volume), CC 11 (expression), CC 64 (sustain pedal) and key pressure.
 
 > **Note:** An instrument or plugin ignores controllers that it does not support.
 
@@ -69,6 +81,8 @@ The **Groove Pool** in the Piano Roll menu holds grooves that you imported or ex
 > **Note:** MIDI clip export ignores the track groove. An older version of Alien Studio refuses a project that has one.
 
 ## Chord qualities
+
+The **Chord stamp** tool adds a complete chord with one click. Set its root and quality, or switch on **Chord from scale** to stamp the triad that the project scale gives the root. In C major, for example, C becomes a major chord, D minor and B diminished. The switch is available when the project has a seven-note scale, and the root must be a note of that scale.
 
 Chord detection, the Song chord track and the chord stamp in the Piano Roll know fifteen chord qualities. Beside the first nine, they include **Major 6**, **Minor 6**, **Diminished 7**, **Half-diminished 7**, **Minor-major 7** and **7sus4**.
 

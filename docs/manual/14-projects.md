@@ -30,6 +30,15 @@ A normal project refers to audio files in their original locations. Before you m
 - When **File › Keep version history** is on, Alien Studio keeps earlier saved versions of the project on this computer. Open one from **File › Open previous version**.
 - **Recover takes** in Audio lab restores recordings that were interrupted (see Section 10.5).
 
+### Comparing two versions
+
+To see what differs between the open project and a saved one:
+
+1. Choose **Tools › Script Console...**.
+2. Click **Compare...** and select the other project file.
+
+The list shows what exists only in the file (-), what exists only in the open project (+) and what has changed (~). The comparison does not change either project.
+
 > **Caution:** Autosave and version history are stored on the same computer. They do not replace a backup. Copy important projects and their media to another drive or a cloud service regularly.
 
 > **Note:** A newer version of Alien Studio can save projects that an older version cannot open. Keep a copy of the project before you open it in a newer version.
@@ -60,6 +69,53 @@ Alien Studio imports WAV, FLAC, AIFF and OGG files, and MP3, M4A and AAC files w
 - Group buses, when free slots are available.
 
 The import does not include Channel Rack patterns, returns, VCAs, automation, track folders or sidechain inputs. Send levels are reset. Unfreeze frozen tracks in the source project before you import them.
+
+## Exchanging projects with other DAWs
+
+Alien Studio can open projects from other music software and export its own projects in the DAWproject format.
+
+### Importing a project
+
+1. Choose **File › Import project from another DAW...**. If the current project has unsaved changes, you are asked about them first.
+2. Select an Ableton Live set (`.als`), an FL Studio project (`.flp`) or a DAWproject file (`.dawproject`).
+3. Read the report. It lists everything that changed or could not be imported.
+4. Listen to the project, compare it with the original and save it under a new name.
+
+| Format | What is imported |
+| --- | --- |
+| Ableton Live | Tracks, groups and returns, Session and Arrangement clips, warping, automation and the settings of VST3 plugins |
+| FL Studio | Channels, patterns, the first playlist arrangement, mixer inserts and sends, volume and pan automation, markers and tempo. Plugins load with their default settings. |
+| DAWproject | Tracks, clips, notes, audio, plugins, and automation of volume, pan and sends |
+
+The built-in instruments and effects of the other program are not imported. Third-party plugins are loaded only if they are installed and scanned on your computer. Audio files stored with the project are copied to a new folder beside it.
+
+> **Note:** An import is a starting point, not an exact copy. Keep the original project.
+
+### Exporting to DAWproject
+
+Choose **File › Export to DAWproject...** to save the project for another program that reads the format. A message lists what was left out. Built-in instruments, Channel Rack clips on the Song, and the automation of groups and returns are among the parts that are not exported.
+
+## File names and previews
+
+### Choosing how files are named
+
+**File › File naming...** sets the names that Alien Studio gives to the files it creates: takes, loops, rendered clips, song exports and stems, and the folders for stems and takes. Combine your own text with these wildcards:
+
+| Wildcard | Is replaced by |
+| --- | --- |
+| `{project}` | The project name |
+| `{date}` and `{time}` | The date and time when the file is created |
+| `{bpm}` | The tempo |
+| `{track}` | The track name (takes and loops) |
+| `{kind}` | The type of loop recording |
+| `{source}` | The name of the clip that was rendered |
+| `{number}` and `{name}` | The number and name of a stem |
+
+For example, `{project} {date} {bpm} BPM` names an export after the project, the date and the tempo. Click **Use defaults** to restore the original names. The names are saved with the project and with templates.
+
+### Previewing a project before you open it
+
+The **Open project...** dialog can play the first 20 seconds of a project without opening it. Select the project and click **Play preview**. A project has a preview after you export the whole song, or after you choose **File › Save preview for the Open dialog**. Saving the project does not update the preview. It is stored beside the project as a `.preview.ogg` file.
 
 ## Backing up your work
 

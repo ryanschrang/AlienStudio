@@ -46,8 +46,8 @@ DOCS = ROOT / "docs"
 MANUAL = DOCS / "manual"
 FONTS = Path(__file__).resolve().parent / "fonts"
 BASE = "5ee033b2"
-CURRENT = "ab770e67"
-DATE = "December 19, 2026"
+CURRENT = "12dfee8d"
+DATE = "December 23, 2026"
 EDITION = "December 2026 edition"
 REPO = "https://github.com/ryanschrang/AlienStudio"
 
@@ -596,8 +596,10 @@ def git(args):
 
 
 def refresh_register():
-    raw = git(["log", "--first-parent", "--merges", "--format=%h%x1f%as%x1f%s%x1f%P", f"{BASE}..{CURRENT}"])
-    merges = [s.split("\x1f") for s in raw.splitlines() if s.strip()]
+    raw = git(["log", "--first-parent", "--format=%h%x1f%as%x1f%s%x1f%P", f"{BASE}..{CURRENT}"])
+    # Merge commits, plus pull requests merged by squashing: one parent, and a subject ending in "(#1234)".
+    merges = [r for r in (s.split("\x1f") for s in raw.splitlines() if s.strip())
+              if " " in r[3] or re.search(r"\(#\d+\)$", r[2])]
     parents = [r[3].split()[-1] for r in merges]
     subjects = {}
     for i in range(0, len(parents), 80):
@@ -612,6 +614,10 @@ def refresh_register():
             "", "| Date | PR / commit | Change (branch or merged tip) |", "| --- | --- | --- |"]
     for short, date, subject, parent_ids in merges:
         match = re.search(r"Merge pull request #(\d+) from [^/]+/(.+)", subject)
+        squash = None if " " in parent_ids else re.fullmatch(r"(.+?) \(#(\d+)\)", subject)
+        if squash:
+            rows.append(f"| {date} | [#{squash[2]}]({REPO}/pull/{squash[2]}) / {short} | {squash[1].replace('|', '/')} |")
+            continue
         ident = f"[#{match[1]}]({REPO}/pull/{match[1]})" if match else short
         branch = match[2] if match else subject
         tip = subjects.get(parent_ids.split()[-1], "")

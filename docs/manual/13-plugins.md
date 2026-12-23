@@ -1,6 +1,6 @@
 # Instruments and plugins
 
-Alien Studio includes built-in synths and samplers, and hosts third-party VST3 instruments and effects. Every third-party plugin is checked in a separate process before it loads, so a faulty plugin cannot easily stop the application.
+Alien Studio includes built-in synths and samplers, and hosts third-party VST3 and CLAP instruments and effects. Every third-party plugin is checked in a separate process before it loads, so a faulty plugin cannot easily stop the application.
 
 ## Built-in instruments
 
@@ -16,8 +16,30 @@ Open the **Devices** panel (`Shift+Tab`) to browse the factory sounds of the bui
 
 - Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
 - An additive sound has a drawbar slider for each of its first eight harmonics.
+- An operator FM sound combines four or six sine waves, called operators. See the next section.
 - A struck sound has a **Material** drop-down (Wooden bar, Metal bar, Glass or Membrane) besides **Strike hardness** and **Ring time (s)**.
 - A wavetable sound can play a table of your own. **Import WAV...** reads a single cycle, or a file of two or more whole 2048-sample cycles (up to eight frames). A frame slider with **Add frame** and **Remove**, and a harmonic-bar area, let you draw each frame. **Built-in** goes back to the standard table. Imported cycles keep their harmonic levels but not their phase.
+
+### Operator FM sounds
+
+In frequency modulation (FM) synthesis, one operator changes the tone of another. The five factory sounds with names that start with **FM4** or **FM6** use this method, for example **FM6 Tine Piano** and **FM4 Brass**. To make your own sound, select one of them and click **Edit synth**.
+
+- **Routing** sets which operators modulate others and which ones you hear. In **4 op: 2>1, 4>3**, operator 2 modulates operator 1, and operator 4 modulates operator 3. There are eight routings for four operators and eight for six.
+- **Feedback** sends the highest operator back into itself, which makes it brighter and then noisy.
+- **Operator** selects the operator to edit. Each one has a ratio to the played note, a detune in cents, a level, and its own attack, decay, sustain and release.
+
+> **Tip:** Whole-number ratios sound harmonic, like strings or brass. Other ratios, such as 1.41 or 3.5, sound like bells and metal.
+
+### Filter, modulation and effects
+
+**Edit synth** also contains these sound-shaping sections:
+
+- **Filter resonance** emphasises the frequencies at the cutoff. **Filter env (octaves)** sets how far the filter envelope moves the cutoff, and **Filter attack**, **Filter decay**, **Filter sustain** and **Filter release** set its shape.
+- **LFO 1** and **LFO 2** each have a shape (Sine, Triangle, Saw or Square) and a rate.
+- Four modulation slots, **Mod 1** to **Mod 4**, each connect a source to a target with an amount. The sources are the two LFOs, the filter envelope, velocity and the mod wheel. The targets are pitch, cutoff, level, wavetable or FM tone, resonance and pulse width.
+- **Drive**, **Bit crush**, **Chorus** and **Chorus rate** process the finished sound.
+
+You can automate the filter and effect settings of a Session track's synth in the Song (see Section 9.6). To control a setting from hardware, use the **MIDI map** in Session: choose the track and then **Synth**.
 
 In the preset browser, **Favourite** stars the selected sound (the button then reads **Unstar**), and **Favourites** shows only starred sounds. Starred sounds are listed first and are found by searching *fav*. **Use on track** plays a saved sound of yours on the selected Session track, and **Use on rack** plays it on the selected Channel Rack channel. Choosing a factory sound, sample or plugin in its place clears the saved sound.
 
@@ -25,13 +47,13 @@ Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
 
-## Installing and scanning VST3 plugins
+## Installing and scanning plugins
 
-Alien Studio hosts 64-bit (x64) VST3 plugins. On Windows, a VST3 plugin can be a single `.vst3` file or a folder ending in `.vst3`. Always keep the complete bundle.
+Alien Studio hosts 64-bit (x64) VST3 and CLAP plugins. On Windows, a VST3 plugin can be a single `.vst3` file or a folder ending in `.vst3`. Always keep the complete bundle. A CLAP plugin is a file ending in `.clap`. VST2 plugins are not supported.
 
 1. Install the plugin with its own installer.
 2. Choose **More › Plugins**.
-3. Click **Scan VST3**. Scan the standard VST3 folders, a folder and its subfolders, or a single plugin.
+3. Click **Scan plugins...**. Scan the standard plugin folders, a folder and its subfolders, or a single plugin file.
 4. Wait for the scan and the safety check to finish.
 5. Add an instrument to an instrument slot, or an effect to an effect rack.
 6. Open the plugin's editor and play a few notes or some audio.
@@ -55,11 +77,11 @@ Alien Studio protects your session from plugins that misbehave:
 | Opening the editor | If the editor crashes, the slot shows **editor crashed**. The plugin keeps playing if it can. |
 | Next session | A plugin that crashed is blocked until its file changes, for example after an update. |
 
-To allow a blocked plugin to load again, choose **Scan VST3 › Blocked plugins**, then choose to allow the plugin. Check the scan log and the plugin host log for details about any problem.
+To allow a blocked plugin to load again, choose **Scan plugins... › Blocked plugins (crashed while playing)**, then choose to allow the plugin. Check the scan log and the plugin host log for details about any problem.
 
 ## Running plugins in a separate process (experimental)
 
-The **Scan VST3** menu has two switches: **Run effect plugins in a separate process (experimental)** and **Run instrument plugins in a separate process (experimental, stereo output only)**. Both are off by default. A plugin that runs this way is hosted by a worker process. If the worker crashes or stalls, Alien Studio restarts it with the plugin's recent settings (kept every five seconds and when you save), while the slot is silent. After three restarts in a minute the slot is switched off. Instruments run this way keep sample-accurate notes, and held notes are released when a worker is replaced. They have no extra outputs or MIDI output.
+The **Scan plugins...** menu has two switches: **Run effect plugins in a separate process (experimental)** and **Run instrument plugins in a separate process (experimental, stereo output only)**. Both are off by default. A plugin that runs this way is hosted by a worker process. If the worker crashes or stalls, Alien Studio restarts it with the plugin's recent settings (kept every five seconds and when you save), while the slot is silent. After three restarts in a minute the slot is switched off. Instruments run this way keep sample-accurate notes, and held notes are released when a worker is replaced. They have no extra outputs or MIDI output.
 
 ## Plugin presets
 
@@ -72,13 +94,36 @@ Click **Presets...** beside the slot selector in the **Plugins** workspace to se
 - **Use as MIDI effect** (in the **Devices** panel) places one third-party MIDI effect plugin before a track's instrument, for example an arpeggiator.
 - **Save instrument rack as preset...** and **Save FX and macros as preset...** store a complete rack for reuse in other projects.
 
+### Building your own effect in Plug Studio
+
+**Plug Studio** combines stock effects into one device with its own name, colour and macros.
+
+1. In the **Plugins** workspace, open the rack preset menu and choose **Plug Studio...**.
+2. Add tools from the **Stock tools** list to the canvas. The signal passes through them in order. Use the arrow buttons to change the order.
+3. Click **Edit** on a tool to change its settings, and set its dry/wet mix.
+4. Name a macro and click **Map...** to choose the settings that it controls. A device has up to eight macros.
+5. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
+
+Devices are saved in `Documents/Alien Studio/User Devices`. To turn an existing rack into a device, choose **Save rack as user device...**.
+
+### ARA plugins
+
+ARA is an extension of the VST3 format. An ARA plugin, such as a pitch editor, reads the audio clips of a track directly, so you do not have to record them into the plugin first. Plugins that support ARA show **[ARA]** in the plugin list.
+
+1. Load the ARA plugin into the first effect slot of a Session track. In any other slot, it works as a normal effect.
+2. Place audio clips on that track in the Song.
+3. Right-click a clip and choose **Edit in ARA plug-in**. The plugin window opens with that clip selected.
+4. Edit the audio in the plugin and play the song.
+
+The edits are saved with the project and are used in exports and when you freeze the track. ARA plugins always run in a separate process. If you delete all clips of a file and then undo it in the same session, the plugin's edits return.
+
 ## Freezing and performance
 
 Plugins can use a lot of processing power. To reduce the load:
 
 - **Freeze track** renders a track to audio and temporarily switches off its plugins. Unfreeze the track to edit it again.
 - Increase the buffer size in **Audio settings**.
-- Watch the CPU and latency readouts on the Mixer strips (see Section 12.8).
+- Watch the CPU and latency readouts on the Mixer strips (see Section 12.9).
 
 When Alien Studio reloads plugins after a change, it reloads only the racks that changed. Audio pauses briefly while a rack loads.
 

@@ -61,7 +61,7 @@ In HUI mode the FLkey controls volume, pan, track selection, mute, solo, bank ch
 
 A pad is blue when its clip is ready, green when playing, pulsing green when queued, red when offline and dark when empty. Choosing **Control surface off** returns the Push to Live mode.
 
-The display, encoders, touch strip and other buttons are not used. Push 1 and Push 3 are not supported. This profile has not yet been tried on Push hardware.
+The display, encoders, touch strip and other buttons are not used. Push 1 and Push 3 are not supported.
 
 ## Other controllers and control surfaces
 
@@ -73,18 +73,30 @@ The display, encoders, touch strip and other buttons are not used. Push 1 and Pu
 | Akai APC Mini MK2, Novation Launchpad | Starter **Pad Bank** layout. Set the hardware to the matching mode. |
 | Mackie Control (MCU) and HUI surfaces | Select the surface's separate DAW input and output in the control surface settings |
 
+## Mapping controls by pointing
+
+**Map MIDI** in the Mixer links a hardware control to the control under the pointer.
+
+1. Click **Map MIDI** in the Mixer.
+2. Point at a track's volume, pan, **Mute** or **Solo**.
+3. Move a knob or fader, or strike a pad, on your controller. A message confirms the link.
+4. Point at the next control, or click **Map MIDI** again to stop.
+
 ## Synchronisation and remote control
 
 Alien Studio can synchronise its tempo and transport with other applications and devices:
 
-- **Ableton Link** synchronises tempo and phase with other Link-enabled applications on the same network.
+- **Ableton Link** shares tempo, phase, and play and stop with other Link-enabled applications on the same network. A change you make in Alien Studio is also sent to the others.
 - **MIDI clock** sends or follows tempo and transport over MIDI.
+- **MIDI Time Code** (MTC) sends or follows a position in time, for example with a tape machine or video system. Alien Studio sends 30 frames per second, non-drop.
 - **OSC** (Open Sound Control) accepts remote-control messages over the network. To drive Alien Studio from an app that sends its own addresses, open **OSC remote control...** in the options and type one mapping per line in **Custom addresses**: your address, a space, then the built-in address, such as `/fader1 /track/1/volume` or `/go /transport/play`. A mapped message is checked exactly like the built-in one. When feedback is on, what Alien Studio reports about that control (play or stop, tempo, a track's mute or solo) is also sent to your address.
 
-Choose the sync source in the sync settings and configure the matching settings in the other application.
+To follow another device or application, choose the source from the sync selector in the transport: **Sync: Internal**, **Sync: MIDI Clock**, **Sync: Ableton Link**, **Sync: MTC / SMPTE** or **Sync: OSC**. The choice is saved with the project. Then set up the matching option in the other application.
+
+To send clock or time code, open the MIDI output settings in the **Devices** panel, choose a track's output port and turn on **Clock** or **Timecode**. When you move the Song position while playback is stopped, Alien Studio sends the new position as time code.
 
 ## MIDI 2.0 and SysEx
 
-Alien Studio can send and receive MIDI 2.0 Universal MIDI Packets (UMP) through Windows MIDI Services. This requires a compatible Windows MIDI Services installation and a MIDI 2.0 device. If Windows MIDI Services is not available, Alien Studio uses MIDI 1.0 as normal. MIDI-CI, a SysEx librarian for UMP and high-resolution plugin delivery are not yet supported. The program-change message of a MIDI 2.0 device is now read correctly.
+Alien Studio can send and receive MIDI 2.0 Universal MIDI Packets (UMP) through Windows MIDI Services. This requires a compatible Windows MIDI Services installation and a MIDI 2.0 device. If Windows MIDI Services is not available, Alien Studio uses MIDI 1.0 as normal. MIDI-CI, a SysEx librarian for UMP and high-resolution plugin delivery are not yet supported.
 
 The **SysEx librarian** captures, saves and sends MIDI 1.0 System Exclusive (.syx) data, for example to back up the patches of a hardware synth.

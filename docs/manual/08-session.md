@@ -40,7 +40,51 @@ A scene can also set the project tempo when it launches. The scene tempo accepts
 ## MIDI clip envelopes and audio note pitch
 
 - **Edit velocity envelope...** and **Edit CC envelope...** in a MIDI clip's menu add envelope points that shape velocity or a MIDI controller while the clip plays. The CC envelope drives CC1 (modulation) unless you enter another controller number (0 to 119) in its dialog; on a Song clip, pick it from **Edit CC envelope** in the clip's menu. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC envelope on that placement takes precedence over the clip's own.
-- **Edit note pitch...** in an audio clip's menu finds the notes of a melody, lists each with its note name and time span, and gives each a slider of up to 12 semitones either way. **Apply** renders the moved notes into a new file in the next empty cell and keeps the original. Large moves have the artefacts of a simple pitch shifter, and polyphonic or noisy audio is detected poorly.
+- **Edit note pitch...** in an audio clip's menu finds the notes of a melody and lists each with its note name and time span. One slider moves the note by up to 12 semitones either way. A second slider sets the depth of its vibrato, from 0 (flat) to 200%.
+- **Edit note timing...** lists the same notes. One slider moves a note up to one second earlier or later, and another makes it 50% to 200% as long. The place that a note leaves becomes silent.
+
+Both dialogs work on one voice or one instrument at a time. Double-click a slider to reset it. **Apply** renders the result as a new clip in the next empty cell and keeps the original clip. The tone colour (the formants) of a voice stays in place when you change its pitch. Large moves can still sound unnatural, and chords or noisy audio are detected poorly.
+
+### Cleaning up an audio clip
+
+Two commands in an audio clip's menu remove unwanted sound. Each creates a new clip in the next empty cell, and one Undo removes it.
+
+- **Clean sample** removes rumble, offset and quiet noise. Choose the preset that matches the recording: **Speech**, **Vocal**, **Field recording** or **Music (gentle)**. It does not remove steady hiss.
+- **Denoise...** removes steady noise, such as hiss or hum, from a clip of up to two minutes.
+
+To denoise a clip:
+
+1. Find a stretch of the clip that contains only the noise, for example a pause before the sound starts.
+2. Right-click the clip and choose **Denoise...**.
+3. Enter where the noise starts and ends, in seconds, and an amount from 0 to 100 percent.
+4. Click **Denoise** and compare the new clip with the original.
+
+> **Tip:** Start with a moderate amount. Strong settings can make the remaining sound dull or watery.
+
+> **Note:** Note editing and clean-up need audio that is loaded into memory. They are not available for a long file that streams from disk.
+
+### The audio clip editor
+
+The audio clip editor changes a part of a clip, or the whole clip. It works on a copy, so the original clip stays as it is.
+
+1. Right-click an audio clip and choose **Edit audio...**.
+2. Drag across the waveform to select a part. Without a selection, the edits apply to the whole clip.
+3. Click an edit. **Undo edit** removes the last one.
+4. Click **Save as new clip**. The result goes to the next empty cell of the track.
+
+| Edit | Result |
+| --- | --- |
+| **Cut** | Removes the selection and joins what is left. It needs a selection. |
+| **Fade in**, **Fade out** | Fades the selection in from silence, or out to silence |
+| **Apply gain** | Changes the level by the amount on the slider, up to 24 dB either way |
+| **Reverse** | Plays the selection backwards |
+| **Normalise** | Sets the highest peak of the selection to -1 dBFS |
+
+Turn the mouse wheel to zoom, and hold `Shift` while you turn it to scroll.
+
+To work on certain frequencies only, click **Spectrogram**. The display then shows time from left to right and frequency from bottom to top. Drag a box around a sound, such as a cough or a whistle, and click **Lower box 12 dB** or **Remove box**.
+
+> **Note:** The editor opens clips of up to two minutes that are loaded into memory. It does not play the audio. Save the result as a new clip to hear it.
 
 ## Capturing and recording a performance
 

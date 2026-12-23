@@ -97,3 +97,19 @@ Compare the result with the straight grid. Apply a groove to individual channels
 ## Note repeat
 
 Note repeat plays repeated, tempo-synchronised notes while you hold a key or pad. Choose the repeat rate, then hold a note to play a roll. Note repeat is different from the **Gate** setting of a sampler pad, which controls how long one sample plays (see Section 7.3).
+
+## Channel sounds
+
+Open a channel's menu and choose **Sound** to select what the channel plays: a **Built-in synth**, a plugin instrument, a **Starter Pack** sound or a file of your own.
+
+### SoundFonts
+
+A channel can play a SoundFont (`.sf2`) file.
+
+1. Open the channel's menu and choose **Sound › Load sample file...**.
+2. Select an `.sf2` file.
+3. Open the channel's menu again and choose a sound from **SoundFont preset**. Each preset shows its bank and program number.
+
+### Macros on a plugin channel
+
+A channel that plays a plugin instrument has eight macro knobs of its own. Choose **Macros...** from the channel's menu to show them, then click a macro's name to map plugin parameters or add movement. The options are the same as for the rack macros in Section 12.6. Copying a channel copies its macros. The macros of a channel cannot be automated in the Song.

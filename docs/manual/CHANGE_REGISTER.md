@@ -1,10 +1,149 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to ab770e67 (December 19, 2026).
-All 728 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 12dfee8d (December 23, 2026).
+All 867 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-23 | [#1056](https://github.com/ryanschrang/AlienStudio/pull/1056) / 12dfee8d | Merge origin/main into claude/parity-42-merge; merge Channel Rack automation lanes by channel • claude/parity-42-merge |
+| 2026-12-23 | [#1071](https://github.com/ryanschrang/AlienStudio/pull/1071) / 3cf98230 | Merge main (PARITY-33, format 158) into claude/parity-43-video • claude/parity-43-video |
+| 2026-12-23 | [#1075](https://github.com/ryanschrang/AlienStudio/pull/1075) / cb753cbc | UI-01: count the Midnight theme in LocalisationTests • claude/splash-beam-up |
+| 2026-12-23 | [#1068](https://github.com/ryanschrang/AlienStudio/pull/1068) / 8b430d3e | PARITY-33: count the Mute entry in the automation editor tests • claude/parity-33-channel-lanes |
+| 2026-12-23 | [#1074](https://github.com/ryanschrang/AlienStudio/pull/1074) / 60f3a161 | PARITY-38: claim update • claude/parity-38-ara-undo |
+| 2026-12-23 | [#1073](https://github.com/ryanschrang/AlienStudio/pull/1073) / af379b85 | Merge branch 'claude/parity-38-ara-editor' into claude/parity-38-ara-notes • claude/parity-38-ara-notes |
+| 2026-12-23 | [#1072](https://github.com/ryanschrang/AlienStudio/pull/1072) / a7f04901 | Merge branch 'claude/parity-38-ara-sandbox' into claude/parity-38-ara-editor • claude/parity-38-ara-editor |
+| 2026-12-23 | [#1070](https://github.com/ryanschrang/AlienStudio/pull/1070) / 188a11fc | PARITY-38: ARA shared audio is released before its file is expected to go • claude/parity-38-ara-sandbox |
+| 2026-12-23 | [#1076](https://github.com/ryanschrang/AlienStudio/pull/1076) / 78794978 | PARITY-39: spectrogram view with time and frequency box edits • claude/parity-39-spectral |
+| 2026-12-23 | [#1069](https://github.com/ryanschrang/AlienStudio/pull/1069) / 34cbedae | Merge remote-tracking branch 'origin/main' into claude/parity-39-clip-editor • claude/parity-39-clip-editor |
+| 2026-12-23 | [#1063](https://github.com/ryanschrang/AlienStudio/pull/1063) / 1b96d009 | Merge main into claude/inst-04-operators • claude/inst-04-operators |
+| 2026-12-23 | [#1064](https://github.com/ryanschrang/AlienStudio/pull/1064) / 6068cc0c | Merge main into claude/intel-01-suggestions • claude/intel-01-suggestions |
+| 2026-12-23 | [#1067](https://github.com/ryanschrang/AlienStudio/pull/1067) / bd9b7660 | Merge remote-tracking branch 'origin/main' into claude/parity-41-pressure-lane • claude/parity-41-pressure-lane |
+| 2026-12-23 | [#1066](https://github.com/ryanschrang/AlienStudio/pull/1066) / 63ba8173 | PARITY-39: note edges take in the whole sound • claude/parity-39-note-onsets |
+| 2026-12-23 | [#1065](https://github.com/ryanschrang/AlienStudio/pull/1065) / d509adb7 | PARITY-38: ARA2 part 4, tracks rendered by the plug-in • claude/parity-38-ara-bind |
+| 2026-12-23 | [#1062](https://github.com/ryanschrang/AlienStudio/pull/1062) / 9bdcedad | Merge branch 'claude/import-als' into claude/import-flp • claude/import-flp |
+| 2026-12-23 | [#1060](https://github.com/ryanschrang/AlienStudio/pull/1060) / acde6304 | Merge branch 'claude/req-30-dawproject' into claude/import-als • claude/import-als |
+| 2026-12-23 | [#1054](https://github.com/ryanschrang/AlienStudio/pull/1054) / d21db95f | REQ-30: count the import and export menu items • claude/req-30-dawproject |
+| 2026-12-23 | [#1061](https://github.com/ryanschrang/AlienStudio/pull/1061) / f04630ab | PARITY-38: ARA2 part 3, host controller with audio access and archiving • claude/parity-38-ara-controller |
+| 2026-12-23 | [#1059](https://github.com/ryanschrang/AlienStudio/pull/1059) / c337443e | PARITY-38: ARA2 part 2, SDK in the build and ARA plug-ins marked • claude/parity-38-ara-sdk |
+| 2026-12-23 | [#1057](https://github.com/ryanschrang/AlienStudio/pull/1057) / 02b7dbd4 | PARITY-39: keep a wide vibrato in one note • claude/parity-39-vibrato-length |
+| 2026-12-22 | [#1058](https://github.com/ryanschrang/AlienStudio/pull/1058) / e0c77e82 | PARITY-38: embedded CLAP GUIs (set_parent in a native child window, resize) • claude/parity-38-clap-embedded |
+| 2026-12-22 | [#1055](https://github.com/ryanschrang/AlienStudio/pull/1055) / 682fb0e3 | FX-02: stop the Vocoder editor drawing its two knob rows on top of each other • fix/vocoder-editor-layout |
+| 2026-12-22 | [#1053](https://github.com/ryanschrang/AlienStudio/pull/1053) / 7cb7403f | Roadmap status: mark T2-03 to T2-05, PARITY-19 and PARITY-34 finished in code • claude/status-marks-t2-parity |
+| 2026-12-22 | [#1049](https://github.com/ryanschrang/AlienStudio/pull/1049) / bee2988b | FX-GAP: Alien Vocoder stock effect |
+| 2026-12-22 | [#1052](https://github.com/ryanschrang/AlienStudio/pull/1052) / 615b064f | FX-GAP: Alien Looper stock effect |
+| 2026-12-22 | [#1051](https://github.com/ryanschrang/AlienStudio/pull/1051) / e1b51612 | Add Alien Frequency Shifter stock effect |
+| 2026-12-22 | [#1050](https://github.com/ryanschrang/AlienStudio/pull/1050) / b78e5533 | Add Alien Echo stock effect (catalog index 29) |
+| 2026-12-22 | [#1048](https://github.com/ryanschrang/AlienStudio/pull/1048) / 403df7db | Add Alien Drum Bus stock effect (catalog index 29) • claude/parity-drumbus |
+| 2026-12-22 | [#1047](https://github.com/ryanschrang/AlienStudio/pull/1047) / 89c2f5cf | PARITY-38: host gui callbacks as static member functions (MSVC: Core is incomplete in the initialiser) • claude/parity-38-clap-editors |
+| 2026-12-22 | [#1046](https://github.com/ryanschrang/AlienStudio/pull/1046) / 55518a9d | PARITY-39: note timing editing for a Session audio clip • claude/parity-39-note-timing |
+| 2026-12-22 | [#1044](https://github.com/ryanschrang/AlienStudio/pull/1044) / 4f3da207 | Merge main into PARITY-41; key pressure takes format 156 after PARITY-34's 155 • claude/parity-41-poly-aftertouch |
+| 2026-12-22 | [#1045](https://github.com/ryanschrang/AlienStudio/pull/1045) / 2a634c5a | PARITY-42: project diff in the Script Console • claude/parity-42-project-diff |
+| 2026-12-22 | [#1042](https://github.com/ryanschrang/AlienStudio/pull/1042) / 9dd00176 | Merge remote PARITY-34 resolution; correct format comments to 155 • claude/amazing-lehmann-50f70e |
+| 2026-12-22 | [#1043](https://github.com/ryanschrang/AlienStudio/pull/1043) / 8d33a4bd | PARITY-36: change note keeps the checklist line only • claude/focused-hypatia-z07b0x |
+| 2026-12-22 | [#1037](https://github.com/ryanschrang/AlienStudio/pull/1037) / 466db17b | PARITY-37: heap-allocate the engine in the sidechain device-host test • claude/parity-37-patcher |
+| 2026-12-22 | [#1039](https://github.com/ryanschrang/AlienStudio/pull/1039) / f0af9d52 | PARITY-33: record faders into master, return and bus automation lanes • claude/pensive-hofstadter-5d6256 |
+| 2026-12-22 | [#1041](https://github.com/ryanschrang/AlienStudio/pull/1041) / dfe4cd05 | PARITY-29: strength and humanize for Groove audio • claude/parity-29-audio-groove-strength |
+| 2026-12-22 | [#1040](https://github.com/ryanschrang/AlienStudio/pull/1040) / 0bc86167 | PARITY-32: a collapsed track folder folds in the Mixer • claude/parity-32-mixer-folders |
+| 2026-12-22 | [#1038](https://github.com/ryanschrang/AlienStudio/pull/1038) / da94c086 | PARITY-36: stems carry the Ogg, MP3 and M4A copies, made in the same pass • claude/parity-36-stems-with-copies |
+| 2026-12-21 | [#1036](https://github.com/ryanschrang/AlienStudio/pull/1036) / b63dd54c | PARITY-38: CLAP instruments and note events • claude/parity-38-clap-instruments |
+| 2026-12-21 | [#1034](https://github.com/ryanschrang/AlienStudio/pull/1034) / 74cca554 | Merge remote-tracking branch 'origin/main' into tmp-1034 • claude/parity-37-freq-split |
+| 2026-12-21 | [#1035](https://github.com/ryanschrang/AlienStudio/pull/1035) / 6350c4db | Merge remote-tracking branch 'origin/main' into tmp-1035 • claude/parity-37-mid-side |
+| 2026-12-21 | [#1033](https://github.com/ryanschrang/AlienStudio/pull/1033) / 6854af90 | Merge remote-tracking branch 'origin/main' into claude/parity-16-stretch-modes • claude/parity-16-stretch-modes |
+| 2026-12-21 | [#1031](https://github.com/ryanschrang/AlienStudio/pull/1031) / 28056b4f | Fix CI: keep windows.h's `small` macro out of files that include WindowChrome.h • ui/themed-dialog-titlebars |
+| 2026-12-21 | [#1032](https://github.com/ryanschrang/AlienStudio/pull/1032) / f2b89e1b | Merge main into PARITY-26; track delay is project format 150 • claude/parity-26-track-delay |
+| 2026-12-21 | [#1030](https://github.com/ryanschrang/AlienStudio/pull/1030) / 71d9d9e9 | PARITY-15: automation chooser tests count the synth settings • claude/parity-15-synth-automation |
+| 2026-12-21 | [#1027](https://github.com/ryanschrang/AlienStudio/pull/1027) / 32abb8dd | Keep script checks in Windows Release AppChecks • codex/ci-dj-installer-script |
+| 2026-12-21 | [#1023](https://github.com/ryanschrang/AlienStudio/pull/1023) / 8ccc4d3a | Merge remote-tracking branch 'origin/main' into claude/parity-19-output-controls • claude/parity-19-output-controls |
+| 2026-12-21 | [#1029](https://github.com/ryanschrang/AlienStudio/pull/1029) / ab35d868 | Merge main into claude/parity-15-synth-midi-learn • claude/parity-15-synth-midi-learn |
+| 2026-12-21 | [#1028](https://github.com/ryanschrang/AlienStudio/pull/1028) / dde3d2a0 | Merge main into claude/parity-15-synth-fx • claude/parity-15-synth-fx |
+| 2026-12-21 | [#1026](https://github.com/ryanschrang/AlienStudio/pull/1026) / 848a545a | claude/parity-15-lfo-mod |
+| 2026-12-21 | [#1025](https://github.com/ryanschrang/AlienStudio/pull/1025) / b1c02470 | PARITY-21: Ableton Push 2 surface profile for clips and scenes • claude/parity-21-push |
+| 2026-12-21 | [#1022](https://github.com/ryanschrang/AlienStudio/pull/1022) / a4e65c0b | PARITY-15: filter resonance and filter envelope on the built-in synth • claude/parity-15-filter-env |
+| 2026-12-21 | [#1024](https://github.com/ryanschrang/AlienStudio/pull/1024) / 334d6b67 | PARITY-06: controller points follow notes in multi-clip editing • claude/sad-murdock-9bcf99 |
+| 2026-12-21 | [#1019](https://github.com/ryanschrang/AlienStudio/pull/1019) / 7249b463 | PARITY-19: fix the timecode test's arrival clock • claude/parity-19-mtc-out |
+| 2026-12-21 | [#1021](https://github.com/ryanschrang/AlienStudio/pull/1021) / a94db44d | Docs: parity backlog statuses checked against code • claude/parity-audit-status |
+| 2026-12-21 | [#1018](https://github.com/ryanschrang/AlienStudio/pull/1018) / 3607b9d7 | Update Starter Pack clip counts in the MIDI import test • claude/starter-pack-edm-pop |
+| 2026-12-21 | [#1020](https://github.com/ryanschrang/AlienStudio/pull/1020) / a90e0450 | Docs: status files for work finished in code, and an owner testing list • claude/docs-status-finished-in-code |
+| 2026-12-21 | [#1017](https://github.com/ryanschrang/AlienStudio/pull/1017) / 3ce7342b | claude/prod-01-rack-step-editing |
+| 2026-12-21 | [#1016](https://github.com/ryanschrang/AlienStudio/pull/1016) / 194452c3 | PARITY-19: Ableton Link keeps Song mode steady and allows for output latency • claude/parity-19-song-latency |
+| 2026-12-21 | [#1015](https://github.com/ryanschrang/AlienStudio/pull/1015) / db1fb717 | Merge remote-tracking branch 'origin/main' into claude/multiclip-keep-lanes • claude/multiclip-keep-lanes |
+| 2026-12-21 | [#1014](https://github.com/ryanschrang/AlienStudio/pull/1014) / e378c6cf | PARITY-19: Ableton Link sends tempo and play/stop • claude/parity-19-link-commit |
+| 2026-12-21 | [#1013](https://github.com/ryanschrang/AlienStudio/pull/1013) / e33421af | PARITY-06: name the PR in the status note • claude/parity-06-cc-smooth |
+| 2026-12-21 | [#1012](https://github.com/ryanschrang/AlienStudio/pull/1012) / 78e13e48 | PROD-01: record the pull request number • claude/prod-01-steps-note-grid |
+| 2026-12-21 | [#1010](https://github.com/ryanschrang/AlienStudio/pull/1010) / 74a55397 | T2-03: the reference tooltip no longer says it is not saved • claude/t2-03-loudness-export |
+| 2026-12-21 | [#1009](https://github.com/ryanschrang/AlienStudio/pull/1009) / 4b593cfb | Merge origin/main into claude/req-24-file-naming • claude/req-24-file-naming |
+| 2026-12-21 | [#1011](https://github.com/ryanschrang/AlienStudio/pull/1011) / 4f358745 | PARITY-06: line and step drawing in controller lanes • claude/parity-06-line-draw |
+| 2026-12-21 | [#1008](https://github.com/ryanschrang/AlienStudio/pull/1008) / 40ec3cd2 | Merge the resolved mastering settings branch; loudness target is format 142 • claude/t2-03-loudness-export |
+| 2026-12-21 | [#1007](https://github.com/ryanschrang/AlienStudio/pull/1007) / 6ca9a33b | PARITY-06: controller lane points follow note edits in the Piano Roll • claude/parity-06-cc-follow |
+| 2026-12-21 | [#1006](https://github.com/ryanschrang/AlienStudio/pull/1006) / f539ff24 | Merge origin/main into claude/t2-03-mastering-settings; move the mastering settings to format 141 • claude/t2-03-mastering-settings |
+| 2026-12-21 | [#1005](https://github.com/ryanschrang/AlienStudio/pull/1005) / 334c8609 | Merge branch 'main' of https://github.com/ryanschrang/AlienStudio into HEAD • claude/req-26-undo-branches |
+| 2026-12-21 | [#999](https://github.com/ryanschrang/AlienStudio/pull/999) / 56d02a57 | Merge main into claude/dj-10-sampler-load • claude/dj-10-sampler-load |
+| 2026-12-21 | [#1004](https://github.com/ryanschrang/AlienStudio/pull/1004) / c76bf46d | REQ-25: count the Save preview menu command • claude/req-25-project-preview |
+| 2026-12-21 | [#1001](https://github.com/ryanschrang/AlienStudio/pull/1001) / b026c6d4 | PARITY-19: send OSC feedback on custom addresses too • claude/parity-19-osc-feedback |
+| 2026-12-21 | [#993](https://github.com/ryanschrang/AlienStudio/pull/993) / aba7aa09 | claude/dj-06-controllers |
+| 2026-12-21 | [#992](https://github.com/ryanschrang/AlienStudio/pull/992) / 52ce8bf9 | Merge origin/main into claude/parity-18-envelope-cc; move PARITY-18 to format 140 • claude/parity-18-envelope-cc |
+| 2026-12-21 | [#990](https://github.com/ryanschrang/AlienStudio/pull/990) / 23df3410 | Merge main into T2-03 assistant choosers • claude/t2-03-assistant-replace |
+| 2026-12-21 | [#1003](https://github.com/ryanschrang/AlienStudio/pull/1003) / 015274d6 | REQ-29: macro knobs for Channel Rack plugin channels • claude/req-29-channel-macros-ui |
+| 2026-12-21 | [#1002](https://github.com/ryanschrang/AlienStudio/pull/1002) / 99ee4ee5 | REQ-29: channel macros change note • claude/req-29-channel-macros |
+| 2026-12-21 | [#997](https://github.com/ryanschrang/AlienStudio/pull/997) / 52722cfc | Merge remote-tracking branch 'origin/main' into claude/parity-24-drawn-ramp • claude/parity-24-drawn-ramp |
+| 2026-12-21 | [#998](https://github.com/ryanschrang/AlienStudio/pull/998) / b5d0d64e | REQ-29: put the change note into the key: value format • claude/req-29-envelope |
+| 2026-12-21 | [#1000](https://github.com/ryanschrang/AlienStudio/pull/1000) / cd0fc1f6 | Docs: put the REQ-27 post-fader change note into the key: value format • claude/fix-req27-change-note |
+| 2026-12-21 | [#996](https://github.com/ryanschrang/AlienStudio/pull/996) / 024b9369 | DJ-01: let the DJ Setup elevate itself the standard way • claude/dj-installer-allusers |
+| 2026-12-21 | [#994](https://github.com/ryanschrang/AlienStudio/pull/994) / a7fa82fc | Merge origin/main into claude/req-27-postfader • claude/req-27-postfader |
+| 2026-12-21 | [#995](https://github.com/ryanschrang/AlienStudio/pull/995) / 539b8faa | PLUGMAN-01: keep rack controls hidden while the Library is open • claude/library-rack-overlap |
+| 2026-12-21 | [#989](https://github.com/ryanschrang/AlienStudio/pull/989) / 8ec60fc5 | CI: check change notes on pull requests that touch them • ci/check-change-notes-2 |
+| 2026-12-21 | [#991](https://github.com/ryanschrang/AlienStudio/pull/991) / e12cdbe4 | Docs: mark T2-02 finished in code • claude/t2-02-status |
+| 2026-12-20 | [#988](https://github.com/ryanschrang/AlienStudio/pull/988) / c4bd89f8 | Docs: fold the REQ-27 and REQ-29 notes added since • docs/fold-change-notes-3 |
+| 2026-12-20 | [#986](https://github.com/ryanschrang/AlienStudio/pull/986) / b899b1cc | DJ-10: label the empty sample pads from the start • claude/dj-10-sampler |
+| 2026-12-20 | [#985](https://github.com/ryanschrang/AlienStudio/pull/985) / 562db757 | Merge remote-tracking branch 'origin/main' into claude/req-27-monitor-controls • claude/req-27-monitor-controls |
+| 2026-12-20 | [#983](https://github.com/ryanschrang/AlienStudio/pull/983) / bc46a59f | Merge remote-tracking branch 'origin/main' into claude/req-29-from-parameter • claude/req-29-from-parameter |
+| 2026-12-20 | [#984](https://github.com/ryanschrang/AlienStudio/pull/984) / 30247b93 | DJ-09: pitch bend, slip, loop roll, brake and reverse • claude/dj-09-performance |
+| 2026-12-20 | [#987](https://github.com/ryanschrang/AlienStudio/pull/987) / bd580b31 | Docs: move the SysEx librarian entry from MIDI-08 to MIDI-01 • docs/sysex-librarian-row |
+| 2026-12-20 | [#982](https://github.com/ryanschrang/AlienStudio/pull/982) / b2dc22dd | DJ-08: include initializer_list for the key matcher • claude/dj-08-tempo-key |
+| 2026-12-20 | [#976](https://github.com/ryanschrang/AlienStudio/pull/976) / cd9f1874 | Give FlexibleReturnTests the 8 MB stack the other controller tests have • t2-02/sf2-preset |
+| 2026-12-20 | [#980](https://github.com/ryanschrang/AlienStudio/pull/980) / 5c3172ae | DJ-07: let the layout test save a picture of the window • claude/dj-07-mixer |
+| 2026-12-20 | [#981](https://github.com/ryanschrang/AlienStudio/pull/981) / 76183db3 | Merge remote-tracking branch 'origin/main' into claude/req-29-follower-parameter • claude/req-29-follower-parameter |
+| 2026-12-20 | [#978](https://github.com/ryanschrang/AlienStudio/pull/978) / bebbb756 | Merge remote-tracking branch 'origin/main' into claude/dj-05-effect-slots • claude/dj-05-effect-slots |
+| 2026-12-20 | [#979](https://github.com/ryanschrang/AlienStudio/pull/979) / 3b0af0f4 | DJ-04: put each deck's EQ and filter sliders inside its own deck view • claude/dj-04-cues-loops-eq |
+| 2026-12-20 | [#977](https://github.com/ryanschrang/AlienStudio/pull/977) / 6b7ac2d9 | REQ-28: right-drag erase in the Piano Roll; a slide note glides one voice • claude/req-28-piano-entry |
+| 2026-12-20 | [#975](https://github.com/ryanschrang/AlienStudio/pull/975) / 6efaf290 | T2-02: count the rack's SoundFont players in the engine memory limit • t2-02/sf2-rack-playback |
+| 2026-12-20 | [#974](https://github.com/ryanschrang/AlienStudio/pull/974) / 8177f37c | Playlist test: compare against the current project format constant • t1-07/linked-automation-stamps |
+| 2026-12-20 | [#973](https://github.com/ryanschrang/AlienStudio/pull/973) / 0a91d775 | REQ-23: hover-to-map MIDI on Mixer track controls • req-23/hover-midi-map |
+| 2026-12-20 | [#972](https://github.com/ryanschrang/AlienStudio/pull/972) / eb24fe34 | DJ-05: effect slots on each deck (stock effects and VST3), insert hook in ABI 5 • claude/dj-05-effect-slots |
+| 2026-12-20 | [#970](https://github.com/ryanschrang/AlienStudio/pull/970) / fa7abf79 | Merge remote-tracking branch 'origin/main' into claude/dj-04-cues-loops-eq • claude/dj-04-cues-loops-eq |
+| 2026-12-20 | [#968](https://github.com/ryanschrang/AlienStudio/pull/968) / 32bb1a1c | Merge branch 'main' of https://github.com/ryanschrang/AlienStudio into parity-29/audio-grooves • parity-29/audio-grooves |
+| 2026-12-20 | [#964](https://github.com/ryanschrang/AlienStudio/pull/964) / 10868e7e | Merge origin/main (with PARITY-32 playlists, format 134) into parity-33/extra-targets • parity-33/extra-targets |
+| 2026-12-20 | [#971](https://github.com/ryanschrang/AlienStudio/pull/971) / 8c1c8752 | T2-02: SF2 SoundFont reader and polyphonic player (part 1) • t2-02/sf2-soundfont |
+| 2026-12-20 | [#967](https://github.com/ryanschrang/AlienStudio/pull/967) / 39bbe605 | PARITY-34: move one parameter with the macro LFO in one step • parity-34/lfo-any-parameter |
+| 2026-12-20 | [#966](https://github.com/ryanschrang/AlienStudio/pull/966) / 7a9fdcae | PARITY-36: MP3 variable bit rate and a tempo tag in the export dialog • parity-36/export-remainder |
+| 2026-12-20 | [#965](https://github.com/ryanschrang/AlienStudio/pull/965) / 1fa10b9f | DJ-03: beat grid, key, sync with phase lock and quantized start • claude/dj-03-analysis-sync |
+| 2026-12-20 | [#969](https://github.com/ryanschrang/AlienStudio/pull/969) / 0207855d | Parity audit: update the status of PARITY-29, 33, 34, 35 and 36 • docs/parity-audit-status |
+| 2026-12-20 | [#960](https://github.com/ryanschrang/AlienStudio/pull/960) / 17b1af68 | PARITY-32: status note says format 134 • parity-32/session-playlists |
+| 2026-12-20 | [#963](https://github.com/ryanschrang/AlienStudio/pull/963) / 1bc2b17f | PARITY-38: ARA2 host design and the Song-to-ARA document model • parity-38/ara2-host |
+| 2026-12-20 | [#962](https://github.com/ryanschrang/AlienStudio/pull/962) / 3f4c58e4 | PARITY-35: separate a selected time range into stems • parity-35/stem-selected-range |
+| 2026-12-20 | [#959](https://github.com/ryanschrang/AlienStudio/pull/959) / 119f1219 | Status page: read each P0 workstream's state from the spec's status table • p0-ws2/sync-settings |
+| 2026-12-20 | [#961](https://github.com/ryanschrang/AlienStudio/pull/961) / 6d9cbd12 | DJ-02: deck window, host audio callback and track decoder • claude/dj-02-two-deck-core |
+| 2026-12-20 | [#957](https://github.com/ryanschrang/AlienStudio/pull/957) / ba1fff9d | PARITY-32: Session playlists design note • parity-32/session-playlists-design |
+| 2026-12-20 | [#958](https://github.com/ryanschrang/AlienStudio/pull/958) / 02075864 | DJ-01: optional DJ module scaffolding • claude/dj-01-module-scaffolding |
+| 2026-12-20 | [#956](https://github.com/ryanschrang/AlienStudio/pull/956) / 359a5c39 | PARITY-38: link the CLAP headers into PluginEndToEndTests • parity-38/clap-host |
+| 2026-12-20 | [#954](https://github.com/ryanschrang/AlienStudio/pull/954) / e6005995 | PARITY-34: envelope follower can listen to a return or the master • parity-34/follow-bus |
+| 2026-12-20 | [#952](https://github.com/ryanschrang/AlienStudio/pull/952) / 4863b9e7 | PARITY-35: replace the original clip with its stems • parity-35/stem-range |
+| 2026-12-20 | [#953](https://github.com/ryanschrang/AlienStudio/pull/953) / 36bd6667 | REQ-21: per-block parameter editor in Plug Studio • req-21/block-editor |
+| 2026-12-20 | [#951](https://github.com/ryanschrang/AlienStudio/pull/951) / 4c41d1a8 | PARITY-33: time skew tool for automation ranges • parity-33/time-skew |
+| 2026-12-20 | [#955](https://github.com/ryanschrang/AlienStudio/pull/955) / 9b26832f | AUDIT: mark completed, partial and open gaps in COMPETITIVE_AUDIT • audit/status-marks |
+| 2026-12-20 | [#950](https://github.com/ryanschrang/AlienStudio/pull/950) / e22f71a7 | Merge origin/main into parity-06/cc-lanes-remainder • parity-06/cc-lanes-remainder |
+| 2026-12-20 | [#949](https://github.com/ryanschrang/AlienStudio/pull/949) / b0151a40 | PARITY-36: Ogg has no copyright tag; test what each format really stores • parity-36/lossy-export |
+| 2026-12-20 | [#948](https://github.com/ryanschrang/AlienStudio/pull/948) / 6b66b751 | REQ-22: CPU per plugin, listed from the Mixer track readout • req-22/plugin-cpu |
+| 2026-12-20 | [#947](https://github.com/ryanschrang/AlienStudio/pull/947) / f1702c17 | LIVE-04: make Library::prune linear so MemoryPeakTests runs at 64x128 • live-04/capacity-64x128 |
+| 2026-12-20 | [#942](https://github.com/ryanschrang/AlienStudio/pull/942) / 54544776 | Merge origin/main into req-20/denoise • req-20/denoise |
+| 2026-12-20 | [#946](https://github.com/ryanschrang/AlienStudio/pull/946) / d32e8f48 | docs: wish-list requests REQ-22 to REQ-32 and stem separation plan (PARITY-35) • docs/wishlist-stems |
+| 2026-12-20 | [#945](https://github.com/ryanschrang/AlienStudio/pull/945) / 9e12b039 | UI polish: layout tokens, theme contrast guard, hover states, menu bar highlight • ui/design-tokens-contrast |
+| 2026-12-20 | [#944](https://github.com/ryanschrang/AlienStudio/pull/944) / 65f54e35 | MIDI-06: Chord Stamp can stamp the triad the project scale gives the root • midi-06/scale-generators |
+| 2026-12-20 | [#943](https://github.com/ryanschrang/AlienStudio/pull/943) / 5dd65114 | INST-04: test that the two-operator FM settings are editable, auditioned and saved • inst-04/fm-editor |
+| 2026-12-20 | [#941](https://github.com/ryanschrang/AlienStudio/pull/941) / 75556da8 | Merge origin/main into req-21/plug-studio • req-21/plug-studio |
+| 2026-12-20 | [#940](https://github.com/ryanschrang/AlienStudio/pull/940) / 44b06f0f | Docs: refresh the user manual and What's New to main ab770e67 • docs/refresh-manual-whats-new |
+| 2026-12-19 | [#939](https://github.com/ryanschrang/AlienStudio/pull/939) / b713de07 | REQ-20: Clean sample for a Session audio clip, from the stock chain • req-20/clean-sample |
+| 2026-12-19 | [#938](https://github.com/ryanschrang/AlienStudio/pull/938) / 1b1fa926 | Fix black border around the startup splash on Windows • fix/splash-black-border |
 | 2026-12-19 | [#937](https://github.com/ryanschrang/AlienStudio/pull/937) / ab770e67 | REQ-13: list every track and marker note in the Song ruler menu • claude/req-13-notes-list |
 | 2026-12-19 | [#936](https://github.com/ryanschrang/AlienStudio/pull/936) / c199c464 | MIDI-05: play a groove on a whole track, saved in the project • midi-05/track-groove |
 | 2026-12-19 | [#933](https://github.com/ryanschrang/AlienStudio/pull/933) / 6259b79b | LIVE-04: fix RackLaunchTests stack overflow and fixed limits in two tests at 64x128 • live-04/capacity-64x128 |
