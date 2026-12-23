@@ -18,7 +18,7 @@ enum class ThemeId {
     deepSpaceOled,
     analog1984,
     outrunSynthwave,
-    frostStudio,
+    frostStudio, midnight,
     light,
     highContrast,
     custom
@@ -30,8 +30,9 @@ struct ThemeOption {
     const char* label;
 };
 
-inline constexpr std::array<ThemeOption, 9> builtinThemes{{
+inline constexpr std::array<ThemeOption, 10> builtinThemes{{
     {ThemeId::graphite, "graphite", "Graphite (dark)"},
+    {ThemeId::midnight, "midnight", "Midnight (dark)"},
     {ThemeId::nebula, "nebula", "Nebula Cyan-Magenta"},
     {ThemeId::roswell, "roswell", "Roswell Bio-Lab"},
     {ThemeId::deepSpaceOled, "deepSpaceOled", "Deep Space OLED"},
@@ -180,6 +181,7 @@ struct ResolvedTheme {
 
 inline ResolvedTheme resolveTheme(const Appearance& appearance) {
     switch (appearance.theme) {
+        case ThemeId::midnight: return {ui::midnightPalette(), false};
         case ThemeId::nebula: return {ui::nebulaPalette(), false};
         case ThemeId::roswell: return {ui::roswellPalette(), false};
         case ThemeId::deepSpaceOled: return {ui::deepSpaceOledPalette(), false};

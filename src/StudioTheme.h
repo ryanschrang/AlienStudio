@@ -106,6 +106,18 @@ inline Palette outrunSynthwavePalette() {
     };
 }
 
+// Near-black, lit with the mascot's neon green, magenta and cyan.
+inline Palette midnightPalette() {
+    return {
+        juce::Colour(0xff04050b), juce::Colour(0xff090b15), juce::Colour(0xff0f1220), juce::Colour(0xff171b2d),
+        juce::Colour(0xff222842), juce::Colour(0xff010207), juce::Colour(0xff1b2036), juce::Colour(0xff414b75),
+        juce::Colour(0xfff0f3ff), juce::Colour(0xffaab3d4), juce::Colour(0xff7d88ae),
+        juce::Colour(0xff8cff2e), juce::Colour(0xff0a1f00), juce::Colour(0xffffc145), juce::Colour(0xffff4d6d),
+        juce::Colour(0xffffd04d), juce::Colour(0xffff44ec), juce::Colour(0xff020308), juce::Colour(0xff5cf0ff),
+        juce::Colour(0xff070812), juce::Colour(0xff5cf0ff), juce::Colour(0xffe6fbff)
+    };
+}
+
 inline Palette frostStudioPalette() {
     return {
         juce::Colour(0xffdfe4ec), juce::Colour(0xffeef1f6), juce::Colour(0xffffffff), juce::Colour(0xffd5dce6),
