@@ -1138,7 +1138,12 @@ public:
         addKnob(vocoder::output, "Output");
         finishSetup();
     }
-    void resized() override { auto area = content(); int w = area.getWidth() / 5; layoutKnobs(area, 0, 5, w); layoutKnobs(area, 5, 4, w); }
+    void resized() override {
+        auto area = content();
+        const int cell = area.getWidth() / 5;
+        layoutKnobs(area.removeFromTop(area.getHeight() / 2), 0, 5, cell);
+        layoutKnobs(area, 5, 4, cell);
+    }
 };
 
 // ---- External Audio Effect ---------------------------------------------------------

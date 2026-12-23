@@ -338,6 +338,9 @@ struct Region {
     bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && !liveWarp()); }
     bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || liveRepitch(); }
     bool muted{};
+    // Set on the playback snapshot, never saved: an ARA plug-in renders this region, so the engine's own player leaves it
+    // silent (PARITY-38 part 4).
+    bool araRendered{};
     // Non-destructive audio edits. The source file is immutable; playback and export
     // interpret these values when reading it.
     double gain{1.0};

@@ -28,6 +28,8 @@ public:
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
         oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
+        importForeignProject = 1071,             // File > Import project from another DAW..., REQ-30
+        exportForeignProject = 1072,             // File > Export to DAWproject..., REQ-30
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
@@ -118,7 +120,7 @@ public:
         switch (id) {
             case newProject: case openProject: case save: case saveAs: case savePortable:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
-            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: return idle;
+            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: case importForeignProject: case exportForeignProject: return idle;
             case loadOffPlugins: return idle && s.pluginsOff;
             case djModule: return true;
             case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
@@ -192,6 +194,7 @@ public:
                 item(openProject, locale::tr(locale::Id::openProject), keymap.shortcutFor(keys::Action::openProject));
                 item(openPluginsOff, locale::tr(locale::Id::openPluginsOff));
                 item(importTracks, locale::tr(locale::Id::importTracks));
+                item(importForeignProject, locale::tr(locale::Id::importForeignProject));
                 if (s.pluginsOff) item(loadOffPlugins, locale::tr(locale::Id::loadOffPlugins));
                 {
                     const auto recent = queryRecentProjects ? queryRecentProjects() : RecentProjects{};
@@ -234,6 +237,7 @@ public:
                 item(exportSong, locale::tr(locale::Id::exportSong));
                 item(exportLoop, locale::tr(locale::Id::exportLoop));
                 item(exportMidi, locale::tr(locale::Id::exportMidi));
+                item(exportForeignProject, locale::tr(locale::Id::exportForeignProject));
                 item(savePreview, "Save preview for the Open dialog");
                 item(fileNaming, "File naming...");
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)

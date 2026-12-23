@@ -892,6 +892,13 @@ static void notePitchRows() {
     require(edits.size() == 1 && edits[0].start == 30000 && edits[0].end == 60000 && std::abs(edits[0].semitones + 2.5) < 1e-9, "only the moved note is an edit");
     rows.sliders[0]->setValue(99.0, juce::dontSendNotification);
     require(std::abs(rows.sliders[0]->getValue()) <= alien::pitch_notes::maxSemitones, "a slider stops at twelve semitones");
+    require(rows.vibratos.size() == 3 && rows.vibratos[2]->getValue() == 100.0, "each note has a vibrato depth, unchanged at 100%");
+    rows.sliders[0]->setValue(0.0, juce::dontSendNotification); rows.sliders[1]->setValue(0.0, juce::dontSendNotification);
+    rows.vibratos[2]->setValue(50.0, juce::dontSendNotification);
+    const auto depth = rows.edits();
+    require(depth.size() == 1 && depth[0].start == 70000 && depth[0].semitones == 0.0 && std::abs(depth[0].vibrato - 0.5) < 1e-9, "a depth change alone is an edit");
+    rows.vibratos[2]->setValue(500.0, juce::dontSendNotification);
+    require(rows.vibratos[2]->getValue() == 200.0, "depth stops at 200%");
 }
 
 // PARITY-39: the note rows of the Edit note timing dialog report only the sliders that moved, as frames.
@@ -905,6 +912,13 @@ static void noteTimingRows() {
     require(edits.size() == 1 && edits[0].start == 30000 && edits[0].end == 60000 && edits[0].shift == -12000, "only the moved note is an edit, in frames");
     rows.sliders[0]->setValue(5000.0, juce::dontSendNotification);
     require(rows.sliders[0]->getValue() <= alien::pitch_notes::maxShiftSeconds * 1000.0, "a slider stops at one second");
+    rows.sliders[0]->setValue(0.0, juce::dontSendNotification); rows.sliders[1]->setValue(0.0, juce::dontSendNotification);
+    require(rows.lengths.size() == 3 && rows.lengths[2]->getValue() == 100.0, "each note has a length, unchanged at 100%");
+    rows.lengths[2]->setValue(150.0, juce::dontSendNotification);
+    const auto stretched = rows.edits();
+    require(stretched.size() == 1 && stretched[0].start == 70000 && stretched[0].shift == 0 && stretched[0].grow == 10000, "a length change alone is an edit, in frames");
+    rows.lengths[2]->setValue(1.0, juce::dontSendNotification);
+    require(rows.lengths[2]->getValue() == 50.0, "length stops at half");
 }
 
 static void tileLook() {

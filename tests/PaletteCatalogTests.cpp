@@ -28,6 +28,15 @@ int main() {
     const auto catalog = alien::PluginBrowser::entriesFor({});
     const auto plugins = pluginPaletteEntries(catalog);
     require(!plugins.empty(), "stock devices are palette rows even before a scan");
+
+    // PARITY-38: an ARA-capable plug-in says so in its browser row, and a search for "ara" finds it.
+    juce::KnownPluginList araList;
+    juce::PluginDescription ara;
+    ara.name = "Note Surgeon"; ara.pluginFormatName = "VST3"; ara.fileOrIdentifier = "surgeon.vst3"; ara.hasARAExtension = true;
+    araList.addType(ara);
+    const auto araRows = alien::PluginBrowser::entriesFor(araList);
+    const auto araFound = alien::PluginBrowser::matching(araRows, "ara surgeon", alien::PluginBrowser::Kind::all);
+    require(araFound.size() == 1 && araRows[static_cast<std::size_t>(araFound.front())].format == "VST3 ARA", "an ARA plug-in's row is marked ARA");
     bool foundReverb = false;
     for (const auto& row : plugins)
         if (row.label == "Alien Reverb" && row.group.contains("Effect") && row.enabled) foundReverb = true;

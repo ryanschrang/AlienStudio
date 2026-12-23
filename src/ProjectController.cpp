@@ -1,4 +1,5 @@
 #include "ProjectController.h"
+#include "ForeignImport.h"
 #include "AudioFileWrite.h"
 #include "AudioImportFormats.h"
 #include "SharedProjectSnapshot.h"
@@ -2326,6 +2327,41 @@ void ProjectController::chooseAudioFile(std::function<void(const juce::File&)> c
         });
 }
 
+bool ProjectController::snapshotSession(SessionProjectData& out) {
+    if (busy) return false;
+    if (onBeforeSnapshot) onBeforeSnapshot();
+    for (int t = 0; t < doc.trackCount(); ++t) trackSettingsEdited(t);
+    for (int r = 0; r < maxReturns; ++r) returnSettingsEdited(r);
+    for (int b = 0; b < maxBuses; ++b) busSettingsEdited(b);
+    masterGainEdited();
+    out = toProjectData(doc);
+    if (out.valid()) return true;
+    const auto reason = describeInvalidSession(doc);
+    status("Could not export: " + reason, reason);
+    return false;
+}
+
+void ProjectController::writeForeignProject(const juce::File& file, SessionProjectData data, foreign_export::PluginIdentities plugins,
+                                            std::function<void(const juce::StringArray&, const juce::String&)> done) {
+    if (busy) return;
+    setBusy(true);
+    status("Exporting " + file.getFileName() + ui8("\xe2\x80\xa6"), {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, data = std::move(data), plugins = std::move(plugins), done] {
+        juce::StringArray notes;
+        juce::String error;
+        foreign_export::write(data, file, plugins, notes, error);
+        juce::MessageManager::callAsync([this, token, file, notes, error, done] {
+            if (token.lock() == nullptr) return;
+            setBusy(false);
+            status(error.isEmpty() ? "Exported " + file.getFileName() : "Export failed: " + error, error);
+            if (done) done(notes, error);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(job);
+}
+
 void ProjectController::writeProject(juce::File file, bool portable, std::function<void(bool)> done) {
     if (busy) { if (done) done(false); return; }
     if (onBeforeSnapshot) onBeforeSnapshot();
@@ -2426,6 +2462,39 @@ void ProjectController::beginProjectOpen(const juce::File& file, bool recovered,
         auto result = std::make_shared<LoadResult>(loadProjectFile(file, shared));
         juce::MessageManager::callAsync([this, token, file, result, recovered, shared] {
             if (token.lock() != nullptr) finishLoad(file, *result, recovered, shared);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+void ProjectController::chooseForeignProject(juce::Array<juce::PluginDescription> known) {
+    projectFileChooser = std::make_unique<juce::FileChooser>("Import a project from another DAW",
+        projectFile.getParentDirectory(), foreign_import::wildcard);
+    std::weak_ptr<int> token = alive;
+    projectFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, token, known = std::move(known)](const juce::FileChooser& chooser) {
+            if (token.lock() != nullptr && chooser.getResult().existsAsFile()) openForeignProject(chooser.getResult(), known);
+        });
+}
+
+void ProjectController::openForeignProject(const juce::File& file, juce::Array<juce::PluginDescription> known) {
+    if (busy) return;
+    setBusy(true);
+    status(ui8("Importing project\xe2\x80\xa6"), {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, known = std::move(known)] {
+        auto built = foreign_import::load(file, known);
+        auto result = std::make_shared<LoadResult>();
+        result->imported = true;
+        result->error = built.error;
+        result->importNotes = built.notes;
+        if (built.error.isEmpty()) {
+            result->project = std::move(built.project);
+            loadProjectMedia(file, *result);
+        }
+        juce::MessageManager::callAsync([this, token, file, result] {
+            if (token.lock() != nullptr) finishLoad(file, *result, false, false);
         });
         return juce::ThreadPoolJob::jobHasFinished;
     };
@@ -3751,6 +3820,11 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
         result.error = "Snapshot audio is missing or invalid. Wait for the shared folder to finish syncing and try again.";
         return result;
     }
+    loadProjectMedia(file, result);
+    return result;
+}
+
+void ProjectController::loadProjectMedia(const juce::File& file, LoadResult& result) {
     const int tracks = result.project.trackCount(), scenes = result.project.sceneCount();
     result.audio.resize(static_cast<std::size_t>(tracks * scenes));
     std::map<juce::String, AudioClipImportResult> drumSources;
@@ -3770,7 +3844,7 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
             const auto bytes = decoded.clip->decodedBytes();
             if (bytes > maxSessionAudioBytes - result.decodedBytes) {
                 result.error = "Project audio exceeds the 512 MiB session limit.";
-                return result;
+                return;
             }
             const auto cell = static_cast<std::size_t>(s * tracks + t);
             if (clip.audioPitch.active()) {
@@ -3803,7 +3877,7 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
             auto decoded = location == juce::File{} ? AudioClipImportResult{{}, "The saved audio location is not valid."} : decodeSessionAudioClip(location);
             if (decoded.clip) {
                 const auto bytes = decoded.clip->decodedBytes();
-                if (bytes > drumBudget - cachedDrumBytes) { result.error = "Drum audio exceeds memory limit"; return result; }
+                if (bytes > drumBudget - cachedDrumBytes) { result.error = "Drum audio exceeds memory limit"; return; }
                 cachedDrumBytes += bytes;
             }
             found = drumSources.emplace(key, std::move(decoded)).first;
@@ -3816,7 +3890,7 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
         }
         if (drumCounted.insert(decoded.clip.get()).second) {
             const auto bytes = decoded.clip->decodedBytes();
-            if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Drum audio exceeds memory limit"; return result; }
+            if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Drum audio exceeds memory limit"; return; }
             result.decodedBytes += bytes;
         }
         result.drums[t][p] = std::move(view);
@@ -3832,11 +3906,10 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
                                                           : decodeRackAudioClip(location);
             if (!decoded.clip) { result.missing.push_back({false, c, 0, key, decoded.error, true}); continue; }
             const auto bytes = decoded.clip->decodedBytes();
-            if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Channel Rack audio exceeds memory limit"; return result; }
+            if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Channel Rack audio exceeds memory limit"; return; }
             result.decodedBytes += bytes; result.rackClips.emplace_back(key.toStdString(), decoded.clip);
         }
     }
-    return result;
 }
 
 void ProjectController::finishLoad(const juce::File& file, const LoadResult& result, bool recovered, bool shared) {
@@ -3917,17 +3990,17 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     for (const auto& [path, clip] : result.rackClips) { rackAudio[path] = clip; retained.push_back(clip); }
     retainedBytes += result.decodedBytes;
     doc = std::move(loaded);
-    projectFile = (asTemplate || shared) ? juce::File{} : recovered ? recoveringFrom : asVersion ? versionOf : file;
+    projectFile = (asTemplate || shared || result.imported) ? juce::File{} : recovered ? recoveringFrom : asVersion ? versionOf : file;
     pushDocumentToEngine();
     runtimeDirty = false;
     history.reset(doc);
     // The replaced project's audio, and the rack samples only it used (D14), freed once the engine lets go of them.
     awaitAudioRelease(setAsideRetainedAudio(forgetUnusedRackAudio()));
     // Recovered sessions and opened snapshots start unsaved. Templates start clean and untitled.
-    savedId = (recovered || asVersion || shared) ? 0 : history.currentId();
+    savedId = (recovered || asVersion || shared || result.imported) ? 0 : history.currentId();
     autosavedId = 0;
     if (!recovered) discardRecovery();
-    if (!recovered && !asVersion && !asTemplate && !shared) recordRecentProject(file);
+    if (!recovered && !asVersion && !asTemplate && !shared && !result.imported) recordRecentProject(file);
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
     const auto offline = result.missing.empty() ? juce::String{}
@@ -3939,6 +4012,10 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     else if (asVersion) status("Opened the version of " + projectFile.getFileName() + " from " + versionLabel(file)
                                + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
     else if (shared) status("Opened a shared snapshot as an untitled project", file.getFullPathName());
+    else if (result.imported) {
+        status("Imported " + file.getFileName() + " - save to keep it" + offline, offlineDetail);
+        if (onImportReport) onImportReport(file, result.importNotes);
+    }
     else if (asTemplate) {
         const auto name = sameFile(file, defaultTemplateFile()) ? juce::String("Default") : templateLabel(file);
         status("New session from template " + name + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
