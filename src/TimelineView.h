@@ -23,6 +23,7 @@
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
 #include "TempoRamp.h"
+#include "TempoLaneView.h"
 #include "MidiFxPanel.h"
 #include "ProjectController.h"
 #include "StudioWidgets.h"
@@ -5346,6 +5347,17 @@ public:
         canvas.onMessage = [this](const juce::String& text) { setStatus(text); };
         canvas.onTakesChanged = [this] { takesPanel.refresh(); };
         takesPanel.onChanged = [this] { canvas.refresh(); };
+        addChildComponent(tempoLaneView);
+        tempoLaneView.labelWidth = TimelineCanvas::headerWidth;
+        tempoLaneView.xForTick = [this](std::int64_t tick) { return canvas.xForTick(static_cast<double>(tick)); };
+        tempoLaneView.tickAtX = [this](double x) { return canvas.tickAtX(x); };
+        tempoLaneView.snapTick = [this](double tick, bool bypass) { return canvas.snapTick(tick, bypass); };
+        tempoLaneView.gridTicks = [this] { return canvas.gridTicks(); };
+        tempoLaneView.apply = [this](const std::vector<command::Command>& edits, const juce::String& label) { canvas.clipCommands(edits, label); };
+        addAndMakeVisible(tempoButton);
+        tempoButton.setButtonText("Tempo"); tempoButton.setName("Show tempo lane"); tempoButton.setClickingTogglesState(true);
+        tempoButton.setTooltip("Show the tempo lane: click to add a change, drag to move it, right-click to remove it, Shift-drag to draw.");
+        tempoButton.onClick = [this] { tempoLaneView.setVisible(tempoButton.getToggleState()); resized(); };
         refresh();
     }
     ~TimelineView() override { hBar.removeListener(this); vBar.removeListener(this); }
@@ -5381,6 +5393,10 @@ public:
     }
 
     TrackAutomationEditor& trackAutomation() noexcept { return automationEditor; }
+    // PARITY-33: the tempo lane under the Song.
+    TempoLaneView& tempoLane() noexcept { return tempoLaneView; }
+    bool tempoLaneShown() const noexcept { return tempoLaneView.isVisible(); }
+    void setTempoLaneShown(bool shown) { tempoButton.setToggleState(shown, juce::dontSendNotification); tempoLaneView.setVisible(shown); resized(); }
     // Re-read the document (after undo, open, new project, or an edit made elsewhere).
     void refresh() {
         const auto& t = controller.timeline();
@@ -5391,6 +5407,7 @@ public:
         clipBin.refresh();
         automationEditor.refresh();
         takesPanel.refresh();
+        tempoLaneView.repaint();
         updateControls();
         if (automationButton.getToggleState()) resized();
         else layoutScroll();
@@ -5433,6 +5450,7 @@ public:
         automationButton.setBounds(helpRow.removeFromLeft(110)); helpRow.removeFromLeft(8);
         followAutomationButton.setBounds(helpRow.removeFromLeft(152)); helpRow.removeFromLeft(8);
         takesButton.setBounds(helpRow.removeFromLeft(68)); helpRow.removeFromLeft(8);
+        tempoButton.setBounds(helpRow.removeFromLeft(68)); helpRow.removeFromLeft(8);
         clipsButton.setBounds(helpRow.removeFromRight(70)); helpRow.removeFromRight(8);
         sectionsButton.setBounds(helpRow.removeFromRight(88)); helpRow.removeFromRight(8);
         chordsButton.setBounds(helpRow.removeFromRight(82)); helpRow.removeFromRight(8);
@@ -5440,6 +5458,10 @@ public:
         if (takesPanel.isVisible()) takesPanel.setBounds(r.removeFromBottom(std::min(150, std::max(100, r.getHeight() / 3))));
         if (automationOpen && track < 0) automationEditor.setBounds(r.removeFromBottom(std::min(180, std::max(80, r.getHeight() / 3))));
         if (clipBin.isVisible()) clipBin.setBounds(r.removeFromRight(ClipBin::width));
+        if (tempoLaneView.isVisible()) {   // as wide as the canvas, so a tick is at the same x in both
+            auto lane = r.removeFromBottom(std::min(TempoLaneView::laneHeight, r.getHeight() / 3));
+            tempoLaneView.setBounds(lane.withTrimmedRight(scrollBarSize));
+        }
         auto bottom = r.removeFromBottom(scrollBarSize);
         hBar.setBounds(bottom.withTrimmedLeft(TimelineCanvas::headerWidth).withTrimmedRight(scrollBarSize));
         vBar.setBounds(r.removeFromRight(scrollBarSize).withTrimmedTop(TimelineCanvas::topHeight));
@@ -5617,6 +5639,7 @@ private:
     }
     void layoutScroll() {
         if (canvas.getWidth() <= 0) return;
+        tempoLaneView.repaint();
         const double total = static_cast<double>(canvas.contentTicks()), visible = canvas.visibleTicks();
         hBar.setRangeLimits(0.0, std::max(total, visible));
         hBar.setCurrentRange(canvas.scrollTicks(), visible);
@@ -5641,6 +5664,8 @@ private:
     juce::Component inlineAutomationClip;
     TrackAutomationEditor automationEditor;
     RecordingTakesPanel takesPanel;
+    TempoLaneView tempoLaneView{controller};
+    juce::TextButton tempoButton;
     juce::TextButton automationButton, followAutomationButton, clipsButton, takesButton, sectionsButton, chordsButton;
     juce::Label snapLabel, lengthLabel, readout, help;
     juce::ComboBox snapBox;

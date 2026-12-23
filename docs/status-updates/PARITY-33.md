@@ -1,2 +1,2 @@
-status-state: part
-status-evidence: draw and transform tools, time skew (#951), Master, bus and return lanes (#964) and recording the faders into them (part 6; AutomationWriterTests in CommandEngineTests). Channel Rack volume, pan and mute lanes, mute lanes and plugin bypass lanes are built (format 158; not heard or checked in the app). Tempo lanes are not built.
+status-state: done
+status-evidence: draw and transform tools, time skew (#951), Master, bus and return lanes (#964), fader recording, Channel Rack, mute and bypass lanes (format 158) and a tempo lane under the Song view (#1077; TimelineViewTests). Windows hand check pending.
