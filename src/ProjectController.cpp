@@ -3995,7 +3995,8 @@ juce::String ProjectController::describeInvalidSession(const ProjectDocument& d)
     for (std::size_t t = 0; name.isEmpty() && t < d.tracks.size(); ++t) name = oversizedPluginName(d.tracks[t].plugins);
     if (name.isNotEmpty())
         return "the saved state of " + name + " is too large to store (limit about "
-            + juce::String(maxPluginStateChars / (1024 * 1024) * 3 / 4) + " MB per plugin)";
+            + juce::String(maxPluginStateChars / (1024 * 1024) * 3 / 4) + " MB per plugin, "
+            + juce::String(maxLooperStateChars / (1024 * 1024) * 3 / 4) + " MB for Alien Looper)";
     return "session data is invalid";
 }
 

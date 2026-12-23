@@ -1265,6 +1265,95 @@ private:
     juce::String shown, midi;
 };
 
+// ---- Looper ----------------------------------------------------------------------
+
+class LooperEditor final : public EffectEditor {
+public:
+    explicit LooperEditor(LooperEffect& e) : EffectEditor(e, juce::Colour(0xff62d9a4), 760, 500), looper(e) {
+        for (std::size_t l = 0; l < rows.size(); ++l) {
+            auto& row = rows[l];
+            addKnob(looper::level[l], "Level " + juce::String(static_cast<int>(l) + 1));
+            bind(row.record, "Record", looper::record[l]);
+            bind(row.mute, "Mute", looper::mute[l]);
+            bind(row.undo, "Undo", looper::undo[l]);
+            bind(row.clear, "Clear", looper::clear[l]);
+        }
+        addKnob(looper::feedback, "Feedback"); addKnob(looper::dry, "Dry");
+        bind(stopAll, "Stop all", looper::stop);
+        snap.addItemList(looper::snapNames(), 1);
+        snap.setTitle("Snap first loop");
+        addAndMakeVisible(snap);
+        snapAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, looper::snap, snap);
+        follow(snap, looper::snap);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto global = area.removeFromBottom(92);
+        for (std::size_t l = 0; l < rows.size(); ++l) {
+            auto& row = rows[l];
+            auto line = area.removeFromTop(area.getHeight() / static_cast<int>(rows.size() - l)).reduced(0, 3);
+            knobs[l]->setBounds(line.removeFromRight(84));
+            auto buttons = line.removeFromBottom(line.getHeight() / 2).reduced(0, 2);
+            const int width = buttons.getWidth() / 4;
+            for (auto* b : {&row.record, &row.mute, &row.undo, &row.clear}) b->setBounds(buttons.removeFromLeft(width).reduced(3, 0));
+            row.status = line.reduced(3, 2);
+        }
+        layoutKnobs(global.removeFromRight(184), 4, 2);
+        auto controls = global.withSizeKeepingCentre(global.getWidth(), 30);
+        stopAll.setBounds(controls.removeFromLeft(120).reduced(3, 0));
+        snap.setBounds(controls.removeFromLeft(120).reduced(3, 0));
+    }
+    void paint(juce::Graphics& g) override {
+        EffectEditor::paint(g);
+        const auto& engine = looper.engine();
+        for (int l = 0; l < dsp::Looper::lanes; ++l) {
+            auto bar = rows[static_cast<std::size_t>(l)].status;
+            const auto state = engine.state(l);
+            const int length = engine.length(l);
+            const bool writing = state == dsp::Looper::State::recording || state == dsp::Looper::State::overdubbing;
+            g.setColour(ui::colours::raised);
+            g.fillRoundedRectangle(bar.toFloat(), 3.0f);
+            if (state != dsp::Looper::State::empty && state != dsp::Looper::State::recording && length > 0) {
+                g.setColour((writing ? juce::Colour(0xffe8776b) : accent).withAlpha(engine.muted(l) ? 0.15f : 0.45f));
+                g.fillRoundedRectangle(bar.toFloat().withWidth(static_cast<float>(bar.getWidth()) * static_cast<float>(engine.position(l)) / static_cast<float>(length)), 3.0f);
+            }
+            juce::String text = "Lane " + juce::String(l + 1) + "  ";
+            const double seconds = (state == dsp::Looper::State::recording ? engine.position(l) : length) / engine.sampleRate();
+            if (state == dsp::Looper::State::empty) text << "empty";
+            else text << (state == dsp::Looper::State::recording ? "recording" : state == dsp::Looper::State::overdubbing ? "overdubbing"
+                          : engine.muted(l) ? "muted" : engine.stopped() ? "stopped" : "playing")
+                      << "  " << juce::String(seconds, 1) << " s";
+            if (looper.notSaved(l)) text << "  (not saved: too long)";
+            g.setColour(writing ? juce::Colour(0xffe8776b) : ui::colours::text);
+            g.setFont(ui::font(13.0f, writing));
+            g.drawText(text, bar.reduced(8, 0), juce::Justification::centredLeft);
+        }
+    }
+private:
+    struct Row { juce::TextButton record, mute, undo, clear; juce::Rectangle<int> status; };
+    // The parameter is high while the button is held, so the effect sees one press.
+    void bind(juce::TextButton& button, const char* caption, const char* id) {
+        auto* p = effect.parameters.getParameter(id);
+        button.setButtonText(caption);
+        button.setTitle(p->getName(64));
+        button.onStateChange = [&button, p, down = false]() mutable {
+            if (button.isDown() == down) return;
+            down = button.isDown();
+            if (down) p->beginChangeGesture();
+            p->setValueNotifyingHost(down ? 1.0f : 0.0f);
+            if (!down) p->endChangeGesture();
+        };
+        addAndMakeVisible(button);
+    }
+    void tick() override { repaint(); }
+    LooperEffect& looper;
+    std::array<Row, dsp::Looper::lanes> rows;
+    juce::TextButton stopAll;
+    juce::ComboBox snap;
+    std::unique_ptr<Attachments::ComboBoxAttachment> snapAttachment;
+};
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) return new EqEditor(static_cast<EqEffect&>(effect));
@@ -1299,6 +1388,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
     if (id == catalog[30].id) return new EchoEditor(static_cast<EchoEffect&>(effect));
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

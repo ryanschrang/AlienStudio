@@ -21,6 +21,17 @@ namespace alien {
 // data). Sampler-style plugins can embed megabytes of data; the whole project
 // file must still stay under the 128 MiB limit enforced when saving.
 inline constexpr int maxPluginStateChars = 24 * 1024 * 1024;
+// The stock Looper saves its loops in its state, so it has more room (about 48 MiB of binary data).
+inline constexpr int maxLooperStateChars = 64 * 1024 * 1024;
+inline int maxStateCharsFor(const juce::String& descriptionXml) {
+    const auto xml = juce::parseXML(descriptionXml);
+    return xml && xml->getStringAttribute("format") == "AlienStock" && xml->getStringAttribute("file") == "looper"
+        ? maxLooperStateChars : maxPluginStateChars;
+}
+// The description is only read for a state over the usual cap.
+inline bool stateFits(const juce::String& descriptionXml, const juce::String& stateBase64) {
+    return stateBase64.length() <= maxPluginStateChars || stateBase64.length() <= maxStateCharsFor(descriptionXml);
+}
 
 // What keys an effect's sidechain input (MIX-04): a Session track before its own FX, a track after its
 // fader and pan (what it sends on to its bus or the master), a group bus's output or a return's output.
@@ -82,7 +93,7 @@ struct PluginState {
             && (sidechain >= 0 || sidechainFrom == KeySource::track) && chain >= 0 && chain < maxParallelChains
             && std::isfinite(wet) && wet >= 0.0f && wet <= 1.0f
             && label.length() <= maxPluginLabelChars && !label.containsAnyOf("\r\n\t") && (label.isEmpty() || descriptionXml.isNotEmpty())
-            && descriptionXml.length() <= 65536 && stateBase64.length() <= maxPluginStateChars
+            && descriptionXml.length() <= 65536 && stateFits(descriptionXml, stateBase64)
             && (descriptionXml.isEmpty() ? stateBase64.isEmpty() : juce::parseXML(descriptionXml) != nullptr);
     }
 };
@@ -365,13 +376,13 @@ struct PluginRackState {
 // Name of the first plugin in the rack whose saved state exceeds the limit, or
 // an empty string when every state fits. Lets save errors point at the culprit.
 inline juce::String oversizedPluginName(const PluginRackState& rack) {
-    if (rack.instrument.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(rack.instrument);
+    if (!stateFits(rack.instrument.descriptionXml, rack.instrument.stateBase64)) return pluginDisplayName(rack.instrument);
     for (const auto& midi : rack.midiEffect)
-        if (midi.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(midi);
+        if (!stateFits(midi.descriptionXml, midi.stateBase64)) return pluginDisplayName(midi);
     for (const auto& effect : rack.effects)
-        if (effect.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(effect);
+        if (!stateFits(effect.descriptionXml, effect.stateBase64)) return pluginDisplayName(effect);
     for (const auto& pad : rack.padInserts)
-        if (pad.plugin.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(pad.plugin);
+        if (!stateFits(pad.plugin.descriptionXml, pad.plugin.stateBase64)) return pluginDisplayName(pad.plugin);
     return {};
 }
 // The four return tracks' FX racks (effects only, like the master's).

@@ -7,6 +7,7 @@
 #include "PitchCorrect.h"
 #include "StockDsp.h"
 #include "ConvolutionReverb.h"
+#include "LooperState.h"
 #include "HardwareIO.h"
 #include "PluginRuntime.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -24,7 +25,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 32> catalog{{
+inline constexpr std::array<Info, 33> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -65,6 +66,8 @@ inline constexpr std::array<Info, 32> catalog{{
     {"echo", "Alien Echo", "Super-delay with feedback filtering, modulation and stereo spread"},
     // Stock effects batch 1: frequency shifter (append-only).
     {"freqshift", "Alien Frequency Shifter", "Bode-style frequency shifter with fine tune, stereo spread and mix"},
+    // FX-GAP: live looper (append-only).
+    {"looper", "Alien Looper", "Four-lane live looper with overdub, undo and footswitch control, saved in the project"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -174,6 +177,12 @@ inline const juce::StringArray& intervalNames() {
     static const juce::StringArray n{"1/32", "1/16", "1/8", "1/8 triplet", "1/4", "1/2", "1 bar", "2 bars"};
     return n;
 }
+}
+namespace looper {
+inline constexpr std::array<const char*, 4> record{"record1", "record2", "record3", "record4"}, mute{"mute1", "mute2", "mute3", "mute4"},
+    undo{"undo1", "undo2", "undo3", "undo4"}, clear{"clear1", "clear2", "clear3", "clear4"}, level{"level1", "level2", "level3", "level4"};
+inline constexpr const char *stop = "stop", *snap = "snap", *feedback = "feedback", *dry = "dry";
+inline const juce::StringArray& snapNames() { static const juce::StringArray n{"Snap off", "Snap to bar"}; return n; }
 }
 namespace graindelay {
 inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";
@@ -1578,6 +1587,192 @@ private:
     dsp::FrequencyShifter engine;
 };
 
+// ---- Looper ---------------------------------------------------------------------
+
+// A footswitch can tap a button and let go before the audio thread runs, so each press is counted.
+class LooperButton final : public juce::AudioParameterBool {
+public:
+    using juce::AudioParameterBool::AudioParameterBool;
+    std::uint32_t presses() const noexcept { return count.load(); }
+private:
+    void valueChanged(bool on) override {
+        if (on) { if (!down.exchange(true)) ++count; }
+        else down = false;
+    }
+    std::atomic<std::uint32_t> count{0};
+    std::atomic<bool> down{false};
+};
+
+class LooperEffect final : public Effect {
+public:
+    LooperEffect() : Effect(catalog[32], layout()) {
+        for (std::size_t l = 0; l < lanes.size(); ++l)
+            lanes[l] = {trigger(looper::record[l]), trigger(looper::mute[l]), trigger(looper::undo[l]), trigger(looper::clear[l]), source(looper::level[l])};
+        stop = trigger(looper::stop); snap = source(looper::snap); feedback = source(looper::feedback); dry = source(looper::dry);
+    }
+    // Keeps the loops when the rate is unchanged, and carries them across a rate change.
+    void prepareToPlay(double sampleRate, int) override {
+        const juce::ScopedLock guard(stateLock);
+        rate = sampleRate;
+        if (prepared && engine_.sampleRate() == sampleRate) return;
+        if (prepared) refreshSaved();
+        apply(sampleRate);
+        prepared = true;
+    }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        const juce::SpinLock::ScopedTryLockType lock(engineLock);
+        if (!lock.isLocked()) return;   // a state is being loaded: the input passes
+        engine_.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        // Recording and overdubbing change what the project should save, though no parameter may have.
+        if (const auto edits = engine_.edits(); edits != reported) {
+            reported = edits;
+            updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+        }
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    void getStateInformation(juce::MemoryBlock& destination) override {
+        const juce::ScopedLock guard(stateLock);
+        if (prepared) refreshSaved();
+        Effect::getStateInformation(destination);
+        std::array<bool, dsp::Looper::lanes> leftOut{};
+        const auto used = destination.getSize();
+        looperstate::append(saved, destination, saveBudget > used ? saveBudget - used : 0, leftOut);
+        for (std::size_t l = 0; l < leftOut.size(); ++l) tooBig[l] = leftOut[l];
+    }
+    void setStateInformation(const void* data, int size) override {
+        const auto xml = getXmlFromBinary(data, size);
+        if (!xml || !xml->hasTagName(parameters.state.getType())) return;
+        const juce::ScopedLock guard(stateLock);
+        Effect::setStateInformation(data, size);
+        // Buttons act on a press, so a state saved while one was down must not press it again.
+        for (const auto* ids : {&looper::record, &looper::mute, &looper::undo, &looper::clear})
+            for (const char* id : *ids) release(id);
+        release(looper::stop);
+        // The audio block follows the XML block: its magic, its length, the text and a terminator.
+        const auto bytes = static_cast<const std::uint8_t*>(data);
+        const auto offset = static_cast<std::int64_t>(juce::ByteOrder::littleEndianInt(bytes + 4)) + 9;
+        saved = {};
+        if (offset < size)
+            if (auto loaded = looperstate::read(bytes + offset, static_cast<std::size_t>(size - offset))) saved = std::move(*loaded);
+        for (auto& flag : tooBig) flag = false;
+        if (prepared) apply(engine_.sampleRate());
+    }
+    const dsp::Looper& engine() const noexcept { return engine_; }
+    // The last save left this lane out because it did not fit.
+    bool notSaved(int lane) const noexcept { return tooBig[static_cast<std::size_t>(lane)]; }
+    // Bytes the saved state may take, so it stays inside the host's cap for this effect.
+    std::size_t saveBudget{48u * 1024 * 1024 - 64 * 1024};
+private:
+    static constexpr std::uint32_t stale = 0xffffffffu;
+    // Each press is handed to the engine as one block down, with a block up before the next.
+    struct Trigger {
+        const LooperButton* button{};
+        std::uint32_t seen{};
+        bool down{};
+        bool pulse() noexcept {
+            const auto pressed = button->presses();
+            if (pressed - seen > 2) seen = pressed - 2;   // presses made while nothing was processing are not replayed
+            down = !down && pressed != seen;
+            if (down) ++seen;
+            return down;
+        }
+        void forget() noexcept { seen = button->presses(); down = false; }
+    };
+    struct LaneSources { Trigger record, mute, undo, clear; Source level; };
+    Trigger trigger(const char* id) { return {static_cast<const LooperButton*>(parameters.getParameter(id))}; }
+    dsp::Looper::Settings settings() noexcept {
+        dsp::Looper::Settings s;
+        for (std::size_t l = 0; l < lanes.size(); ++l) {
+            auto& from = lanes[l];
+            s.lane[l] = {from.record.pulse(), from.mute.pulse(), from.undo.pulse(), from.clear.pulse(),
+                         static_cast<float>(value(from.level))};
+        }
+        s.stop = stop.pulse(); s.snapToBar = value(snap) > 0.5;
+        s.feedback = static_cast<float>(value(feedback)); s.dry = static_cast<float>(value(dry));
+        if (auto* head = getPlayHead())
+            if (const auto position = head->getPosition()) {
+                if (const auto bpm = position->getBpm()) s.bpm = *bpm;
+                if (const auto signature = position->getTimeSignature(); signature && signature->denominator > 0)
+                    s.beatsPerBar = signature->numerator * 4.0 / signature->denominator;
+            }
+        return s;
+    }
+    void release(const char* id) {
+        if (auto* p = parameters.getParameter(id); p->getValue() != 0.0f) p->setValueNotifyingHost(0.0f);
+    }
+    // Brings `saved` up to date, encoding only the lanes that changed. A lane being overdubbed is saved as it
+    // was before that overdub.
+    void refreshSaved() {
+        for (int l = 0; l < dsp::Looper::lanes; ++l) {
+            const auto i = static_cast<std::size_t>(l);
+            const auto state = engine_.state(l);
+            if (state == dsp::Looper::State::empty || state == dsp::Looper::State::recording) {
+                saved.lanes[i] = {};
+                revisions[i] = stale;
+            } else {
+                if (const auto revision = engine_.revision(l); revision != revisions[i]) {
+                    dsp::Looper::Loop loop;
+                    if (engine_.read(l, loop)) { saved.lanes[i] = looperstate::encode(loop); revisions[i] = revision; }
+                }
+            }
+            saved.lanes[i].muted = engine_.muted(l);
+            saved.lanes[i].offset = engine_.offset(l);
+        }
+        saved.base = engine_.base();
+        saved.rate = engine_.sampleRate();
+        saved.stopped = engine_.stopped();
+    }
+    // Replaces the engine's loops with `saved`, at `sampleRate`. Decoding happens before the audio thread is held off.
+    void apply(double sampleRate) {
+        std::array<std::optional<dsp::Looper::Loop>, dsp::Looper::lanes> loops;
+        for (std::size_t l = 0; l < loops.size(); ++l) loops[l] = looperstate::decode(saved.lanes[l]);
+        const juce::SpinLock::ScopedLockType lock(engineLock);
+        engine_.prepare(sampleRate);
+        for (int l = 0; l < dsp::Looper::lanes; ++l) {
+            const auto i = static_cast<std::size_t>(l);
+            if (loops[i]) engine_.load(l, *loops[i], saved.base, saved.rate);
+            else saved.lanes[i] = {};
+            // The encoded audio is reused as it is only when nothing was resampled.
+            revisions[i] = loops[i] && saved.rate == engine_.sampleRate() ? engine_.revision(l) : stale;
+        }
+        engine_.setStopped(saved.stopped);
+        for (auto& lane : lanes) for (auto* t : {&lane.record, &lane.mute, &lane.undo, &lane.clear}) t->forget();
+        stop.forget();
+        reported = engine_.edits();
+    }
+    static Layout layout() {
+        Layout l;
+        for (int i = 0; i < 4; ++i) {
+            const auto n = juce::String(i + 1);
+            const auto button = [&l, &n](const char* id, const char* name) {
+                l.add(std::make_unique<LooperButton>(juce::ParameterID{id, 1}, juce::String(name) + " " + n, false));
+            };
+            const auto lane = static_cast<std::size_t>(i);
+            button(looper::record[lane], "Record"); button(looper::mute[lane], "Mute");
+            button(looper::undo[lane], "Undo"); button(looper::clear[lane], "Clear");
+            l.add(floatParameter(looper::level[lane], (juce::String("Level ") + n).toRawUTF8(), {0, 2, 0}, 1, percentFormat()));
+        }
+        l.add(std::make_unique<LooperButton>(juce::ParameterID{looper::stop, 1}, "Stop all", false));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{looper::snap, 1}, "Snap", looper::snapNames(), 1));
+        l.add(floatParameter(looper::feedback, "Feedback", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(looper::dry, "Dry", {0, 1, 0}, 1, percentFormat()));
+        return l;
+    }
+    std::array<LaneSources, dsp::Looper::lanes> lanes;
+    Trigger stop;
+    Source snap, feedback, dry;
+    dsp::Looper engine_;
+    juce::SpinLock engineLock;          // process() only tries it
+    juce::CriticalSection stateLock;    // state calls and prepare
+    looperstate::Saved saved;
+    std::array<std::uint32_t, dsp::Looper::lanes> revisions{stale, stale, stale, stale};
+    std::array<std::atomic<bool>, dsp::Looper::lanes> tooBig{};
+    std::uint32_t reported{};
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1620,6 +1815,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[29].id) return std::make_unique<DrumBusEffect>();
     if (id == catalog[30].id) return std::make_unique<EchoEffect>();
     if (id == catalog[31].id) return std::make_unique<FrequencyShifterEffect>();
+    if (id == catalog[32].id) return std::make_unique<LooperEffect>();
     return {};
 }
 

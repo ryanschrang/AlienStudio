@@ -1437,6 +1437,28 @@ static void advancedTrackMappingChecks() {
         "an unknown synth setting is refused");
 }
 
+// A button on a hosted plug-in is pressed and let go within one drain: both moves must reach it.
+static void pluginButtonTapChecks() {
+    namespace cm = alien::controller_map;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    cmd::CommandEngine commands(controller);
+    alien::ControllerDispatcher dispatcher;
+    alien::MidiControllerEventQueue queue;
+    std::vector<float> received;
+    dispatcher.setPluginParameter = [&](const alien::automation::ParameterTarget&, float value) { received.push_back(value); return true; };
+    require(commands.execute(cmd::MapController{cm::Kind::pluginParameter, -1, -1, 0, 20, 5, "record1"}).ok, "map a plug-in control");
+    dispatcher.sync(controller.document(), engine->controllerMappings);
+    const auto push = [&](int value) { require(queue.push({20, static_cast<std::int16_t>(value), 0, 1}), "queue"); };
+    push(127); push(0); push(127); push(0);
+    dispatcher.drain(queue, controller);
+    require(received == std::vector<float>({1.0f, 0.0f, 1.0f, 0.0f}), "every press and release of a tap arrives");
+    received.clear();
+    push(10); push(20); push(30);
+    dispatcher.drain(queue, controller);
+    require(received.size() == 1, "a fader move within one side of centre still sends only its last value");
+}
+
 static void automationFollowScriptChecks() {
     const std::array<cmd::Command, 6> moves{cmd::MoveSongClips{{9}, 240, 0, true},
         cmd::CopySongClips{{9}, 240, 0, true}, cmd::DuplicateSongClips{{9}, true},
@@ -1614,6 +1636,7 @@ int main() {
     userScriptChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();
+    pluginButtonTapChecks();
     advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
