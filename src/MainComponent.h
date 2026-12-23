@@ -18,6 +18,7 @@
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
 #include "AraCoordinator.h"
+#include "AraNotesToSong.h"
 #include "StepSequencerView.h"
 #include "ChannelRackView.h"
 #include "HistoryPanel.h"
@@ -1228,6 +1229,14 @@ private:
         canvas.onEditInPlugin = [this](int row, std::uint32_t region) {
             const auto problem = pluginHost.openEditor(row, alien::fxSlotCode(0), region);
             if (problem.isNotEmpty()) timelineView.setStatus(problem);
+        };
+        canvas.onNotesFromPlugin = [this](int row, std::uint32_t region) {
+            if (exportCancellation || projectBusy || controller.isBusy()) return;
+            juce::String problem;
+            const auto notes = pluginHost.araNotes(row, alien::fxSlotCode(0), region, problem);   // waits for the plug-in's analysis
+            if (problem.isEmpty()) problem = alien::ara_notes::toNewTrack(controller, region, notes);
+            refreshAll();
+            timelineView.setStatus(problem.isNotEmpty() ? problem : juce::String("The plug-in's notes are on a new track. Give it an instrument to hear them."));
         };
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;

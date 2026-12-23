@@ -1,0 +1,2 @@
+checklist-id: PLUG-01
+checklist: PARITY-38: a Song audio clip played through an ARA plug-in has "Notes from the plug-in to a new MIDI track" in its menu. The notes the plug-in reads back go to MIDI clips on a new track at the audio clip's position, as one Undo step; a clip longer than 16 bars becomes several. The new track has no instrument. TimelineViewTests covers the conversion and the new track; not tried in the app UI or with a commercial ARA plug-in.

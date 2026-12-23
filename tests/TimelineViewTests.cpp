@@ -1,3 +1,4 @@
+#include "AraNotesToSong.h"
 #include "CommandEngine.h"
 
 namespace rack_cmd = alien::command;
@@ -2305,6 +2306,30 @@ static void sectionNavigationChecks() {
     }
 }
 
+// ---- PARITY-38: an ARA plug-in's notes become MIDI clips ------------------------------------------
+static void araNoteChecks() {
+    Rig rig;
+    rig.song();
+    const auto audio = rig.reg(rig.id.au);   // bar 1, two bars long, at 120 BPM: 0.5 s is one beat
+    const std::vector<alien::ara::Note> notes{{0.5, 0.5, 440.0f, 0.5f, 69, 0}, {3.5, 2.0, 0.0f, 0.0f, 60, 0}, {9.0, 1.0, 0.0f, 1.0f, 60, 0}};
+    const auto converted = alien::ara_notes::convert(notes, audio, rig.controller.songTempo(), 4);
+    require(converted.notes == 2 && converted.clips && converted.at == 0 && converted.clips->clips.regions.size() == 1, "notes outside the clip are left out");
+    const auto& pattern = *converted.clips->placements.begin()->second.first;
+    require(pattern.notes.size() == 2 && pattern.notes[0].pitch == 69 && pattern.notes[0].startStep == 4.0 && pattern.notes[0].lengthSteps == 4.0
+        && pattern.notes[0].velocity == 0.5f, "seconds become steps and volume velocity");
+    require(pattern.notes[1].startStep == 28.0 && pattern.notes[1].lengthSteps == 4.0 && pattern.notes[1].velocity == 0.8f, "a note is cut at the end of the audio");
+    auto longClip = audio;
+    longClip.length = 20 * bar;
+    const auto two = alien::ara_notes::convert({{0.0, 1.0, 0.0f, 1.0f, 60, 0}, {34.0, 1.0, 0.0f, 1.0f, 62, 0}}, longClip, rig.controller.songTempo(), 4);
+    require(two.clips && two.clips->clips.regions.size() == 2 && two.clips->clips.regions[1].start == 16 * bar, "a long clip becomes 16-bar pieces");
+    const auto before = rig.t();
+    const int tracks = rig.controller.document().trackCount();
+    require(alien::ara_notes::toNewTrack(rig.controller, rig.id.au, notes).isEmpty(), "the notes go to a new track");
+    require(rig.controller.document().trackCount() == tracks + 1 && rig.regionsOnRow(tracks) == 1 && rig.has(rig.id.au) && rig.valid(), "the audio clip stays");
+    require(rig.controller.undo() && rig.controller.document().trackCount() == tracks && rig.t().regions == before.regions, "one Undo step");
+    require(alien::ara_notes::toNewTrack(rig.controller, rig.id.au, {}).isNotEmpty() && rig.controller.document().trackCount() == tracks, "no notes, no track");
+}
+
 static void toolbarChecks() {
     Rig rig;
     rig.song();
@@ -3396,6 +3421,7 @@ int main() {
     meterChecks();
     playbackChecks();
     toolbarChecks();
+    araNoteChecks();
     chordNavigationChecks();
     sectionNavigationChecks();
     sectionExportChecks();
