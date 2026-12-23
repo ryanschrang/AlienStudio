@@ -128,6 +128,9 @@ struct Builder {
     double longest{};   // beats the song must cover
     std::uint64_t nextClip{1};   // placement clip ids: opening the project gives each a new one
 
+    // Not an aggregate: SessionProjectData's constructor is explicit, so MSVC cannot build `out` from {}.
+    explicit Builder(const Project& project) : source(project) {}
+
     bool lengthen(std::int64_t end) {
         auto& t = out.project.timeline;
         const auto bars = t.meterMap().barsCovering(std::min(end, timeline::maxLength));
@@ -486,6 +489,6 @@ struct Builder {
 };
 } // namespace detail
 
-inline Built build(const Project& project) { return detail::Builder{project, {}}.run(); }
+inline Built build(const Project& project) { return detail::Builder(project).run(); }
 
 } // namespace alien::foreign
