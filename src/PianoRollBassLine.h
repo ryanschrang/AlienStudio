@@ -14,10 +14,11 @@
 
 namespace alien {
 
-enum class BassStyle { quarterNotes, rootAndFifth, eighthNotes };
+enum class BassStyle { quarterNotes, rootAndFifth, eighthNotes, walking };
 struct BassLineSettings {
     int steps{16}, lowest{36}, velocity{100};
     BassStyle style{BassStyle::quarterNotes};
+    bool fills{false};   // the last beat before a chord change becomes two eighth notes leading into it
 };
 enum class BassLineStatus { generated, unchanged, invalidInput, capacityExceeded, outOfBounds, noChords };
 struct BassLineResult {
@@ -55,15 +56,43 @@ inline BassLineResult insertBassLine(PianoRollPattern& pattern, double start, co
     if (!anyChord) { result.status = BassLineStatus::noChords; return result; }
 
     struct Planned { int cell, pitch, cells; };
+    // The note a semitone below the next chord's root, or above it where that would leave the register.
+    const auto approach = [&](int next) noexcept {
+        const int target = bassRootPitch(next, settings.lowest);
+        return target - 1 >= settings.lowest ? target - 1 : target + 1;
+    };
     std::vector<Planned> planned;
+    int chordBeat = 0, chordRoot = -1;   // walking: how many beats the chord has had
     for (int cell = 0; cell < settings.steps; ++cell) {
         const int root = rootAt(cell);
-        if (root < 0) continue;
+        if (root < 0) { chordRoot = -1; continue; }
+        const int beatStart = cell - cell % 4;
+        const int next = rootAt(beatStart + 4);   // may lie past the written steps, so a part leads on to what follows
+        const bool leading = next >= 0 && next != root && rootAt(beatStart) == root;
+        if (settings.fills && leading) {
+            if (cell % 2 != 0) continue;
+            planned.push_back({cell, cell % 4 == 0 ? bassRootPitch(root, settings.lowest) + 7 : approach(next),
+                               cell + 1 < settings.steps && rootAt(cell + 1) == root ? 2 : 1});
+            continue;
+        }
+        if (settings.style == BassStyle::walking) {
+            if (cell % 4 != 0) continue;
+            chordBeat = root == chordRoot ? chordBeat + 1 : 0;
+            chordRoot = root;
+            constexpr int tones[]{0, 7, 12, 7};   // root, fifth, octave, fifth: sound over any chord quality
+            const int pitch = leading && chordBeat > 0 ? approach(next) : bassRootPitch(root, settings.lowest) + tones[chordBeat % 4];
+            int cells = 4;
+            for (int c = 1; c < 4; ++c)
+                if (cell + c >= settings.steps || rootAt(cell + c) != root) { cells = c; break; }
+            planned.push_back({cell, pitch, cells});
+            continue;
+        }
         int every = 4, offset = 0, fifth = 0;   // a note every `every` cells, a fifth above where `fifth` is 7
         switch (settings.style) {
         case BassStyle::quarterNotes: break;
         case BassStyle::eighthNotes: every = 2; break;
         case BassStyle::rootAndFifth: every = 4; if (cell % 8 == 4) fifth = 7; break;
+        case BassStyle::walking: break;
         }
         if (cell % every != offset) continue;
         int cells = every;   // up to the next note of the style, ending early where the chord changes or the steps end

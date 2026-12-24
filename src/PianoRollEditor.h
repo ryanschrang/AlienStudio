@@ -251,8 +251,13 @@ public:
         bassStyle.addItem("Quarter notes", 1);
         bassStyle.addItem("Root and fifth", 2);
         bassStyle.addItem("Eighth notes", 3);
+        bassStyle.addItem("Walking", 4);
         bassStyle.setSelectedId(1, juce::dontSendNotification);
-        bassStyle.setTooltip("The bass pattern: the chord's root on every beat, the root then the fifth, or eighth notes.");
+        bassStyle.setTooltip("The bass pattern: the chord's root on every beat, the root then the fifth, eighth notes, or a walking line.");
+        addChildComponent(bassFills);
+        bassFills.setName("Bass line fills");
+        bassFills.setButtonText("Fill before chord changes");
+        bassFills.setTooltip("Makes the last beat before a chord change two eighth notes that lead into the new chord.");
         addChildComponent(euclideanPitchMode);
         euclideanPitchMode.setName("Euclidean pitch mode");
         euclideanPitchMode.addItem("MIDI pitch", 1);
@@ -1079,6 +1084,7 @@ public:
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
         } else if (tools.getSelectedId() == 24) {
             bassStyle.setBounds(16, 113, 190, 26);
+            bassFills.setBounds(216, 113, 210, 26);
         } else if (tools.getSelectedId() == 18) {
             connectScale.setBounds(16, 113, 170, 26);
         } else if (tools.getSelectedId() == 22) {
@@ -2843,6 +2849,7 @@ private:
         seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
         seedMelodyPitches.setVisible(tool == 13 || tool == 17);
         bassStyle.setVisible(tool == 24);
+        bassFills.setVisible(tool == 24);
         shapeContour.setVisible(tool == 17);
         recombineMode.setVisible(tool == 16);
         seedMelodyPitches.setItemEnabled(2, projectMusicalScale.defined && projectMusicalScale.valid());
@@ -2912,6 +2919,7 @@ private:
             configureParameter(1, "Lowest (MIDI)", "Bass line lowest MIDI pitch", 0, bassLineHighestLowest, bassLineSettings.lowest);
             configureParameter(2, "Velocity", "Bass line velocity", 1, 127, bassLineSettings.velocity);
             bassStyle.setSelectedId(static_cast<int>(bassLineSettings.style) + 1, juce::dontSendNotification);
+            bassFills.setToggleState(bassLineSettings.fills, juce::dontSendNotification);
         } else if (tool == 13) {
             configureParameter(0, "Steps", "Seed melody steps", 1, 64, seedMelodySettings.steps);
             configureParameter(1, "Density (%)", "Seed melody density percent", 0, 100, seedMelodySettings.density);
@@ -3031,7 +3039,7 @@ private:
         progressionMode.setVisible(false);
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
-                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &bassStyle, &recombineMode, &shapeContour,
+                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &bassStyle, &bassFills, &recombineMode, &shapeContour,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale, &doubleScale,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord, &scaleChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
@@ -3074,7 +3082,7 @@ private:
         }
         if (tools.getSelectedId() == 24) {   // INTEL-01 Bass line
             bassLineSettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
-                static_cast<int>(parameters[2].getValue()), static_cast<BassStyle>(std::clamp(bassStyle.getSelectedId() - 1, 0, 2))};
+                static_cast<int>(parameters[2].getValue()), static_cast<BassStyle>(std::clamp(bassStyle.getSelectedId() - 1, 0, 3)), bassFills.getToggleState()};
             const auto roots = songChordAvailable ? songChordRootsByStep() : std::vector<int>{};
             const auto result = insertBassLine(pattern, insertionStep, bassLineSettings, roots.empty() ? nullptr : &roots);
             if (result.changed()) {
@@ -3528,6 +3536,7 @@ private:
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
     juce::ComboBox bassStyle;           // INTEL-01
+    juce::ToggleButton bassFills;
     juce::ComboBox recombineMode;       // MIDI-05
     juce::ComboBox shapeContour;        // MIDI-05
     juce::Slider euclideanOctave;

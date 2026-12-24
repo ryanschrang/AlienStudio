@@ -61,5 +61,30 @@ static void bassLineTests() {
         std::vector<int> bad(64, 99);
         require(refused({16, 36, 100}, 0, &bad, BassLineStatus::noChords), "roots outside 0 to 11 count as no chord");
     }
+    {   // Walking: root on the chord's first beat, then fifth and octave, and a semitone step into the next chord's root.
+        PianoRollPattern p; const auto roots = progression();
+        require(insertBassLine(p, 0, {16, 36, 100, BassStyle::walking}, &roots).changed()
+                && notesOf(p) == Notes{{0, 36}, {4, 42}, {8, 43}, {12, 50}}, "a walking line starts each chord on its root and steps into the next");
+        // C for a whole bar, then G: the last beat before the change approaches G (43) from below.
+        std::vector<int> bars(32, 0); for (int s = 16; s < 32; ++s) bars[static_cast<std::size_t>(s)] = 7;
+        PianoRollPattern walk;
+        require(insertBassLine(walk, 0, {32, 36, 100, BassStyle::walking}, &bars).changed()
+                && notesOf(walk) == Notes{{0, 36}, {4, 43}, {8, 48}, {12, 42}, {16, 43}, {20, 50}, {24, 55}, {28, 50}}, "root, fifth, octave, approach");
+        // Where the step below would leave the register, it approaches from above.
+        std::vector<int> down(16, 7); for (int s = 8; s < 16; ++s) down[static_cast<std::size_t>(s)] = 0;
+        PianoRollPattern above;
+        require(insertBassLine(above, 0, {16, 36, 100, BassStyle::walking}, &down).changed() && above.notes[1].pitch == 37, "approach from above at the bottom");
+    }
+    {   // Fills: the last beat before a chord change is two eighth notes, the fifth and then a step into the next root.
+        std::vector<int> bars(32, 0); for (int s = 16; s < 32; ++s) bars[static_cast<std::size_t>(s)] = 7;
+        BassLineSettings settings{32, 36, 100, BassStyle::quarterNotes}; settings.fills = true;
+        PianoRollPattern p;
+        require(insertBassLine(p, 0, settings, &bars).changed() && notesOf(p) == Notes{{0, 36}, {4, 36}, {8, 36}, {12, 43}, {14, 42}, {16, 43}, {20, 43}, {24, 43}, {28, 43}},
+                "a fill leads into the new chord, and only there");
+        require(std::abs(p.notes[3].lengthSteps - 1.9) < 1e-9 && std::abs(p.notes[4].lengthSteps - 1.9) < 1e-9, "the fill is two eighths");
+        std::vector<int> oneChord(32, 0); PianoRollPattern none; settings.style = BassStyle::eighthNotes;
+        PianoRollPattern plain; insertBassLine(plain, 0, {32, 36, 100, BassStyle::eighthNotes}, &oneChord);
+        require(insertBassLine(none, 0, settings, &oneChord).changed() && samePianoRollPattern(none, plain), "no chord change, no fill");
+    }
     std::cout << "PASS: bass line" << std::endl;
 }
