@@ -2061,6 +2061,7 @@ static void transientHistoryTests() {
 #include "BassLineEditorTests.h"
 #include "PatternSuggestEditorTests.h"
 #include "AssistantPanelTests.h"
+#include "SessionPlayersPanelTests.h"
 #include "LegatoEditorTests.h"
 #include "FlamEditorTests.h"
 #include "RecombineEditorTests.h"
@@ -2082,7 +2083,7 @@ int main() {
     fileNamingChecks();
     euclideanEditorTests();
     seedMelodyEditorTests();
-    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests();
+    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests(); sessionplayertests::all();
     legatoEditorTests();
     flamEditorTests();
     recombineEditorTests();

@@ -450,7 +450,8 @@ if(BUILD_TESTING)
     set_tests_properties(TrackCapacityTests PROPERTIES TIMEOUT 120)
     add_executable(ProjectControllerTests tests/ProjectControllerTests.cpp)
     target_include_directories(ProjectControllerTests PRIVATE src)
-    target_compile_definitions(ProjectControllerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_compile_definitions(ProjectControllerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(ProjectControllerTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     # Its test functions hold many projects, and the rack model grew with key zones (T2-01): a Debug build overflowed Windows' default 1 MB stack.

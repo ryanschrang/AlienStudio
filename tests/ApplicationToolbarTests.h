@@ -267,7 +267,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==58,"all application commands and nine views are reachable");
+    require(ids.size()==59&&ids.count(Menu::sessionPlayers)==1,"all application commands and nine views are reachable");
     for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

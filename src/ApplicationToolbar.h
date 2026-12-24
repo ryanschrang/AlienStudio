@@ -31,6 +31,7 @@ public:
         importForeignProject = 1071,             // File > Import project from another DAW..., REQ-30
         exportForeignProject = 1072,             // File > Export to DAWproject..., REQ-30
         chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
+        sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
@@ -135,7 +136,7 @@ public:
             case undoHistory: case fileNaming: return idle;
             case undo: return idle && s.undoLabel.isNotEmpty();
             case redo: return idle && s.redoLabel.isNotEmpty();
-            case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: case chordAssistant: return idle;
+            case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: case chordAssistant: case sessionPlayers: return idle;
             case record: return !s.busy || s.recording;
             case devices: case keyboard: case playStop: case metronome: case midiSettings:
             case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
@@ -324,6 +325,7 @@ public:
             case 6:
                 item(scriptConsole, locale::tr(locale::Id::scriptConsole));
                 item(chordAssistant, "Chord assistant...");
+                item(sessionPlayers, "Session players...");
                 if (s.djModuleFound) item(djModule, locale::tr(locale::Id::djModule));
                 break;
             default: break;

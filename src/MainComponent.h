@@ -55,6 +55,7 @@
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
 #include "AssistantHost.h"
+#include "SessionPlayersPanel.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
 #include "SpeakerSets.h"
@@ -519,6 +520,7 @@ public:
         audioWorkPool.removeAllJobs(true, -1);
         // The DJ window and audio use the module; they go before it does.
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
+        if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
         audio.removeAudioCallback(&engine);
@@ -956,6 +958,7 @@ private:
                 case Menu::audioSettings:showAudioSettings();break;
                 case Menu::oscSettings:showOscSettings();break;
                 case Menu::chordAssistant:showChordAssistant();break;
+                case Menu::sessionPlayers:showSessionPlayers();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
                 case Menu::plugins:showView(7);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
@@ -3260,6 +3263,23 @@ private:
         options.useNativeTitleBar = true;
         options.resizable = false;
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
+    }
+
+    // PLAYER-01: a drummer, a bassist and a keyboard player who follow the Song's chords, bars and sections.
+    void showSessionPlayers() {
+        if (projectBusy || activeCapture) return;
+        if (sessionPlayersWindow != nullptr) { sessionPlayersWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::DialogWindow::LaunchOptions options;
+        auto* panel = new alien::session_player::Panel(controller, [safe] { if (safe != nullptr) safe->refreshAll(); });
+        panel->blocked = [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; };
+        options.content.setOwned(panel);
+        options.dialogTitle = "Session players";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        sessionPlayersWindow = alien::ui::launchThemedDialog(options);
     }
 
     void showOscSettings() {
@@ -6390,7 +6410,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, chordAssistantWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, chordAssistantWindow, sessionPlayersWindow;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;
