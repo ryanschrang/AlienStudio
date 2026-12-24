@@ -3,7 +3,7 @@ title: Record plugin versions in the project and warn on a mismatch
 agent: claude
 branch: claude/req-31-plugin-versions
 status: in-progress
-pr: 
+pr: 1089
 cloud-agent: 
 files: src/PluginVersions.h, src/PluginHost.h, src/ProjectController.h, src/ProjectController.cpp, src/PluginLibraryView.h, src/MainComponent.h
 format-bump: none

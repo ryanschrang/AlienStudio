@@ -16,6 +16,14 @@ This chapter explains how Alien Studio stores your work, how to move projects be
 
 The window title shows an unsaved marker when the project has changes that are not saved.
 
+### Plugins that have another version
+
+A saved project records the version of each third-party plugin that is running in it. When you open the project and a plugin has another version on your computer, the status line says how many plugins differ. Hold the pointer over the message to see each plugin with both versions, or open **Library** in the **Plugins** workspace. Nothing else changes: the plugins load as usual.
+
+If a plugin on your computer is older than the one the project was saved with, some of its settings may not come back. Install the newer version before you save the project. Saving records the versions that you have now.
+
+A project that was saved before Alien Studio recorded versions can show this message once for plugins that you updated in the meantime. Save the project to clear it.
+
 ### Portable projects
 
 A normal project refers to audio files in their original locations. Before you move a project to another computer, or share it, choose **Save portable copy...**. Alien Studio collects every media file in a folder next to the project. Always move the project file and its media folder together.

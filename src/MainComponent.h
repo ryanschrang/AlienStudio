@@ -1359,6 +1359,10 @@ private:
             tabs.setCurrentTabIndex(controller.document().selectedClip().isAudioClip() ? 2 : 1);
         };
         controller.onDocumentRestored = [this] { restorePlugins(); refreshAll(); };
+        controller.installedPluginVersion = [this](std::uint64_t instance, const juce::String& description) {
+            return pluginHost.installedVersion(instance, description, knownPlugins);
+        };
+        controller.onPluginVersionChanges = [this] { refreshLibrary(); };
         controller.onRackPluginsChanged = [this] { restorePlugins(false, true); };
         controller.onHistoryChanged = [this] { updateUndoState(); };
         controller.onRecordingFinished = [this](const alien::ProjectController::RecordingOutcome& outcome) {
@@ -6063,7 +6067,8 @@ private:
         for (const auto& f : alien::scan::standardPluginFolders()) where.push_back(f);
         auto rows = alien::plugin_library::build(knownPlugins, scanDatabase, blocklist.blocked(), where);
         auto missing = alien::plugin_library::missingFromLibrary(projectPluginReferences(), rows);
-        pluginPanel.libraryView().setData(std::move(rows), librarySettings.folders(), librarySettings.includeStandard(), std::move(missing));
+        pluginPanel.libraryView().setData(std::move(rows), librarySettings.folders(), librarySettings.includeStandard(), std::move(missing),
+                                          controller.pluginVersionChanges());
     }
     void savePluginLists() {
         if (auto xml = knownPlugins.createXml()) { pluginListFile().getParentDirectory().createDirectory(); xml->writeTo(pluginListFile()); }
