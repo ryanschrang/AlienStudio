@@ -57,6 +57,8 @@ To combine the open project with a copy somebody else changed:
 
 Audio that only the other copy has is copied into a folder beside the merged project, so keep the other copy's media folder next to it until you have saved. The merge does not change any of the three projects.
 
+If the merged project names audio or video files that cannot be found, the window lists them under **Files that cannot be found**. You can still save: put the files back at those places, or choose them again after you open the merged project.
+
 > **Caution:** Autosave and version history are stored on the same computer. They do not replace a backup. Choose a backup folder on another drive, or in a folder that a cloud service syncs. See **Backing up your work** at the end of this chapter.
 
 > **Note:** A newer version of Alien Studio can save projects that an older version cannot open. Keep a copy of the project before you open it in a newer version.

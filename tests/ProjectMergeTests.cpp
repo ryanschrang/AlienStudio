@@ -124,6 +124,7 @@ static void mergeWithFiles() {
     const auto target = b.getChildFile("Song merged.alienstudio");
     require(project_merge::write(prepared, result.project, target, copied, error), "write: " + error);
     require(copied == 1, "their one new file is copied once, however often it is used");
+    require(project_merge::missingFiles(prepared, result.project).isEmpty(), "every file of this merge can be found");
     const auto out = open(target.loadFileAsString());
     const auto at = [&](int track, int scene) { return resolveProjectAudio(target, out.clip(track, scene).audioFilePath); };
     require(out.bpm == 141.0, "my tempo is in the result");
@@ -170,6 +171,10 @@ static void mergeWithFiles() {
     require(gap.ok && project_merge::write(prepared, gap.project, fourth, copied, error), "write with a gap: " + error);
     require(open(fourth.loadFileAsString()).clip(2, 2).audioFilePath.contains("lost.wav"), "the missing file is still named");
 
+    const auto unfound = project_merge::missingFiles(prepared, gap.project);
+    require(unfound.size() == 1 && juce::File::isAbsolutePath(unfound[0]) && unfound[0].endsWith("lost.wav"),
+            "the missing file is listed by its full path: " + unfound.joinIntoString(", "));
+
     // A copy that fails leaves nothing behind.
     auto more = base;
     media(c, "late.wav", "late");
@@ -177,6 +182,7 @@ static void mergeWithFiles() {
     require(project_merge::prepare(side(baseFile), {mineFile, save(still)}, {theirsFile, save(more)}, prepared, error), "prepare: " + error);
     const auto late = project_merge::merge(prepared);
     require(c.getChildFile("late.wav").deleteFile(), "the file goes away");
+    require(project_merge::missingFiles(prepared, late.project).joinIntoString(", ").contains("late.wav"), "a file gone since the check is listed");
     const auto before = b.getNumberOfChildFiles(juce::File::findFilesAndDirectories);
     require(!project_merge::write(prepared, late.project, b.getChildFile("Fails.alienstudio"), copied, error) && error.contains("late.wav"), "a failed copy is named");
     require(b.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == before, "and leaves no folder or project");
@@ -233,10 +239,48 @@ static void mergeWindow() {
     std::cout << "PASS: merge window\n";
 }
 
+// The window lists what the merged project would point at and cannot be found, for the choices now shown.
+static void missingList() {
+    const auto folder = scratch("missing");
+    auto base = ProjectDocument::createDefault(2, 2);
+    setAudio(base, 0, 0, media(folder, "start.wav", "start").getFullPathName());
+    auto mine = base, theirs = base;
+    setAudio(mine, 0, 0, media(folder, "kept.wav", "kept").getFullPathName());
+    setAudio(theirs, 0, 0, "gone.wav");
+    const auto baseFile = folder.getChildFile("base.alienstudio"), otherFile = folder.getChildFile("other.alienstudio");
+    require(baseFile.replaceWithText(save(base)) && otherFile.replaceWithText(save(theirs)), "write the files");
+    ProjectMergeView view([&] { return project_merge::Side{folder.getChildFile("mine.alienstudio"), save(mine)}; });
+    const auto settle = [&] {
+        const auto end = juce::Time::getMillisecondCounter() + 30000;
+        while (view.busy() && juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(!view.busy(), "the merge finishes");
+    };
+    view.setBase(baseFile);
+    view.setOther(otherFile);
+    settle();
+    require(view.conflictRows() != nullptr && view.conflictRows()->ids.size() == 1, "one conflict: " + view.statusText());
+    require(view.missingText().isEmpty(), "my file is there: " + view.missingText());
+    view.conflictRows()->setAll(true);
+    settle();
+    require(view.missingText().contains("gone.wav"), "theirs is missing and listed: " + view.missingText());
+    view.conflictRows()->boxes[0]->setSelectedId(1, juce::sendNotificationSync);
+    settle();
+    require(view.missingText().isEmpty(), "choosing mine for one row clears it: " + view.missingText());
+    view.conflictRows()->setAll(true);
+    view.saveTo(folder.getChildFile("merged"));
+    settle();
+    require(view.missingText().contains("gone.wav") && view.statusText().contains("cannot be found"), "saving says so: " + view.statusText());
+    view.setOther(folder.getChildFile("nothing.alienstudio"));
+    settle();
+    require(view.missingText().isEmpty(), "a failed check shows no old list");
+    std::cout << "PASS: merge window lists missing files\n";
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     mergeWithFiles();
     mergeWindow();
+    missingList();
     auto start = ProjectDocument::createDefault(4, 4);
     structure(start, {track_structure::Kind::rename, 0, -1, "Drums"});
     structure(start, {track_structure::Kind::rename, 1, -1, "Bass"});
