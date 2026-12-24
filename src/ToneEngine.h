@@ -607,6 +607,12 @@ private:
     // Starts a crossfade's outgoing clip part-way through (the song started or jumped inside the crossfade).
     void startTail(std::size_t track, const alien::timeline::Region& region) noexcept;
     double tailFrame(const CrossfadeTail& tail, bool reversed) const noexcept;
+    // Whether the clip on `lane` crosses into `next`, which starts where it ends.
+    bool crossesInto(const TimelineLane& lane, const alien::timeline::Region& next) const noexcept;
+    // The voice just handed to the tail player plays on as the outgoing side of `next`'s crossfade.
+    void continueAsTail(std::size_t track, const TimelineLane& from, const alien::timeline::Region& next) noexcept;
+    // Where the engine has nothing to play: clears the lane, keeping a crossfade into an ARA-rendered `next` (or null).
+    void fadeIntoRendered(std::size_t track, const alien::timeline::Region* next) noexcept;
     // A crossfade ends where its outgoing side is silent; a streamed one that was not ready starts once it is.
     void advanceTail(std::size_t track, double at) noexcept;
     static constexpr double timelinePrefetchSeconds = 0.25;   // how long before a streamed region starts its audio is requested
@@ -628,7 +634,7 @@ private:
     void overdubSessionLoop(int i, int offset) noexcept;
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
-    void clearTrack(std::size_t track, bool hard) noexcept;
+    void clearTrack(std::size_t track, bool hard, bool keepTail = false) noexcept;
     // A track slot leaving use (T1-04 C), in the last block it is processed: its notes end, its clips and rack
     // occurrence stop, and its voices are cut.
     void releaseTrackSlot(std::size_t track) noexcept;
