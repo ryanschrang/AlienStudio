@@ -16,6 +16,7 @@ inline Panel::Host projectHost(ProjectController& controller, std::function<void
     host.summary = [&controller, startBar](const juce::String& ask) {
         return summary(controller.document().musicalScale, controller.timeline(), startBar(), ask);
     };
+    host.startBar = [startBar] { return static_cast<int>(startBar()) + 1; };
     host.plan = [&controller, startBar](const std::vector<ProposedChord>& chords) { return planChords(controller.timeline(), startBar(), chords); };
     host.apply = [&controller, changed = std::move(changed)](const Plan& plan) -> juce::String {
         if (controller.isBusy()) return "Wait for the save, import or export to finish first.";

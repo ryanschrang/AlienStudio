@@ -193,17 +193,23 @@ Each suggestion shows a short reason. The suggestions use the key of the project
 
 ### The chord assistant
 
-**Tools › Chord assistant...** asks an online AI service for a chord progression that you describe in words. It is optional and off by default. You need your own account and API key with the provider, which can charge you for each request.
+**Tools › Chord assistant...** asks an online AI service for a chord progression. You pick what you want with buttons. It is optional and off by default.
+
+Set it up once. The window opens on **Settings** until this is done:
 
 1. Turn on **Use an online assistant**.
-2. Choose the **Provider** and enter the **Model**.
-3. Paste your API key and click **Save key**. The key is stored in Windows Credential Manager, never in a project.
-4. Type a request, for example *four bars that lift into the chorus*. Check the text under **What will be sent**.
-5. Click **Send**. Read the proposal, then click **Accept** to add the chords to the chord track, or **Reject** to leave the song unchanged.
+2. Choose the **Service**. Make a key on that provider's website. A key is like a password for your account there, and the provider can charge you for each request.
+3. Paste the key and click **Save key**. The key is stored in Windows Credential Manager, never in a project. For OpenAI, also type a **Model** name.
 
-One Undo removes the accepted chords.
+Then ask for chords:
 
-> **Note:** A request contains your text and the song's tempo, time signature, key and chord track. It does not contain audio, file names or track names. Nothing is sent until you click **Send**.
+1. Pick a **Mood** and a **Part** if you like, and a **Length**. Type anything else you want, or leave it empty.
+2. Click **Suggest chords**.
+3. Read the chords, then click **Add to song** to put them on the chord track, or **Discard** to leave the song unchanged.
+
+The chords start at the bar where the Song loop starts. One Undo removes them.
+
+> **Note:** Click **What gets shared** to see the details sent: your choices and the song's tempo, time signature, key and chord track. Fixed instructions are also sent so the reply can be read as chords. No audio, file names or track names are sent, and nothing is sent until you click **Suggest chords**.
 
 ## Session players
 

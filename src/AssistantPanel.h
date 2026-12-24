@@ -1,6 +1,7 @@
 #pragma once
-// INTEL-01: the assistant's dialog. Off until the user turns it on and saves their own key. It shows the exact text
-// that will be sent, sends it on a background thread only when Send is pressed, and changes nothing until Accept.
+// INTEL-01: the assistant's dialog. Off until the user turns it on and saves their own key. The request is picked with
+// buttons, the song details shared can be read, it is sent on a background thread only when Suggest chords is pressed,
+// and nothing changes until Add to song.
 #include "Assistant.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
@@ -67,6 +68,7 @@ class Panel final : public juce::Component {
 public:
     struct Host {
         std::function<juce::String(const juce::String& request)> summary;   // exactly what would be sent
+        std::function<int()> startBar;                                     // the first bar the chords would go in, from 1
         std::function<Plan(const std::vector<ProposedChord>&)> plan;        // against the Song as it is now
         std::function<juce::String(const Plan&)> apply;                     // empty on success, else why not
         std::function<juce::String(Provider)> loadKey;
@@ -76,27 +78,39 @@ public:
 
     Panel(Host hostCalls, juce::File preferencesFile) : host(std::move(hostCalls)), file(std::move(preferencesFile)), prefs(Preferences::load(file)) {
         enable.setButtonText("Use an online assistant");
-        enable.setTooltip("Off by default. Nothing is sent until you turn this on and press Send.");
+        enable.setTooltip("Off by default. Nothing is sent until you turn this on and press Suggest chords.");
         enable.setToggleState(prefs.enabled, juce::dontSendNotification);
         provider.addItem(providerName(Provider::anthropic), 1);
         provider.addItem(providerName(Provider::openai), 2);
         provider.setSelectedId(prefs.provider == Provider::openai ? 2 : 1, juce::dontSendNotification);
         key.setPasswordCharacter('*');
-        key.setTextToShowWhenEmpty("Paste your API key, then Save key", juce::Colours::grey);
-        prompt.setTextToShowWhenEmpty("For example: four bars that lift into the chorus", juce::Colours::grey);
+        key.setTextToShowWhenEmpty("Paste your key here, then press Save key", juce::Colours::grey);
+        prompt.setTextToShowWhenEmpty("For example: end on the home chord", juce::Colours::grey);
         prompt.setInputRestrictions(maxPromptLength);
         for (auto* view : {&sent, &result}) { view->setMultiLine(true); view->setReadOnly(true); }
-        for (auto* child : std::initializer_list<juce::Component*>{&enable, &providerLabel, &provider, &modelLabel, &model, &keyLabel, &key,
-                 &saveKeyButton, &promptLabel, &prompt, &sentLabel, &sent, &sendButton, &cancelButton, &result, &acceptButton, &rejectButton, &note})
+        for (auto* child : std::initializer_list<juce::Component*>{&intro, &settingsButton, &steps, &enable, &providerLabel, &provider,
+                 &modelLabel, &model, &keyLabel, &key, &saveKeyButton, &note, &moodLabel, &partLabel, &lengthLabel, &promptLabel, &prompt,
+                 &startLabel, &sharedButton, &sent, &sharedNote, &sendButton, &cancelButton, &result, &acceptButton, &rejectButton})
             addAndMakeVisible(child);
         const std::initializer_list<std::pair<juce::Component*, const char*>> names{{&enable, "Assistant enabled"}, {&provider, "Assistant provider"},
             {&model, "Assistant model"}, {&key, "Assistant API key"}, {&saveKeyButton, "Save assistant key"}, {&prompt, "Assistant request"},
             {&sent, "What will be sent"}, {&sendButton, "Send to assistant"}, {&cancelButton, "Cancel assistant request"},
-            {&result, "Assistant proposal"}, {&acceptButton, "Accept proposal"}, {&rejectButton, "Reject proposal"}};
+            {&result, "Assistant proposal"}, {&acceptButton, "Accept proposal"}, {&rejectButton, "Reject proposal"},
+            {&settingsButton, "Assistant settings"}, {&sharedButton, "Assistant shared toggle"}};
         for (const auto& [component, name] : names) component->setName(name);
-        note.setText("Requests go to the provider you choose, under your account and its terms. Keys are kept in Windows Credential Manager, "
-                     "never in projects. Claude Opus 5.6 requires 30-day data retention on the account.", juce::dontSendNotification);
-        note.setMinimumHorizontalScale(1.0f);
+        addChoices(moods, {"Happy", "Sad", "Dreamy", "Tense", "Hopeful"}, "Assistant mood ");
+        addChoices(parts, {"Intro", "Verse", "Chorus", "Bridge"}, "Assistant part ");
+        addChoices(lengths, {"4", "8", "16"}, "Assistant length ");
+        for (auto* length : lengths) length->setButtonText(length->getButtonText() + " bars");
+        lengths[1]->setToggleState(true, juce::dontSendNotification);
+        steps.setText("To get started:\n1. Turn on the online assistant.\n2. Make a key on your provider's website. It is like a password "
+                      "for your account, and the provider charges that account for each request.\n3. Paste the key below and press Save key.",
+                      juce::dontSendNotification);
+        note.setText("Your key is kept in Windows Credential Manager, never in your projects. Requests go to the provider you choose, "
+                     "under your account and its terms. Claude Opus 5.6 requires 30-day data retention on the account.", juce::dontSendNotification);
+        sharedNote.setText("Fixed instructions are also sent so the reply can be read as chords.", juce::dontSendNotification);
+        for (auto* label : {&steps, &note, &sharedNote}) label->setMinimumHorizontalScale(1.0f);
+        sharedButton.setClickingTogglesState(true);
         enable.onClick = [this] { prefs.enabled = enable.getToggleState(); changedSettings(); };
         provider.onChange = [this] { prefs.provider = provider.getSelectedId() == 2 ? Provider::openai : Provider::anthropic; showProvider(); changedSettings(); };
         model.onTextChange = [this] {
@@ -104,41 +118,86 @@ public:
             changedSettings();
         };
         saveKeyButton.onClick = [this] {
-            const bool saved = host.saveKey && host.saveKey(prefs.provider, key.getText().trim());
-            result.setText(!saved ? "The key could not be saved on this computer." : key.getText().trim().isEmpty() ? "The key was removed." : "The key was saved.");
+            const auto entered = key.getText().trim();
+            const bool saved = host.saveKey && host.saveKey(prefs.provider, entered);
+            result.setText(!saved ? "The key could not be saved on this computer." : entered.isEmpty() ? "The key was removed." : "The key was saved.");
+            if (saved && entered.isNotEmpty() && prefs.enabled) settingsOpen = false;
             key.clear();
             refresh();
         };
+        settingsButton.onClick = [this] { settingsOpen = !settingsOpen; refresh(); };
+        sharedButton.onClick = [this] { refresh(); };
         prompt.onTextChange = [this] { discard(); refresh(); };
         sendButton.onClick = [this] { send(); };
-        cancelButton.onClick = [this] { stop(); result.setText("Cancelled."); refresh(); };
+        cancelButton.onClick = [this] { stop(); result.setText("Stopped."); refresh(); };
         acceptButton.onClick = [this] { accept(); };
-        rejectButton.onClick = [this] { discard(); result.setText("Rejected. Nothing was changed."); refresh(); };
+        rejectButton.onClick = [this] { discard(); result.setText("Discarded. Your song is unchanged."); refresh(); };
         showProvider();
-        refresh();
+        settingsOpen = !(prefs.enabled && hasKey());
         setSize(560, 620);
+        refresh();
     }
     ~Panel() override { stop(); }
 
     void resized() override {
         auto area = getLocalBounds().reduced(12);
         const auto row = [&](int height) { auto r = area.removeFromTop(height); area.removeFromTop(6); return r; };
-        enable.setBounds(row(26));
-        auto r = row(26); providerLabel.setBounds(r.removeFromLeft(90)); provider.setBounds(r.removeFromLeft(200));
-        r = row(26); modelLabel.setBounds(r.removeFromLeft(90)); model.setBounds(r);
-        r = row(26); keyLabel.setBounds(r.removeFromLeft(90)); saveKeyButton.setBounds(r.removeFromRight(90)); r.removeFromRight(6); key.setBounds(r);
-        r = row(26); promptLabel.setBounds(r.removeFromLeft(90)); prompt.setBounds(r);
-        sentLabel.setBounds(row(20));
-        sent.setBounds(row(150));
-        r = row(28); sendButton.setBounds(r.removeFromLeft(90)); r.removeFromLeft(6); cancelButton.setBounds(r.removeFromLeft(90));
-        auto bottom = area.removeFromBottom(52); note.setBounds(bottom);
-        r = area.removeFromBottom(28); acceptButton.setBounds(r.removeFromLeft(90)); r.removeFromLeft(6); rejectButton.setBounds(r.removeFromLeft(90));
+        auto r = row(28); settingsButton.setBounds(r.removeFromRight(90)); intro.setBounds(r);
+        if (settingsOpen) {
+            steps.setBounds(row(96));
+            enable.setBounds(row(26));
+            r = row(26); providerLabel.setBounds(r.removeFromLeft(90)); provider.setBounds(r.removeFromLeft(200));
+            r = row(26); modelLabel.setBounds(r.removeFromLeft(90)); model.setBounds(r);
+            r = row(26); keyLabel.setBounds(r.removeFromLeft(90)); saveKeyButton.setBounds(r.removeFromRight(90)); r.removeFromRight(6); key.setBounds(r);
+            note.setBounds(row(56));
+            result.setBounds(row(48));
+            return;
+        }
+        const auto choices = [&](juce::Label& label, const juce::OwnedArray<juce::TextButton>& buttons) {
+            auto line = row(30);
+            label.setBounds(line.removeFromLeft(70));
+            const int width = line.getWidth() / 5;   // five across, so every row's buttons are the same size
+            for (auto* button : buttons) button->setBounds(line.removeFromLeft(width).reduced(3, 0));
+        };
+        choices(moodLabel, moods);
+        choices(partLabel, parts);
+        choices(lengthLabel, lengths);
+        promptLabel.setBounds(row(20));
+        prompt.setBounds(row(28));
+        startLabel.setBounds(row(22));
+        sharedButton.setBounds(row(26).removeFromLeft(160));
+        if (sharedButton.getToggleState()) {
+            sent.setBounds(row(130));
+            sharedNote.setBounds(row(20));
+        }
+        r = row(32); sendButton.setBounds(r.removeFromLeft(160)); r.removeFromLeft(6); cancelButton.setBounds(r.removeFromLeft(90));
+        r = area.removeFromBottom(30); acceptButton.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6); rejectButton.setBounds(r.removeFromLeft(90));
         area.removeFromBottom(6);
         result.setBounds(area);
     }
 
 private:
     Settings settings() const { return {prefs.provider, prefs.provider == Provider::openai ? prefs.openaiModel : prefs.claudeModel}; }
+    void addChoices(juce::OwnedArray<juce::TextButton>& group, const juce::StringArray& labels, const juce::String& prefix) {
+        for (const auto& label : labels) {
+            auto* button = group.add(new juce::TextButton(label));
+            button->setName(prefix + label);
+            addAndMakeVisible(button);
+            button->onClick = [this, &group, button] { choose(group, *button); };
+        }
+    }
+    // One choice in a row. Clicking a picked mood or part unpicks it; a length is always picked.
+    void choose(juce::OwnedArray<juce::TextButton>& group, juce::TextButton& clicked) {
+        const bool picked = &group == &lengths || !clicked.getToggleState();
+        for (auto* button : group) button->setToggleState(button == &clicked && picked, juce::dontSendNotification);
+        discard();
+        refresh();
+    }
+    static juce::String chosen(const juce::OwnedArray<juce::TextButton>& group) {
+        for (auto* button : group) if (button->getToggleState()) return button->getName().fromLastOccurrenceOf(" ", false, false);
+        return {};
+    }
+    juce::String request() const { return composeRequest(chosen(moods), chosen(parts), chosen(lengths).getIntValue(), prompt.getText()); }
     void showProvider() {
         model.setText(settings().model, false);
         model.setTextToShowWhenEmpty("The model's name, from your provider", juce::Colours::grey);
@@ -157,29 +216,46 @@ private:
     }
     bool hasKey() const { return host.loadKey && host.loadKey(prefs.provider).isNotEmpty(); }
     void refresh() {
-        const bool on = prefs.enabled, busy = cancelled != nullptr;
-        for (auto* c : std::initializer_list<juce::Component*>{&provider, &model, &key, &saveKeyButton, &prompt}) c->setEnabled(on && !busy);
-        keyLabel.setText(hasKey() ? "API key (set)" : "API key", juce::dontSendNotification);
-        sent.setText(systemPrompt() + "\n\n" + (host.summary ? host.summary(prompt.getText()) : juce::String()));
-        sendButton.setEnabled(on && !busy && hasKey() && settings().model.isNotEmpty() && prompt.getText().trim().isNotEmpty());
+        const bool on = prefs.enabled, busy = cancelled != nullptr, ready = on && hasKey() && settings().model.isNotEmpty();
+        for (auto* c : std::initializer_list<juce::Component*>{&provider, &model, &key, &saveKeyButton}) c->setEnabled(on && !busy);
+        prompt.setEnabled(on && !busy);
+        for (auto* group : {&moods, &parts, &lengths})
+            for (auto* button : *group) { button->setEnabled(on && !busy); button->setVisible(!settingsOpen); }
+        keyLabel.setText(hasKey() ? "Key (saved)" : "Key", juce::dontSendNotification);
+        intro.setText(settingsOpen ? "Settings" : ready ? "Pick what you want, then press Suggest chords." : "Open Settings to finish setting up.",
+                      juce::dontSendNotification);
+        settingsButton.setButtonText(settingsOpen ? "Done" : "Settings");
+        startLabel.setText(host.startBar ? "Chords will start at bar " + juce::String(host.startBar()) + " (where the song loop starts)." : juce::String(),
+                           juce::dontSendNotification);
+        sharedButton.setButtonText(sharedButton.getToggleState() ? "Hide what gets shared" : "What gets shared");
+        sent.setText(host.summary ? host.summary(request()) : juce::String());
+        sendButton.setEnabled(ready && !busy);
         cancelButton.setEnabled(busy);
         acceptButton.setEnabled(on && !busy && !proposal.empty());
         rejectButton.setEnabled(!busy && !proposal.empty());
+        for (auto* c : std::initializer_list<juce::Component*>{&steps, &enable, &providerLabel, &provider, &modelLabel, &model, &keyLabel, &key,
+                 &saveKeyButton, &note})
+            c->setVisible(settingsOpen);
+        for (auto* c : std::initializer_list<juce::Component*>{&moodLabel, &partLabel, &lengthLabel, &promptLabel, &prompt, &startLabel,
+                 &sharedButton, &sendButton, &cancelButton, &acceptButton, &rejectButton})
+            c->setVisible(!settingsOpen);
+        for (auto* c : std::initializer_list<juce::Component*>{&sent, &sharedNote}) c->setVisible(!settingsOpen && sharedButton.getToggleState());
+        resized();
     }
     void send() {
         refresh();
         if (!sendButton.isEnabled() || !host.summary || !host.send) return;
-        const auto chosen = settings();
-        const auto request = buildRequest(chosen, host.loadKey(prefs.provider), host.summary(prompt.getText()));
+        const auto with = settings();
+        const auto toSend = buildRequest(with, host.loadKey(prefs.provider), host.summary(request()));
         proposal.clear();
         cancelled = std::make_shared<std::atomic<bool>>(false);
-        result.setText("Waiting for " + juce::String(providerName(chosen.provider)) + "...");
+        result.setText("Asking " + juce::String(providerName(with.provider)) + "...");
         refresh();
         juce::Component::SafePointer<Panel> safe(this);
         const auto token = cancelled;
-        host.send(request, token, [safe, token, chosen](int status, juce::String body) {
+        host.send(toSend, token, [safe, token, with](int status, juce::String body) {
             if (safe == nullptr || token->load() || safe->cancelled != token) return;
-            safe->received(parseReply(chosen, status, body));
+            safe->received(parseReply(with, status, body));
         });
     }
     void received(const Reply& reply) {
@@ -205,12 +281,15 @@ private:
     Preferences prefs;
     std::vector<ProposedChord> proposal;
     std::shared_ptr<std::atomic<bool>> cancelled;
+    bool settingsOpen{};
     juce::ToggleButton enable;
-    juce::Label providerLabel{{}, "Provider"}, modelLabel{{}, "Model"}, keyLabel{{}, "API key"}, promptLabel{{}, "Request"},
-        sentLabel{{}, "What will be sent"}, note;
+    juce::Label intro, steps, providerLabel{{}, "Service"}, modelLabel{{}, "Model"}, keyLabel{{}, "Key"}, note, moodLabel{{}, "Mood"},
+        partLabel{{}, "Part"}, lengthLabel{{}, "Length"}, promptLabel{{}, "Anything else? (optional)"}, startLabel, sharedNote;
     juce::ComboBox provider;
     juce::TextEditor model, key, prompt, sent, result;
-    juce::TextButton saveKeyButton{"Save key"}, sendButton{"Send"}, cancelButton{"Cancel"}, acceptButton{"Accept"}, rejectButton{"Reject"};
+    juce::OwnedArray<juce::TextButton> moods, parts, lengths;
+    juce::TextButton settingsButton{"Settings"}, sharedButton{"What gets shared"}, saveKeyButton{"Save key"}, sendButton{"Suggest chords"},
+        cancelButton{"Stop"}, acceptButton{"Add to song"}, rejectButton{"Discard"};
 };
 
 } // namespace alien::assistant

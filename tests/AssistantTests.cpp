@@ -97,6 +97,28 @@ void replyTests() {
     require(!assistant::parseReply(open, 200, R"({"choices":[{"finish_reason":"stop","message":{"refusal":"no","content":null}}]})").ok, "declined");
 }
 
+void composeTests() {
+    const auto plain = assistant::composeRequest("", "", 8, "");
+    require(plain == "Write 8 bars of chords.", "length alone is a whole request");
+    const auto full = assistant::composeRequest("Happy", "Chorus", 4, "  end on the home chord ");
+    require(full == "Write 4 bars of chords for a chorus. Mood: happy. Also: end on the home chord", "every choice is said");
+    require(assistant::composeRequest("", "Intro", 16, "") == "Write 16 bars of chords for an intro.", "an intro");
+    require(assistant::composeRequest("Sad", "", 8, juce::String::repeatedString("x", 900)).length() == assistant::maxPromptLength, "never too long");
+    require(!assistant::systemPrompt().isEmpty() && assistant::systemPrompt().contains("jargon"), "the explanation is asked for in plain words");
+}
+
+void errorTests() {
+    const assistant::Settings claude{assistant::Provider::anthropic, "claude-opus-5-6"};
+    const auto say = [&](int status, const char* body) { return assistant::parseReply(claude, status, body).error; };
+    require(say(401, "{}").contains("Settings"), "a bad key says where to fix it");
+    require(say(400, R"({"error":{"message":"Your credit balance is too low"}})").contains("out of credit"), "low credit");
+    require(say(429, R"({"error":{"code":"insufficient_quota"}})").contains("out of credit"), "no quota is no credit");
+    require(say(404, "{}").contains("Model"), "an unknown model says which box");
+    const auto other = say(400, R"({"error":{"message":"output_config.format: bad schema"}})");
+    require(other.contains("400") && !other.contains("schema"), "no server text is shown");
+    require(say(0, "").contains("internet"), "offline");
+}
+
 void planTests() {
     const auto reply = assistant::parseReply({assistant::Provider::anthropic, "claude-opus-5-6"}, 200, anthropicReply(two));
     const auto t = song();
@@ -113,6 +135,8 @@ void planTests() {
 int main() {
     requestTests();
     replyTests();
+    composeTests();
+    errorTests();
     planTests();
     std::cout << "AssistantTests passed\n";
     return 0;
