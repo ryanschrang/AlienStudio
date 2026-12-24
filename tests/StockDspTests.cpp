@@ -1362,6 +1362,8 @@ static void grainDelayTests() {
 
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
+#include "LiveDenoiseTests.h"
+
 int main() {
     convolutionTests();
     multibandTests();
@@ -1394,7 +1396,8 @@ int main() {
     cabinetAmpTests();
     beatRepeatTests();
     grainDelayTests();
+    livedenoisetests::all();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter, cabinet/amp, beat repeat, grain delay)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter, cabinet/amp, beat repeat, grain delay, live denoise)");
     return 0;
 }

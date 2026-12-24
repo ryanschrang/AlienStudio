@@ -1146,6 +1146,67 @@ public:
     }
 };
 
+// ---- Denoise -----------------------------------------------------------------------
+
+class DenoiseEditor final : public EffectEditor {
+public:
+    explicit DenoiseEditor(DenoiseEffect& e) : EffectEditor(e, juce::Colour(0xff7fd0c0), 460, 300), denoise(e) {
+        addKnob(denoise::amount, "Amount"); addKnob(denoise::reduction, "Reduction"); addKnob(denoise::mix, "Mix");
+        learn.setClickingTogglesState(true);
+        learn.setTooltip("Click, play a part that holds only the noise, then click again.");
+        addAndMakeVisible(learn);
+        learnAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, stock::denoise::learn, learn);
+        noiseOnly.setButtonText("Noise only");
+        noiseOnly.setTooltip("Plays what is being taken away, to hear whether any of the music goes with it.");
+        addAndMakeVisible(noiseOnly);
+        noiseOnlyAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, stock::denoise::noiseOnly, noiseOnly);
+        follow(noiseOnly, stock::denoise::noiseOnly);
+        forget.setTooltip("Forgets the learned noise, so the sound passes unchanged.");
+        forget.onClick = [this] { denoise.forgetNoise(); refreshFromParameters(); };
+        addAndMakeVisible(forget);
+        tick();
+        finishSetup();
+    }
+    juce::TextButton& learnButton() { return learn; }
+    juce::TextButton& forgetButton() { return forget; }
+    const juce::String& note() const { return message; }
+    void resized() override {
+        auto area = content();
+        layoutKnobs(area.removeFromTop(150).withTrimmedTop(8), 0, 3, area.getWidth() / 3);
+        auto row = area.removeFromTop(32);
+        learn.setBounds(row.removeFromLeft(140));
+        row.removeFromLeft(8);
+        forget.setBounds(row.removeFromLeft(90));
+        row.removeFromLeft(8);
+        noiseOnly.setBounds(row);
+        noteArea = area.withTrimmedTop(6);
+    }
+    void paint(juce::Graphics& g) override {
+        EffectEditor::paint(g);
+        g.setColour(ui::colours::textFaint);
+        g.setFont(ui::font(12.0f));
+        g.drawFittedText(message, noteArea, juce::Justification::topLeft, 3);
+    }
+private:
+    void tick() override {
+        const bool on = learn.getToggleState(), known = denoise.denoiser().hasProfile();
+        const bool enough = denoise.denoiser().learnedHops() >= dsp::LiveDenoiser::minLearnFrames;
+        learn.setButtonText(on ? "Stop learning" : known ? "Learn again" : "Learn noise");
+        forget.setEnabled(known && !on);
+        const juce::String next = on ? (enough ? "Learning. Click Stop learning before the music starts."
+                                               : "Learning. Play a part that holds only the noise.")
+            : known ? "The learned noise is being taken out. Raise Amount if some is left; lower it if the sound turns watery."
+                    : "Nothing learned yet, so the sound passes unchanged. Click Learn noise and play a part that holds only the noise.";
+        if (next != message) { message = next; repaint(); }
+    }
+    DenoiseEffect& denoise;
+    juce::TextButton learn{"Learn noise"}, forget{"Forget"};
+    juce::ToggleButton noiseOnly;
+    std::unique_ptr<Attachments::ButtonAttachment> learnAttachment, noiseOnlyAttachment;
+    juce::Rectangle<int> noteArea;
+    juce::String message;
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1408,6 +1469,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
     if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
     if (id == catalog[33].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    if (id == catalog[34].id) return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
