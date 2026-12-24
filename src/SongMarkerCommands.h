@@ -1,6 +1,7 @@
 #pragma once
 #include "MarkerLock.h"
 #include "ProjectDocument.h"
+#include "SessionPlayerParts.h"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -116,6 +117,8 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
     if (changesNothing(d, e)) return {};
+    // PLAYER-01: kept parts that are still as written follow this chord edit, in the same Undo step.
+    const auto following = isChord(e.kind) ? session_player::stillAsWritten(d) : std::vector<std::size_t>{};
     auto& song = d.timeline;
     bool done = false;
     switch (e.kind) {
@@ -146,6 +149,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         break;
     }
     }
+    if (done) session_player::rewrite(d, following);
     return done ? juce::String{} : juce::String("The song could not take that edit.");
 }
 } // namespace alien::song_edit

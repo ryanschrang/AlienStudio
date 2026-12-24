@@ -4,12 +4,14 @@
 // settings and take number always give the same notes; another take number gives another performance.
 #include "PianoRollSequence.h"
 #include "Timeline.h"
+#include "TrackRegistry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace alien::session_player {
@@ -35,6 +37,17 @@ struct Settings {
             && fillEvery >= 0 && fillEvery <= 64;
     }
 };
+// A bass or keys part kept in the project, so that a chord change rewrites it (format 160). `clips` are the library
+// clips it was written as: unlike region ids, they are saved with the project.
+struct Part {
+    Settings settings;
+    std::optional<TrackId> follow;
+    std::int64_t from{}, to{};
+    std::vector<std::uint64_t> clips;
+    bool operator==(const Part&) const = default;
+};
+inline constexpr std::size_t maxKeptParts = 64;
+
 // The swing a style is usually played with.
 inline constexpr int usualSwing(Style style) noexcept { return style == Style::jazz ? 100 : style == Style::hipHop ? 40 : 0; }
 
@@ -118,11 +131,13 @@ struct Writer {
     }
 };
 
-inline void drumBar(Writer& w, const Bar& bar, bool fill, bool accentStart) {
+// `rhythm`: the followed track's note starts. The kick plays exactly those, in place of the style's own.
+inline void drumBar(Writer& w, const Bar& bar, bool fill, bool accentStart, const std::vector<std::int64_t>* rhythm) {
     const auto& s = w.s;
     const int pulses = bar.pulses();
     const auto fillStart = fill ? bar.start + static_cast<std::int64_t>(pulses - 1) * bar.pulse - bar.start : bar.length;
     const auto hit = [&](std::int64_t offset, int pitch, double accent, double need) {
+        if (rhythm != nullptr && pitch == kick) return;
         if (offset < fillStart && offset < bar.length && w.plays(bar, offset, pitch, need)) w.put(bar, offset, sixteenth, pitch, accent);
     };
     const bool soft = s.style == Style::ballad || s.style == Style::jazz;
@@ -162,6 +177,9 @@ inline void drumBar(Writer& w, const Bar& bar, bool fill, bool accentStart) {
             if (t + sixteenth < pulseEnd) hit(t + sixteenth, closedHat, 0.35, s.style == Style::hipHop ? 0.5 : 0.75);
         }
     }
+    if (rhythm != nullptr)
+        for (const auto tick : *rhythm)
+            if (tick >= bar.start && tick < bar.end()) w.put(bar, tick - bar.start, sixteenth, kick, 0.9);
     if (!fill) return;
     // The fill: the last pulse goes round the snare and toms, with gaps that differ between takes.
     constexpr std::array<int, 6> around{snare, snare, tomHigh, tomMid, tomLow, tomLow};
@@ -172,7 +190,7 @@ inline void drumBar(Writer& w, const Bar& bar, bool fill, bool accentStart) {
         const auto place = static_cast<std::size_t>(std::min(5, step * 6 / std::max(1, steps)));
         if (!rest) w.put(bar, t, sixteenth, around[place], (soft ? 0.5 : 0.7) + 0.06 * step);
     }
-    w.put(bar, fillStart, sixteenth, kick, soft ? 0.5 : 0.8);
+    if (rhythm == nullptr) w.put(bar, fillStart, sixteenth, kick, soft ? 0.5 : 0.8);
 }
 
 // One moment a melodic player may play. A chord always starts with one, so no chord change goes unheard.
@@ -185,13 +203,13 @@ struct Onset {
 
 // The onsets of a bar in time order, one per offset, with each chord's own start in place.
 inline std::vector<Onset> chosen(const Writer& w, const Bar& bar, std::vector<Onset> all, const std::vector<timeline::SongChord>& chords,
-                                 std::int64_t hold) {
+                                 std::int64_t hold, bool following = false) {
     std::erase_if(all, [&](const Onset& o) { return o.offset >= bar.length || !w.plays(bar, o.offset, 200 + static_cast<int>(w.s.player), o.need); });
     for (const auto& c : chords) {
         const auto offset = std::max(c.start, w.from) - bar.start;
         if (offset < 0 || offset >= bar.length) continue;
         // House keys and bass answer the kick instead of doubling it: a chord on the pulse waits for the offbeat.
-        const bool offbeat = w.s.style == Style::house && !bar.compound && offset % bar.pulse == 0
+        const bool offbeat = !following && w.s.style == Style::house && !bar.compound && offset % bar.pulse == 0
             && std::any_of(all.begin(), all.end(), [&](const Onset& o) { return o.offset == offset + eighth && bar.start + o.offset < c.end; });
         if (offbeat) continue;
         const auto found = std::find_if(all.begin(), all.end(), [&](const Onset& o) { return o.offset == offset; });
@@ -212,15 +230,23 @@ inline ChordPitches tones(const timeline::SongChord& chord, int root) noexcept {
     stamp.type = chord.quality;
     return chordPitches(stamp);
 }
+// The followed track's note starts inside a bar, as onsets that always play.
+inline std::vector<Onset> followed(const Bar& bar, const std::vector<std::int64_t>& rhythm, std::int64_t hold) {
+    std::vector<Onset> out;
+    for (const auto tick : rhythm)
+        if (tick >= bar.start && tick < bar.end()) out.push_back({tick - bar.start, 0.0, 0, hold});
+    return out;
+}
+
 // The root in the bass's low octave, E1 (28) to D#2 (39).
 inline constexpr int bassRoot(int root) noexcept { return root >= 4 ? 24 + root : 36 + root; }
 
 enum BassNote { root, fifth, octave, tone, approach };
-inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords) {
+inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords, const std::vector<std::int64_t>* rhythm) {
     const auto& s = w.s;
     std::vector<Onset> all;
     const auto whole = bar.length;
-    for (int p = 0; p < bar.pulses(); ++p) {
+    for (int p = 0; rhythm == nullptr && p < bar.pulses(); ++p) {
         const auto at = p * bar.pulse;
         const bool back = p % 2 == 1;
         switch (s.style) {
@@ -256,12 +282,13 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
     std::stable_sort(all.begin(), all.end(), [](const Onset& a, const Onset& b) { return a.offset < b.offset; });
     all.erase(std::unique(all.begin(), all.end(), [](const Onset& a, const Onset& b) { return a.offset == b.offset; }), all.end());
     // The last eighth of a bar often leads into the next one.
-    if (s.style != Style::jazz && s.style != Style::house && whole >= quarter) {
+    if (rhythm == nullptr && s.style != Style::jazz && s.style != Style::house && whole >= quarter) {
         const auto last = std::find_if(all.begin(), all.end(), [&](const Onset& o) { return o.offset == whole - eighth; });
         if (last == all.end()) all.push_back({whole - eighth, 0.65, approach, eighth});
         else if (w.plays(bar, whole - eighth, 250, 0.5)) last->kind = approach;
     }
-    const auto onsets = chosen(w, bar, std::move(all), chords, whole);
+    if (rhythm != nullptr) all = followed(bar, *rhythm, whole);
+    const auto onsets = chosen(w, bar, std::move(all), chords, whole, rhythm != nullptr);
     for (std::size_t i = 0; i < onsets.size(); ++i) {
         const auto& o = onsets[i];
         const auto* chord = chordAt(chords, bar.start + swung(bar, o.offset, s));
@@ -316,11 +343,12 @@ inline ChordPitches voicing(const timeline::SongChord& chord, const ChordPitches
     return best;
 }
 
-inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords, const std::vector<ChordPitches>& voices) {
+inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords, const std::vector<ChordPitches>& voices,
+                    const std::vector<std::int64_t>* rhythm) {
     const auto& s = w.s;
     std::vector<Onset> all;
     const auto whole = bar.length;
-    for (int p = 0; p < bar.pulses(); ++p) {
+    for (int p = 0; rhythm == nullptr && p < bar.pulses(); ++p) {
         const auto at = p * bar.pulse;
         const bool back = p % 2 == 1;
         switch (s.style) {
@@ -351,7 +379,8 @@ inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
             break;
         }
     }
-    const auto onsets = chosen(w, bar, std::move(all), chords, whole);
+    if (rhythm != nullptr) all = followed(bar, *rhythm, whole);
+    const auto onsets = chosen(w, bar, std::move(all), chords, whole, rhythm != nullptr);
     for (std::size_t i = 0; i < onsets.size(); ++i) {
         const auto& o = onsets[i];
         const auto* chord = chordAt(chords, bar.start + swung(bar, o.offset, s));
@@ -378,12 +407,16 @@ inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
 inline bool needsChords(Player player) noexcept { return player != Player::drums; }
 
 // The notes for Song ticks `from` up to `to`, sorted by time then pitch.
-inline std::vector<Note> perform(const timeline::Timeline& song, std::int64_t from, std::int64_t to, const Settings& settings) {
+inline std::vector<Note> perform(const timeline::Timeline& song, std::int64_t from, std::int64_t to, const Settings& settings,
+                                 const std::vector<std::int64_t>* rhythm = nullptr) {
     std::vector<Note> notes;
     from = std::max<std::int64_t>(0, from);
     to = std::min(to, song.length());
     if (!settings.valid() || to <= from) return notes;
-    detail::Writer writer{settings, from, to, notes};
+    if (rhythm != nullptr && rhythm->empty() && settings.player != Player::drums) return notes;
+    auto timed = settings;
+    if (rhythm != nullptr) timed.swing = 0;   // the followed notes already have their own timing
+    detail::Writer writer{timed, from, to, notes};
     const auto bars = detail::barsIn(song, from, to);
     const auto sectionStarts = [&](std::int64_t tick) {
         return std::any_of(song.sections.begin(), song.sections.end(), [&](const timeline::Section& s) { return s.start == tick; });
@@ -395,15 +428,15 @@ inline std::vector<Note> perform(const timeline::Timeline& song, std::int64_t fr
     bool filled = false;
     for (std::size_t i = 0; i < bars.size(); ++i) {
         const auto& bar = bars[i];
-        if (settings.player == Player::bass) detail::bassBar(writer, bar, chords);
-        else if (settings.player == Player::keys) detail::keysBar(writer, bar, chords, voices);
+        if (settings.player == Player::bass) detail::bassBar(writer, bar, chords, rhythm);
+        else if (settings.player == Player::keys) detail::keysBar(writer, bar, chords, voices, rhythm);
         else {
             // A fill every few bars and into each new section, and a crash on the bar after it. The range's last bar
             // has its fill too when it is due; a bar the range cuts short does not.
             const bool whole = bar.end() <= to && bar.pulses() > 1;
             const bool fill = settings.fillEvery > 0 && whole
                 && ((static_cast<int>(i) + 1) % settings.fillEvery == 0 || sectionStarts(bar.end()));
-            detail::drumBar(writer, bar, fill, filled || sectionStarts(bar.start));
+            detail::drumBar(writer, bar, fill, filled || sectionStarts(bar.start), rhythm);
             filled = fill;
         }
     }
