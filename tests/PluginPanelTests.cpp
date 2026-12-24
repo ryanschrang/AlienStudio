@@ -529,6 +529,17 @@ static void patcherPaneTests() {
             check(shows(*pane, pg::outputNode), "dragging a cable to the edge scrolls the view");
             view.mouseUp(event(view.nodeBounds(pg::outputNode).getCentre()));
             check(from == pg::inputNode && to == pg::outputNode, "a cable reaches a box that was out of sight");
+            // One move to the edge, then the pointer rests: no further events come, as with a still mouse, pen or finger.
+            const auto turn = [](int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
+            viewport->setViewPosition(0, 0);
+            view.mouseDown(event(view.nodeBounds(pg::inputNode).getCentre()));
+            view.mouseDrag(event(view.getLocalPoint(viewport, juce::Point<int>(viewport->getWidth() - 3, 30))));
+            for (int i = 0; i < 100 && !shows(*pane, pg::outputNode); ++i) turn(20);
+            check(shows(*pane, pg::outputNode), "a drag that rests at the edge keeps scrolling");
+            view.mouseUp(event({5, 5}));
+            viewport->setViewPosition(0, 0);
+            turn(150);
+            check(viewport->getViewPositionX() == 0, "scrolling ends with the drag");
         }
         pane->setLimit(600, 400);
         check(pane->getWidth() <= 600 && pane->getHeight() <= 400, "a small screen keeps the view smaller");

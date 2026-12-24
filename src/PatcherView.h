@@ -13,7 +13,7 @@
 // the owner hands the graph back with setGraph. PatcherPane is the view as it is shown: it grows and scrolls.
 namespace alien {
 
-class PatcherView final : public juce::Component {
+class PatcherView final : public juce::Component, private juce::Timer {
 public:
     static constexpr int nodeWidth = 112, nodeHeight = 34, columnWidth = 150, rowStep = 46, margin = 14;
     static constexpr std::array<double, 7> levelsDb{-12.0, -6.0, -3.0, 0.0, 3.0, 6.0, 12.0};
@@ -130,7 +130,7 @@ public:
         grabKeyboardFocus();
         dragFrom = nodeAt(e.getPosition());
         dragAt = e.position;
-        if (dragFrom != none) { beginDragAutoRepeat(30); return; }   // keeps scrolling while the mouse rests at an edge
+        if (dragFrom != none) return;
         selected = edgeAt(e.position);
         repaint();
         if (selected >= 0 && e.mods.isPopupMenu()) showLevelMenu();
@@ -138,14 +138,12 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override {
         if (dragFrom == none) return;
         dragAt = e.position;
-        if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) {
-            const auto at = viewport->getLocalPoint(this, e.getPosition());
-            viewport->autoScroll(at.x, at.y, 20, 12);
-        }
+        scrollAtEdge();
         repaint();
     }
     void mouseUp(const juce::MouseEvent& e) override {
         if (dragFrom == none) return;
+        stopTimer();
         int from = dragFrom, to = nodeAt(e.getPosition());
         dragFrom = none;
         repaint();
@@ -180,6 +178,23 @@ private:
     int tallest{1}, selected{-1}, dragFrom{none};
     juce::Point<float> dragAt;
 
+    // A drag near an edge of the viewport scrolls it, and goes on while the pointer rests there. beginDragAutoRepeat would
+    // do that for a mouse only: it reads the mouse button itself, and ends a drag made without one (touch, pen, remote).
+    void scrollAtEdge() {
+        auto* viewport = findParentComponentOfClass<juce::Viewport>();
+        if (viewport == nullptr) return;
+        const auto at = viewport->getLocalPoint(this, dragAt).roundToInt();
+        const auto before = viewport->getViewPosition();
+        const bool scrolled = viewport->autoScroll(at.x, at.y, 20, 12);
+        dragAt += (viewport->getViewPosition() - before).toFloat();   // the pointer stays where it is on the screen
+        if (!scrolled) stopTimer();
+        else if (!isTimerRunning()) startTimer(30);
+    }
+    void timerCallback() override {
+        if (dragFrom == none) { stopTimer(); return; }
+        scrollAtEdge();
+        repaint();
+    }
     juce::String nodeName(int node) const {
         return node == patcher::inputNode ? juce::String("Input") : node == patcher::outputNode ? juce::String("Output")
              : "FX " + juce::String(node + 1) + ": " + names[node];
