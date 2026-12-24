@@ -138,7 +138,7 @@ public:
     // Pre-allocated capacity; activeTracks says how many the session uses.
     static constexpr std::size_t sessionTracks = static_cast<std::size_t>(alien::maxSessionTracks);
     // Level of decoded audio clips before the track fader (it used to be 0.25, -12 dB).
-    static constexpr float audioClipLevel = 0.5f;
+    static constexpr float audioClipLevel = alien::timeline::audioClipLevel;
     std::array<std::atomic<bool>, 16> steps{};
     std::array<std::atomic<int>, 16> stepPitches{};
     std::array<std::atomic<int>, 16> stepVelocities{};

@@ -227,6 +227,9 @@ struct MeterMap {
 
 // The shape of a fade (T1-08): gain against how far through the fade it is, 0..1, for a fade in. A fade out, and
 // the outgoing side of a crossfade, is the same shape mirrored, so equal-power stays equal-power both ways.
+// The level the engine plays an audio clip at before its own gain, fades and envelopes: headroom for the mix.
+inline constexpr float audioClipLevel = 0.5f;
+
 enum class FadeCurve : std::uint8_t { linear, equalPower, slow, fast, sCurve };
 inline constexpr int fadeCurveCount = 5;
 inline double fadeGain(FadeCurve curve, double x) noexcept {

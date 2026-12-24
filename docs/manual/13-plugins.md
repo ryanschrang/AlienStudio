@@ -115,6 +115,8 @@ ARA is an extension of the VST3 format. An ARA plugin, such as a pitch editor, r
 3. Right-click a clip and choose **Edit in ARA plug-in**. The plugin window opens with that clip selected.
 4. Edit the audio in the plugin and play the song.
 
+The clip gain, fades, and volume and pan envelopes apply to what the plugin plays. Where two of these clips crossfade, the new clip fades in but the end of the old clip is not played.
+
 The edits are saved with the project and are used in exports and when you freeze the track. ARA plugins always run in a separate process. If you delete all clips of a file and then undo it in the same session, the plugin's edits return.
 
 To turn the notes that the plugin has detected into MIDI, right-click the clip in the Song and choose **Notes from the plug-in to a new MIDI track**. Alien Studio waits for the plugin to finish its analysis, and then places the notes on a new track at the position of the audio clip. Audio longer than 16 bars of 4/4 becomes several MIDI clips. The new track has no instrument, so add one to hear the notes. One undo removes the track and its clips.

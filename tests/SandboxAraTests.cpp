@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     juce::AudioBuffer<float> block(2, PluginRuntime::blockSize);
     juce::MidiBuffer midi;
     // The largest difference from the take over one block at `position` (from silence when it is not due there).
-    const auto play = [&](juce::AudioProcessor& plugin, juce::int64 position, bool due) {
+    const auto play = [&](juce::AudioProcessor& plugin, juce::int64 position, bool due, float left = 1.0f, float right = 1.0f) {
         plugin.setPlayHead(&head);
         plugin.setNonRealtime(true);   // wait for the worker: a busy machine must not turn a block into silence
         head.at = position;
@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
         float worst = 0.0f;
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < block.getNumSamples(); ++i)
-                worst = std::max(worst, std::abs(block.getSample(c, i) - (due ? take.getSample(c, static_cast<int>(position) + i) : 0.0f)));
+                worst = std::max(worst, std::abs(block.getSample(c, i)
+                    - (due ? take.getSample(c, static_cast<int>(position) + i) * (c == 0 ? left : right) : 0.0f)));
         return worst;
     };
 
@@ -180,7 +181,32 @@ int main(int argc, char** argv) {
             check(published.regions[0].araRendered, "the plug-in's region is marked");
             check(!published.regions[1].araRendered, "a reversed region stays with the engine");
             check(!published.regions[2].araRendered, "and so does another track's");
-            check(play(*plugin, 4800, true) < 1.0e-4f, "and the plug-in renders it");
+            check(play(*plugin, 4800, true, 0.5f, 0.5f) < 1.0e-4f, "and the plug-in renders it, at the level the engine plays clips");
+
+            // The clip's gain, fades and envelopes are applied to what the plug-in renders.
+            auto shaped = timeline;
+            shaped.regions[0].gain = 0.5;
+            shaped.regions[0].panEnvelope = {{0, 0.5f}};   // half way right: the left side is halved
+            coordinator.apply(shaped, audioOf, {{0, sandboxed}}, names, errors);
+            check(play(*plugin, 4800, true, 0.125f, 0.25f) < 1.0e-4f, "the clip's gain and pan envelope are applied");
+            shaped = timeline;
+            shaped.regions[0].fadeIn = ticksPerBeat;   // half a second at 120 bpm
+            coordinator.apply(shaped, audioOf, {{0, sandboxed}}, names, errors);
+            const auto faded = [&](juce::int64 position) {
+                head.at = position;
+                block.clear();
+                plugin->processBlock(block, midi);
+                float worst = 0.0f;
+                for (int i = 0; i < block.getNumSamples(); ++i) {
+                    const auto at = static_cast<int>(position) + i;
+                    const auto level = 0.5f * std::min(1.0f, static_cast<float>(at) / 24000.0f);
+                    worst = std::max(worst, std::abs(block.getSample(0, i) - take.getSample(0, at) * level));
+                }
+                return worst;
+            };
+            check(faded(4800) < 1.0e-3f && faded(12000) < 1.0e-3f, "a fade-in rises across the rendered clip");
+            coordinator.apply(published = timeline, audioOf, {{0, sandboxed}}, names, errors);
+            check(play(*plugin, 4800, true, 0.5f, 0.5f) < 1.0e-4f, "and removing it takes the fade away");
             const auto notes = sandboxed->araNotes(1, why);
             check(!notes.empty() && notes.front().duration > 0.0, "its notes come back from the worker: " + why);
             check(files.getNumberOfChildFiles(juce::File::findFiles) == 1, "one file for the one source");
