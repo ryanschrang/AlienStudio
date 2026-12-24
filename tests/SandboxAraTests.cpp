@@ -207,6 +207,34 @@ int main(int argc, char** argv) {
             check(faded(4800) < 1.0e-3f && faded(12000) < 1.0e-3f, "a fade-in rises across the rendered clip");
             coordinator.apply(published = timeline, audioOf, {{0, sandboxed}}, names, errors);
             check(play(*plugin, 4800, true, 0.5f, 0.5f) < 1.0e-4f, "and removing it takes the fade away");
+            // A crossfade between two rendered clips: the outgoing one plays on past its end, mirroring the incoming one.
+            {
+                auto crossed = timeline;
+                crossed.regions[0].length = ticksPerBeat;             // [0, 24000) samples
+                Region incoming = region;
+                incoming.id = 4; incoming.start = ticksPerBeat; incoming.crossfade = ticksPerBeat / 2;   // over 12000 samples
+                crossed.regions.push_back(incoming);
+                coordinator.apply(crossed, audioOf, {{0, sandboxed}}, names, errors);
+                check(errors.isEmpty() && crossed.regions[0].araRendered && crossed.regions[3].araRendered, "both sides of a crossfade are rendered " + errors);
+                const auto crossfaded = [&](juce::int64 position) {
+                    head.at = position;
+                    block.clear();
+                    plugin->processBlock(block, midi);
+                    float worst = 0.0f;
+                    for (int i = 0; i < block.getNumSamples(); ++i) {
+                        const auto at = static_cast<int>(position) + i;
+                        const double x = std::clamp((at - 24000) / 12000.0, 0.0, 1.0) * 1.5707963267948966;
+                        const auto in = at >= 24000 ? static_cast<float>(std::sin(x)) * take.getSample(0, at - 24000) : 0.0f;
+                        const auto out = at < 24000 ? take.getSample(0, at) : at < 36000 ? static_cast<float>(std::cos(x)) * take.getSample(0, at) : 0.0f;
+                        worst = std::max(worst, std::abs(block.getSample(0, i) - 0.5f * (in + out)));
+                    }
+                    return worst;
+                };
+                check(crossfaded(4800) < 1.0e-3f && crossfaded(26400) < 1.0e-3f && crossfaded(31200) < 1.0e-3f,
+                      "the outgoing clip's tail plays under the incoming clip");
+                check(crossfaded(40800) < 1.0e-3f, "and stops where the crossfade ends");
+            }
+            coordinator.apply(published = timeline, audioOf, {{0, sandboxed}}, names, errors);
             const auto notes = sandboxed->araNotes(1, why);
             check(!notes.empty() && notes.front().duration > 0.0, "its notes come back from the worker: " + why);
             check(files.getNumberOfChildFiles(juce::File::findFiles) == 1, "one file for the one source");

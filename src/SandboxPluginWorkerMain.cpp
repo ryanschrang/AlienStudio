@@ -64,6 +64,11 @@ struct AraSlot {
     std::vector<std::uint8_t> pending;   // saved ARA data waiting for the document it belongs to
     std::vector<ara::RegionLevel> levels;   // the clips' gain, fades and envelopes
     float gain{1.0f};
+    // A second instance of the plug-in, made when the track first crossfades, renders the outgoing tails.
+    juce::String description;
+    std::unique_ptr<juce::AudioProcessor> tail;
+    juce::AudioBuffer<float> tailWork;
+    std::vector<ara::RegionLevel> tailLevels;
     std::unique_ptr<ara::Session> session;
 
     bool bind(juce::AudioProcessor& plugin, juce::String& error) {
@@ -86,6 +91,7 @@ struct AraSlot {
             }
         session->apply(message.document);
         levels = message.levels;
+        tailLevels = message.tailLevels;
         gain = message.gain;
         // A source that has left the document is let go, so the host can delete its file.
         std::erase_if(audio, [&](const auto& held) {
@@ -96,6 +102,48 @@ struct AraSlot {
             pending.clear();
         }
         return true;
+    }
+    // With the audio stopped. A plug-in that will not run twice keeps its clips and loses only the tails.
+    void updateTail(juce::AudioProcessor& plugin, double sampleRate, int blockSize) {
+        if (tail == nullptr) {
+            if (tailLevels.empty()) return;
+            PluginState state;
+            state.descriptionXml = description;
+            juce::String error;
+            fault::Fault fault;
+            auto made = instantiatePlugin(state, false, sampleRate, error, &createVst3Instance, &fault, false);
+            auto* instance = dynamic_cast<juce::AudioPluginInstance*>(made.get());
+            if (instance == nullptr || !session->bind(*instance, 0, error, true)) {
+                std::cerr << "AlienPluginWorker: no crossfade tails: " << error << '\n';
+                return;
+            }
+            made->setPlayHead(&head);
+            tail = std::move(made);
+        }
+        juce::MemoryBlock settings;   // the insert's own settings; the edits are in the shared document
+        plugin.getStateInformation(settings);
+        if (!settings.isEmpty()) tail->setStateInformation(settings.getData(), static_cast<int>(settings.getSize()));
+        prepareTail(sampleRate, blockSize);
+    }
+    void prepareTail(double sampleRate, int blockSize) {
+        if (tail == nullptr) return;
+        tailWork.setSize(std::max({2, tail->getTotalNumInputChannels(), tail->getTotalNumOutputChannels()}), blockSize, false, false, true);
+        tail->setNonRealtime(false);
+        tail->prepareToPlay(sampleRate, blockSize);
+    }
+    void releaseTail() { if (tail != nullptr) tail->releaseResources(); }
+    // Audio thread: adds the tails to `planar`, which holds `channels` runs of `frames`.
+    void addTail(float* planar, int channels, int frames) {
+        if (tail == nullptr || tailLevels.empty() || channels <= 0) return;
+        if (tailWork.getNumSamples() < frames) tailWork.setSize(tailWork.getNumChannels(), frames, false, false, true);
+        tailWork.clear();
+        juce::MidiBuffer none;
+        tail->processBlock(tailWork, none);
+        if (tail->getTotalNumOutputChannels() == 1) tailWork.copyFrom(1, 0, tailWork, 0, 0, frames);
+        ara::applyLevels(tailLevels, 0.0f, static_cast<double>(head.now.samples) / head.rate, 1.0 / head.rate,
+                         tailWork.getWritePointer(0), channels > 1 ? tailWork.getWritePointer(1) : nullptr, frames);
+        for (int c = 0; c < std::min(channels, 2); ++c)
+            juce::FloatVectorOperations::add(planar + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), tailWork.getReadPointer(c), frames);
     }
     std::vector<std::uint8_t> archive() {
         if (!pending.empty()) return pending;
@@ -109,7 +157,14 @@ struct AraSlot {
             if (auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin)) session->select(*instance, region);
     }
     // Before the instance it is bound to goes, which must be released by now.
-    void reset() { session.reset(); audio.clear(); pending.clear(); levels.clear(); gain = 1.0f; bound = false; }
+    void reset() {
+        if (tail != nullptr) {
+            tail->releaseResources();
+            session->unbind(static_cast<juce::AudioPluginInstance&>(*tail));
+            tail.reset();
+        }
+        session.reset(); audio.clear(); pending.clear(); levels.clear(); tailLevels.clear(); gain = 1.0f; bound = false;
+    }
 #else
     void select(juce::AudioProcessor&, std::uint32_t) {}
     void reset() {}
@@ -196,6 +251,7 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                     std::_Exit(4);
                 }
                 if (!ok) { replyError(channel, error); araSlot.reset(); plugin.reset(); continue; }
+                araSlot.description = state.descriptionXml;
                 araSlot.pending = std::move(saved.archive);
                #else
                 replyError(channel, "This build cannot host ARA");
@@ -244,9 +300,12 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             bool ok = false;
             if (!fault::guarded([&] {
                     // A renderer's regions change only while it is not processing.
-                    if (prepared) plugin->releaseResources();
+                    if (prepared) { plugin->releaseResources(); araSlot.releaseTail(); }
                     ok = araSlot.apply(*message, error);
-                    if (prepared) plugin->prepareToPlay(sampleRate, blockSize);
+                    if (prepared) {
+                        plugin->prepareToPlay(sampleRate, blockSize);
+                        araSlot.updateTail(*plugin, sampleRate, blockSize);
+                    }
                 }, fault)) {
                 replyError(channel, "Plugin crashed while editing the ARA document (" + juce::String(fault::describe(fault)) + ")");
                 std::_Exit(4);
@@ -308,6 +367,12 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 if (prepared) plugin->releaseResources();
                 plugin->setNonRealtime(false);
                 plugin->prepareToPlay(sampleRate, blockSize);
+               #if JUCE_PLUGINHOST_ARA
+                if (araSlot.bound) {
+                    araSlot.releaseTail();
+                    araSlot.updateTail(*plugin, sampleRate, blockSize);
+                }
+               #endif
             }, fault);
             if (!ok) {
                 replyError(channel, "Plugin crashed while preparing (" + juce::String(fault::describe(fault)) + ")");
@@ -433,6 +498,7 @@ int workerMain(const std::string& channelName) {
             if (araSlot.bound && channels > 0)
                 ara::applyLevels(araSlot.levels, araSlot.gain, static_cast<double>(araSlot.head.now.samples) / araSlot.head.rate, 1.0 / araSlot.head.rate,
                                  planar.data(), channels > 1 ? planar.data() + frames : nullptr, frames);
+            if (araSlot.bound && !fault::guarded([&] { araSlot.addTail(planar.data(), channels, frames); }, fault)) std::_Exit(4);
            #endif
             // An ARA renderer replaces its input with the regions it was given. What the host still plays itself (a warped
             // clip, monitoring) arrives as that input, so it is added back.
