@@ -12,7 +12,7 @@ class ScriptConsole final : public juce::Component {
 public:
     explicit ScriptConsole(std::function<ProjectController*()> getProject)
         : project(std::move(getProject)) {
-        instructions.setText("Open or paste a script, preview its changes, then apply them in one undo step.",
+        instructions.setText("Open or paste a JSON or JavaScript script, preview its changes, then apply them in one undo step.",
                              juce::dontSendNotification);
         source.setMultiLine(true);
         source.setReturnKeyStartsNewLine(true);
@@ -204,7 +204,7 @@ private:
         if (fileDialogBusy()) return;
         open.setEnabled(false);
         save.setEnabled(false);
-        chooser = std::make_unique<juce::FileChooser>("Open Alien Studio script", juce::File{}, "*.alienscript;*.json");
+        chooser = std::make_unique<juce::FileChooser>("Open Alien Studio script", juce::File{}, "*.alienscript;*.js;*.json");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
                 if (!safe) return;
@@ -224,7 +224,7 @@ private:
         if (fileDialogBusy()) return;
         open.setEnabled(false);
         save.setEnabled(false);
-        chooser = std::make_unique<juce::FileChooser>("Save Alien Studio script", juce::File{}, "*.alienscript;*.json");
+        chooser = std::make_unique<juce::FileChooser>("Save Alien Studio script", juce::File{}, "*.alienscript;*.js;*.json");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
             [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
@@ -233,7 +233,7 @@ private:
                 safe->save.setEnabled(true);
                 auto file = dialog.getResult();
                 if (file == juce::File{}) return;
-                if (file.getFileExtension().isEmpty()) file = file.withFileExtension("alienscript");
+                if (file.getFileExtension().isEmpty()) file = file.withFileExtension(script::isJavaScript(safe->source.getText()) ? "js" : "alienscript");
                 const auto result = script::writeScriptFile(file, safe->source.getText());
                 safe->output.setText(result.wasOk() ? ("Saved " + file.getFileName()) : result.getErrorMessage(), false);
             });
@@ -244,6 +244,9 @@ private:
         menu.addItem(1, "Session setup (tracks, scene, clip)");
         menu.addItem(2, "Rename, pan and tempo");
         menu.addItem(3, "MIDI device and controller map");
+        menu.addSeparator();
+        menu.addItem(4, "JavaScript: drum pattern");
+        menu.addItem(5, "JavaScript: number, pan and colour the tracks");
         menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&examples),
             [safe = juce::Component::SafePointer<ScriptConsole>(this)](int selected) {
                 if (!safe || selected == 0) return;
@@ -251,6 +254,8 @@ private:
                 if (selected == 1) text = exampleSessionSetup();
                 else if (selected == 2) text = exampleRenameTrack();
                 else if (selected == 3) text = exampleMidiExtension();
+                else if (selected == 4) text = script::exampleDrumPatternProgram();
+                else if (selected == 5) text = script::exampleTrackSetupProgram();
                 safe->source.setText(text, false);
                 safe->invalidateReview("Example loaded. Preview it before applying.");
             });
