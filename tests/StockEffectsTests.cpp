@@ -1388,6 +1388,124 @@ static void denoiseTests() {
     check(!static_cast<stock::DenoiseEffect&>(*fresh).denoiser().hasProfile() && editor->note().startsWith("Nothing learned"), "Forget drops the noise");
 }
 
+// ---- The Silencers: the Compressor's skin -----------------------------------------
+static void compressorLevelTests() {
+    auto e = make("compressor");
+    auto& comp = dynamic_cast<stock::CompressorEffect&>(*e);
+    check(!comp.takeLevels().fresh, "no levels before any sound has been through the compressor");
+    setParam(*e, stock::comp::threshold, -30); setParam(*e, stock::comp::ratio, 10); setParam(*e, stock::comp::knee, 0);
+    setParam(*e, stock::comp::attack, 1);
+    auto l = sine(1000, 0.5, 48000), r = std::vector<float>(48000, 0.0f); // the louder side counts
+    process(*e, l, r);
+    comp.takeLevels();                                    // drops the attack at the start
+    auto l2 = sine(1000, 0.5, 4096), r2 = std::vector<float>(4096, 0.0f);
+    process(*e, l2, r2, 64);                              // many short blocks between two reads
+    const auto levels = comp.takeLevels();
+    check(levels.fresh, "levels are fresh after a block");
+    checkNear(levels.input, 0.5, 0.001, "input level is the peak of everything since the last read");
+    checkNear(levels.output, peak(l2, 0, 4096), 1e-6, "output level is the peak of what the compressor sent out");
+    check(levels.output > 0.0f && levels.output < levels.input * 0.6f, "a compressed signal reads lower going out than coming in");
+    const auto after = comp.takeLevels();
+    check(!after.fresh && after.input == 0.0f && after.output == 0.0f, "reading the levels starts the next reading from nothing");
+}
+
+static void compressorSkinTests() {
+    namespace skin = stock::silencers;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    // The window opens at full size where it fits, and shrinks to fit a smaller screen.
+    checkNear(skin::scaleFor({0, 0, 1920, 1040}), 1.0, 1e-6, "full size on a 1920 x 1080 screen");
+    for (const auto screen : {juce::Rectangle<int>(0, 0, 1366, 728), juce::Rectangle<int>(0, 0, 1280, 680), juce::Rectangle<int>(0, 0, 1024, 728)}) {
+        const auto size = skin::sizeFor(skin::scaleFor(screen));
+        check(size.x + 16 <= screen.getWidth() && size.y + 28 + 40 <= screen.getHeight(),
+              "the window, its title bar and the MIDI Learn bar fit a " + std::to_string(screen.getWidth()) + " wide screen");
+        check(size.x >= 700, "...without becoming tiny");
+    }
+    check(skin::sizeFor(skin::scaleFor({0, 0, 300, 200})).x >= 700, "a nonsense screen size cannot collapse the window");
+    // The tie: one stripe per dB held back.
+    check(skin::litStripes(0.0) == 0 && skin::litStripes(5.2) == 5 && skin::litStripes(60.0) == skin::stripes, "one tie stripe lights per dB held back");
+    // Read-outs: rounded to the places asked for, and nothing held back is not "minus nothing".
+    check(stock::station::decibels(-27.84, 0) == ui::utf8("\xe2\x80\x93" "28") && stock::station::decibels(-27.84, 1) == ui::utf8("\xe2\x80\x93" "27.8")
+              && stock::station::decibels(-0.04, 1) == "0.0" && stock::station::decibels(-0.4, 0) == "0", "levels are rounded for reading");
+    // The needles: quiet at the left stop, louder further right, never off the dial.
+    check(skin::needleFor(0.0) == 0.0f && skin::needleFor(100.0) == 1.0f, "needles stay on the dial");
+    check(skin::needleFor(0.1) < skin::needleFor(0.2) && skin::needleFor(0.2) < skin::needleFor(0.9), "a louder sound moves the needle further");
+
+    const std::pair<const char*, ui::Palette> themes[]{{"graphite", ui::graphitePalette()}, {"midnight", ui::midnightPalette()},
+        {"nebula", ui::nebulaPalette()}, {"roswell", ui::roswellPalette()}, {"oled", ui::deepSpaceOledPalette()}, {"analog", ui::analog1984Palette()},
+        {"outrun", ui::outrunSynthwavePalette()}, {"frost", ui::frostStudioPalette()}, {"light", ui::lightPalette()}};
+    for (const auto& [name, palette] : themes) {   // High contrast never shows this face
+        namespace station = stock::station;
+        ui::applyPalette(palette);
+        for (const auto colour : {ui::colours::warning, ui::colours::accent, ui::colours::text})
+            for (const auto behind : {station::plate(), station::screen()})
+                check(ui::contrastRatio(station::readable(colour, behind), behind) >= 4.5, std::string("lettering on the panels and screens is readable: ") + name);
+        check(ui::relativeLuminance(station::screen()) < 0.05, std::string("the screens stay dark: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+
+    auto e = make("compressor");
+    setParam(*e, stock::comp::threshold, -30); setParam(*e, stock::comp::ratio, 10);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::CompressorEditor*>(standard.get()) != nullptr, "the standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::SilencersEditor*>(editor.get());
+    check(panel != nullptr, "The Silencers opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 7, "every compressor setting has a knob");
+    for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+        const auto r = panel->knob(k).getBounds();
+        check(panel->getLocalBounds().contains(r) && r.getWidth() >= 40 && r.getHeight() >= 60, "a knob is inside the window and large enough");
+        for (std::size_t other = 0; other < k; ++other) check(!r.intersects(panel->knob(other).getBounds()), "knobs do not overlap");
+        const auto& slider = panel->knob(k).slider;
+        const auto lettering = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+        check(juce::GlyphArrangement::getStringWidth(lettering, slider.getName().toUpperCase()) <= static_cast<float>(r.getWidth()),
+              "a knob's whole name is shown: " + slider.getName().toStdString());
+    }
+    check(panel->needle(0) == 0.0f && panel->needle(1) == 0.0f && panel->litStripes() == 0, "the skin is at rest before any sound");
+    for (int tick = 0; tick < 60; ++tick) {
+        auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters();
+    }
+    checkNear(panel->needle(0), skin::needleFor(0.5), 0.02, "the left lens shows the level coming in");
+    check(panel->needle(1) > 0.0f && panel->needle(1) < panel->needle(0) - 0.05f, "the right lens shows the lower level going out");
+    check(panel->litStripes() >= 8, "the tie lights up while the sound is held back");
+    for (int tick = 0; tick < 150; ++tick) panel->refreshFromParameters(); // audio stopped, or the effect was bypassed
+    check(panel->needle(0) < 0.01f && panel->needle(1) < 0.01f && panel->litStripes() == 0, "needles and tie fall back when no sound arrives");
+
+    // The skin follows the app theme, also while its window is open.
+    const auto frame = [&] { return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f).getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    panel->refreshFromParameters();
+    const auto outrun = frame();
+    check(outrun != graphite && outrun.getRed() > outrun.getGreen() + 5, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == ui::colours::warning, "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) { // pictures of every theme, for a person to look at
+        setParam(*e, stock::comp::threshold, -24); setParam(*e, stock::comp::ratio, 4); setParam(*e, stock::comp::makeup, 4);
+        for (const auto& [name, palette] : themes) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 40; ++tick) { auto l = sine(1000, 0.35, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+            const auto picture = panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f);
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("silencers-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(picture, out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1411,6 +1529,8 @@ int main() {
     silentAutomationTests();
     hostTests();
     editorTests();
+    compressorLevelTests();
+    compressorSkinTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();

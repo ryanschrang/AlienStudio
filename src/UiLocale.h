@@ -185,6 +185,7 @@ enum class Id {
     appearanceClear,
     appearanceWheel,
     appearanceEditorTabs,
+    appearanceStationFaces,
     appearanceResetShortcuts,
     appearanceNoteColours,
     appearanceDefaultNoteColours,
@@ -355,6 +356,7 @@ inline const char* english(Id id) {
         case Id::appearanceClear: return "Clear";
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
         case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
+        case Id::appearanceStationFaces: return "Field Station look for stock effects that have one";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceNoteColours: return "Note colours";
         case Id::appearanceDefaultNoteColours: return "Default note colours";
@@ -516,6 +518,7 @@ inline const char* spanish(Id id) {
         case Id::appearanceClear: return "Quitar";
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
+        case Id::appearanceStationFaces: return "Aspecto Field Station en los efectos propios que lo tengan";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceNoteColours: return "Colores de las notas";
         case Id::appearanceDefaultNoteColours: return "Colores predeterminados";

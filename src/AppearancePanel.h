@@ -46,6 +46,9 @@ public:
         addAndMakeVisible(editorTabs);
         editorTabs.setToggleState(appearance.tabbedPluginEditors, juce::dontSendNotification);
         editorTabs.onClick = [this] { appearance.tabbedPluginEditors = editorTabs.getToggleState(); publish({}); };
+        addAndMakeVisible(stationFaces);
+        stationFaces.setToggleState(appearance.stationFaces, juce::dontSendNotification);
+        stationFaces.onClick = [this] { appearance.stationFaces = stationFaces.getToggleState(); publish(locale::tr(locale::Id::appearanceStatusSaved)); };
         addAndMakeVisible(noteColoursLabel);
         for (int i = 0; i < 12; ++i) {
             auto& swatch = noteSwatches[static_cast<std::size_t>(i)];
@@ -84,7 +87,7 @@ public:
         if (resolved.usedFallback) status.setText(locale::tr(locale::Id::appearanceStatusFallback), juce::dontSendNotification);
         else status.setText(locale::tr(locale::Id::appearanceStatusSaved), juce::dontSendNotification);
         setWantsKeyboardFocus(true);
-        setSize(560, 564);
+        setSize(560, 592);
     }
 
     // A colour for one note name (0 is C), or the default again.
@@ -95,6 +98,7 @@ public:
         publish(locale::tr(locale::Id::appearanceStatusSaved));
     }
     juce::Button& resetNoteColoursButton() noexcept { return resetNoteColours; }
+    juce::Button& stationFacesButton() noexcept { return stationFaces; }
     const juce::ComboBox& themeBox() const noexcept { return theme; }
     const juce::ComboBox& languageBox() const noexcept { return language; }
 
@@ -132,6 +136,7 @@ public:
         area.removeFromTop(8);
         wheel.setBounds(area.removeFromTop(28));
         editorTabs.setBounds(area.removeFromTop(28));
+        stationFaces.setBounds(area.removeFromTop(28));
         area.removeFromTop(4);
         row = area.removeFromTop(28);
         resetNoteColours.setBounds(row.removeFromRight(160));
@@ -245,6 +250,8 @@ private:
         clearKey.setName(locale::tr(locale::Id::appearanceClear));
         editorTabs.setButtonText(locale::tr(locale::Id::appearanceEditorTabs));
         editorTabs.setName(locale::tr(locale::Id::appearanceEditorTabs));
+        stationFaces.setButtonText(locale::tr(locale::Id::appearanceStationFaces));
+        stationFaces.setName(locale::tr(locale::Id::appearanceStationFaces));
         wheel.setButtonText(locale::tr(locale::Id::appearanceWheel));
         wheel.setName(locale::tr(locale::Id::appearanceWheel));
         resetKeys.setButtonText(locale::tr(locale::Id::appearanceResetShortcuts));
@@ -392,6 +399,7 @@ private:
     juce::ComboBox language, theme, scale;
     juce::ToggleButton wheel;   // REQ-14
     juce::ToggleButton editorTabs;   // REQ-15
+    juce::ToggleButton stationFaces;
     juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys, resetNoteColours;
     juce::ListBox list;
     std::unique_ptr<juce::FileChooser> chooser;

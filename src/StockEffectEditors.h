@@ -3,6 +3,7 @@
 // effects' host parameters, so dragging, typing a value, double-clicking to reset
 // and (soon) automation all go through the same parameters the audio thread reads.
 #include "StockEffects.h"
+#include "SilencersSkin.h"
 #include "StudioTheme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -35,12 +36,15 @@ public:
         if (!slider.isMouseButtonDown()) slider.setValue(plainValue(*bound), juce::dontSendNotification);
     }
     void setEnabledLook(bool on) { slider.setEnabled(on); }
+    // For a Field Station face: `look` draws the whole control, its name included. The owner clears the knobs first.
+    void wear(juce::LookAndFeel& look) { captionHeight = 0; slider.setLookAndFeel(&look); }
     void paint(juce::Graphics& g) override {
-        ui::drawCaption(g, caption, getLocalBounds().removeFromTop(14), slider.isEnabled() ? ui::colours::textDim : ui::colours::textFaint,
+        if (captionHeight > 0) ui::drawCaption(g, caption, getLocalBounds().removeFromTop(14), slider.isEnabled() ? ui::colours::textDim : ui::colours::textFaint,
                         juce::Justification::centred);
     }
-    void resized() override { slider.setBounds(getLocalBounds().withTrimmedTop(14)); }
+    void resized() override { slider.setBounds(getLocalBounds().withTrimmedTop(captionHeight)); }
 private:
+    int captionHeight{14};
     juce::String caption;
     juce::RangedAudioParameter* bound{};
     std::unique_ptr<Attachments::SliderAttachment> attachment;
@@ -397,6 +401,137 @@ public:
 private:
     TransferCurve curve;
     ReductionMeter meter;
+};
+
+// The Silencers' screen: the compressor's curve, with a dot at the level going through now.
+class SilencersCurve final : public juce::Component {
+public:
+    explicit SilencersCurve(CompressorEffect& e) : compressor(e) { setInterceptsMouseClicks(false, false); }
+    void showLevels(double inDb, double outDb, bool audible) { in = inDb; out = outDb; dot = audible; }
+    void paint(juce::Graphics& g) override {
+        const float scale = static_cast<float>(getHeight()) / silencers::curveArea.getHeight();
+        auto plot = getLocalBounds().toFloat().reduced(12.0f * scale);
+        const auto labels = plot.removeFromBottom(16.0f * scale);
+        const auto s = compressor.settings();
+        const auto place = [&](double inputDb, double outputDb) {
+            const auto part = [](double db) { return static_cast<float>((std::clamp(db, -60.0, 0.0) + 60.0) / 60.0); };
+            return juce::Point<float>(plot.getX() + part(inputDb) * plot.getWidth(), plot.getBottom() - part(outputDb) * plot.getHeight());
+        };
+        const auto lit = silencers::warm(), ink = ui::colours::lcdText;
+        g.setColour(ink.withMultipliedAlpha(0.12f));
+        for (double db = -60; db <= 0; db += 12) {
+            g.fillRect(place(db, 0).x, plot.getY(), 1.0f, plot.getHeight());
+            g.fillRect(plot.getX(), place(0, db).y, plot.getWidth(), 1.0f);
+        }
+        const float dashes[]{3.0f, 4.0f};
+        g.setColour(ink.withMultipliedAlpha(0.45f));
+        g.drawDashedLine({place(-60, -60), place(0, 0)}, dashes, 2, 1.0f);               // 1:1
+        g.setColour(lit.withMultipliedAlpha(0.6f));
+        g.drawDashedLine({place(s.thresholdDb, 0), place(s.thresholdDb, -60)}, dashes, 2, 1.0f);
+        juce::Path curve;
+        for (int i = 0; i <= 120; ++i) {
+            const double from = -60.0 + i * 0.5;
+            const auto point = place(from, from - dsp::compressorReductionDb(from, s.thresholdDb, s.ratio, s.kneeDb) + s.makeupDb);
+            if (i == 0) curve.startNewSubPath(point); else curve.lineTo(point);
+        }
+        station::glow(g, curve, lit, 0.05f, 14.0f * scale);
+        g.setColour(lit);
+        g.strokePath(curve, juce::PathStrokeType(juce::jmax(1.5f, 2.6f * scale), juce::PathStrokeType::curved));
+        if (dot) {
+            const auto spot = juce::Rectangle<float>(12.0f * scale, 12.0f * scale).withCentre(place(in, out));
+            g.setColour(ink);
+            g.fillEllipse(spot);
+            g.setColour(lit);
+            g.drawEllipse(spot, 2.5f * scale);
+        }
+        const float half = 22.0f * scale;
+        const auto mark = juce::Rectangle<float>(2.0f * half, labels.getHeight())
+                              .withCentre({juce::jlimit(labels.getX() + half, labels.getRight() - half, place(s.thresholdDb, 0).x), labels.getCentreY() + 3.0f * scale});
+        station::write(g, station::decibels(s.thresholdDb, 0), mark, 14.0f * scale, lit, juce::Justification::centred, false, 0.02f);
+        if (mark.getRight() < labels.getRight() - 36.0f * scale)
+            station::write(g, "0 dB", labels.translated(0.0f, 3.0f * scale), 14.0f * scale, ink, juce::Justification::centredRight, false, 0.02f);
+    }
+private:
+    CompressorEffect& compressor;
+    double in{-60.0}, out{-60.0};
+    bool dot{};
+};
+
+// The Compressor's Field Station face (SilencersSkin.h): the sunglasses show the level going in and out, the tie
+// what is held back.
+class SilencersEditor final : public EffectEditor {
+public:
+    explicit SilencersEditor(CompressorEffect& e) : SilencersEditor(e, silencers::sizeFor(silencers::scaleFor(station::Board::screenArea()))) {}
+    ~SilencersEditor() override { stopTimer(); knobs.clear(); }   // they wear knobLook, which goes before the base class does
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { silencers::paintStill(still, effect.getName()); });
+        silencers::paintLive(g, board, needles, heldBack, shownThreshold);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        const auto cell = [this](std::size_t i, float x, float y, float w, float h, float value) {
+            knobs[i]->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, juce::roundToInt(w * board.scale), juce::jmax(14, juce::roundToInt(value * board.scale)));
+            knobs[i]->setBounds(board.place(x, y, w, h));
+        };
+        cell(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); cell(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        cell(2, 35.0f, 422.0f, 118.0f, 168.0f, 22.0f); cell(3, 153.0f, 422.0f, 118.0f, 168.0f, 22.0f);
+        for (std::size_t i = 0; i < 3; ++i) cell(4 + i, 917.0f + 87.0f * static_cast<float>(i), 140.0f, 87.0f, 126.0f, 18.0f);
+        const auto& c = silencers::curveArea;
+        curve.setBounds(board.place(c.getX(), c.getY(), c.getWidth(), c.getHeight()));
+    }
+    void tick() override {
+        auto& compressor = static_cast<CompressorEffect&>(effect);
+        if (const auto now = compressor.takeLevels(); now.fresh) {
+            quietTicks = 0;
+            wanted = {silencers::needleFor(now.input), silencers::needleFor(now.output)};
+            wantedHeldBack = compressor.gainReductionDb();
+        } else if (++quietTicks > patience) { wanted = {}; wantedHeldBack = 0.0; }
+        const auto redraw = [this](juce::Rectangle<float> r) { repaint(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()).expanded(1)); };
+        const auto before = needles;
+        const double heldBefore = heldBack, thresholdBefore = shownThreshold;
+        for (std::size_t i = 0; i < needles.size(); ++i) needles[i] = static_cast<float>(settle(needles[i], wanted[i]));
+        heldBack = settle(heldBack, wantedHeldBack);
+        shownThreshold = compressor.settings().thresholdDb;
+        if (before != needles) redraw({460.0f, 280.0f, 280.0f, 75.0f});
+        if (heldBefore != heldBack) { redraw({570.0f, 478.0f, 60.0f, 154.0f}); redraw(silencers::heldBack); }
+        if (thresholdBefore != shownThreshold) redraw({40.0f, 660.0f, 520.0f, 36.0f});
+        curve.showLevels(silencers::needleDb(needles[0]), silencers::needleDb(needles[1]), needles[0] > 0.01f);
+        curve.repaint();
+        if (accent != ui::colours::warning) {   // the theme changed while the window was open
+            accent = ui::colours::warning;
+            for (auto& k : knobs) {
+                k->slider.setColour(juce::Slider::rotarySliderFillColourId, accent);
+                k->slider.sendLookAndFeelChange();   // the value under it takes the new colour too
+            }
+            repaint();
+        }
+    }
+    float needle(int side) const noexcept { return needles[static_cast<std::size_t>(side)]; }
+    int litStripes() const noexcept { return silencers::litStripes(heldBack); }
+private:
+    static constexpr int patience = 10;   // a third of a second, longer than any audio block
+    SilencersEditor(CompressorEffect& e, juce::Point<int> size)
+        : EffectEditor(e, ui::colours::warning, size.x, size.y), curve(e), shownThreshold(e.settings().thresholdDb) {
+        setOpaque(true);
+        addAndMakeVisible(curve);
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {comp::threshold, "Threshold"}, {comp::ratio, "Ratio"}, {comp::attack, "Attack"}, {comp::release, "Release"},
+                 {comp::knee, "Knee"}, {comp::makeup, "Make-up"}, {comp::mix, "Mix"}})
+            addKnob(id, name).wear(knobLook);
+        finishSetup();
+    }
+    // Quick up, slow down, and exactly on target in the end so a still meter stops repainting.
+    static double settle(double shown, double target) {
+        const double next = shown + (target - shown) * (target > shown ? 0.5 : 0.15);
+        return std::abs(next - target) < 0.002 ? target : next;
+    }
+    station::KnobLook knobLook;
+    station::Picture picture;
+    station::Board board;
+    SilencersCurve curve;
+    std::array<float, 2> needles{}, wanted{};
+    double heldBack{}, wantedHeldBack{}, shownThreshold{};
+    int quietTicks{};
 };
 
 // ---- Gate ------------------------------------------------------------------------------
@@ -1436,7 +1571,10 @@ private:
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) return new EqEditor(static_cast<EqEffect&>(effect));
-    if (id == catalog[1].id) return new CompressorEditor(static_cast<CompressorEffect&>(effect));
+    if (id == catalog[1].id) {
+        if (ui::stationFaces) return new SilencersEditor(static_cast<CompressorEffect&>(effect));
+        return new CompressorEditor(static_cast<CompressorEffect&>(effect));
+    }
     if (id == catalog[2].id) return new ReverbEditor(static_cast<ReverbEffect&>(effect));
     if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
     if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
