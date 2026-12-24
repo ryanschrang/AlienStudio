@@ -7,6 +7,7 @@
 #include "SongMidiTake.h"
 #include "ProjectDocument.h"
 #include "PluginVersions.h"
+#include "ProjectBackup.h"
 #include "PerformanceRecording.h"
 #include "Resynthesis.h"
 #include "SceneCommands.h"
@@ -251,6 +252,17 @@ public:
     static bool keepProjectVersion(const juce::File& project, const SessionProjectData& data, juce::String& error);
     // Open a kept version of the open project in its place, unsaved: saving writes it over the project.
     void openVersion(const juce::File& version);
+    // CLOUD-01 backup folder (opt-in) -------------------------------------
+    // Each successful save is then also copied there by a worker of its own (ProjectBackup.h), so it holds nothing up.
+    // A backup that fails or is cut short by quitting never undoes the save; it is remembered and made up for at the
+    // next save or start. The folder is an app setting, kept beside the autosave.
+    static juce::File backupSettingsFile() { return recoveryDirectory().getChildFile("Backup.json"); }
+    static juce::File backupFolder();   // none: off
+    static bool setBackupFolder(const juce::File& folder);
+    void backUpSaved();     // the open project's file, as it is
+    void backUpNow();       // the same, but saves first when there is something to save
+    void resumeBackups();   // at start: what the last session left waiting
+    bool isBackingUp() const noexcept { return backingUp != juce::File{} || !backupQueue.empty(); }
     void publishSharedSnapshot(const juce::File& folder);
     void openSharedSnapshot(const juce::File& file);
 
@@ -1152,6 +1164,16 @@ private:
     std::uint64_t unreachableFence{};
     std::uint32_t unreachableSweptAt{};
     bool unreachableSwept{};
+    enum class BackupSays { afterSave, alone, onlyProblems };   // what the status line gets
+    void queueBackup(const juce::File& project, BackupSays says);
+    void startNextBackup();
+    void finishBackup(const juce::File& project, const project_backup::Result& result);
+    struct WaitingBackup { juce::File project; BackupSays says{}; };
+    std::vector<WaitingBackup> backupQueue;   // CLOUD-01, each project once
+    juce::File backingUp;
+    BackupSays backupSays{};
+    std::atomic<bool> backupCancelled{};
+    juce::ThreadPool backupPool{1};
     juce::ThreadPool pool{1};
     std::unique_ptr<project_preview::OpenDialogPreview> openPreview;   // REQ-25: outlives the chooser that shows it
     std::unique_ptr<juce::FileChooser> audioFileChooser, projectFileChooser;
