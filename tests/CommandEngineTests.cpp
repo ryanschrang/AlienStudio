@@ -1307,6 +1307,65 @@ static void userScriptChecks() {
     require(controller.undo() && !step().on, "undo restores the previous rack step");
 }
 
+// EXT-01: JavaScript programs. ScriptHostTests covers the language host; these cover what reaches the project.
+static void userProgramChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::script::UserScript script;
+    require(alien::script::isJavaScript("  run('A')") && !alien::script::isJavaScript(" \n{\"version\":1}") && !alien::script::isJavaScript("  "),
+            "a source that starts with { is JSON");
+
+    const auto nameBefore = controller.document().tracks[0].name;
+    const auto review = script.preview(controller, "log('tracks:', project.tracks.length);\n"
+        "project.tracks.forEach((t, track) => run('SetTrackPan', { track, pan: -0.5 }));\nrun('RenameTrack', { track: 0, name: 'From JS' });");
+    require(review.canApply && review.text.startsWith("Log:\ntracks: " + juce::String(controller.document().trackCount()))
+            && review.text.contains("From JS") && controller.document().tracks[0].name == nameBefore && !controller.canUndo(),
+            "a program previews its log and commands and changes nothing");
+    require(script.apply(controller).changed && controller.document().tracks[0].name == "From JS" && controller.undoLabel() == "Run script"
+            && std::all_of(controller.document().tracks.begin(), controller.document().tracks.end(), [](const auto& t) { return t.settings.pan == -0.5f; }),
+            "a program applies as one action");
+    require(controller.undo() && controller.document().tracks[0].name == nameBefore && !controller.canUndo(), "one undo reverts a program");
+
+    // The same gate as JSON: the allowlist, the arguments and the depth are checked on what the program returns.
+    const auto refusedWith = [&](const char* program, const char* part) {
+        const auto r = script.preview(controller, program);
+        require(!r.canApply && r.text.contains(part) && !script.apply(controller).ok, part);
+    };
+    refusedWith("run('SetRackChannelPlugin', {});", "Command 1: This command is outside the Script Console API.");
+    refusedWith("run('SetTempo', { bpm: 124 }); run('SetTrackPan', { track: 99, pan: 0 });", "Command 2:");
+    refusedWith("run('SetTempo', { bpm: [[[[[[1]]]]]] });", "shallow arguments");
+    refusedWith("Array.prototype.join = () => '{\"version\":1,\"commands\":[{\"command\":\"DeleteEverything\",\"args\":{}}]}'; run('SetTempo', { bpm: 124 });", "outside the Script Console API");
+    refusedWith("let x = 1;\nx.y.z;", "Line 2: TypeError");
+    refusedWith("log('hello');", "Log:\nhello\n\nThe script ran and asked for no changes.");
+    refusedWith("run('SetTempo', { bpm: project.tempo });", "leave the project unchanged");
+    refusedWith("for (let i = 0; i < 257; ++i) run('SetTempo', { bpm: 100 + i / 10 });", "up to 256 commands");
+    require(!script.preview(controller, "//" + juce::String::repeatedString("x", alien::script::maxBytes)).canApply, "a program has the script size limit");
+    require(script.preview(controller, "for (let i = 0; i < 256; ++i) run('SetTempo', { bpm: 100 + i / 10 });").canApply, "a program can run more commands than a JSON script");
+
+    // What a program sees.
+    auto& doc = controller.document();
+    require(cmd::CommandEngine(controller).execute(cmd::SetProjectScale{9, 1}).ok && cmd::CommandEngine(controller).execute(cmd::CreateClip{1, 2}).ok
+            && cmd::CommandEngine(controller).execute(cmd::SetRackStep{0, 2, 5, true}).ok, "program fixture");
+    const auto seen = juce::JSON::parse(alien::script::projectForPrograms(doc));
+    require(static_cast<double>(seen["tempo"]) == doc.bpm && static_cast<int>(seen["scale"]["root"]) == 9 && static_cast<int>(seen["scale"]["type"]) == 1
+            && seen["tracks"].size() == doc.trackCount() && seen["scenes"].size() == doc.sceneCount(), "a program sees the tempo, scale, tracks and scenes");
+    require(seen["tracks"][1]["clips"].size() == 1 && static_cast<int>(seen["tracks"][1]["clips"][0]["scene"]) == 2 && seen["tracks"][0]["clips"].size() == 0,
+            "...which clips there are");
+    require(seen["rack"]["channels"][2]["name"].toString() == juce::String(doc.channelRack.info[2].name) && seen["rack"]["patterns"][0]["steps"][2].size() == 1
+            && static_cast<int>(seen["rack"]["patterns"][0]["steps"][2][0]) == 5, "...and the rack's steps");
+
+    // Both examples run on a new project and do what they say.
+    const auto patterns = doc.channelRack.patternCount;
+    require(script.preview(controller, alien::script::exampleDrumPatternProgram()).canApply && script.apply(controller).changed
+            && doc.channelRack.patternCount == patterns + 1, "the drum example makes a pattern");
+    const auto& made = doc.channelRack.pattern(patterns);
+    require(made.steps[0][0].on && made.steps[0][12].on && !made.steps[0][1].on && made.steps[2][2].on && made.steps[1][4].on && !made.steps[1][0].on,
+            "...with a kick, hats and claps");
+    require(script.preview(controller, alien::script::exampleTrackSetupProgram()).canApply && script.apply(controller).changed
+            && doc.tracks[0].name.startsWith("01 ") && doc.tracks[1].name.startsWith("02 ") && doc.tracks[0].settings.pan < -0.39f, "the track example numbers and spreads the tracks");
+    std::cout << "PASS: user script programs" << std::endl;
+}
+
 static void userExtensionChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController controller(*engine);
@@ -1703,6 +1762,7 @@ int main() {
     noteChecks();
     padStretchChecks();
     userScriptChecks();
+    userProgramChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();
     pluginButtonTapChecks();

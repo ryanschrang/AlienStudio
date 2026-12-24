@@ -1,5 +1,6 @@
 #include "UserScript.h"
 #include "MidiFxPresets.h"
+#include "ScriptHost.h"
 #include <cstring>
 #include <iterator>
 
@@ -105,9 +106,10 @@ std::optional<command::Command> installMidiDevice(const juce::var& args, const P
 }
 
 command::Result parse(const juce::String& source, const ProjectDocument& project,
-                      std::vector<command::Command>& commands) {
+                      std::vector<command::Command>& commands, bool fromProgram) {
     const auto bytes = source.getNumBytesAsUTF8();
-    if (bytes > maxBytes) return refused("Scripts are limited to 64 KiB.");
+    if (bytes > static_cast<std::size_t>(fromProgram ? maxProgramOutputBytes : maxBytes))
+        return refused(fromProgram ? "The script asked for more than 512 KiB of commands." : "Scripts are limited to 64 KiB.");
     if (!boundedJson({source.toRawUTF8(), bytes}))
         return refused("Enter one JSON script object with shallow arguments and numbers of up to 18 digits.");
     juce::var value;
@@ -120,8 +122,8 @@ command::Result parse(const juce::String& source, const ProjectDocument& project
     if (root->getProperties().size() != 2 || !version.isInt() || static_cast<int>(version) != 1)
         return refused("Use a script object with version 1 and a commands array.");
     const auto* entries = root->getProperty("commands").getArray();
-    if (entries == nullptr || entries->isEmpty() || entries->size() > maxCommands)
-        return refused("A script must contain 1 to 64 commands.");
+    if (entries == nullptr || entries->isEmpty() || entries->size() > (fromProgram ? maxProgramCommands : maxCommands))
+        return refused(fromProgram ? "A script can run 1 to 256 commands." : "A script must contain 1 to 64 commands.");
 
     std::vector<command::Command> parsed;
     parsed.reserve(static_cast<std::size_t>(entries->size()));
@@ -179,6 +181,91 @@ juce::Result writeScriptFile(const juce::File& file, const juce::String& text) {
     return juce::Result::ok();
 }
 
+bool isJavaScript(const juce::String& source) {
+    const auto start = source.trimStart();
+    return start.isNotEmpty() && !start.startsWithChar('{');
+}
+
+juce::String projectForPrograms(const ProjectDocument& project) {
+    const auto object = [](std::initializer_list<std::pair<const char*, juce::var>> fields) {
+        auto* made = new juce::DynamicObject();
+        for (const auto& [name, value] : fields) made->setProperty(name, value);
+        return juce::var(made);
+    };
+    const auto text = [](const std::string& utf8) { return juce::String::fromUTF8(utf8.c_str(), static_cast<int>(utf8.size())); };
+    const auto number = [](float value) { return juce::var(std::round(static_cast<double>(value) * 1.0e6) / 1.0e6); };
+
+    juce::Array<juce::var> tracks, scenes, channels, patterns;
+    for (int t = 0; t < project.trackCount(); ++t) {
+        const auto& track = project.tracks[static_cast<std::size_t>(t)];
+        juce::Array<juce::var> clips;
+        for (int s = 0; s < project.sceneCount(); ++s)
+            if (const auto id = project.cellClip(t, s); project.library.clip(id) != nullptr)
+                clips.add(object({{"scene", s}, {"name", project.placementName(id.value)}}));
+        tracks.add(object({{"name", track.name}, {"gain", number(track.settings.gain)}, {"pan", number(track.settings.pan)},
+                           {"muted", track.settings.mute}, {"soloed", track.settings.solo}, {"armed", track.settings.armed},
+                           {"colour", track.colour}, {"clips", clips}}));
+    }
+    for (const auto& scene : project.scenes) scenes.add(object({{"name", scene.name}}));
+    const auto& rack = project.channelRack;
+    for (int c = 0; c < rack.channelCount; ++c) {
+        const auto& channel = rack.channels[static_cast<std::size_t>(c)];
+        channels.add(object({{"name", text(rack.info[static_cast<std::size_t>(c)].name)}, {"volume", number(channel.volume)},
+                             {"pan", number(channel.pan)}, {"muted", channel.mute}, {"soloed", channel.solo}}));
+    }
+    for (int p = 0; p < rack.patternCount; ++p) {
+        const auto& pattern = rack.pattern(p);
+        juce::Array<juce::var> rows;   // for each channel the steps that are on, or null when it plays piano roll notes
+        for (int c = 0; c < rack.channelCount; ++c) {
+            if (pattern.notes[static_cast<std::size_t>(c)] != nullptr) { rows.add(juce::var()); continue; }
+            juce::Array<juce::var> steps;
+            for (int s = 0; s < pattern.length; ++s)
+                if (pattern.steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(s)].on) steps.add(s);
+            rows.add(steps);
+        }
+        patterns.add(object({{"name", text(rack.patternNames[static_cast<std::size_t>(p)])}, {"length", pattern.length}, {"steps", rows}}));
+    }
+    const auto& scale = project.musicalScale;
+    return juce::JSON::toString(object({
+        {"tempo", project.bpm}, {"launchQuantization", project.launchQuantizationSteps}, {"masterGain", number(project.masterGain)},
+        {"scale", scale.defined ? object({{"root", scale.rootPitchClass}, {"type", static_cast<int>(scale.type)}}) : juce::var()},
+        {"tracks", tracks}, {"scenes", scenes},
+        {"rack", object({{"swing", number(rack.swing)}, {"channels", channels}, {"patterns", patterns}})}}), true);
+}
+
+juce::String exampleDrumPatternProgram() {
+    return R"js(// Makes a new rack pattern: kick on every beat, hats between them, and a clap on beats 2 and 4.
+const { channels, patterns } = project.rack;
+const find = word => channels.findIndex(channel => channel.name.toLowerCase().includes(word));
+const rows = [
+  { channel: find('kick'), plays: step => step % 4 === 0 },
+  { channel: find('hat'), plays: step => step % 4 === 2 },
+  { channel: find('clap'), plays: step => step % 8 === 4 },
+];
+
+const pattern = patterns.length;   // the new pattern comes after the ones there are
+run('CreateRackPattern');
+for (const { channel, plays } of rows) {
+  if (channel < 0) continue;       // no channel with that name
+  for (let step = 0; step < 16; ++step)
+    if (plays(step)) run('SetRackStep', { pattern, channel, step, on: true });
+}
+log('The pattern has', rows.filter(row => row.channel >= 0).length, 'rows.');
+)js";
+}
+
+juce::String exampleTrackSetupProgram() {
+    return R"js(// Numbers every track, spreads the tracks from left to right and gives each its own colour.
+const count = project.tracks.length;
+project.tracks.forEach((track, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  if (!/^\d\d /.test(track.name)) run('RenameTrack', { track: index, name: number + ' ' + track.name });
+  run('SetTrackPan', { track: index, pan: count > 1 ? (index / (count - 1) - 0.5) * 0.8 : 0 });
+  run('ColorTrack', { track: index, colour: index % 8 });
+});
+)js";
+}
+
 juce::String commandError(const command::Result& result) {
     return result.failedCommand < 0 ? result.error
         : "Command " + juce::String(result.failedCommand + 1) + ": " + result.error;
@@ -187,11 +274,13 @@ juce::String commandError(const command::Result& result) {
 juce::String describeSupportedCommands() {
     juce::StringArray lines;
     lines.add("Script Console API (version 1)");
-    lines.add(juce::String(static_cast<int>(std::size(supportedCommands))) + " allow-listed commands. Paste JSON, Preview, then Apply.");
+    lines.add(juce::String(static_cast<int>(std::size(supportedCommands))) + " allow-listed commands. Paste a script, Preview, then Apply.");
     lines.add({});
     for (const auto name : supportedCommands)
         lines.add(juce::String(name.data(), static_cast<int>(name.size())));
     lines.add({});
+    lines.add("JSON: { \"version\": 1, \"commands\": [ { \"command\": \"SetTempo\", \"args\": { \"bpm\": 124 } } ] }");
+    lines.add("JavaScript: run('SetTempo', { bpm: project.tempo + 4 });   log(project.tracks.length);");
     lines.add("See docs/SCRIPT_CONSOLE.md for arguments. MIDI device chains: docs/MIDI_EXTENSIONS_AND_SHARING.md.");
     return lines.joinIntoString("\n");
 }
@@ -199,11 +288,23 @@ juce::String describeSupportedCommands() {
 Review UserScript::preview(ProjectController& controller, const juce::String& source) {
     clear();
     if (!canEdit(controller)) return {false, "Wait for the project operation or recording to finish."};
-    const auto parsed = parse(source, controller.document(), commands);
-    if (!parsed.ok) return {false, commandError(parsed)};
+    const bool program = isJavaScript(source);
+    juce::String batch = source, log;
+    if (program) {
+        if (source.getNumBytesAsUTF8() > maxBytes) return {false, "Scripts are limited to 64 KiB."};
+        const auto ran = runJavaScript(source.toStdString(), projectForPrograms(controller.document()).toStdString(),
+                                       HostLimits{.commands = maxProgramCommands});
+        if (!ran.log.empty()) log = "Log:\n" + juce::String::fromUTF8(ran.log.c_str(), static_cast<int>(ran.log.size())) + "\n\n";
+        if (!ran.ok) return {false, log + (ran.line > 0 ? "Line " + juce::String(ran.line) + ": " : juce::String{})
+                                        + juce::String::fromUTF8(ran.error.c_str(), static_cast<int>(ran.error.size()))};
+        if (ran.commands.empty()) return {false, log + "The script ran and asked for no changes."};
+        batch = juce::String::fromUTF8(ran.commands.c_str(), static_cast<int>(ran.commands.size()));
+    }
+    const auto parsed = parse(batch, controller.document(), commands, program);
+    if (!parsed.ok) return {false, log + commandError(parsed)};
     const auto predicted = command::CommandEngine(controller).preview(commands);
-    if (!predicted.ok) return {false, commandError(predicted)};
-    if (!predicted.changed) return {false, "The script would leave the project unchanged."};
+    if (!predicted.ok) return {false, log + commandError(predicted)};
+    if (!predicted.changed) return {false, log + "The script would leave the project unchanged."};
 
     juce::StringArray changes;
     for (int i = 0; i < predicted.changes.size(); ++i) {
@@ -222,7 +323,7 @@ Review UserScript::preview(ProjectController& controller, const juce::String& so
         changes.add(juce::String(i + 1) + ". " + description);
     }
     baseline = std::make_unique<ProjectDocument>(controller.document());
-    return {true, changes.joinIntoString("\n")};
+    return {true, log + changes.joinIntoString("\n")};
 }
 
 command::Result UserScript::apply(ProjectController& controller) {

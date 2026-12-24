@@ -3,7 +3,7 @@ title: JavaScript programs in the Script Console
 agent: claude
 branch: claude/ext-01-js-scripts
 status: in-progress
-pr:
+pr: 1093
 cloud-agent:
 files: src/ScriptHost.h, src/ScriptHost.cpp, src/UserScript.h, src/UserScript.cpp, src/ScriptConsole.h, CMakeLists.txt
 format-bump: none

@@ -71,6 +71,19 @@ Open the **Devices** panel (`Shift+Tab`) and select the sample browser.
 
 Search the list, or filter it by tempo, key, **Favorites** or a collection. Click a sound to preview it. **Preview 5s** plays the first five seconds. **Detect BPM** and **Detect key** estimate the tempo and key of a sample, and **Match tempo** previews the sample at the project tempo. Detection is an estimate, so always check the result by ear.
 
+## Changing a project with a script
+
+The **Script Console** makes many small changes in one step. It can, for example, rename and colour every track or fill in a drum pattern.
+
+1. Choose **Tools › Script Console...**.
+2. Click **Examples** and choose one, or click **Open script...** to open a file.
+3. Click **Preview**. The lower box lists every change, or says what is wrong and in which line.
+4. Click **Apply**. To take all of it back, choose **Edit › Undo Run script**.
+
+A script is either a list of commands in JSON or a JavaScript program. A program can use loops and read the open project. It cannot reach your files or the internet, and it is stopped after one second. Click **Commands** to see what a script can change.
+
+> **Note:** If the message says that a script did not stop, save your project and restart Alien Studio. Your project was not changed.
+
 ## Importing media
 
 - Drag a sound from the browser to an empty Session cell, to a position in the Song, or to a Drum Sampler pad.

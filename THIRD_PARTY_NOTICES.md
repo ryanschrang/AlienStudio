@@ -30,6 +30,13 @@ Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not dis
 Alien Studio is built with JUCE 8 (<https://juce.com>), used under the terms of its
 license. Check the JUCE license that applies before distributing a build.
 
+### QuickJS and CHOC
+
+The Script Console's JavaScript engine is QuickJS, compiled from the copy inside JUCE's `juce_javascript` module (`choc/javascript/choc_javascript_QuickJS.h`).
+
+- QuickJS: Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon, MIT License. The licence text is in that header.
+- CHOC: Copyright (c) 2022 Tracktion Corporation, ISC License (`choc/LICENSE.md` in the module).
+
 ## Ableton Link
 
 Ableton Link 4.1.1 is fetched at configure time for network tempo, beat-phase and
