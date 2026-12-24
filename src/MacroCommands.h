@@ -92,7 +92,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         break;
     }
     case Kind::lfo:
-        if (!e.lfo.valid()) return "An LFO needs a shape 0 to " + juce::String(lfoShapeCount - 1) + ", a division 0 to " + juce::String(lfoDivisionCount - 1) + ", a rate of " + juce::String(minLfoRate) + " to " + juce::String(maxLfoRate) + " Hz, and a depth and phase from 0 to 1.";
+        if (!e.lfo.valid()) return "An LFO needs a shape 0 to " + juce::String(lfoShapeCount - 1) + ", a division 0 to " + juce::String(lfoDivisionCount - 1) + ", a rate of " + juce::String(minLfoRate) + " to " + juce::String(maxLfoRate) + " Hz (" + juce::String(maxFastLfoRate) + " Hz at audio rate, free-running), and a depth and phase from 0 to 1.";
         break;
     case Kind::follower: {
         auto f = e.follower;

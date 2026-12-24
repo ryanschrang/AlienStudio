@@ -1,0 +1,2 @@
+checklist-id: REQ-29
+checklist: A free-running macro LFO can run at audio rate, up to 1000 Hz (format 161): "Audio rate" in the macro menu. While one is on, the engine cuts each device block into 16-sample chunks, so the parameter steps 3,000 times a second at 48 kHz; a plug-in still decides how smoothly it takes the values, and the extra processing calls cost CPU. PluginAutomationPlaybackTests and CommandEngineTests cover it; not heard or click-tested in the app.

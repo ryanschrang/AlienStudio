@@ -496,6 +496,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 lo->setProperty("on", m.lfo.on); lo->setProperty("shape", m.lfo.shape); lo->setProperty("sync", m.lfo.sync);
                 lo->setProperty("rate", static_cast<double>(m.lfo.rate)); lo->setProperty("division", m.lfo.division);
                 lo->setProperty("depth", static_cast<double>(m.lfo.depth)); lo->setProperty("phase", static_cast<double>(m.lfo.phase));
+                if (m.lfo.fast) lo->setProperty("fast", true);   // format 161
                 mo->setProperty("lfo", lfo);
             }
             if (!m.follower.isDefault()) {   // format 105
@@ -722,6 +723,10 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 auto& l = macro.lfo;
                 l.on = static_cast<bool>(lo->getProperty("on")); l.sync = static_cast<bool>(lo->getProperty("sync"));
                 l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
+                if (lo->hasProperty("fast")) {   // format 161
+                    if (!lo->getProperty("fast").isBool()) return false;
+                    l.fast = static_cast<bool>(lo->getProperty("fast"));
+                }
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
             }

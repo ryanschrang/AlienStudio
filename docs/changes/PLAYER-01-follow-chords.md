@@ -1,0 +1,2 @@
+checklist-id: PLAYER-01
+checklist: A player can follow another track's rhythm, and a bass or keys part keeps following the chord track: editing a chord rewrites it in the same Undo step until its clips are edited by hand (format 160). Only chord edits rewrite a part; moving sections, changing the meter or editing the followed track does not. ProjectControllerTests cover it; not heard or click-tested in the app.

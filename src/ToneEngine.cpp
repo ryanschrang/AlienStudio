@@ -183,7 +183,7 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     hardware.outputCount.store(outputs != nullptr ? std::max(0, channels) : 0, std::memory_order_relaxed);
     for (int offset = 0; offset < samples;) {
         // A block boundary falls exactly where a count-in ends, so playback starts on that very sample.
-        const int count = std::min({alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
+        const int count = std::min({fastModulation() ? alien::fastModulationChunk : alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
         hardware.newBlock();
         hardware.offset = offset;
         renderBlock(outputs, channels, count, offset);

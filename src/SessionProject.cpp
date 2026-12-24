@@ -639,6 +639,23 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         project.scoring.write(*settings);
         rootObject->setProperty("scoring", juce::var(settings));
     }
+    if (!project.playerParts.empty()) {   // PLAYER-01 (format 160)
+        juce::Array<juce::var> parts;
+        for (const auto& p : project.playerParts) {
+            auto* o = new juce::DynamicObject();
+            const auto& s = p.settings;
+            o->setProperty("player", static_cast<int>(s.player)); o->setProperty("style", static_cast<int>(s.style));
+            o->setProperty("busyness", s.busyness); o->setProperty("loudness", s.loudness); o->setProperty("swing", s.swing);
+            o->setProperty("fillEvery", s.fillEvery); o->setProperty("take", static_cast<juce::int64>(s.take));
+            o->setProperty("from", static_cast<juce::int64>(p.from)); o->setProperty("to", static_cast<juce::int64>(p.to));
+            if (p.follow) o->setProperty("follow", trackIdText(*p.follow));
+            juce::Array<juce::var> clips;
+            for (const auto id : p.clips) clips.add(static_cast<juce::int64>(id));
+            o->setProperty("clips", clips);
+            parts.add(juce::var(o));
+        }
+        rootObject->setProperty("playerParts", parts);
+    }
     if (!project.mastering.isDefault()) {   // T2-03 (format 141)
         auto* settings = new juce::DynamicObject();
         project.mastering.write(*settings);
@@ -1825,6 +1842,38 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (!settings) { error = "Invalid project scoring settings."; return false; }
         parsed.scoring = *settings;
     }
+    if (rootObject->hasProperty("playerParts")) {   // PLAYER-01
+        const auto* parts = rootObject->getProperty("playerParts").getArray();
+        if (static_cast<int>(version) < 160 || parts == nullptr || parts->size() > static_cast<int>(session_player::maxKeptParts)) {
+            error = "Invalid session player parts."; return false;
+        }
+        for (const auto& value : *parts) {
+            const auto* o = value.getDynamicObject();
+            if (o == nullptr) { error = "Invalid session player part."; return false; }
+            const auto whole = [&](const char* key) { return static_cast<juce::int64>(o->getProperty(key)); };
+            const auto* clips = o->getProperty("clips").getArray();
+            session_player::Part part;
+            auto& s = part.settings;
+            s.player = static_cast<session_player::Player>(whole("player")); s.style = static_cast<session_player::Style>(whole("style"));
+            s.busyness = static_cast<int>(whole("busyness")); s.loudness = static_cast<int>(whole("loudness"));
+            s.swing = static_cast<int>(whole("swing")); s.fillEvery = static_cast<int>(whole("fillEvery"));
+            s.take = static_cast<std::uint32_t>(whole("take"));
+            part.from = whole("from"); part.to = whole("to");
+            if (o->hasProperty("follow")) {
+                const auto parsedId = library::parseId<TrackKind>(o->getProperty("follow").toString().toStdString());
+                if (!parsedId) { error = "Invalid session player part."; return false; }
+                part.follow = TrackId{parsedId->value};
+            }
+            if (!s.valid() || part.from < 0 || part.to <= part.from || part.to > timeline::maxLength || clips == nullptr
+                || clips->isEmpty() || clips->size() > 1024) { error = "Invalid session player part."; return false; }
+            for (const auto& id : *clips) {
+                const auto n = static_cast<juce::int64>(id);
+                if (n <= 0) { error = "Invalid session player part."; return false; }
+                part.clips.push_back(static_cast<std::uint64_t>(n));
+            }
+            parsed.playerParts.push_back(std::move(part));
+        }
+    }
     if (rootObject->hasProperty("mastering")) {   // T2-03
         if (static_cast<int>(version) < 141) { error = "Project mastering settings require format 141."; return false; }
         const auto settings = mastering::Settings::read(rootObject->getProperty("mastering"));
@@ -2524,6 +2573,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (hasLfo(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasLfo)
             || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasLfo) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasLfo)) {
             error = "A macro LFO requires format 104.";
+            return false;
+        }
+    }
+    if (formatVersion < 161) {   // before 161 no LFO ran at audio rate
+        const auto hasFast = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return m.lfo.fast; });
+        };
+        if (hasFast(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasFast)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasFast) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasFast)) {
+            error = "An audio-rate LFO requires format 161.";
             return false;
         }
     }

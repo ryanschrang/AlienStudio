@@ -40,7 +40,7 @@ public:
     // Makes an instance that has not been prepared yet the playback renderer of one track: it plays that track's
     // unmuted regions. From then on apply() and unbind() need that instance released (ARA changes a renderer's regions
     // only while it is not processing), and unbind() must come before the instance is destroyed.
-    bool bind(juce::AudioPluginInstance& instance, int row, juce::String& error);
+    bool bind(juce::AudioPluginInstance& instance, int row, juce::String& error, bool tails = false);
     void unbind(juce::AudioPluginInstance& instance);
     // Tells a bound instance's editor which region the user is working on; false when there is no such region.
     bool select(juce::AudioPluginInstance& instance, std::uint32_t regionId);
@@ -198,6 +198,7 @@ struct Session::State {
     // Instances bound as playback renderers, each for one track. Declared after the regions, so destroyed before them.
     struct Renderer {
         int row{};
+        bool tails{};   // holds its track's crossfade tails instead of its clips
         detail::model::PlaybackRendererInterface plugin;
         const ARA::ARAPlugInExtensionInstance* extension{};
         std::set<std::uint32_t> playing;
@@ -205,12 +206,12 @@ struct Session::State {
     std::map<juce::AudioPluginInstance*, Renderer> renderers;
 
     // The regions a track's renderer should hold. ARA has no mute, so a muted region is left out.
-    static bool wanted(const PlaybackRegion& r, int row) { return r.sequence == row && !r.muted; }
+    static bool wanted(const PlaybackRegion& r, const Renderer& to) { return r.sequence == to.row && r.tail == to.tails && !r.muted; }
     // Takes out what `next` no longer gives this renderer, including regions about to be destroyed or re-created.
     void release(Renderer& renderer, const Document& next, const Plan& plan) {
         for (auto it = renderer.playing.begin(); it != renderer.playing.end();) {
             const auto id = *it;
-            const bool stays = std::any_of(next.regions.begin(), next.regions.end(), [&](const PlaybackRegion& r) { return r.id == id && wanted(r, renderer.row); })
+            const bool stays = std::any_of(next.regions.begin(), next.regions.end(), [&](const PlaybackRegion& r) { return r.id == id && wanted(r, renderer); })
                 && std::none_of(plan.steps.begin(), plan.steps.end(), [&](const Step& s) { return s.op == Op::destroyRegion && s.id == id; });
             if (stays) { ++it; continue; }
             renderer.plugin.remove(*regions.at(id));
@@ -219,7 +220,7 @@ struct Session::State {
     }
     void assign(Renderer& renderer, const Document& document) {
         for (const auto& r : document.regions)
-            if (wanted(r, renderer.row) && renderer.playing.insert(r.id).second) renderer.plugin.add(*regions.at(r.id));
+            if (wanted(r, renderer) && renderer.playing.insert(r.id).second) renderer.plugin.add(*regions.at(r.id));
     }
     // One at a time: JUCE's own teardown of a renderer erases from the list it is iterating.
     void releaseAll(Renderer& renderer) {
@@ -371,7 +372,7 @@ inline void Session::apply(const Document& next) {
     current = next;
 }
 
-inline bool Session::bind(juce::AudioPluginInstance& instance, int row, juce::String& error) {
+inline bool Session::bind(juce::AudioPluginInstance& instance, int row, juce::String& error, bool tails) {
     if (state->renderers.count(&instance) != 0) { error = "The instance is already bound."; return false; }
     const auto roles = ARA::kARAPlaybackRendererRole | ARA::kARAEditorRendererRole | ARA::kARAEditorViewRole;
     const auto extension = state->controller->bindDocumentToPluginInstance(instance, roles, roles);
@@ -383,7 +384,7 @@ inline bool Session::bind(juce::AudioPluginInstance& instance, int row, juce::St
     static_assert(sizeof(extension) == sizeof(renderer.extension));
     const ARA::ARAPlugInExtensionInstance* raw{};
     std::memcpy(&raw, &extension, sizeof raw);
-    renderer = {row, std::move(plugin), raw, {}};
+    renderer = {row, tails, std::move(plugin), raw, {}};
     state->assign(renderer, current);
     return true;
 }

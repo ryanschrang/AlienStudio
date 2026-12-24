@@ -204,5 +204,29 @@ static void clips() {
     require(sp::pieces(t, 0, 3 * t.meterMap().tickOfBar(1), sp::perform(t, 0, 3 * t.meterMap().tickOfBar(1), s)).size() == 3, "the longest bar fits a clip");
 }
 
-static void playing() { rules(); following(); feel(); clips(); }
+// A player following another track strikes where that track strikes.
+static void followsRhythm() {
+    const auto t = song();
+    const std::vector<std::int64_t> rhythm{0, beat * 3 / 2, 2 * bar + beat};
+    const auto starts = [](const std::vector<sp::Note>& notes) { std::set<std::int64_t> out; for (const auto& n : notes) out.insert(n.start); return out; };
+    for (const auto player : {sp::Player::bass, sp::Player::keys}) {
+        sp::Settings s;
+        s.player = player; s.busyness = 100;
+        require(starts(sp::perform(t, 0, 4 * bar, s, &rhythm)) == std::set<std::int64_t>{0, beat * 3 / 2, 2 * bar, 2 * bar + beat},
+                "bass and keys strike with the followed track and at each new chord");
+    }
+    sp::Settings drums;
+    drums.busyness = 100; drums.fillEvery = 0;
+    std::set<std::int64_t> kicks;
+    const auto played = sp::perform(t, 0, 4 * bar, drums, &rhythm);
+    for (const auto& n : played) if (n.pitch == sp::kick) kicks.insert(n.start);
+    require(kicks == std::set<std::int64_t>(rhythm.begin(), rhythm.end()), "the kick follows the track");
+    require(std::any_of(played.begin(), played.end(), [](const sp::Note& n) { return n.start == beat && n.pitch == sp::snare; }), "the backbeat stays");
+    const std::vector<std::int64_t> none;
+    sp::Settings bass;
+    bass.player = sp::Player::bass;
+    require(sp::perform(t, 0, 4 * bar, bass, &none).empty(), "nothing to follow plays nothing");
+}
+
+static void playing() { rules(); following(); feel(); clips(); followsRhythm(); }
 } // namespace sessionplayertests

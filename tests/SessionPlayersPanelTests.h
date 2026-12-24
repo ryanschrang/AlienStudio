@@ -66,6 +66,8 @@ static void window() {
     const auto click = [](juce::Button* b) { b->triggerClick(); pump(30); };
     const auto& d = c.document();
     const int tracks = d.trackCount();
+    auto* follow = dynamic_cast<juce::ComboBox*>(child("Follow"));
+    require(follow->getNumItems() == tracks + 1 && follow->getSelectedId() == 1, "it follows only the chords until told otherwise");
     require(add->isEnabled() && !take->isEnabled() && fills->isEnabled() && track->getNumItems() == tracks + 1, "it opens with a drummer and a new track");
     require(command::CommandEngine(c).execute(command::AddSongSection{2 * bar, 4 * bar, "Verse", 0}).ok, "a section");
     panel.refresh();
@@ -99,8 +101,71 @@ static void window() {
     for (auto* component : bare.getChildren()) if (component->getName() == "Session player status") require(dynamic_cast<juce::Label*>(component)->getText().contains("pads are empty"), "...and it says so");
 }
 
+// Following a track in a real project.
+static void followingTrack() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    require(commands.batch({command::AddSongChord{0, 4 * bar, 9, ChordType::minor}}, "Chords").ok, "chords to follow");
+    const auto& d = c.document();
+    sp::Placed drums;
+    require(sp::place(c, 0, 4 * bar, {}, std::nullopt, {}, false, drums).isEmpty(), "a drummer to follow");
+    const auto rows = d.trackCount();
+    sp::Settings bass;
+    bass.player = sp::Player::bass;
+    const int drumRow = d.trackSlot(drums.track, TrackRole::session);
+    const auto rhythm = sp::onsetsOf(d, drumRow, 0, 4 * bar);
+    require(!rhythm.empty() && rhythm.front() == 0 && std::is_sorted(rhythm.begin(), rhythm.end())
+                && std::adjacent_find(rhythm.begin(), rhythm.end()) == rhythm.end(), "the track's note starts, each once");
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, bass, std::nullopt, {}, false, placed, drums.track).isEmpty() && d.trackCount() == rows + 1, "a bassist follows the drummer");
+    for (const auto& n : d.placementContent(*d.timeline.find(placed.clips[0])).notes().notes) {
+        const auto tick = static_cast<std::int64_t>(PianoRollPattern::toTicks(n.startStep));
+        require(std::binary_search(rhythm.begin(), rhythm.end(), tick), "every bass note starts with a drum hit");
+    }
+    require(commands.execute(command::CreateTrack{}).ok, "an empty track");
+    const auto empty = d.trackId(TrackRole::session, d.trackCount() - 1);
+    const auto before = d.timeline.regions.size();
+    sp::Placed other;
+    require(sp::place(c, 0, 4 * bar, bass, std::nullopt, {}, false, other, empty).contains("no notes there to follow")
+                && d.timeline.regions.size() == before, "an empty track gives nothing to follow");
+}
+
+// A kept bass or keys part is rewritten when its chords change, unless a person has changed it.
+static void followingChords() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    require(commands.batch({command::AddSongChord{0, 4 * bar, 9, ChordType::minor, 7001}}, "Chords").ok, "a chord");
+    const auto& d = c.document();
+    sp::Settings bass;
+    bass.player = sp::Player::bass;
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, bass, std::nullopt, {}, false, placed, std::nullopt, true).isEmpty(), "a kept bass part");
+    const auto written = [&] { return *d.placementContent(*d.timeline.find(placed.clips[0])).pattern; };
+    const auto firstPitch = [&] { return written().notes.front().pitch; };
+    const auto before = written();
+    require(firstPitch() % 12 == 9, "it starts on A");
+    const auto change = [&](int root) { return commands.execute(command::EditSongChord{7001, 0, 4 * bar, root, ChordType::major}); };
+    require(change(5).ok && firstPitch() % 12 == 5, "the part follows the chord to F");
+    c.undo();
+    require(samePianoRollPattern(written(), before) && d.timeline.chords.front().root == 9, "one Undo restores chord and notes");
+
+    SessionProjectData saved = toProjectData(d), opened;
+    juce::String error;
+    require(parseSessionProject(serializeSessionProject(saved), opened, error) && opened.playerParts == saved.playerParts && saved.playerParts.size() == 1,
+            "the kept part is saved with the project");
+    require(sp::stillAsWritten(fromProjectData(opened)).size() == 1, "...and is still recognised after opening it");
+
+    auto edited = std::make_shared<PianoRollPattern>(written());
+    require(edited->add(72, 1.0, 1.0, 0.5f) != 0, "a note by hand");
+    require(commands.execute(command::SetPlacementClipNotes{d.timeline.find(placed.clips[0])->clip, edited}).ok && change(5).ok
+                && samePianoRollPattern(written(), *edited), "a hand edit is never written over");
+    require(commands.execute(command::DeleteSongClips{placed.clips}).ok && change(2).ok, "a chord edit still works once the part is gone");
+}
+
 static void all() {
-    playing(); project(); window();
+    playing(); project(); window(); followingTrack(); followingChords();
     std::cout << "PASS: session players" << std::endl;
 }
 } // namespace sessionplayertests
