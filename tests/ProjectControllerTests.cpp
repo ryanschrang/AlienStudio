@@ -307,6 +307,107 @@ static void versionHistoryTests() {
     std::cout << "PASS: opt-in local version history" << std::endl;
 }
 
+// REQ-31: a saved project records the versions of the plugins running in it, and opening it says which changed.
+static void pluginVersionTests() {
+    using PC = alien::ProjectController;
+    namespace pv = alien::plugin_versions;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioPluginVersions", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    PC::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    const auto plugin = [](const char* name) {
+        juce::PluginDescription d; d.name = name; d.pluginFormatName = "VST3"; d.fileOrIdentifier = juce::String("C:\\Plugins\\") + name + ".vst3"; d.version = "1.0";
+        return alien::PluginState{d.createXml()->toString(), {}, false};
+    };
+    ToneEngine engine; PC c(engine);
+    juce::String text, tip;
+    int told = 0;
+    c.onProjectStatus = [&](const juce::String& t, const juce::String& d) { text = t; tip = d; };
+    c.onPluginVersionChanges = [&] { ++told; };
+    // What this computer has. A plugin that is not running still has a version when it was scanned.
+    std::map<juce::String, pv::Installed> here{{"Echo", {"1.5", true}}, {"Verb", {"1.5", false}}, {"Amp", {{}, false}}};
+    c.installedPluginVersion = [&](std::uint64_t, const juce::String& xml) { return here[juce::parseXML(xml)->getStringAttribute("name")]; };
+
+    alien::PluginRackState rack; rack.effects = {plugin("Echo"), plugin("Verb"), plugin("Amp"), plugin("Echo")};
+    alien::PluginRackState master; master.effects = {plugin("Echo")};
+    std::vector<alien::PluginRackState> tracks(static_cast<std::size_t>(c.document().trackCount()));
+    tracks[0] = rack;
+    c.setPluginRacks(tracks, master, c.returnRacks(), c.busRacks());
+    const auto song = root.getChildFile("Song.alienstudio");
+    const auto save = [&](const juce::File& file, bool portable = false) {
+        bool done = false, ok = false;
+        c.writeProject(file, portable, [&](bool r) { ok = r; done = true; });
+        for (int i = 0; i < 400 && !done; ++i) pump(10);
+        require(done && ok, "the save finishes");
+    };
+    const auto open = [&](const juce::File& file) {
+        c.openProject(file, false);
+        for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10);
+        require(!c.isBusy(), "the project opens");
+    };
+    const auto saved = [](const juce::File& file) {
+        alien::SessionProjectData data; juce::String error;
+        require(alien::parseSessionProject(file.loadFileAsString(), data, error), "the file is a project");
+        juce::StringArray versions;
+        for (const auto& e : data.plugins[0].effects) versions.add(pv::recordedVersion(e.descriptionXml));
+        versions.add(pv::recordedVersion(data.masterPlugins.effects[0].descriptionXml));
+        return versions.joinIntoString(" ");
+    };
+    save(song);
+    require(saved(song) == "1.5 1.0 1.0 1.5 1.5", "a save records what is running; a plugin that is not keeps the version its settings came from");
+    require(pv::recordedVersion(c.document().tracks[0].plugins.effects[0].descriptionXml) == "1.0", "the open project is not touched, so no plugin reloads");
+    save(root.getChildFile("Portable.alienstudio"), true);
+    require(saved(root.getChildFile("Portable.alienstudio")) == "1.5 1.0 1.0 1.5 1.5", "a portable copy records them too");
+
+    // Echo matches what was saved; Verb was saved with 1.0 and 1.5 is installed; Amp is unknown here.
+    open(song);
+    require(c.pluginVersionChanges() == std::vector<pv::Change>{{"Verb", "1.0", "1.5", pv::Direction::newer}} && told > 0, "only a known, different version is listed");
+    require(text == "Opened Song.alienstudio - 1 plugin has a different version than this project was saved with" && tip == pv::describe(c.pluginVersionChanges()),
+            "opening says so, with the list in the tip");
+    here["Echo"] = {"1.4", true};
+    open(song);
+    require(c.pluginVersionChanges().size() == 2 && c.pluginVersionChanges()[0] == pv::Change{"Echo", "1.5", "1.4", pv::Direction::older}, "a plugin used three times is listed once");
+    save(song);
+    require(c.pluginVersionChanges().empty() && saved(song) == "1.4 1.0 1.0 1.4 1.4", "saving records the new versions and clears the list");
+    here["Verb"] = {"1.0", false};
+    open(song);
+    require(c.pluginVersionChanges().empty() && text == "Opened Song.alienstudio" && tip == song.getFullPathName(), "with nothing changed, opening says nothing more");
+
+    // A shared snapshot is where two computers meet, so it records and says so too.
+    const auto shared = root.getChildFile("Shared");
+    require(shared.createDirectory().wasOk(), "a shared folder");
+    c.publishSharedSnapshot(shared);
+    for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10);
+    const auto snapshots = shared.findChildFiles(juce::File::findFiles, true, "*.alienstudio");
+    require(snapshots.size() == 1 && saved(snapshots[0]) == "1.4 1.0 1.0 1.4 1.4", "a shared snapshot records the versions");
+    here["Echo"] = {"1.6", true};
+    c.openSharedSnapshot(snapshots[0]);
+    for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10);
+    require(text == "Opened a shared snapshot as an untitled project - 1 plugin has a different version than this project was saved with" && tip.contains("Echo: saved with 1.4"),
+            "and opening it names what differs here");
+    here["Echo"] = {"1.4", true};
+
+    // A Channel Rack channel's plugin, and each other place a rack can hold one.
+    auto data = alien::toProjectData(c.document());
+    require(data.channelRack.setPlugin(0, plugin("Echo").descriptionXml.toStdString(), 9) && data.channelRack.setPluginState(9, "state"), "a rack channel plugin");
+    alien::InstrumentLayer layer; layer.instrument = plugin("Echo"); layer.effects = {plugin("Echo")};
+    data.plugins[1].instrument = plugin("Echo"); data.plugins[1].layers = {layer}; data.plugins[1].midiEffect = {plugin("Echo")};
+    data.plugins[1].padInserts = {alien::PadPluginSlot{2, 0, plugin("Echo")}};
+    data.returnPlugins[0].effects = {plugin("Echo")}; data.busPlugins[0].effects = {plugin("Echo")};
+    pv::record(data, c.installedPluginVersion);
+    const auto& r = data.plugins[1];
+    for (const auto* s : std::initializer_list<const alien::PluginState*>{&r.instrument, &r.layers[0].instrument, &r.layers[0].effects[0], &r.midiEffect[0], &r.padInserts[0].plugin, &data.returnPlugins[0].effects[0], &data.busPlugins[0].effects[0]})
+        require(pv::recordedVersion(s->descriptionXml) == "1.4", "every place a plugin can sit records its version");
+    const auto& channel = data.channelRack.info[0];
+    require(pv::recordedVersion(juce::String(channel.pluginDescription())) == "1.4" && channel.pluginState() == "state" && channel.pluginInstance() == 9, "and so does a Channel Rack channel, keeping its sound");
+
+    c.newProject();
+    require(c.pluginVersionChanges().empty(), "a new project has no list");
+    c.discardRecovery();
+    PC::recoveryDirectoryOverride() = juce::File{};
+    root.deleteRecursively();
+    std::cout << "PASS: plugin versions recorded and compared" << std::endl;
+}
+
 static void sharedSnapshotTests() {
     using PC = alien::ProjectController;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -1860,6 +1961,7 @@ int main() {
     mediaIndexTests();
     missingAudioTests();
     versionHistoryTests();
+    pluginVersionTests();
     sharedSnapshotTests();
     recentProjectsAndTemplatesTests();
     stereoSplitTests();

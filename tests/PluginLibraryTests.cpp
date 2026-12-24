@@ -12,6 +12,7 @@
 
 using namespace alien;
 namespace pl = alien::plugin_library;
+namespace pv = alien::plugin_versions;
 
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
@@ -159,6 +160,45 @@ static void merging(const juce::File& temp) {
     require(pl::missingFromLibrary({{"Reverb One", "VST3", "D:\\Old PC\\Reverb One.vst3"}}, rows).empty(), "a plugin of the same name in another folder is found");
 }
 
+// REQ-31: the version a saved plugin records, reading and writing it, and how two versions compare.
+static void versions(const juce::File& temp) {
+    using D = pv::Direction;
+    const auto file = placeholder(temp.getChildFile("Version plugins"), "Echo.vst3");
+    auto d = describe(file, "Echo", "Acme", false, 77);
+    d.version = " 1.2.0 ";
+    const auto xml = d.createXml()->toString();
+    require(pv::recordedVersion(xml) == "1.2.0", "a saved plugin's version is read, without stray spaces");
+    const auto updated = pv::withVersion(xml, "1.10.0");
+    juce::PluginDescription back;
+    require(pv::recordedVersion(updated) == "1.10.0" && back.loadFromXml(*juce::parseXML(updated)) && back.isDuplicateOf(d) && back.name == "Echo",
+            "recording a version changes nothing else about the plugin");
+    require(pv::withVersion(updated, "1.10.0") == updated && pv::withVersion(xml, {}) == xml && pv::withVersion("not xml", "1") == "not xml",
+            "the same, an unknown version and a damaged description are left as they are");
+    require(pv::recordedVersion(pv::withVersion(xml, juce::String::repeatedString("9", 500))).length() == 64, "an absurdly long version is cut short");
+    const auto stock = stock::describe(stock::catalog[0]).createXml()->toString();
+    require(pv::recordedVersion(stock).isEmpty() && pv::withVersion(stock, "9") == stock, "Alien Studio's own devices record no version");
+
+    require(pv::compare("1.9", "1.10") == D::newer && pv::compare("2.0.1", "2.0") == D::older, "versions compare number by number, not as text");
+    require(pv::compare("1.2", "1.2.0") == D::same && pv::compare("v1.2", "1.2") == D::same && pv::compare("1.2b", "1.2B") == D::same, "the same version written differently is the same");
+    require(pv::compare("1.2b", "1.2c") == D::different && pv::compare("1.99999999999999999999999", "1.2") == D::different, "versions with letters or impossible numbers are only different");
+
+    // The scanned list answers only for the file it scanned.
+    juce::KnownPluginList known;
+    d.version = "1.3.0"; d.lastFileModTime = file.getLastModificationTime();
+    known.addType(d);
+    require(pv::listedVersion(known, xml) == "1.3.0", "the scanned version of the plugin the project names");
+    auto other = d; other.uniqueId = other.deprecatedUid = 78;
+    require(pv::listedVersion(known, other.createXml()->toString()).isEmpty(), "another plugin in the same file is not it");
+    require(file.setLastModificationTime(juce::Time(2020, 1, 1, 0, 0)) && pv::listedVersion(known, xml).isEmpty(), "a file changed since the scan is not known");
+
+    const pv::Change older{"Echo", "1.3", "1.2", D::older}, newer{"Verb", "1", "2", D::newer}, odd{"Amp", "a", "b", D::different};
+    require(pv::describe(older) == "Echo: saved with 1.3, this computer has 1.2 (older, so some of its settings may not come back)", "an older plugin says what can go wrong");
+    require(pv::describe(newer) == "Verb: saved with 1, this computer has 2 (newer)" && pv::describe(odd) == "Amp: saved with a, this computer has b", "the other two are plain");
+    require(pv::describe(std::vector<pv::Change>{older, newer}) == pv::describe(older) + "\n" + pv::describe(newer), "one line each");
+    require(pv::summary({}).isEmpty() && pv::summary({older}) == "1 plugin has a different version than this project was saved with"
+            && pv::summary({older, newer}) == "2 plugins have a different version than this project was saved with", "and one short line for all of them");
+}
+
 static void libraryTab(const juce::File& temp) {
     const auto root = temp.getChildFile("View plugins");
     const auto ok = placeholder(root, "Fine.vst3"), crashy = placeholder(root, "Crashy.vst3");
@@ -185,6 +225,14 @@ static void libraryTab(const juce::File& temp) {
     v.setStateFilter(pl::StateFilter::all); v.select(ok.getFullPathName());
     v.setData(rows, {}, true, {});
     require(v.selected() != nullptr && v.selected()->name == "Fine" && v.projectText().isEmpty(), "new data keeps the selected plugin and clears the project report");
+
+    // REQ-31: plugins whose version changed since the project was saved, alone and beside a missing one.
+    v.setData(rows, {}, true, {}, {{"Fine", "2.0", "1.0", pv::Direction::older}});
+    require(v.projectText().contains("1 plugin has a different version") && v.projectText().contains("Fine: saved with 2.0"), "the project note names a plugin whose version changed");
+    v.setData(rows, {}, true, {{"Lost", "VST3", "C:\\Lost.vst3"}}, {{"Fine", "2.0", "1.0", pv::Direction::older}});
+    require(v.projectText().contains("Lost") && v.projectText().contains("Fine: saved with 2.0"), "and keeps the missing one");
+    v.setData(rows, {}, true, {});
+    require(v.projectText().isEmpty(), "with neither there is no note");
 
     std::vector<juce::String> asked;
     v.onRescan = [&](const juce::String& p) { asked.push_back("rescan " + p); };
@@ -231,6 +279,7 @@ int main() {
     settings(temp);
     folders(temp);
     merging(temp);
+    versions(temp);
     libraryTab(temp);
     panel();
     temp.deleteRecursively();

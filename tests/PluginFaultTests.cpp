@@ -650,9 +650,64 @@ static void hostTests() {
     }
 }
 
+// REQ-31: a hosted plugin that says which version it is (or crashes when asked).
+class Versioned final : public juce::AudioPluginInstance {
+public:
+    Versioned(juce::PluginDescription d, juce::String v, bool c)
+        : juce::AudioPluginInstance(BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())),
+          description(std::move(d)), version(std::move(v)), crashing(c) {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { if (crashing) crash(); d = description; d.version = version; }
+    const juce::String getName() const override { return "Versioned"; }
+    void prepareToPlay(double, int) override {} void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; } bool producesMidi() const override { return description.name == "ahead"; }
+    bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
+    juce::PluginDescription description; juce::String version; bool crashing;
+};
+static void versionTests() {
+    PluginFactory factory = [](const juce::PluginDescription& d, double, int, juce::String& error) -> std::unique_ptr<juce::AudioProcessor> {
+        if (d.name == "gone") { error = "File not found"; return {}; }
+        if (d.name == "plain") return std::make_unique<Probe>(std::make_shared<Plan>(), std::make_shared<Counters>(), false);
+        return std::make_unique<Versioned>(d, "3.1.4", d.name == "crash-describe");
+    };
+    const auto file = juce::File::createTempFile(".vst3");
+    file.replaceWithText("placeholder");
+    juce::KnownPluginList known;
+    const auto state = [&](const char* name) {
+        auto s = stateFor(name, false);
+        juce::PluginDescription d; d.loadFromXml(*juce::parseXML(s.descriptionXml));
+        d.fileOrIdentifier = file.getFullPathName(); d.uniqueId = d.deprecatedUid = juce::String(name).hashCode();
+        d.lastFileModTime = file.getLastModificationTime(); d.version = "2.0";
+        known.addType(d);
+        d.version = "1.0";
+        return PluginState{d.createXml()->toString(), {}, false};
+    };
+    auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {state("running"), state("plain"), state("gone"), state("crash-describe")};
+    racks[0].midiEffect = {state("ahead")};
+    racks[0].padInserts = {PadPluginSlot{2, 0, state("on-pad")}};
+    host.restore(racks, master, 48000);
+    const auto ask = [&](const PluginState& s) { return host.installedVersion(s.instanceId, s.descriptionXml, known); };
+    const auto running = ask(racks[0].effects[0]), plain = ask(racks[0].effects[1]), gone = ask(racks[0].effects[2]);
+    check(running.version == "3.1.4" && running.running, "a running plugin answers for itself, whatever the scan said");
+    check(plain.version == "2.0" && plain.running, "a running plugin that cannot say (in the sandbox) has its scanned version");
+    check(gone.version == "2.0" && !gone.running, "a plugin that did not load has its scanned version and is not running");
+    check(ask(racks[0].midiEffect[0]).version == "3.1.4" && ask(racks[0].midiEffect[0]).running, "the MIDI effect ahead of the instrument is asked too");
+    check(ask(racks[0].padInserts[0].plugin).version == "3.1.4" && ask(racks[0].padInserts[0].plugin).running, "and so is a plugin on a drum pad");
+    const auto crashed = ask(racks[0].effects[3]);
+    check(!crashed.running && runtime->racks[0].effects[3].faulted.get(), "a plugin that crashes when asked is switched off, not the session");
+    check(!host.installedVersion(0, {}, known).running, "no plugin, no answer");
+    file.deleteFile();
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
-    queueTests(); runtimeTests(); hostTests();
+    queueTests(); runtimeTests(); hostTests(); versionTests();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "PASS: plugin crashes, exceptions and NaN are contained; failed plugins are parked, reported and logged; state and editors are protected\n";
     return 0;

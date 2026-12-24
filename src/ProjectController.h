@@ -6,6 +6,7 @@
 #include "ProjectImport.h"
 #include "SongMidiTake.h"
 #include "ProjectDocument.h"
+#include "PluginVersions.h"
 #include "PerformanceRecording.h"
 #include "Resynthesis.h"
 #include "SceneCommands.h"
@@ -141,6 +142,12 @@ public:
     // Autosave runs unattended while the user may be playing, so it gets its own
     // hook: the owner can decline to interrupt audio to capture plugin state.
     std::function<void()> onBeforeAutosaveSnapshot;
+    // REQ-31: the version of a plugin on this computer. With it, every project file written records the versions of
+    // the plugins that are running, and opening one lists those that changed since. Message thread.
+    plugin_versions::Lookup installedPluginVersion;
+    std::function<void()> onPluginVersionChanges;   // the list below is new
+    // What changed since the open project was saved; empty again after it is saved.
+    const std::vector<plugin_versions::Change>& pluginVersionChanges() const noexcept { return versionChanges; }
     std::function<void()> beforeStructureEdit;
     std::function<void()> onHistoryChanged;       // undo/redo availability or unsaved state changed
 
@@ -1180,6 +1187,9 @@ private:
     std::mutex recoveryMutex;
     std::atomic<std::uint64_t> recoveryGeneration{};
     juce::File recoveringFrom;
+    std::vector<plugin_versions::Change> versionChanges;   // REQ-31
+    SessionProjectData projectToWrite() const;
+    void setVersionChanges(std::vector<plugin_versions::Change> changes);
     juce::File openingVersionOf;   // the project whose kept version is opening (CLOUD-01)
     bool openingTemplate{};        // opening a template as a fresh untitled session
     std::shared_ptr<int> alive = std::make_shared<int>(0);

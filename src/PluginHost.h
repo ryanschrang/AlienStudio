@@ -4,6 +4,7 @@
 #include "PluginRuntime.h"
 #include "PluginScan.h"
 #include "PluginPresets.h"
+#include "PluginVersions.h"
 #include "PluginState.h"
 #include "ParameterAutomation.h"
 #include "SandboxPlugin.h"
@@ -990,6 +991,27 @@ public:
         out.truncated=files.truncated;
         instanceOut=entry.instanceId;
         return {};
+    }
+    // REQ-31: the version of a saved plugin on this computer. A plugin running in this process says it itself; one in
+    // the sandbox, or not loaded, has the version its last scan found. Message thread.
+    plugin_versions::Installed installedVersion(std::uint64_t instance, const juce::String& descriptionXml, const juce::KnownPluginList& known) {
+        if (instance == 0) return {};
+        auto found = findInstance(instance);
+        const auto match = [&](PluginRuntime::Slot& slot, int rack, int index) {
+            if (!found && slot.processor && !slot.faulted.get() && slot.instanceId == instance) found = Found{&slot, rack, index};
+        };
+        for (int t = 0; t < PluginRuntime::rackCount && !found; ++t) match(runtime.racks[static_cast<std::size_t>(t)].midiEffect, t, PluginRuntime::midiEffectSlot);
+        for (auto& pad : runtime.padChains) for (std::size_t i = 0; i < pad->slots.size(); ++i) match(pad->slots[i], pad->address, static_cast<int>(i));
+        if (!found) return {plugin_versions::listedVersion(known, descriptionXml), false};
+        juce::String version;
+        if (auto* hosted = dynamic_cast<juce::AudioPluginInstance*>(found->slot->processor.get())) {
+            fault::Fault fault;
+            if (!fault::guarded([&] { version = hosted->getPluginDescription().version; }, fault)) {
+                runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault);
+                return {};
+            }
+        }
+        return {version.isNotEmpty() ? version : plugin_versions::listedVersion(known, descriptionXml), true};
     }
     // REQ-30: what another program needs to load this plugin: its class ID (VST3) or plugin id (CLAP) and a preset
     // of its current sound. False when the plugin is not loaded in this process or has failed. Message thread.

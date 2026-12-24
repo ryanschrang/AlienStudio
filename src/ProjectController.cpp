@@ -133,6 +133,7 @@ void ProjectController::newProject() {
     discardRecovery();
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
+    setVersionChanges({});
     status("New session", {});
 }
 
@@ -148,6 +149,20 @@ void ProjectController::openTemplate(const juce::File& templateFile) {
     openProject(templateFile, false);
 }
 
+// REQ-31: the project as it goes into a file: with the versions of the plugins running now. Only the copy has them;
+// changing the open project's descriptions would load its plugins again.
+SessionProjectData ProjectController::projectToWrite() const {
+    auto project = toProjectData(doc);
+    plugin_versions::record(project, installedPluginVersion);
+    return project;
+}
+
+void ProjectController::setVersionChanges(std::vector<plugin_versions::Change> changes) {
+    if (changes.empty() && versionChanges.empty()) return;
+    versionChanges = std::move(changes);
+    if (onPluginVersionChanges) onPluginVersionChanges();
+}
+
 void ProjectController::saveTemplate(const juce::File& target, bool asDefault, std::function<void(bool)> done) {
     if (busy || isRecording() || engine.recording.active() || target == juce::File{}) {
         if (done) done(false);
@@ -158,7 +173,7 @@ void ProjectController::saveTemplate(const juce::File& target, bool asDefault, s
     for (int r = 0; r < maxReturns; ++r) returnSettingsEdited(r);
     for (int b = 0; b < maxBuses; ++b) busSettingsEdited(b);
     masterGainEdited();
-    const auto project = toProjectData(doc);
+    const auto project = projectToWrite();
     if (!project.valid()) {
         const auto reason = describeInvalidSession(doc);
         status("Could not save template: " + reason, reason);
@@ -486,7 +501,7 @@ void ProjectController::openVersion(const juce::File& version) {
 void ProjectController::publishSharedSnapshot(const juce::File& folder) {
     if (!canEditMidiClips()) return;
     if (onBeforeSnapshot) onBeforeSnapshot();
-    const auto snapshot = std::make_shared<SessionProjectData>(toProjectData(doc));
+    const auto snapshot = std::make_shared<SessionProjectData>(projectToWrite());
     const auto name = projectFile.getFileNameWithoutExtension();
     setBusy(true);
     status("Publishing shared snapshot...", folder.getFullPathName());
@@ -532,7 +547,7 @@ void ProjectController::autosaveIfNeeded() {
     for (int r = 0; r < maxReturns; ++r) returnSettingsEdited(r);
     for (int b = 0; b < maxBuses; ++b) busSettingsEdited(b);
     masterGainEdited();
-    auto project = toProjectData(doc);
+    auto project = projectToWrite();
 
     if (!project.valid()) {
         // Say so once; a silent failure would leave the user believing they are protected.
@@ -2375,7 +2390,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
     for (int r = 0; r < maxReturns; ++r) returnSettingsEdited(r);
     for (int b = 0; b < maxBuses; ++b) busSettingsEdited(b);
     masterGainEdited();
-    const auto project = toProjectData(doc);
+    const auto project = projectToWrite();
 
     if (!project.valid()) {
         const auto reason = describeInvalidSession(doc);
@@ -2443,6 +2458,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
             recordRecentProject(target);
             savedId = savingId;
             if (!isDirty()) discardRecovery();
+            setVersionChanges({});   // the file now has this computer's versions
             if (versionError.isNotEmpty())
                 status("Saved " + target.getFileName() + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 could not keep a version: ")) + versionError, target.getFullPathName());
             else status("Saved " + target.getFileName(), target.getFullPathName());
@@ -4018,24 +4034,29 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     if (!recovered && !asVersion && !asTemplate && !shared && !result.imported) recordRecentProject(file);
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
-    const auto offline = result.missing.empty() ? juce::String{}
+    setVersionChanges(plugin_versions::changes(result.project, installedPluginVersion));   // the plugins are loaded by now
+    const auto offline = (result.missing.empty() ? juce::String{}
         : " - " + juce::String(static_cast<int>(result.missing.size())) + " audio file"
-          + (result.missing.size() == 1 ? " is" : "s are") + " offline (use Relink audio on the Session tab)";
-    const auto offlineDetail = describeOffline(result.missing);
+          + (result.missing.size() == 1 ? " is" : "s are") + " offline (use Relink audio on the Session tab)")
+        + (versionChanges.empty() ? juce::String{} : " - " + plugin_versions::summary(versionChanges));
+    juce::StringArray details;
+    if (!result.missing.empty()) details.add(describeOffline(result.missing));
+    if (!versionChanges.empty()) details.add(plugin_versions::describe(versionChanges));
+    const auto offlineDetail = details.joinIntoString("\n");
     if (recovered) status("Recovered unsaved work" + (projectFile != juce::File{} ? " for " + projectFile.getFileName() : juce::String{})
                           + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, offlineDetail);
     else if (asVersion) status("Opened the version of " + projectFile.getFileName() + " from " + versionLabel(file)
-                               + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
-    else if (shared) status("Opened a shared snapshot as an untitled project", file.getFullPathName());
+                               + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, offlineDetail.isEmpty() ? file.getFullPathName() : offlineDetail);
+    else if (shared) status("Opened a shared snapshot as an untitled project" + offline, offlineDetail.isEmpty() ? file.getFullPathName() : offlineDetail);
     else if (result.imported) {
         status("Imported " + file.getFileName() + " - save to keep it" + offline, offlineDetail);
         if (onImportReport) onImportReport(file, result.importNotes);
     }
     else if (asTemplate) {
         const auto name = sameFile(file, defaultTemplateFile()) ? juce::String("Default") : templateLabel(file);
-        status("New session from template " + name + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
+        status("New session from template " + name + offline, offlineDetail.isEmpty() ? file.getFullPathName() : offlineDetail);
     }
-    else status("Opened " + file.getFileName() + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
+    else status("Opened " + file.getFileName() + offline, offlineDetail.isEmpty() ? file.getFullPathName() : offlineDetail);
 }
 
 void ProjectController::restore(const ProjectDocument& state, const DocumentHistory::Step& step) {

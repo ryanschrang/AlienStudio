@@ -6,6 +6,7 @@
 // be done to it. It only shows and asks: every action is a callback the main window carries out, and no
 // plugin is ever loaded here.
 #include "PluginLibrary.h"
+#include "PluginVersions.h"
 #include "StudioWidgets.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -78,7 +79,8 @@ public:
 
     // Message thread: the current rows, folders and project report.
     void setData(std::vector<plugin_library::Row> newRows, std::vector<PluginLibrarySettings::Folder> newFolders, bool includeStandard,
-                 std::vector<plugin_library::ProjectPlugin> missingFromProject) {
+                 std::vector<plugin_library::ProjectPlugin> missingFromProject, std::vector<plugin_versions::Change> versionChanges = {}) {
+        projectVersions = std::move(versionChanges);
         const auto kept = selected() != nullptr ? selected()->path : juce::String();
         rows = std::move(newRows);
         folders = std::move(newFolders);
@@ -195,12 +197,18 @@ private:
         if (matches.empty()) list.deselectAllRows(); else list.selectRow(row >= 0 ? row : 0);
         empty.setVisible(matches.empty());
         empty.setText(rows.empty() ? "No plugins yet. Add a folder or use Scan plugins." : "No plugins match", juce::dontSendNotification);
-        if (projectMissing.empty()) projectNote.setText({}, juce::dontSendNotification);
-        else {
+        juce::StringArray notes;
+        if (!projectMissing.empty()) {
             juce::StringArray names; for (const auto& p : projectMissing) names.add(p.name);
-            projectNote.setText("This project uses " + juce::String(static_cast<int>(projectMissing.size())) + " plugin(s) the library cannot find: " + names.joinIntoString(", ")
-                                + ". Add the folder they were installed in.", juce::dontSendNotification);
+            notes.add("This project uses " + juce::String(static_cast<int>(projectMissing.size())) + " plugin(s) the library cannot find: " + names.joinIntoString(", ")
+                      + ". Add the folder they were installed in.");
         }
+        if (!projectVersions.empty()) {   // REQ-31; one line, so the whole list is in the tip too
+            juce::StringArray changed; for (const auto& c : projectVersions) changed.add(plugin_versions::describe(c));
+            notes.add(plugin_versions::summary(projectVersions) + ": " + changed.joinIntoString("; ") + ".");
+        }
+        projectNote.setText(notes.joinIntoString(" "), juce::dontSendNotification);
+        projectNote.setTooltip(notes.joinIntoString("\n"));
         updateActions();
         resized(); repaint();
     }
@@ -257,6 +265,7 @@ private:
     std::vector<int> matches;
     std::vector<PluginLibrarySettings::Folder> folders;
     std::vector<plugin_library::ProjectPlugin> projectMissing;
+    std::vector<plugin_versions::Change> projectVersions;   // REQ-31
 };
 
 } // namespace alien
