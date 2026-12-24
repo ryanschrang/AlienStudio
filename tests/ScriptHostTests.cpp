@@ -44,9 +44,24 @@ static void commandTests() {
     check(r.ok && r.log.size() < 2000 && r.log.find("left out") != std::string::npos, "a long log is cut short");
 }
 
+static void jsonTests() {
+    // JSON.stringify is wrapped (see the prelude), and must still be the one programs know.
+    const auto r = run("const o = { b: 1, a: [1, { b: 2, c: 3 }], n: null, u: undefined, d: new Date(0), s: new String('t'), f() {} };\n"
+                       "log(JSON.stringify(o)); log(JSON.stringify(o, ['a', 'b'])); log(JSON.stringify(o, (k, v) => k === 'a' ? undefined : v));\n"
+                       "log(JSON.stringify([1, { x: 2 }], null, 2)); log(JSON.stringify(undefined) === undefined, JSON.stringify('q'));");
+    check(r.ok && r.log == "{\"b\":1,\"a\":[1,{\"b\":2,\"c\":3}],\"n\":null,\"d\":\"1970-01-01T00:00:00.000Z\",\"s\":\"t\"}\n"
+                           "{\"a\":[1,{\"b\":2}],\"b\":1}\n{\"b\":1,\"n\":null,\"d\":\"1970-01-01T00:00:00.000Z\",\"s\":\"t\"}\n"
+                           "[\n  1,\n  {\n    \"x\": 2\n  }\n]\ntrue \"q\"", "JSON.stringify works as usual (got \"" + r.log + "\" " + r.error + ")");
+    fails("const a = {}; a.a = a; JSON.stringify(a);", "circular", 1);
+    check(run("log((function (a, b) { return this.x + a + b; }).bind({ x: 1 }, 2).bind(null)(3));").log == "6", "so does bind");
+}
+
 static void errorTests() {
     fails("let a = 1;\nlet b = ;\n", "SyntaxError", 2);
     fails("let a = 1;\n\nmissing(a);", "missing", 3);
+    fails("missing(a);", "missing", 1);
+    fails("\n\nmissing(a);", "missing", 3);
+    fails("const f = () => missing(a);\n\nf();", "missing", 3);   // a function on one line has no line of its own: the call's
     fails("typo = 3;", "typo");
     fails("throw 'plain text';", "plain text");
     fails("throw null;", "null");
@@ -86,6 +101,21 @@ static void limitTests() {
     check(!r.ok && !r.abandoned && r.error.find("too much memory") != std::string::npos, "a program that fills memory is stopped (got \"" + r.error + "\")");
     r = run("const f = n => f(n + 1) + 1; f(0);");
     check(!r.ok && r.error.find("stack overflow") != std::string::npos, "endless recursion is stopped (got \"" + r.error + "\")");
+    // Each of these recurses somewhere else in the engine: calls, the parsers, regular expressions, JSON and built-ins.
+    for (const char* program : {"class A { get x() { return this.x; } } new A().x;", "const p = '('.repeat(100000); (0, eval)(p);",
+                                "JSON.parse('['.repeat(1000000));", "new RegExp('('.repeat(100000));", "/^(?:a|b)*c/.test('ab'.repeat(1000000)); throw new Error('ok');",
+                                "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; JSON.stringify(a);",
+                                "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; JSON.stringify(a, ['x']);",
+                                "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; log(a);", "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; run('A', { a });",
+                                "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; a.flat(Infinity);",
+                                "let a = []; for (let i = 0; i < 100000; ++i) a = [a]; String(a);",
+                                "let p = {}; for (let i = 0; i < 100000; ++i) p = new Proxy(p, {}); p.x;",
+                                "let f = function () {}; for (let i = 0; i < 100000; ++i) { f = f.bind(); Object.defineProperty(f, 'name', { value: '' }); } Reflect.construct(Object, [], f);",
+                                "const o = { toString() { return `${this}`; } }; `${o}`;", "[3, 1, 2].sort(function f() { return [2, 1].sort(f); });"}) {
+        const auto deep = run(program);
+        check(!deep.ok && !deep.abandoned && !deep.error.empty(), std::string("deep recursion is an error, not a crash: ") + program + " (got \"" + deep.error + "\")");
+    }
+    check(run("let a = []; for (let i = 0; i < 100000; ++i) a = [a]; run('A');").ok, "a deep value can be thrown away");
     check(run("run('A');").ok, "the next program runs");
 
     // Last, because it leaves a thread behind: one built-in operation that never looks at the clock.
@@ -98,6 +128,7 @@ static void limitTests() {
 
 int main() {
     commandTests();
+    jsonTests();
     errorTests();
     sandboxTests();
     limitTests();

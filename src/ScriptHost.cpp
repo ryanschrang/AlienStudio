@@ -1,6 +1,16 @@
 // QuickJS is one very large header, which JUCE carries (juce_javascript, not linked here: its wrapper has no memory limit).
 // It is compiled in this file only.
+#if defined(_MSC_VER) && ! defined(__clang__)
+ // It leaves its stack check out for this compiler, and endless recursion would then end the whole app. These two names are
+ // all the check needs. ScriptHostTests has programs that recurse in each way it guards.
+ #include <intrin.h>
+ #define CONFIG_STACK_CHECK
+ #define __builtin_frame_address(level) _AddressOfReturnAddress()
+#endif
 #include <juce_javascript/choc/javascript/choc_javascript_QuickJS.h>
+#if defined(_MSC_VER) && ! defined(__clang__)
+ #undef __builtin_frame_address
+#endif
 
 #include "ScriptHost.h"
 
@@ -21,7 +31,29 @@ using Clock = std::chrono::steady_clock;
 // the program never sees. Numbers keep 12 digits, which the JSON script format can always hold.
 constexpr char prelude[] = R"js((function (projectText, maxCommands, maxLines) {
   'use strict';
-  const { parse, stringify } = JSON;
+  const { parse } = JSON, native = JSON.stringify, { isArray } = Array, { create } = Object;
+  // The engine does not watch its stack while it writes nested values, only when it calls a function. So there is always a
+  // function to call for each value, and a value nested too deep is an error like any other endless recursion.
+  const stringify = (value, replacer, space) => {
+    if (typeof replacer === 'function') return native(value, replacer, space);
+    if (!isArray(replacer)) return native(value, (key, item) => item, space);
+    const keys = replacer.filter(key => typeof key === 'string' || typeof key === 'number' || key instanceof String || key instanceof Number).map(String);
+    return native(value, (key, item) => {
+      if (item === null || typeof item !== 'object' || isArray(item) || item instanceof String || item instanceof Number || item instanceof Boolean) return item;
+      const kept = create(null);
+      for (const name of keys) kept[name] = item[name];
+      return kept;
+    }, space);
+  };
+  Object.defineProperty(JSON, 'stringify', { value: stringify, configurable: true, writable: true });
+  // Nor does it when it looks through a chain of bound functions.
+  const { apply } = Reflect, bindNative = Function.prototype.bind, bound = new WeakMap(), { get, set } = WeakMap.prototype;
+  Object.defineProperty(Function.prototype, 'bind', { configurable: true, writable: true, value: { bind(...args) {
+    const made = apply(bindNative, this, args), depth = (apply(get, bound, [this]) ?? 0) + 1;
+    if (depth > 100) throw new RangeError('A function was bound too many times.');
+    apply(set, bound, [made, depth]);
+    return made;
+  } }.bind });
   const commands = [], lines = [];
   const freeze = value => {
     for (const child of Object.values(value)) if (child && typeof child === 'object') freeze(child);
@@ -150,6 +182,7 @@ private:
             if (object) {
                 const auto stack = property(thrown, "stack");
                 if (const auto at = stack.find("script:"); at != std::string::npos) r.line = std::atoi(stack.c_str() + at + 7);
+                else if (stack.find("<eval> (script)") != std::string::npos) r.line = 1;   // no line table: all of it is on line 1
             }
         }
         JS_FreeValue(context, thrown);

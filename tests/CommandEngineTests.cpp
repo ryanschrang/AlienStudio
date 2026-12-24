@@ -1334,7 +1334,7 @@ static void userProgramChecks() {
     refusedWith("run('SetRackChannelPlugin', {});", "Command 1: This command is outside the Script Console API.");
     refusedWith("run('SetTempo', { bpm: 124 }); run('SetTrackPan', { track: 99, pan: 0 });", "Command 2:");
     refusedWith("run('SetTempo', { bpm: [[[[[[1]]]]]] });", "shallow arguments");
-    refusedWith("Array.prototype.join = () => '{\"version\":1,\"commands\":[{\"command\":\"DeleteEverything\",\"args\":{}}]}'; run('SetTempo', { bpm: 124 });", "outside the Script Console API");
+    refusedWith("Array.prototype.join = () => '{\"command\":\"DeleteEverything\",\"args\":{}}'; run('SetTempo', { bpm: 124 });", "outside the Script Console API");
     refusedWith("let x = 1;\nx.y.z;", "Line 2: TypeError");
     refusedWith("log('hello');", "Log:\nhello\n\nThe script ran and asked for no changes.");
     refusedWith("run('SetTempo', { bpm: project.tempo });", "leave the project unchanged");
