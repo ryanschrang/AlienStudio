@@ -3,9 +3,9 @@
 // the Song as ordinary MIDI clips, on a new track with a fitting sound or on a track the user picks. Each press is one
 // Undo step. Message thread only.
 #include "CommandEngine.h"
-#include "MidiClipExport.h"
 #include "ProjectController.h"
 #include "SessionPlayer.h"
+#include "SessionPlayerParts.h"
 #include "StarterPack.h"
 #include "SynthEngine.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -87,29 +87,11 @@ struct Placed {
     }
 };
 
-// Where a track's Song MIDI clips start notes from `from` up to `to`, in order, each tick once. A muted clip and
-// audio are not followed.
-inline std::vector<std::int64_t> onsetsOf(const ProjectDocument& d, int row, std::int64_t from, std::int64_t to) {
-    std::vector<midi_export::ExportNote> notes;
-    for (const auto& r : d.timeline.regions) {
-        const auto start = std::max(r.start, from), end = std::min(r.end(), to);
-        if (r.isPattern() || r.row != row || r.muted || end <= start) continue;
-        const auto clip = d.placementContent(r);
-        if (clip.isAudioClip() || clip.pattern == nullptr) continue;
-        midi_export::detail::collectPianoRollNotes(*clip.pattern, r.offset + (start - r.start), r.offset + (end - r.start), start, 0, notes);
-    }
-    std::vector<std::int64_t> ticks;
-    for (const auto& n : notes) ticks.push_back(n.startTicks);
-    std::sort(ticks.begin(), ticks.end());
-    ticks.erase(std::unique(ticks.begin(), ticks.end()), ticks.end());
-    return ticks;
-}
-
 // Writes the part as one Undo step. No `destination` means a new track. With `replace`, the clips in `placed` give way
 // and the new take goes on their track. Returns why not, or nothing.
 inline juce::String place(ProjectController& controller, std::int64_t from, std::int64_t to, const Settings& settings,
                           std::optional<TrackId> destination, const KitSounds& kit, bool replace, Placed& placed,
-                          std::optional<TrackId> follow = std::nullopt) {
+                          std::optional<TrackId> follow = std::nullopt, bool keep = false) {
     const auto& d = controller.document();
     if (controller.isBusy()) return "Wait for the save, import or export to finish first.";
     if (!controller.canEditMidiClips()) return "Stop recording first.";
@@ -152,6 +134,7 @@ inline juce::String place(ProjectController& controller, std::int64_t from, std:
         pasted->placements[region.clip] = {std::make_shared<const PianoRollPattern>(parts[i].pattern), name};
         pasted->clips.regions.push_back(region);
     }
+    if (keep && needsChords(settings.player)) pasted->part = Part{settings, follow, from, to, {}};
     std::vector<command::Command> commands;
     if (!destination) {
         commands.push_back(command::CreateTrack{});
@@ -231,7 +214,10 @@ public:
         add.onClick = [this] { start(false); };
         take.onClick = [this] { start(true); };
         refresh();
-        setSize(420, 432);
+        keepFollowing.setToggleState(true, juce::dontSendNotification);
+        keepFollowing.setTooltip("Rewrites this bass or keys part when its chords change, until you edit its clips yourself");
+        addAndMakeVisible(keepFollowing);
+        setSize(420, 460);
         startTimer(400);   // the Song can change while the window is open
     }
 
@@ -245,6 +231,7 @@ public:
         };
         line(playerLabel, player); line(styleLabel, style); line(rangeLabel, range); line(trackLabel, track); line(followLabel, follow);
         line(busynessLabel, busyness); line(loudnessLabel, loudness); line(swingLabel, swing); line(fillsLabel, fills);
+        keepFollowing.setBounds(area.removeFromTop(24));
         area.removeFromTop(4);
         auto buttons = area.removeFromTop(28);
         add.setBounds(buttons.removeFromLeft(130));
@@ -306,6 +293,7 @@ public:
 
         const bool ready = !loading && !(blocked && blocked()) && !controller.isBusy() && controller.canEditMidiClips();
         fills.setEnabled(settings().player == Player::drums);
+        keepFollowing.setEnabled(needsChords(settings().player));
         add.setEnabled(ready);
         take.setEnabled(ready && placed.still(d));
     }
@@ -364,7 +352,7 @@ private:
     void finish(const Settings& wanted, const KitSounds& kit, bool replace, const juce::String& note) {
         const auto [from, to] = chosenRange();
         const auto error = blocked && blocked() ? juce::String("Wait for the save, import or export to finish first.")
-                                                : place(controller, from, to, wanted, chosenTrack, kit, replace, placed, chosenFollow);
+                                                : place(controller, from, to, wanted, chosenTrack, kit, replace, placed, chosenFollow, keepFollowing.getToggleState());
         if (error.isEmpty() && changed) changed();
         refresh();
         if (error.isNotEmpty()) { status.setText(error, juce::dontSendNotification); return; }
@@ -388,6 +376,7 @@ private:
     juce::Label playerLabel, styleLabel, rangeLabel, trackLabel, followLabel, busynessLabel, loudnessLabel, swingLabel, fillsLabel, status;
     juce::ComboBox player, style, range, track, follow, fills;
     juce::Slider busyness, loudness, swing;
+    juce::ToggleButton keepFollowing{"Keep following the chords"};
     juce::TextButton add{"Add to Song"}, take{"Another take"};
 };
 

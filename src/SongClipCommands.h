@@ -1,5 +1,6 @@
 #pragma once
 #include "ProjectDocument.h"
+#include "SessionPlayerParts.h"
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -31,6 +32,7 @@ struct Pasted {
     std::vector<CopiedAutomation> automation;
     std::int64_t discardedLead{};   // time before the first clip left after stale sources were filtered
     std::map<std::uint64_t, std::pair<std::shared_ptr<const PianoRollPattern>, juce::String>> placements;
+    std::optional<session_player::Part> part;   // PLAYER-01: a Session Player part to keep following the chords
 };
 struct Edit {
     Kind kind{Kind::move};
@@ -708,6 +710,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (o.library) d.library = std::move(*o.library);
     d.timeline = std::move(*o.next);
     d.prune();   // a placement clip no region plays any more is gone (Undo keeps it)
+    if (e.kind == Kind::paste && e.pasted->part) session_player::keep(d, *e.pasted->part, o.made);
     return {};
 }
 } // namespace alien::song_clip

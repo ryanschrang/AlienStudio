@@ -4,12 +4,14 @@
 // settings and take number always give the same notes; another take number gives another performance.
 #include "PianoRollSequence.h"
 #include "Timeline.h"
+#include "TrackRegistry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace alien::session_player {
@@ -35,6 +37,17 @@ struct Settings {
             && fillEvery >= 0 && fillEvery <= 64;
     }
 };
+// A bass or keys part kept in the project, so that a chord change rewrites it (format 160). `clips` are the library
+// clips it was written as: unlike region ids, they are saved with the project.
+struct Part {
+    Settings settings;
+    std::optional<TrackId> follow;
+    std::int64_t from{}, to{};
+    std::vector<std::uint64_t> clips;
+    bool operator==(const Part&) const = default;
+};
+inline constexpr std::size_t maxKeptParts = 64;
+
 // The swing a style is usually played with.
 inline constexpr int usualSwing(Style style) noexcept { return style == Style::jazz ? 100 : style == Style::hipHop ? 40 : 0; }
 

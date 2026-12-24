@@ -169,6 +169,7 @@ struct ProjectDocument {
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
     mastering::Settings mastering;       // T2-03: the assistant's settings and the reference track
     scoring::Settings scoring;   // PARITY-43 (format 159)
+    std::vector<session_player::Part> playerParts;   // PLAYER-01 (format 160)
     FileNaming fileNaming;               // REQ-24: names and folders of the files the project makes
     SyncSettings sync;                   // P0 WS-2: the external clock the project follows
     automation_links::Links automationLinks;   // T1-07: pooled automation clips and where they were stamped
@@ -693,7 +694,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.mastering == b.mastering) || !(a.scoring == b.scoring) || !(a.fileNaming == b.fileNaming) || !(a.sync == b.sync) || !(a.automationLinks == b.automationLinks) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.mastering == b.mastering) || !(a.scoring == b.scoring) || a.playerParts != b.playerParts || !(a.fileNaming == b.fileNaming) || !(a.sync == b.sync) || !(a.automationLinks == b.automationLinks) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
         || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
         || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
@@ -777,6 +778,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.exportSettings = doc.exportSettings;
     data.mastering = doc.mastering;
     data.scoring = doc.scoring;
+    data.playerParts = doc.playerParts;
     data.fileNaming = doc.fileNaming;
     data.sync = doc.sync;
     data.automationLinks = doc.automationLinks;
@@ -888,6 +890,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.exportSettings = data.exportSettings;
     doc.mastering = data.mastering;
     doc.scoring = data.scoring;
+    doc.playerParts = data.playerParts;
     doc.fileNaming = data.fileNaming;
     doc.sync = data.sync;
     doc.automationLinks = data.automationLinks;
