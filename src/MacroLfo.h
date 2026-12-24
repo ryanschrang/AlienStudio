@@ -15,6 +15,8 @@ inline constexpr int lfoShapeCount = 5;
 inline constexpr int lfoDivisionCount = 8;
 inline constexpr std::array<double, lfoDivisionCount> lfoDivisionBeats{0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0};
 inline constexpr float minLfoRate = 0.01f, maxLfoRate = 20.0f;   // Hz, when free-running
+inline constexpr float maxFastLfoRate = 1000.0f;                  // REQ-29: Hz, free-running at audio rate
+inline constexpr int fastModulationChunk = 16;                    // REQ-29: samples between an audio-rate LFO's steps
 
 // The shape's value, -1 to +1, `position` cycles in (any real number; the whole part counts cycles, so a Random
 // shape holds one value per cycle and gives the same value for the same cycle every time).
@@ -43,11 +45,13 @@ struct MacroLfo {
     int division{2};           // index into lfoDivisionBeats
     float depth{0.5f};         // 0 to 1: how far, each way, the macro moves from the knob
     float phase{};             // 0 to 1: where in the cycle it starts
+    bool fast{};               // REQ-29, format 161: audio rate; a free-running rate may then reach maxFastLfoRate
     bool operator==(const MacroLfo&) const = default;
     bool isDefault() const { return *this == MacroLfo{}; }
+    float highestRate() const { return fast && !sync ? maxFastLfoRate : maxLfoRate; }
     bool valid() const {
         return shape >= 0 && shape < lfoShapeCount && division >= 0 && division < lfoDivisionCount
-            && std::isfinite(rate) && rate >= minLfoRate && rate <= maxLfoRate
+            && std::isfinite(rate) && rate >= minLfoRate && rate <= highestRate()
             && std::isfinite(depth) && depth >= 0 && depth <= 1 && std::isfinite(phase) && phase >= 0 && phase <= 1;
     }
     // Where the LFO is, in cycles, `seconds` and `beats` after it began (the engine counts both).

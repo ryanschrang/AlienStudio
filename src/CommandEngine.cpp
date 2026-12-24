@@ -1545,7 +1545,7 @@ std::optional<macro_edit::Edit> macroEdit(const Command& command) {
     }
     if (const auto* c = std::get_if<SetMacroLfo>(&command)) {
         e.kind = Kind::lfo; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
-        e.lfo.on = c->on; e.lfo.shape = c->shape; e.lfo.sync = c->sync; e.lfo.division = c->division;
+        e.lfo.on = c->on; e.lfo.shape = c->shape; e.lfo.sync = c->sync; e.lfo.division = c->division; e.lfo.fast = c->fast;
         const auto finite = [](double v, float fallback) { return std::isfinite(v) ? static_cast<float>(v) : fallback; };
         e.lfo.rate = finite(c->rate, -1.0f); e.lfo.depth = finite(c->depth, -1.0f); e.lfo.phase = finite(c->phase, -1.0f);   // refused as out of range
         return e;
