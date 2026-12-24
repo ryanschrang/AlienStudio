@@ -19,8 +19,9 @@ struct SourceFile {
 // clip gain, fades or envelopes, so the worker applies them to what the plug-in renders.
 struct LevelPoint { double seconds{}; float left{1.0f}, right{1.0f}; };
 struct RegionLevel { std::vector<LevelPoint> points; };
-// `levels` is in song order and the spans do not overlap; `gain` is the level anywhere outside them.
-struct DocumentMessage { Document document; std::vector<SourceFile> files; std::vector<RegionLevel> levels{}; float gain{1.0f}; };
+// `levels` is in song order and the spans do not overlap; `gain` is the level anywhere outside them. `tailLevels` is the
+// same for the crossfade tails, which are rendered apart and are silent outside their spans.
+struct DocumentMessage { Document document; std::vector<SourceFile> files; std::vector<RegionLevel> levels{}; float gain{1.0f}; std::vector<RegionLevel> tailLevels{}; };
 struct SlotState { std::vector<std::uint8_t> plugin, archive; };
 // The transport position of one block, carried with its audio.
 struct BlockPosition { std::int64_t samples{}; std::int64_t playing{}; };
@@ -83,12 +84,16 @@ template <class Stream> void visit(Stream& s, DocumentMessage& message) {
         std::uint8_t muted = x.muted ? 1 : 0;
         s.value(muted);
         x.muted = muted != 0;
+        std::uint8_t tail = x.tail ? 1 : 0;
+        s.value(tail);
+        x.tail = tail != 0;
     });
     s.list(d.tempo, [&](TempoEntry& x) { s.value(x.seconds); s.value(x.quarter); });
     s.list(d.bars, [&](BarSignature& x) { s.value(x.quarter); s.value(x.numerator); s.value(x.denominator); });
     s.list(message.files, [&](SourceFile& x) { s.value(x.key); s.text(x.path); });
     s.list(message.levels, [&](RegionLevel& x) { s.list(x.points, [&](LevelPoint& p) { s.value(p.seconds); s.value(p.left); s.value(p.right); }); });
     s.value(message.gain);
+    s.list(message.tailLevels, [&](RegionLevel& x) { s.list(x.points, [&](LevelPoint& p) { s.value(p.seconds); s.value(p.left); s.value(p.right); }); });
 }
 inline constexpr char slotMagic[4]{'A', 'R', 'A', '1'};
 }  // namespace wire

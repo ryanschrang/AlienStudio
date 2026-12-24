@@ -44,7 +44,8 @@ public:
         std::set<std::uint64_t> used;
         for (const auto& insert : inserts) {
             DocumentMessage message{forTrack(whole, insert.track), {}};
-            message.levels = levelsOf(song, message.document);
+            message.levels = levelsOf(song, message.document, false);
+            message.tailLevels = levelsOf(song, message.document, true);
             message.gain = timeline::audioClipLevel;
             bool shared = true;
             for (const auto& source : message.document.sources) {
@@ -70,16 +71,30 @@ public:
 
 private:
     // What ToneEngine multiplies each of these clips by, so a clip sounds the same whether or not the plug-in renders it.
-    static std::vector<RegionLevel> levelsOf(const timeline::Timeline& song, const Document& document) {
+    static std::vector<RegionLevel> levelsOf(const timeline::Timeline& song, const Document& document, bool tails) {
         using namespace timeline;
         const auto tempo = song.tempoMap();
         const auto seconds = [&](double tick) { return tempo.secondsBetween(0.0, tick); };
         std::vector<RegionLevel> levels;
         for (const auto& played : document.regions) {
-            const auto found = std::find_if(song.regions.begin(), song.regions.end(), [&](const Region& r) { return r.id == played.id; });
+            if (played.tail != tails) continue;
+            const auto found = std::find_if(song.regions.begin(), song.regions.end(), [&](const Region& r) { return r.id == (played.id & ~tailBit); });
             if (found == song.regions.end() || found->muted) continue;
             const Region& r = *found;
+            // A tail plays on from its clip's end, under the crossfade of the clip coming in.
+            const Region* next = tails ? crossfadeFollower(song, r) : nullptr;
+            if (tails && next == nullptr) continue;
+            const auto from = tails ? r.end() : r.start;
+            const auto span = tails ? std::min(next->crossfade, next->length) : r.length;
             const auto levelAt = [&](double into) {
+                if (tails) {
+                    const double content = static_cast<double>(r.offset + r.length) + into;
+                    const double level = r.gain * envelopeValue(r.volumeEnvelope, envelopeTick(content, r.volumeLoop), 1.0)
+                        * fadeGain(next->crossfadeCurve, 1.0 - into / static_cast<double>(span)) * audioClipLevel;
+                    const double pan = envelopeValue(r.panEnvelope, envelopeTick(content, r.panLoop), 0.0);
+                    return LevelPoint{seconds(static_cast<double>(from) + into), static_cast<float>(level * (1.0 - std::max(0.0, pan))),
+                                      static_cast<float>(level * (1.0 + std::min(0.0, pan)))};
+                }
                 const double content = static_cast<double>(r.offset) + into;
                 double gain = r.gain * envelopeValue(r.volumeEnvelope, envelopeTick(content, r.volumeLoop), 1.0);
                 if (r.fadeIn > 0) gain *= fadeGain(r.fadeInCurve, into / static_cast<double>(r.fadeIn));
@@ -90,8 +105,8 @@ private:
                                   static_cast<float>(level * (1.0 + std::min(0.0, pan)))};
             };
             // Sampled every 5 ms, keeping only the points a straight line would miss.
-            const double length = static_cast<double>(r.length);
-            const auto steps = std::max(1, static_cast<int>(std::ceil((seconds(static_cast<double>(r.end())) - seconds(static_cast<double>(r.start))) / 0.005)));
+            const double length = static_cast<double>(span);
+            const auto steps = std::max(1, static_cast<int>(std::ceil((seconds(static_cast<double>(from + span)) - seconds(static_cast<double>(from))) / 0.005)));
             RegionLevel level;
             auto kept = levelAt(0.0), last = kept;
             level.points.push_back(kept);

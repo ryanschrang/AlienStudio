@@ -40,8 +40,23 @@ struct PlaybackRegion {
     double startInModification{}, durationInModification{};   // seconds into the source
     double startInPlayback{}, durationInPlayback{};            // seconds on the song's timeline
     bool muted{};
+    // The outgoing side of a crossfade: a clip playing on past its end. It goes to a renderer of its own, because the
+    // host fades it the opposite way to the clip coming in and an instance returns one mixed signal.
+    bool tail{};
     bool operator==(const PlaybackRegion&) const = default;
 };
+// A tail region is its clip's id with this bit set.
+inline constexpr std::uint32_t tailBit = 0x80000000u;
+
+// The clip that crossfades in as `left` ends, as ToneEngine chooses it, or null.
+inline const timeline::Region* crossfadeFollower(const timeline::Timeline& song, const timeline::Region& left) {
+    if (left.muted || left.fadeOut > 0) return nullptr;
+    for (const auto& r : song.regions)
+        if (r.row == left.row && r.start == left.end() && r.crossfade > 0 && !r.muted && r.version == 0 && !r.isPattern() && r.clip == 0)
+            return &r;
+    return nullptr;
+}
+
 struct TempoEntry { double seconds{}, quarter{}; bool operator==(const TempoEntry&) const = default; };
 struct BarSignature { double quarter{}; int numerator{4}, denominator{4}; bool operator==(const BarSignature&) const = default; };
 
@@ -104,6 +119,12 @@ inline Document buildDocument(const timeline::Timeline& song, const SourceResolv
         if (std::none_of(doc.sequences.begin(), doc.sequences.end(), [&](const Sequence& s) { return s.row == r.row; }))
             doc.sequences.push_back({r.row, nameOf ? nameOf(r.row) : std::string{}});
         doc.regions.push_back({r.id, info->key, r.row, offset, readable, start, readable, r.muted});
+        if (const auto* next = crossfadeFollower(song, r); next != nullptr && resolve(*next)) {
+            const auto over = std::min(next->crossfade, next->length);
+            const double more = std::min(tempo.secondsBetween(static_cast<double>(r.end()), static_cast<double>(r.end() + over)),
+                                         sourceSeconds - offset - played);
+            if (more > 0.0) doc.regions.push_back({r.id | tailBit, info->key, r.row, offset + played, more, start + played, more, false, true});
+        }
     }
 
     const auto byKey = [](const auto& a, const auto& b) { return a.id < b.id; };
