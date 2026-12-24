@@ -10,10 +10,10 @@
 // PARITY-37: the Patcher drawn. The input, each FX and the output are boxes laid out left to right by how deep the
 // signal has come; a connection is a cable. Drag from one box to another to connect them, click a cable to choose it,
 // Delete removes it and a right-click on it sets its level. Every edit goes out through onEdit (the SetPatcher ops);
-// the owner hands the graph back with setGraph.
+// the owner hands the graph back with setGraph. PatcherPane is the view as it is shown: it grows and scrolls.
 namespace alien {
 
-class PatcherView final : public juce::Component {
+class PatcherView final : public juce::Component, private juce::Timer {
 public:
     static constexpr int nodeWidth = 112, nodeHeight = 34, columnWidth = 150, rowStep = 46, margin = 14;
     static constexpr std::array<double, 7> levelsDb{-12.0, -6.0, -3.0, 0.0, 3.0, 6.0, 12.0};
@@ -56,7 +56,7 @@ public:
     const patcher::Graph& shownGraph() const noexcept { return graph; }
     int selectedEdge() const noexcept { return selected; }
     int preferredWidth() const noexcept { return 2 * margin + (columns(graph, fxCount()).back()) * columnWidth + nodeWidth; }
-    int preferredHeight() const noexcept { return 2 * margin + tallest * rowStep + 24; }
+    int preferredHeight() const noexcept { return 2 * margin + tallest * rowStep; }
 
     juce::Rectangle<int> nodeBounds(int node) const {
         const int index = node == patcher::inputNode ? 0 : node == patcher::outputNode ? fxCount() + 1 : node + 1;
@@ -75,20 +75,28 @@ public:
         return path;
     }
 
+    // Where a cable's level is written: just above or below the cable, as near its middle as the boxes leave room.
+    juce::Rectangle<float> labelBounds(int edge) const {
+        const auto path = cable(edge);
+        const float length = path.getLength();
+        const auto at = [&](float along, float offset) {
+            return juce::Rectangle<float>(56.0f, 14.0f).withCentre(path.getPointAlongPath(length * along).translated(0.0f, offset));
+        };
+        for (int step = 0; step <= 8; ++step)
+            for (const float side : {1.0f, -1.0f})
+                for (const float offset : {-9.0f, 9.0f}) {
+                    const auto label = at(0.5f + side * 0.05f * static_cast<float>(step), offset);
+                    if (std::none_of(boxes.begin(), boxes.end(), [&](const auto& box) { return box.toFloat().intersects(label); })) return label;
+                }
+        return at(0.5f, -9.0f);
+    }
+
     void paint(juce::Graphics& g) override {
         g.fillAll(ui::colours::surface);
         for (int i = 0; i < graph.count; ++i) {
             const auto path = cable(i);
-            const auto& e = graph.edges[static_cast<std::size_t>(i)];
             g.setColour(i == selected ? ui::colours::accent : ui::colours::textDim);
             g.strokePath(path, juce::PathStrokeType(i == selected ? 2.5f : 1.5f));
-            const double db = e.gain > 0.0f ? 20.0 * std::log10(static_cast<double>(e.gain)) : -100.0;
-            if (std::abs(db) > 0.05) {
-                const auto at = path.getPointAlongPath(path.getLength() * 0.5f);
-                g.setFont(ui::font(10.5f));
-                g.drawText(e.gain > 0.0f ? juce::String(db, 0) + " dB" : juce::String("off"),
-                           juce::Rectangle<float>(56.0f, 14.0f).withCentre(at.translated(0.0f, -9.0f)), juce::Justification::centred);
-            }
         }
         if (dragFrom != none) {
             g.setColour(ui::colours::accent);
@@ -104,9 +112,18 @@ public:
             g.setFont(ui::font(11.5f));
             g.drawText(nodeName(node), box.reduced(6.0f, 2.0f), juce::Justification::centred, true);
         }
-        g.setColour(ui::colours::textFaint);
-        g.setFont(ui::font(11.0f));
-        g.drawText("Drag to connect. Delete removes the chosen cable.", getLocalBounds().removeFromBottom(20), juce::Justification::centred);
+        // Last and on their own ground, so nothing hides a level even where the boxes leave no room for it.
+        for (int i = 0; i < graph.count; ++i) {
+            const auto& e = graph.edges[static_cast<std::size_t>(i)];
+            const double db = e.gain > 0.0f ? 20.0 * std::log10(static_cast<double>(e.gain)) : -100.0;
+            if (std::abs(db) <= 0.05) continue;
+            const auto label = labelBounds(i);
+            g.setColour(ui::colours::surface.withAlpha(0.85f));
+            g.fillRoundedRectangle(label, 3.0f);
+            g.setColour(i == selected ? ui::colours::accent : ui::colours::textDim);
+            g.setFont(ui::font(10.5f));
+            g.drawText(e.gain > 0.0f ? juce::String(db, 0) + " dB" : juce::String("off"), label, juce::Justification::centred);
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
@@ -121,10 +138,12 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override {
         if (dragFrom == none) return;
         dragAt = e.position;
+        scrollAtEdge();
         repaint();
     }
     void mouseUp(const juce::MouseEvent& e) override {
         if (dragFrom == none) return;
+        stopTimer();
         int from = dragFrom, to = nodeAt(e.getPosition());
         dragFrom = none;
         repaint();
@@ -159,6 +178,23 @@ private:
     int tallest{1}, selected{-1}, dragFrom{none};
     juce::Point<float> dragAt;
 
+    // A drag near an edge of the viewport scrolls it, and goes on while the pointer rests there. beginDragAutoRepeat would
+    // do that for a mouse only: it reads the mouse button itself, and ends a drag made without one (touch, pen, remote).
+    void scrollAtEdge() {
+        auto* viewport = findParentComponentOfClass<juce::Viewport>();
+        if (viewport == nullptr) return;
+        const auto at = viewport->getLocalPoint(this, dragAt).roundToInt();
+        const auto before = viewport->getViewPosition();
+        const bool scrolled = viewport->autoScroll(at.x, at.y, 20, 12);
+        dragAt += (viewport->getViewPosition() - before).toFloat();   // the pointer stays where it is on the screen
+        if (!scrolled) stopTimer();
+        else if (!isTimerRunning()) startTimer(30);
+    }
+    void timerCallback() override {
+        if (dragFrom == none) { stopTimer(); return; }
+        scrollAtEdge();
+        repaint();
+    }
     juce::String nodeName(int node) const {
         return node == patcher::inputNode ? juce::String("Input") : node == patcher::outputNode ? juce::String("Output")
              : "FX " + juce::String(node + 1) + ": " + names[node];
@@ -198,6 +234,60 @@ private:
         menu.addItem(9, "Remove");
         juce::Component::SafePointer<PatcherView> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [safe](int choice) { if (safe && choice) safe->chooseLevel(choice); });
+    }
+};
+
+// The Patcher view as it is shown, in a call-out box. It is as large as the graph needs up to a limit and scrolls beyond
+// that. While it is open it only grows, so removing a cable does not move the boxes away from the mouse; a CallOutBox
+// follows the size of what it holds.
+class PatcherPane final : public juce::Component {
+public:
+    static constexpr int minWidth = 340, minHeight = 120, maxWidth = 1100, maxHeight = 620, hintHeight = 20;
+
+    PatcherPane() {
+        viewport.setViewedComponent(&content, false);
+        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);   // a drag draws a cable
+        addAndMakeVisible(viewport);
+    }
+    PatcherView& view() noexcept { return content; }
+    // The largest size the pane may take, for a screen with less room than maxWidth by maxHeight.
+    void setLimit(int width, int height) {
+        limitWidth = std::clamp(width, minWidth, maxWidth);
+        limitHeight = std::clamp(height, minHeight, maxHeight);
+        fit();
+    }
+    void setGraph(const patcher::Graph& g, const juce::StringArray& fxNames) {
+        content.setGraph(g, fxNames);
+        fit();
+    }
+    void paint(juce::Graphics& g) override {
+        g.fillAll(ui::colours::surface);
+        g.setColour(ui::colours::textFaint);
+        g.setFont(ui::font(11.0f));
+        g.drawText("Drag to connect. Delete removes the chosen cable.", getLocalBounds().removeFromBottom(hintHeight), juce::Justification::centred);
+    }
+    void resized() override {
+        const auto area = getLocalBounds().withTrimmedBottom(hintHeight);
+        viewport.setBounds(area);
+        // The view fills the room beside whichever scroll bars it needs.
+        const int bar = viewport.getScrollBarThickness(), width = content.preferredWidth(), height = content.preferredHeight();
+        bool across = width > area.getWidth();
+        const bool down = height > area.getHeight() - (across ? bar : 0);
+        across = across || width > area.getWidth() - (down ? bar : 0);
+        content.setSize(std::max(width, area.getWidth() - (down ? bar : 0)), std::max(height, area.getHeight() - (across ? bar : 0)));
+    }
+
+private:
+    PatcherView content;
+    juce::Viewport viewport;
+    int limitWidth{maxWidth}, limitHeight{maxHeight};
+
+    void fit() {
+        const int bar = viewport.getScrollBarThickness(), width = content.preferredWidth(), height = content.preferredHeight() + hintHeight;
+        const int wide = width + (height > limitHeight ? bar : 0), high = height + (width > limitWidth ? bar : 0);
+        const auto old = getBounds();
+        setSize(std::clamp(std::max(wide, getWidth()), minWidth, limitWidth), std::clamp(std::max(high, getHeight()), minHeight, limitHeight));
+        if (getBounds() == old) resized();   // the graph may need other scroll bars at the same size
     }
 };
 

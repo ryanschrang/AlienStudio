@@ -994,6 +994,27 @@ public:
                 key.button.onClick = [button = &key.button, flag = &key.flag] { flag->store(button->getToggleState()); };
                 addAndMakeVisible(key.button);
             }
+            altKey.setButtonText("Alt");
+            altKey.setName("Alternate speakers");
+            altKey.setTooltip("Hear the mix on the second pair of speakers instead of the main pair. Exports and meters are not affected.");
+            altKey.setColour(juce::TextButton::buttonColourId, ui::colours::control);
+            altKey.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
+            altKey.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
+            altKey.setClickingTogglesState(true);
+            altKey.onClick = [this] { cueControls->altSpeakers.store(altKey.getToggleState()); refreshAltSpeakers(); };
+            altSelector.setName("Alternate speaker outputs");
+            altSelector.setTooltip("Which outputs the second pair of speakers is on. Saved on this machine. Enable extra channels in Audio settings.");
+            altSelector.setTextWhenNothingSelected("Speakers B");
+            altSelector.onChange = [this] {
+                const int id = altSelector.getSelectedId();
+                if (id == 0) return;
+                cueControls->altPair.store(id - 1);
+                refreshAltSpeakers();
+                if (onAltSpeakersChosen) onAltSpeakersChosen(id - 1);
+            };
+            addChildComponent(altKey);
+            addChildComponent(altSelector);
+            refreshAltSpeakers();
         }
         if (talkback != nullptr) {
             talkbackButton.setButtonText("TB");
@@ -1069,6 +1090,7 @@ public:
     void tick() {
         meter.setPeak(controls.peak.load());
         refreshCueOutput();
+        refreshAltSpeakers();
         if (talkback != nullptr) {
             talkbackButton.setToggleState(talkback->engaged.load(), juce::dontSendNotification);
             tickTalkbackLearn();
@@ -1091,6 +1113,13 @@ public:
             dimKey.setBounds(keys.removeFromLeft(keyWidth).reduced(1, 0));
             muteKey.setBounds(keys.reduced(1, 0));
             r.removeFromBottom(4);
+            if (altKey.isVisible()) {
+                auto speakers = r.removeFromBottom(24);
+                altKey.setBounds(speakers.removeFromLeft(36));
+                speakers.removeFromLeft(4);
+                altSelector.setBounds(speakers);
+                r.removeFromBottom(4);
+            }
         }
         if (talkback != nullptr) {
             auto row = r.removeFromBottom(24);
@@ -1150,10 +1179,11 @@ private:
     std::function<void()> onTalkbackPrefsChanged;
     juce::Label cueLabel;
     juce::ComboBox cueSelector, dimSelector, talkbackDim;
-    juce::TextButton monoKey, dimKey, muteKey;
+    juce::ComboBox altSelector;
+    juce::TextButton monoKey, dimKey, muteKey, altKey;
     TalkbackHoldButton talkbackButton;
-    std::uint64_t shownOutputs{};
-    int shownCueTarget{};
+    std::uint64_t shownOutputs{}, shownAltOutputs{};
+    int shownCueTarget{}, shownAltPair{noAltSpeakers};
     bool learningTalkback{};
     MidiControllerMappings* learnMappings{};
 
@@ -1172,6 +1202,27 @@ private:
                 cueSelector.addItem("Out " + juce::String(pair + 1) + "-" + juce::String(pair + 2), pair + 3);
         const int id = target == cueOnMain ? 1 : target == cueMuted ? 2 : target + 3;
         cueSelector.setSelectedId(id, juce::dontSendNotification);
+    }
+
+    // The Alt row is there while the device has a second pair open. With the chosen pair gone the engine is back on the
+    // main speakers, so the key goes off too, and stays off when the pair returns.
+    void refreshAltSpeakers() {
+        if (cueControls == nullptr) return;
+        const auto outputs = cueControls->activeChannels.load();
+        const int pair = cueControls->altPair.load();
+        const bool available = hardwareCallbackChannel(outputs, pair) >= 0;
+        if (!available && cueControls->altSpeakers.load()) cueControls->altSpeakers.store(false);
+        altKey.setToggleState(cueControls->altSpeakers.load(), juce::dontSendNotification);
+        altKey.setEnabled(available);
+        if (outputs == shownAltOutputs && pair == shownAltPair) return;
+        shownAltOutputs = outputs; shownAltPair = pair;
+        altSelector.clear(juce::dontSendNotification);
+        for (int first = 2; first < physicalOutputLimit - 1; first += 2)
+            if (hardwareCallbackChannel(outputs, first) >= 0)
+                altSelector.addItem("Out " + juce::String(first + 1) + "-" + juce::String(first + 2), first + 1);
+        altSelector.setSelectedId(available ? pair + 1 : 0, juce::dontSendNotification);
+        const bool any = altSelector.getNumItems() > 0;
+        if (any != altKey.isVisible()) { altKey.setVisible(any); altSelector.setVisible(any); resized(); }
     }
 
     void refreshTalkbackDim() {
@@ -1226,6 +1277,7 @@ private:
 
 public:
     std::function<void()> onTalkbackLearnRequest;
+    std::function<void(int)> onAltSpeakersChosen;   // the pair to remember on this machine
 
 private:
     bool dragging{};

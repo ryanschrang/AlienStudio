@@ -464,6 +464,99 @@ static void slotMixChecks() {
     knob->setValue(62.0, juce::sendNotificationSync);
     check(changed, "commit the knob value for the selected effect identity");
 }
+// PARITY-37: the Patcher view in its call-out box: it grows with the graph, scrolls when it may not grow further, and
+// no box hides a cable's level.
+static void patcherPaneTests() {
+    namespace pg = alien::patcher;
+    const auto shows = [](PatcherPane& pane, int node) {
+        auto& view = pane.view();
+        const auto box = view.nodeBounds(node);
+        const auto* frame = view.getParentComponent();
+        return !box.isEmpty() && frame->getLocalBounds().contains(frame->getLocalArea(&view, box))
+            && pane.getLocalBounds().contains(pane.getLocalArea(&view, box));
+    };
+    juce::KnownPluginList known;
+    {
+        PluginPanel panel; panel.setSize(900, 700);
+        PluginRackState rack;
+        rack.effects = {vst3("One"), vst3("Two"), vst3("Three")};
+        pg::Graph graph; graph.on = true;
+        for (int fx = 0; fx < 3; ++fx) { graph.connect(pg::inputNode, fx, 1.0f, 3); graph.connect(fx, pg::outputNode, 1.0f, 3); }
+        rack.parallel.patch = graph;
+        panel.refresh({"Track 1"}, rack, known);
+        auto pane = panel.makePatcherView();
+        juce::Component screen; screen.setSize(1600, 900);
+        juce::CallOutBox box(*pane, {780, 20, 40, 20}, &screen);
+        const int before = box.getWidth();
+        check(shows(*pane, pg::outputNode), "the view opens with Output in sight");
+        rack.parallel.patch.connect(0, 2, 1.0f, 3);
+        panel.refresh({"Track 1"}, rack, known);
+        check(shows(*pane, pg::outputNode), "a cable that adds a column leaves Output in sight");
+        check(box.getWidth() >= before + PatcherView::columnWidth && box.getLocalBounds().contains(pane->getBounds()), "the call-out box grows with the view");
+        const auto grown = pane->getBounds();
+        rack.parallel.patch.disconnect(0, 2);
+        panel.refresh({"Track 1"}, rack, known);
+        check(pane->getBounds() == grown, "removing a cable does not make the open view jump");
+    }
+    {
+        PluginPanel panel; panel.setSize(900, 700);
+        PluginRackState rack;
+        for (int fx = 0; fx < 6; ++fx) rack.effects.push_back(vst3("Effect " + juce::String(fx + 1)));
+        rack.parallel.patch = pg::Graph::serial(6);
+        panel.refresh({"Track 1"}, rack, known);
+        auto pane = panel.makePatcherView();
+        auto& view = pane->view();
+        check(pane->getWidth() <= 1100 && shows(*pane, pg::inputNode) && !shows(*pane, pg::outputNode), "six FX in series are wider than the view may be");
+        auto* viewport = view.findParentComponentOfClass<juce::Viewport>();
+        check(viewport != nullptr && viewport->isHorizontalScrollBarShown(), "a view that is too wide has a scroll bar");
+        if (viewport != nullptr) {
+            check(!viewport->canScrollVertically(), "the horizontal bar does not cost the height a second bar");
+            viewport->setViewPosition(view.getWidth(), 0);
+            check(shows(*pane, pg::outputNode), "scrolling reaches Output");
+            // Dragging a cable to the edge scrolls too, so the ends of a long chain can be connected.
+            viewport->setViewPosition(0, 0);
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&](juce::Point<int> at) {
+                const auto p = at.toFloat();
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view, now, p, now, 1, true);
+            };
+            int from = 9, to = 9;
+            panel.onPatcher = [&](int, int a, int b, double) { from = a; to = b; };
+            view.mouseDown(event(view.nodeBounds(pg::inputNode).getCentre()));
+            for (int i = 0; i < 500 && !shows(*pane, pg::outputNode); ++i)
+                view.mouseDrag(event(view.getLocalPoint(viewport, juce::Point<int>(viewport->getWidth() - 3, 30))));
+            check(shows(*pane, pg::outputNode), "dragging a cable to the edge scrolls the view");
+            view.mouseUp(event(view.nodeBounds(pg::outputNode).getCentre()));
+            check(from == pg::inputNode && to == pg::outputNode, "a cable reaches a box that was out of sight");
+            // One move to the edge, then the pointer rests: no further events come, as with a still mouse, pen or finger.
+            const auto turn = [](int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
+            viewport->setViewPosition(0, 0);
+            view.mouseDown(event(view.nodeBounds(pg::inputNode).getCentre()));
+            view.mouseDrag(event(view.getLocalPoint(viewport, juce::Point<int>(viewport->getWidth() - 3, 30))));
+            for (int i = 0; i < 100 && !shows(*pane, pg::outputNode); ++i) turn(20);
+            check(shows(*pane, pg::outputNode), "a drag that rests at the edge keeps scrolling");
+            view.mouseUp(event({5, 5}));
+            viewport->setViewPosition(0, 0);
+            turn(150);
+            check(viewport->getViewPositionX() == 0, "scrolling ends with the drag");
+        }
+        pane->setLimit(600, 400);
+        check(pane->getWidth() <= 600 && pane->getHeight() <= 400, "a small screen keeps the view smaller");
+    }
+    {
+        // Input > FX 1 > FX 3 > Output and Input > FX 2 > Output: the last cable passes under FX 3.
+        PatcherView view;
+        pg::Graph graph; graph.on = true;
+        graph.connect(pg::inputNode, 0, 1.0f, 3); graph.connect(0, 2, 1.0f, 3); graph.connect(2, pg::outputNode, 1.0f, 3);
+        graph.connect(pg::inputNode, 1, 1.0f, 3); graph.connect(1, pg::outputNode, 0.501187f, 3);
+        view.setGraph(graph, {"One", "Two", "Three"});
+        const auto label = view.labelBounds(graph.find(1, pg::outputNode));
+        bool covered = label.isEmpty();
+        for (int node = pg::outputNode; node < 3; ++node) covered = covered || view.nodeBounds(node).toFloat().intersects(label);
+        check(!covered, "no box covers a cable's level");
+    }
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     pluginPresetTests();
@@ -482,11 +575,12 @@ int main() {
         panel.refresh({"Track 1"}, rack, known);
         int calls = 0, lastOp = -1, lastFrom = 9, lastTo = 9; double lastGain = 0;
         panel.onPatcher = [&](int op, int from, int to, double gain) { ++calls; lastOp = op; lastFrom = from; lastTo = to; lastGain = gain; };
-        auto view = panel.makePatcherView();
-        check(view && view->fxCount() == 3 && view->shownGraph() == rack.parallel.patch && view->getWidth() > 300, "the view shows the rack's graph");
+        auto pane = panel.makePatcherView();
+        auto* view = &pane->view();
+        check(view->fxCount() == 3 && view->shownGraph() == rack.parallel.patch && view->getWidth() > 300, "the view shows the rack's graph");
         const auto event = [&](juce::Point<float> at, juce::ModifierKeys mods) {
             const auto now = juce::Time::getCurrentTime();
-            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, view.get(), view.get(), now, at, now, 1, false);
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, view, view, now, at, now, 1, false);
         };
         const juce::ModifierKeys left{juce::ModifierKeys::leftButtonModifier};
         const auto drag = [&](int from, int to) {
@@ -509,6 +603,7 @@ int main() {
         panel.refresh({"Track 1"}, rack, known);
         check(view->shownGraph() == rack.parallel.patch && view->selectedEdge() == -1, "the open view follows the rack");
     }
+    patcherPaneTests();
     {
         PluginPanel responsePanel; responsePanel.setSize(900, 500);
         juce::KnownPluginList known;

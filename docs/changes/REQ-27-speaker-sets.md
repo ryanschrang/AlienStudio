@@ -1,0 +1,2 @@
+checklist-id: REQ-27
+checklist: REQ-27: speaker sets. When the audio device has a second output pair open, the Master strip shows an Alt key and a list of pairs; Alt moves the monitor from the main speakers to that pair with a short crossover, Mono, Dim and Mute act on whichever pair is playing, and meters and exports are unaffected. The pair is remembered on this machine (src/SpeakerSets.h), never in a project, and the main speakers play when it is not available (GroupBusTests, MixerRoutingTests). Not tried on an interface with four outputs.

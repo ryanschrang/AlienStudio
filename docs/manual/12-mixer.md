@@ -39,6 +39,8 @@ Each track strip has controls for the stereo image and timing of the track:
 
 The **Mono**, **Dim** and **Mute** keys on the Master strip change only what you hear from the main speakers. **Mono** lets you check the mix in mono, **Dim** lowers the speakers by 20 dB and **Mute** silences them. Meters, exports, the cue output and direct hardware outputs do not change. The keys are off each time Alien Studio starts.
 
+If your audio interface has a second pair of outputs switched on in the Audio settings, an **Alt** key appears above them. Choose the outputs your second speakers are on in the list beside it, then use **Alt** to switch between the two pairs. **Mono**, **Dim** and **Mute** act on whichever pair is playing. The list is remembered on this computer. If the second pair is not available, the main speakers play.
+
 > **Caution:** Always clear all solo and mute buttons and listen to the full mix before you export.
 
 ## Routing, buses and sends
@@ -95,9 +97,9 @@ The **Patcher** connects the effects of a rack freely. The rack input, each effe
 2. Click **Chains...** again and choose **Show the Patcher view...**.
 3. Drag from one box to another to connect them.
 4. Click a cable to select it, and press `Delete` to remove it.
-5. Right-click a cable to set its level, from -12 dB to +12 dB. A level other than 0 dB is shown on the cable, unless a box covers it.
+5. Right-click a cable to set its level, from -12 dB to +12 dB. A level other than 0 dB is shown on the cable.
 
-Each change is one undo step. Connections that would create a feedback loop are refused. An effect that you add while the Patcher is on starts without cables, so connect it before you expect to hear it. The view keeps the size it had when you opened it. If a box moves out of sight, close the view and open it again.
+Each change is one undo step. Connections that would create a feedback loop are refused. An effect that you add while the Patcher is on starts without cables, so connect it before you expect to hear it. The view grows as you connect more effects in a row. A chain that is too long for it can be scrolled, and it also scrolls when you drag a cable to its edge.
 
 You can also edit the connections in the **Chains...** menu, which lists every connection while the Patcher is on. The Patcher is available for racks of effects, not for Channel Rack channels.
 
