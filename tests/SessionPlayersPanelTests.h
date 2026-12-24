@@ -1,0 +1,103 @@
+#pragma once
+#include "SessionPlayerTests.h"
+#include "SessionPlayersPanel.h"
+
+// PLAYER-01: a Session Player's part in a real project, and the window that asks for it.
+namespace sessionplayertests {
+
+static void project() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    require(commands.batch({command::AddSongChord{0, 2 * bar, 9, ChordType::minor}, command::AddSongChord{2 * bar, 4 * bar, 5, ChordType::major}}, "Chords").ok, "chords for the players");
+    const auto& d = c.document();
+    const int tracks = d.trackCount();
+    sp::Placed placed;
+    sp::Settings s;
+    s.player = sp::Player::bass;
+    require(sp::place(c, 0, 4 * bar, s, std::nullopt, {}, false, placed).isEmpty(), "the bassist gets a new track");
+    require(d.trackCount() == tracks + 1 && d.tracks.back().name == "Bass" && placed.clips.size() == 1 && placed.still(d) && c.undoLabel() == "Add session player", "one clip on a named track");
+    const auto& region = *d.timeline.find(placed.clips[0]);
+    require(region.start == 0 && region.length == 4 * bar && region.row == tracks, "the clip covers the range");
+    const auto first = d.placementContent(region).notes();
+    require(!first.notes.empty() && first.valid(), "the clip has the notes");
+
+    auto next = s;
+    next.take = 2;
+    require(sp::place(c, 0, 4 * bar, next, std::nullopt, {}, true, placed).isEmpty() && d.trackCount() == tracks + 1 && placed.clips.size() == 1, "another take stays on the track");
+    require(!(d.placementContent(*d.timeline.find(placed.clips[0])).notes().notes == first.notes) && c.undoLabel() == "New take from session player", "...and plays something else");
+    c.undo();
+    require(!placed.still(d) && sp::place(c, 0, 4 * bar, next, std::nullopt, {}, true, placed).isNotEmpty(), "a take that was undone is not replaced");
+    const auto track = d.trackId(TrackRole::session, tracks);
+    require(sp::place(c, 3 * bar, 4 * bar, s, track, {}, false, placed).contains("already has clips"), "clips that are there are never written over");
+    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).contains("no chords"), "a bassist needs chords");
+    s.player = sp::Player::drums;
+    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).isEmpty() && d.trackCount() == tracks + 1, "a part can go on a chosen track");
+    c.undo(); c.undo();
+    require(d.trackCount() == tracks && d.timeline.regions.empty(), "each part is one Undo step");
+    for (int style = 0; style < 6; ++style)
+        for (const auto player : {sp::Player::bass, sp::Player::keys}) require(sp::soundPreset(player, static_cast<sp::Style>(style)) >= 0, "every sound exists");
+}
+
+static void window() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    int changes = 0;
+    const juce::File pack(ALIEN_STARTER_PACK_DIR);
+    for (int style = 0; style < 6; ++style)
+        for (const auto& pad : sp::kitFor(static_cast<sp::Style>(style))) require(sp::kitFile(pack, pad).existsAsFile(), "every drum sound is in the Starter Pack");
+    sp::Panel panel(c, [&] { ++changes; }, pack);
+    const auto child = [&](const char* name) -> juce::Component* {
+        for (auto* component : panel.getChildren()) if (component->getName() == name) return component;
+        require(false, "session player control exists");
+        return nullptr;
+    };
+    auto* player = dynamic_cast<juce::ComboBox*>(child("Player"));
+    auto* style = dynamic_cast<juce::ComboBox*>(child("Style"));
+    auto* range = dynamic_cast<juce::ComboBox*>(child("Play in"));
+    auto* track = dynamic_cast<juce::ComboBox*>(child("Track"));
+    auto* fills = dynamic_cast<juce::ComboBox*>(child("Drum fills"));
+    auto* add = dynamic_cast<juce::Button*>(child("Add part"));
+    auto* take = dynamic_cast<juce::Button*>(child("Another take"));
+    auto* status = dynamic_cast<juce::Label*>(child("Session player status"));
+    const auto click = [](juce::Button* b) { b->triggerClick(); pump(30); };
+    const auto& d = c.document();
+    const int tracks = d.trackCount();
+    require(add->isEnabled() && !take->isEnabled() && fills->isEnabled() && track->getNumItems() == tracks + 1, "it opens with a drummer and a new track");
+    require(command::CommandEngine(c).execute(command::AddSongSection{2 * bar, 4 * bar, "Verse", 0}).ok, "a section");
+    panel.refresh();
+    require(range->getNumItems() == 3 && range->getItemText(2) == "Section: Verse", "the sections can be chosen");
+    range->setSelectedId(3, juce::sendNotificationSync);
+    style->setSelectedId(5, juce::sendNotificationSync);   // jazz
+    require(panel.settings().swing == 100, "a style brings its usual swing");
+    click(add);
+    for (int i = 0; i < 200 && changes == 0; ++i) pump(20);
+    require(changes == 1 && d.trackCount() == tracks + 1 && d.tracks.back().name == "Drums" && d.tracks.back().settings.instrument == 1, "a drum track is added");
+    const auto& pads = d.tracks.back().drumAssets;
+    require(pads[0] && pads[2] && pads[6] && pads[15] && status->getText() == "Added to \"Drums\".", "with its sounds");
+    const auto placed = panel.lastPlaced();
+    require(placed.clips.size() == 1 && d.timeline.find(placed.clips[0])->start == 2 * bar && d.timeline.find(placed.clips[0])->length == 2 * bar, "in the section");
+    require(take->isEnabled(), "another take can follow");
+    click(take);
+    require(changes == 2 && d.trackCount() == tracks + 1 && panel.settings().take == 2 && panel.lastPlaced().clips != placed.clips && status->getText().startsWith("Take 2"), "another take replaces it");
+    c.undo(); c.undo();
+    require(d.trackCount() == tracks && d.timeline.regions.empty(), "two Undo steps take both back");
+    panel.refresh();
+    require(!take->isEnabled(), "nothing is left to replace");
+    player->setSelectedId(3, juce::sendNotificationSync);
+    require(!fills->isEnabled(), "fills are the drummer's");
+    click(add);
+    require(changes == 2 && status->getText().contains("no chords"), "the window says why nothing happened");
+
+    // No Starter Pack: the part is still written, and the window says the pads are empty.
+    sp::Panel bare(c, {}, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such starter pack"));
+    for (auto* component : bare.getChildren()) if (component->getName() == "Add part") click(dynamic_cast<juce::Button*>(component));
+    require(d.trackCount() == tracks + 1 && !d.tracks.back().drumAssets[0], "no Starter Pack, no sounds");
+    for (auto* component : bare.getChildren()) if (component->getName() == "Session player status") require(dynamic_cast<juce::Label*>(component)->getText().contains("pads are empty"), "...and it says so");
+}
+
+static void all() {
+    playing(); project(); window();
+    std::cout << "PASS: session players" << std::endl;
+}
+} // namespace sessionplayertests

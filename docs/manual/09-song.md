@@ -205,6 +205,27 @@ One Undo removes the accepted chords.
 
 > **Note:** A request contains your text and the song's tempo, time signature, key and chord track. It does not contain audio, file names or track names. Nothing is sent until you click **Send**.
 
+## Session players
+
+**Tools › Session players...** opens a window with a drummer, a bassist and a keyboard player. Each one writes a MIDI part that follows your song: its bars and time signature, its sections and the chords on the chord track. The parts are made on your computer, and nothing is sent anywhere.
+
+1. For bass or keys, put some chords on the chord track first. Drums need none.
+2. Choose the **Player** and the **Style**: Pop, Rock, Hip-hop, House, Jazz or Ballad.
+3. In **Play in**, choose the song loop, the whole song or one section.
+4. In **Track**, choose **A new track**, or a track that is empty in that range. A new track gets a sound that suits the style. A new drum track gets a drum kit.
+5. Click **Add to Song**. Change the settings if you like, then click **Another take** to replace that part with a different performance.
+
+| Control | What it does |
+| --- | --- |
+| **Busyness** | Adds more of the optional notes, such as extra kicks, ghost notes and passing notes. |
+| **Loudness** | Sets how hard the player plays. |
+| **Swing** | Delays every second eighth note, or sixteenth note in Hip-hop and House. 100% is a full triplet swing. Each style starts at its usual value. |
+| **Drum fills** | Plays a fill in the last beat of every 2, 4 or 8 bars, and before each new section. |
+
+Bass and keys rest where there is no chord. The results are ordinary MIDI clips, so you can edit them in the Piano Roll. If you change the chords later, click **Another take** to follow them. Each click is one Undo step.
+
+> **Note:** On a track of your own, the drummer uses the General MIDI drum notes. In a drum kit these are pads 1 (kick), 3 (snare), 7 (closed hat) and 11 (open hat), and so on.
+
 ## Exporting the song
 
 1. Enable **Song mode** and listen through the complete song.
