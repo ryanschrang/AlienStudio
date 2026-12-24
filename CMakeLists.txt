@@ -445,7 +445,7 @@ if(BUILD_TESTING)
     target_compile_definitions(RackIntegrationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(RackIntegrationTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
     add_test(NAME RackIntegrationTests COMMAND RackIntegrationTests)
-    set_tests_properties(RackIntegrationTests PROPERTIES TIMEOUT 60)
+    set_tests_properties(RackIntegrationTests PROPERTIES TIMEOUT 180)   # Debug CI runs on main took up to 49 s of the old 60 s
     add_executable(TrackCapacityTests tests/TrackCapacityTests.cpp)
     target_include_directories(TrackCapacityTests PRIVATE src)
     target_compile_definitions(TrackCapacityTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
