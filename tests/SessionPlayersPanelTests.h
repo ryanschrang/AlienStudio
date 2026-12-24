@@ -25,7 +25,10 @@ static void project() {
     auto next = s;
     next.take = 2;
     require(sp::place(c, 0, 4 * bar, next, std::nullopt, {}, true, placed).isEmpty() && d.trackCount() == tracks + 1 && placed.clips.size() == 1, "another take stays on the track");
-    require(!(d.placementContent(*d.timeline.find(placed.clips[0])).notes().notes == first.notes) && c.undoLabel() == "New take from session player", "...and plays something else");
+    const auto second = d.placementContent(*d.timeline.find(placed.clips[0])).notes();
+    const bool same = std::equal(first.notes.begin(), first.notes.end(), second.notes.begin(), second.notes.end(), [](const PianoRollNote& a, const PianoRollNote& b) {
+        return a.pitch == b.pitch && a.startStep == b.startStep && a.lengthSteps == b.lengthSteps && a.velocity == b.velocity; });
+    require(!same && c.undoLabel() == "New take from session player", "...and plays something else");
     c.undo();
     require(!placed.still(d) && sp::place(c, 0, 4 * bar, next, std::nullopt, {}, true, placed).isNotEmpty(), "a take that was undone is not replaced");
     const auto track = d.trackId(TrackRole::session, tracks);
