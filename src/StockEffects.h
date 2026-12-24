@@ -7,6 +7,7 @@
 #include "PitchCorrect.h"
 #include "StockDsp.h"
 #include "ConvolutionReverb.h"
+#include "LiveDenoise.h"
 #include "LooperState.h"
 #include "HardwareIO.h"
 #include "PluginRuntime.h"
@@ -25,7 +26,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 34> catalog{{
+inline constexpr std::array<Info, 35> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -70,6 +71,8 @@ inline constexpr std::array<Info, 34> catalog{{
     {"looper", "Alien Looper", "Four-lane live looper with overdub, undo and footswitch control, saved in the project"},
     // FX-GAP: Vocoder (append-only).
     {"vocoder", "Alien Vocoder", "Filter-bank vocoder with sidechain modulator and formant shift"},
+    // REQ-20: live denoiser (append-only).
+    {"denoise", "Alien Denoise", "Learns a steady noise such as hiss or hum and takes it out while you play"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -206,6 +209,9 @@ inline constexpr const char *bands = "bands", *depth = "depth", *formant = "form
     *attack = "attack", *release = "release",
     *rangeLo = "rangeLo", *rangeHi = "rangeHi",
     *mix = "mix", *output = "output";
+}
+namespace denoise {
+inline constexpr const char *amount = "amount", *reduction = "reduction", *mix = "mix", *noiseOnly = "noiseOnly", *learn = "learn";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1826,6 +1832,88 @@ private:
     dsp::Vocoder engine;
 };
 
+// ---- Denoise ---------------------------------------------------------------------
+
+// The learned noise is part of the state, beside the parameters. Learn is a switch the user holds the noise up to: it is
+// not automated, and a state saved while it was on opens with it off.
+class DenoiseEffect final : public Effect {
+public:
+    DenoiseEffect() : Effect(catalog[34], layout()) {
+        amount = source(denoise::amount); reduction = source(denoise::reduction); mix = source(denoise::mix);
+        noiseOnly = source(denoise::noiseOnly); learn = source(denoise::learn);
+        setLatencySamples(dsp::LiveDenoiser::latency);
+    }
+    void prepareToPlay(double sampleRate, int) override {
+        rate = sampleRate;
+        engine.prepare(sampleRate);
+        setLatencySamples(dsp::LiveDenoiser::latency); // the host delays every other track to match
+        prepared = true;
+    }
+    void reset() override { engine.reset(); }
+    double getTailLengthSeconds() const override { return 0; }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        auto* left = buffer.getWritePointer(0);
+        auto* right = buffer.getWritePointer(1);
+        sanitise(left, right, buffer.getNumSamples());
+        const auto before = engine.profileVersion();
+        engine.process(left, right, buffer.getNumSamples(),
+                       {value(learn) >= 0.5, value(noiseOnly) >= 0.5, value(amount), value(reduction), value(mix)});
+        // A new profile changes what the project should save, though no parameter need have moved.
+        if (engine.profileVersion() != before) updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+    }
+    void getStateInformation(juce::MemoryBlock& destination) override {
+        juce::MemoryBlock plain;
+        Effect::getStateInformation(plain);
+        auto xml = getXmlFromBinary(plain.getData(), static_cast<int>(plain.getSize()));
+        if (!xml) return;
+        xml->removeAttribute("noiseRate");
+        xml->removeAttribute("noiseProfile");
+        if (engine.hasProfile()) {
+            const auto profile = engine.profile();
+            juce::MemoryOutputStream bytes;
+            for (const auto& side : profile.magnitudes) for (const float v : side) bytes.writeFloat(v);
+            xml->setAttribute("noiseRate", profile.sampleRate);
+            xml->setAttribute("noiseProfile", bytes.getMemoryBlock().toBase64Encoding());
+        }
+        copyXmlToBinary(*xml, destination);
+    }
+    void setStateInformation(const void* data, int size) override {
+        const auto xml = getXmlFromBinary(data, size);
+        if (!xml || !xml->hasTagName(parameters.state.getType())) return;
+        Effect::setStateInformation(data, size);
+        if (auto* p = parameters.getParameter(denoise::learn)) p->setValueNotifyingHost(0.0f);
+        if (!loadProfile(*xml)) engine.clearProfile();
+    }
+    const dsp::LiveDenoiser& denoiser() const noexcept { return engine; }
+    void forgetNoise() { engine.clearProfile(); updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true)); }
+
+private:
+    bool loadProfile(const juce::XmlElement& xml) {
+        juce::MemoryBlock bytes;
+        dsp::LiveDenoiser::Profile profile;
+        if (!bytes.fromBase64Encoding(xml.getStringAttribute("noiseProfile"))
+            || bytes.getSize() != 2 * dsp::LiveDenoiser::bins * sizeof(float)) return false;
+        juce::MemoryInputStream in(bytes, false);
+        for (auto& side : profile.magnitudes) for (float& v : side) v = in.readFloat();
+        profile.sampleRate = xml.getDoubleAttribute("noiseRate");
+        return engine.setProfile(profile);
+    }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(denoise::amount, "Amount", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(denoise::reduction, "Reduction", {0, 40, 0}, 20, dbFormat()));
+        l.add(floatParameter(denoise::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{denoise::noiseOnly, 1}, "Noise only", false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{denoise::learn, 1}, "Learn noise", false,
+                                                         juce::AudioParameterBoolAttributes().withAutomatable(false)));
+        return l;
+    }
+    Source amount, reduction, mix, noiseOnly, learn;
+    dsp::LiveDenoiser engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1870,6 +1958,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[31].id) return std::make_unique<FrequencyShifterEffect>();
     if (id == catalog[32].id) return std::make_unique<LooperEffect>();
     if (id == catalog[33].id) return std::make_unique<VocoderEffect>();
+    if (id == catalog[34].id) return std::make_unique<DenoiseEffect>();
     return {};
 }
 

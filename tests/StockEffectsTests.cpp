@@ -81,7 +81,7 @@ static bool allFinite(const std::vector<float>& x) { for (float v : x) if (!dsp:
 
 // ---------------------------------------------------------------------------
 static void catalogueTests() {
-    check(stock::catalog.size() == 34, "thirty-four stock effects");
+    check(stock::catalog.size() == 35, "thirty-five stock effects");
     std::set<juce::String> names, ids;
     for (const auto& info : stock::catalog) {
         auto e = stock::create(info.id);
@@ -441,7 +441,7 @@ static void saturatorEffectTests() {
 static bool momentary(const juce::String& id) {
     for (const auto* ids : {&stock::looper::record, &stock::looper::mute, &stock::looper::undo, &stock::looper::clear})
         for (const char* button : *ids) if (id == button) return true;
-    return id == stock::looper::stop;
+    return id == stock::looper::stop || id == stock::denoise::learn;   // a saved denoiser opens with Learn off
 }
 
 static void stateTests() {
@@ -595,18 +595,23 @@ static void silentAutomationTests() {
         std::vector<automation::ParameterLane> lanes;
         const auto& params = automated->getParameters();
         const int paramCount = params.size();   // restoring below replaces `automated`, and `params` with it
+        int automatable = 0;
         for (int i = 0; i < params.size(); ++i) {
             const auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(params[i]);
             const float target = params[i]->getDefaultValue() < .5f ? .8f : .2f;
             automation::ParameterLane lane; lane.target = {instance, ranged->paramID.toStdString()};
             lane.points = {{0, target, automation::Curve::hold}}; lanes.push_back(std::move(lane));
+            // A lane for a control that cannot be automated (the denoiser's Learn) must change nothing.
+            if (!ranged->isAutomatable()) continue;
+            ++automatable;
             reference->getParameters()[i]->setValueNotifyingHost(target);
         }
+        check(automatable == params.size() || name == "denoise", name + " lets every control be automated");
         host.changed.store(false);
         const auto before = allocations;
         const int changed = runtime->applyParameterAutomation(lanes, 0);
         const bool allocated = allocations != before; // before building any message string
-        check(changed == params.size() && !allocated, name + " automation applies every control without allocating");
+        check(changed == automatable && !allocated, name + " automation applies every control without allocating");
 
         const auto heard = render(*automated), expected = render(*reference), plain = render(*untouched);
         // Pitch correction leaves unpitched input (this noise) alone whatever its settings; pitchCorrectTests shows its
@@ -1298,6 +1303,91 @@ static void looperStateTests() {
     check(getParam(*loaded.effect, stock::looper::record[0]) == 0, "looper: buttons load released");
 }
 
+// REQ-20: the learned noise travels with the effect's state.
+static void denoiseTests() {
+    const auto hiss = noise(48000, 0.05, 1);
+    const auto learn = [&](stock::Effect& e) {
+        setParam(e, stock::denoise::learn, 1);
+        auto l = hiss, r = hiss;
+        process(e, l, r);
+        setParam(e, stock::denoise::learn, 0);
+        std::vector<float> a(512, 0.0f), b(512, 0.0f);
+        process(e, a, b);
+    };
+    const auto level = [&](stock::Effect& e) {   // what is left of fresh hiss, once the effect has settled
+        auto l = noise(48000, 0.05, 9), r = l;
+        process(e, l, r);
+        double sum = 0;
+        for (std::size_t i = 24000; i < l.size(); ++i) sum += static_cast<double>(l[i]) * l[i];
+        return std::sqrt(sum / 24000.0);
+    };
+    auto e = make("denoise");
+    check(e->getLatencySamples() == dsp::LiveDenoiser::latency, "the denoiser reports its latency");
+    const double before = level(*e);
+    int told = 0;
+    struct Listener final : juce::AudioProcessorListener {
+        int& count; explicit Listener(int& c) : count(c) {}
+        void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override { count += d.nonParameterStateChanged ? 1 : 0; }
+    } listener{told};
+    e->addListener(&listener);
+    learn(*e);
+    check(told == 1, "learning tells the project once that there is something to save");
+    check(level(*e) < before * 0.2, "the learned hiss is taken out");
+    e->removeListener(&listener);
+
+    juce::MemoryBlock saved;
+    e->getStateInformation(saved);
+    auto copy = make("denoise");
+    copy->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    check(level(*copy) < before * 0.2, "a reopened project takes the same hiss out");
+    juce::MemoryBlock again;
+    copy->getStateInformation(again);
+    check(again == saved, "saving what was opened writes the same state");
+
+    setParam(*e, stock::denoise::learn, 1);
+    juce::MemoryBlock during;
+    e->getStateInformation(during);
+    auto opened = make("denoise");
+    opened->setStateInformation(during.getData(), static_cast<int>(during.getSize()));
+    check(getParam(*opened, stock::denoise::learn) == 0.0 && level(*opened) < before * 0.2, "a state saved while learning opens with Learn off and the last noise");
+
+    // A state with no noise clears it; a damaged noise is dropped, and the parameters still load.
+    juce::MemoryBlock empty;
+    make("denoise")->getStateInformation(empty);
+    copy->setStateInformation(empty.getData(), static_cast<int>(empty.getSize()));
+    check(level(*copy) > before * 0.9, "a state with no noise opens with none");
+    for (const char* damage : {"", "AAAA", "not base64 at all"}) {
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+        check(xml != nullptr && xml->hasAttribute("noiseProfile"), "the noise is in the state");
+        xml->setAttribute("noiseProfile", damage);
+        juce::MemoryBlock bad;
+        juce::AudioProcessor::copyXmlToBinary(*xml, bad);
+        auto d = make("denoise");
+        d->setStateInformation(bad.getData(), static_cast<int>(bad.getSize()));
+        check(!static_cast<stock::DenoiseEffect&>(*d).denoiser().hasProfile() && level(*d) > before * 0.9, "a damaged noise is ignored");
+    }
+
+    // The editor says what to do next.
+    auto fresh = make("denoise");
+    std::unique_ptr<juce::AudioProcessorEditor> window(fresh->createEditorIfNeeded());
+    auto* editor = dynamic_cast<stock::DenoiseEditor*>(window.get());
+    check(editor != nullptr, "the denoiser has its own editor");
+    if (!editor) return;
+    check(editor->note().startsWith("Nothing learned") && !editor->forgetButton().isEnabled(), "a new denoiser asks for the noise");
+    editor->learnButton().setToggleState(true, juce::sendNotificationSync);
+    check(getParam(*fresh, stock::denoise::learn) == 1.0, "Learn noise starts learning");
+    editor->refreshFromParameters();
+    check(editor->note().startsWith("Learning") && editor->learnButton().getButtonText() == "Stop learning", "...and the button now stops it");
+    { auto l = hiss, r = hiss; process(*fresh, l, r); }
+    editor->learnButton().setToggleState(false, juce::sendNotificationSync);
+    { std::vector<float> l(512, 0.0f), r(512, 0.0f); process(*fresh, l, r); }
+    editor->refreshFromParameters();
+    check(editor->note().startsWith("The learned noise") && editor->forgetButton().isEnabled(), "...and says when it is at work");
+    editor->forgetButton().onClick();
+    check(!static_cast<stock::DenoiseEffect&>(*fresh).denoiser().hasProfile() && editor->note().startsWith("Nothing learned"), "Forget drops the noise");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1325,6 +1415,7 @@ int main() {
     looperTriggerTests();
     looperButtonTests();
     looperStateTests();
+    denoiseTests();
     looperReviewTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: stock effects (parameters, state, racks, latency compensation, real-time safety, editors)");

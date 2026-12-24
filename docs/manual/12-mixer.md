@@ -114,7 +114,7 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Category | Effects |
 | --- | --- |
 | Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO), **Alien Vocoder** (shapes one sound with another, see below) |
-| Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect) |
+| Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect), **Alien Denoise** (learns a steady noise and takes it out, see below) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
 | Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below) |
 | Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz) |
@@ -128,6 +128,21 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 1. Add the **Alien Vocoder** to the track that plays the carrier, such as a sustained synth chord.
 2. In the **Plugins** workspace, set the effect's sidechain input to the track that carries the voice.
 3. Play both tracks. **Bands** sets how much detail of the voice comes through. **Formant** moves its tone colour up or down.
+
+### Using Alien Denoise
+
+**Alien Denoise** takes out a steady noise, such as hiss, hum or a fan. It must hear the noise on its own first.
+
+1. Add **Alien Denoise** to the track, before effects that change the level, such as a compressor.
+2. Click **Learn noise** and play a part that holds only the noise. About one second is enough.
+3. Click **Stop learning** before the music starts. The effect now takes that noise out.
+4. Raise **Amount** if some noise is left. Lower it if the sound turns watery. **Reduction** limits how far the noise is turned down.
+
+Switch on **Noise only** to hear what is being taken away. If you can hear music in it, lower **Amount**. **Forget** drops the learned noise.
+
+The project saves the learned noise. The effect delays the sound by 2,048 samples (about 43 ms at 48 kHz). Alien Studio lines up the other tracks, but do not monitor a live input through it.
+
+> **Note:** Do not learn while music plays. The effect then treats the music as noise and takes it out.
 
 ### Using the Alien Looper
 
