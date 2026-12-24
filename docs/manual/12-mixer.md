@@ -95,9 +95,9 @@ The **Patcher** connects the effects of a rack freely. The rack input, each effe
 2. Click **Chains...** again and choose **Show the Patcher view...**.
 3. Drag from one box to another to connect them.
 4. Click a cable to select it, and press `Delete` to remove it.
-5. Right-click a cable to set its level, from -12 dB to +12 dB. A level other than 0 dB is shown on the cable, unless a box covers it.
+5. Right-click a cable to set its level, from -12 dB to +12 dB. A level other than 0 dB is shown on the cable.
 
-Each change is one undo step. Connections that would create a feedback loop are refused. An effect that you add while the Patcher is on starts without cables, so connect it before you expect to hear it. The view keeps the size it had when you opened it. If a box moves out of sight, close the view and open it again.
+Each change is one undo step. Connections that would create a feedback loop are refused. An effect that you add while the Patcher is on starts without cables, so connect it before you expect to hear it. The view grows as you connect more effects in a row. A chain that is too long for it can be scrolled, and it also scrolls when you drag a cable to its edge.
 
 You can also edit the connections in the **Chains...** menu, which lists every connection while the Patcher is on. The Patcher is available for racks of effects, not for Channel Rack channels.
 
