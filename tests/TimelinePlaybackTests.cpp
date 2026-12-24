@@ -1510,6 +1510,36 @@ static void fadeTests() {
         require(worstDifference(rig.out, crossed, 0, 3 * barFrames) < 1.0e-5, "a streamed clip crosses exactly like one in memory");
         require(rig.engine.sessionStreamUnderruns(0) == 0 && !rig.engine.sessionStreamFailed(0), "with no underruns");
     }
+    // PLUG-01: crossing into a clip an ARA plug-in renders. The engine stays silent for that clip, but the clip it plays
+    // itself still has to play on and fall away, or the crossfade has a hole on its outgoing side.
+    {
+        auto rendered = [&] {
+            auto song = newSong(4); song->clips[0][0].audio = &first; song->clips[1][0].audio = &second;
+            place(*song, regionOf(0, 0, ticksPerBar, ticksPerBar));
+            auto r = regionOf(0, 1, 2 * ticksPerBar, ticksPerBar); r.crossfade = ticksPerBeat; r.araRendered = true;
+            place(*song, r);
+            return song;
+        };
+        std::vector<float> expected(outgoing.begin(), outgoing.end());
+        for (long i = 2 * barFrames; i < 3 * barFrames; ++i) {
+            const double x = static_cast<double>(i - 2 * barFrames) / beat;
+            expected[static_cast<std::size_t>(i)] = i < 2 * barFrames + beat
+                ? static_cast<float>(outgoing[static_cast<std::size_t>(i)] * std::cos(x * pi / 2)) : 0.0f;
+        }
+        Rig rig; rig.publish(rendered()); rig.seek(0); rig.play(); rig.render(3 * barFrames);
+        require(worstDifference(rig.out, expected, 0, 3 * barFrames) < 1.0e-4, "the engine's clip plays its tail into an ARA-rendered one");
+        const long from = 2 * barFrames + beat / 2;
+        Rig joined; joined.publish(rendered()); joined.seek(from / tickFrames); joined.play(); joined.render(3 * barFrames - from);
+        require(worstDifference(joined.out, std::vector<float>(expected.begin() + from, expected.end()), 100, 3 * barFrames - from) < 1.0e-4,
+                "starting inside that crossfade plays the tail too");
+        Rig looped; auto song = rendered();
+        require(song->timeline.setLoop(2 * ticksPerBar - ticksPerBeat, 2 * ticksPerBar + ticksPerBeat) && song->timeline.setLoopEnabled(true), "loop over it");
+        looped.publish(song); looped.seek(0); looped.play(); looped.render(2048);
+        const auto before = allocationCount;
+        std::array<float, 311> l{}, r{}; float* outputs[]{l.data(), r.data()};
+        for (int i = 0; i < 1500; ++i) looped.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 311, {});
+        require(before == allocationCount, "a tail into an ARA-rendered clip never allocates on the audio thread");
+    }
     // Crossing, jumping into and out of crossfades and looping over them never allocates on the audio thread.
     {
         Rig rig; auto song = crossfadeSong(0);

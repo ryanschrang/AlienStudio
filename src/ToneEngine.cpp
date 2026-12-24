@@ -1808,11 +1808,11 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
     if (!take.continuous && take.written >= clip.frames) endSessionOverdub(true);
 }
 
-void ToneEngine::clearTrack(std::size_t track, bool hard) noexcept {
+void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
     restoreMidiClipCc(track);
-    endTail(track, hard);
+    if (!keepTail) endTail(track, hard);
     if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
     else {
         audioPlayers[track].release(timelineFadeSamples);
@@ -1939,9 +1939,12 @@ void ToneEngine::launchWaiting(std::size_t track) noexcept {
 void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*& upcoming) noexcept {
     auto& lane = trackLanes[track];
     const auto* region = regionNow(static_cast<int>(track), lane.boundary, &upcoming);
+    // An ARA plug-in renders this one, so the engine stays silent for it. The engine's own side of a crossfade into it
+    // is still the engine's to play (PLUG-01).
+    const auto* rendered = region != nullptr && region->araRendered && !region->muted ? region : nullptr;
     if (region != nullptr && (region->muted || region->araRendered)) region = nullptr;
     if (region == nullptr) {
-        if (lane.active) clearTrack(track, false);
+        fadeIntoRendered(track, rendered);
         return;
     }
     const auto& clip = song->clipFor(*region, track);
@@ -1980,16 +1983,9 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
     }
     const bool replacesAudio = clip.audio != nullptr;
     // Reaching a crossfade: the clip that is ending plays on, on the tail player, while this one comes in.
-    const bool crossing = replacesAudio && region->crossfade > 0 && lane.active && lane.audio != nullptr && !lane.audioWaiting
-        && lane.end == region->start && lane.fadeOut == 0 && timelineTick < static_cast<double>(region->start + region->crossfade);
+    const bool crossing = replacesAudio && crossesInto(lane, *region);
     endTail(track, false);
-    if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) {
-        auto& tail = tails[track];
-        tail.active = true; tail.start = static_cast<double>(region->start);
-        tail.end = static_cast<double>(region->start + region->crossfade); tail.gain = lane.gain; tail.curve = region->crossfadeCurve;
-        tail.audio = lane.audio; tail.origin = lane.start; tail.audioOffset = lane.audioOffset;
-        tail.offset = lane.offset; tail.volume = lane.volume; tail.pan = lane.pan;
-    }
+    if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) continueAsTail(track, lane, *region);
     if (lane.active || audioPlayers[track].isPlaying()) {
         // A new audio region replaces the old one at once; anything else lets it fade.
         auto send = PatternSend{this, track};
@@ -2003,6 +1999,40 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
     lane = {}; lane.boundary = boundary;
     audioClipMode[track] = false;
     startTrackRegion(track, *region);
+}
+
+bool ToneEngine::crossesInto(const TimelineLane& lane, const alien::timeline::Region& next) const noexcept {
+    return next.crossfade > 0 && lane.active && lane.audio != nullptr && !lane.audioWaiting && lane.end == next.start
+        && lane.fadeOut == 0 && timelineTick < static_cast<double>(next.start + next.crossfade);
+}
+
+void ToneEngine::continueAsTail(std::size_t track, const TimelineLane& from, const alien::timeline::Region& next) noexcept {
+    auto& tail = tails[track];
+    tail.active = true; tail.start = static_cast<double>(next.start);
+    tail.end = static_cast<double>(next.start + next.crossfade); tail.gain = from.gain; tail.curve = next.crossfadeCurve;
+    tail.audio = from.audio; tail.origin = from.start; tail.audioOffset = from.audioOffset;
+    tail.offset = from.offset; tail.volume = from.volume; tail.pan = from.pan;
+}
+
+void ToneEngine::fadeIntoRendered(std::size_t track, const alien::timeline::Region* next) noexcept {
+    auto& lane = trackLanes[track];
+    auto& tail = tails[track];
+    const bool fading = next != nullptr && next->crossfade > 0
+        && timelineTick < static_cast<double>(next->start + next->crossfade);
+    if (lane.active) {
+        const bool crossing = next != nullptr && crossesInto(lane, *next);
+        endTail(track, false);
+        const bool handedOff = crossing && audioPlayers[track].handOffActive(tailPlayers[track]);
+        if (handedOff) continueAsTail(track, lane, *next);   // before the lane is cleared: it reads it
+        clearTrack(track, false, handedOff);
+        if (!handedOff && fading) startTail(track, *next);
+        return;
+    }
+    if (tail.active) {   // carry on, unless the edit took the crossfade away
+        if (fading && static_cast<double>(next->start) == tail.start) {
+            tail.end = static_cast<double>(next->start + next->crossfade); tail.curve = next->crossfadeCurve;
+        } else endTail(track, false);
+    } else if (fading) startTail(track, *next);
 }
 
 bool ToneEngine::sameOrigin(const TimelineLane& lane, const alien::timeline::Region& region, bool audio) const noexcept {
