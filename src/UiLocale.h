@@ -74,6 +74,11 @@ enum class Id {
     openSharedSnapshot,
     keepVersionHistory,
     openPreviousVersion,
+    backupFolder,
+    chooseBackupFolder,
+    backUpNow,
+    openBackupFolder,
+    stopBackups,
     exportSong,
     exportLoop,
     exportMidi,
@@ -251,6 +256,11 @@ inline const char* english(Id id) {
         case Id::openSharedSnapshot: return "Open shared snapshot...";
         case Id::keepVersionHistory: return "Keep version history";
         case Id::openPreviousVersion: return "Open previous version";
+        case Id::backupFolder: return "Backup folder";
+        case Id::chooseBackupFolder: return "Choose backup folder...";
+        case Id::backUpNow: return "Back up now";
+        case Id::openBackupFolder: return "Open backup folder";
+        case Id::stopBackups: return "Stop backing up";
         case Id::exportSong: return "Export song...";
         case Id::exportLoop: return "Export loop...";
         case Id::exportMidi: return "Export MIDI...";
@@ -405,6 +415,11 @@ inline const char* spanish(Id id) {
         case Id::openSharedSnapshot: return "Abrir instantánea compartida...";
         case Id::keepVersionHistory: return "Conservar historial de versiones";
         case Id::openPreviousVersion: return "Abrir versión anterior";
+        case Id::backupFolder: return "Carpeta de copias de seguridad";
+        case Id::chooseBackupFolder: return "Elegir carpeta de copias...";
+        case Id::backUpNow: return "Hacer copia ahora";
+        case Id::openBackupFolder: return "Abrir carpeta de copias";
+        case Id::stopBackups: return "Dejar de hacer copias";
         case Id::exportSong: return "Exportar canción...";
         case Id::exportLoop: return "Exportar bucle...";
         case Id::exportMidi: return "Exportar MIDI...";

@@ -39,6 +39,7 @@ public:
         savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
         undoHistory,                             // Edit > Undo history..., REQ-26
         fileNaming,                              // File > File naming..., REQ-24
+        chooseBackupFolder = 1120, backUpNow, openBackupFolder, stopBackups,   // File > Backup folder, CLOUD-01
         openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
@@ -59,6 +60,8 @@ public:
     // when the File menu opens, since it reads the disk.
     struct Versions { bool keep{}; juce::StringArray labels; };
     std::function<Versions()> queryVersions;
+    // CLOUD-01: the folder saves are backed up to; empty when that is off. Asked only when the File menu opens.
+    std::function<juce::String()> queryBackupFolder;
     struct RecentProjects { juce::StringArray labels; };
     std::function<RecentProjects()> queryRecentProjects;
     struct Templates { bool hasDefault{}; juce::StringArray labels; };
@@ -138,7 +141,8 @@ public:
             case devices: case keyboard: case playStop: case metronome: case midiSettings:
             case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
             case userManual: case whatsNew:
-            case keepVersionHistory: return true;
+            case keepVersionHistory: case chooseBackupFolder: case openBackupFolder: case stopBackups: return true;
+            case backUpNow: return idle;
             case detachView: return !s.deviceView && s.view >= 0 && s.view < viewCount;
             case dockView: return !s.deviceView && s.viewDetached;
             case dockAllViews: return s.hasDetachedViews;
@@ -234,6 +238,22 @@ public:
                     }
                     menu.addSubMenu(locale::tr(locale::Id::openPreviousVersion), earlier,
                                     versions.labels.size() > 0 && enabled(versionBase, s));
+                }
+                {   // CLOUD-01
+                    const auto folder = queryBackupFolder ? queryBackupFolder() : juce::String{};
+                    juce::PopupMenu backup;
+                    const auto subItem = [&](int id, juce::String text) {
+                        juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = enabled(id, s);
+                        backup.addItem(std::move(entry));
+                    };
+                    if (folder.isNotEmpty()) backup.addSectionHeader(folder);
+                    subItem(chooseBackupFolder, locale::tr(locale::Id::chooseBackupFolder));
+                    if (folder.isNotEmpty()) {
+                        subItem(backUpNow, locale::tr(locale::Id::backUpNow));
+                        subItem(openBackupFolder, locale::tr(locale::Id::openBackupFolder));
+                        subItem(stopBackups, locale::tr(locale::Id::stopBackups));
+                    }
+                    menu.addSubMenu(locale::tr(locale::Id::backupFolder), backup);
                 }
                 menu.addSeparator();
                 item(exportSong, locale::tr(locale::Id::exportSong));

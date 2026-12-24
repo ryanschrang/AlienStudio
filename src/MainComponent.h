@@ -497,6 +497,7 @@ public:
             showAudioErrorWhenVisible(juce::Component::SafePointer<MainComponent>(this), audioError);
         if (alien::ProjectController::hasRecoverableSession())
             offerRecoveryWhenVisible(juce::Component::SafePointer<MainComponent>(this));
+        controller.resumeBackups();
     }
 
     ~MainComponent() override {
@@ -872,6 +873,7 @@ private:
                 v.labels.add(alien::ProjectController::versionLabel(version));
             return v;
         };
+        applicationToolbar.queryBackupFolder=[] { return alien::ProjectController::backupFolder().getFullPathName(); };
         applicationToolbar.queryRecentProjects=[this] {
             Menu::RecentProjects r;
             const auto files=alien::ProjectController::recentProjects();
@@ -910,6 +912,18 @@ private:
                 case Menu::savePreview:savePreview();break;
                 case Menu::publishSnapshot:chooseSharedSnapshot(true);break;
                 case Menu::openSharedSnapshot:chooseSharedSnapshot(false);break;
+                case Menu::chooseBackupFolder:chooseBackupFolder();break;
+                case Menu::backUpNow:controller.backUpNow();break;
+                case Menu::openBackupFolder: {
+                    const auto folder=alien::ProjectController::backupFolder();
+                    if(folder.isDirectory())folder.startAsProcess();
+                    else if(folder!=juce::File{})statusBar.setProjectStatus("The backup folder is not available",folder.getFullPathName());
+                    break;
+                }
+                case Menu::stopBackups:
+                    if(alien::ProjectController::setBackupFolder({}))statusBar.setProjectStatus("Saves are no longer backed up. The backups already made stay where they are.",{});
+                    else backupSettingFailed();
+                    break;
                 case Menu::keepVersionHistory: {
                     const bool keep=!alien::ProjectController::keepsVersionHistory();
                     if(!alien::ProjectController::setKeepVersionHistory(keep))
@@ -2251,6 +2265,23 @@ private:
         pluginHost.externalPluginsOff = false;
         restorePlugins(true);
     }
+    // CLOUD-01: a synced folder, a network share or another drive. Choosing it backs up the open project at once.
+    void chooseBackupFolder() {
+        const auto now = alien::ProjectController::backupFolder();
+        backupFolderChooser = std::make_unique<juce::FileChooser>("Choose a folder on another drive, or one that a cloud service syncs", now);
+        backupFolderChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [safe = juce::Component::SafePointer<MainComponent>(this)](const juce::FileChooser& chooser) {
+                const auto folder = chooser.getResult();
+                if (!safe || folder == juce::File{}) return;
+                if (!alien::ProjectController::setBackupFolder(folder)) { safe->backupSettingFailed(); return; }
+                safe->statusBar.setProjectStatus("Each save is now also backed up", folder.getFullPathName());
+                safe->controller.backUpSaved();
+            });
+    }
+    void backupSettingFailed() {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Backup folder", "Alien Studio could not store this setting.", "OK", this);
+    }
+
     void chooseSharedSnapshot(bool publish) {
         if (projectBusy || activeCapture || !controller.canEditMidiClips()) return;
         auto safe = juce::Component::SafePointer<MainComponent>(this);
@@ -6373,6 +6404,7 @@ private:
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
+    std::unique_ptr<juce::FileChooser> backupFolderChooser;   // CLOUD-01
     std::unique_ptr<juce::FileChooser> pluginsOffChooser;
     juce::File pluginsOffFile;   // the project being opened with plugins off
     juce::File lastSharedFolder;
