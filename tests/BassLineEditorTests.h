@@ -25,7 +25,9 @@ static void bassLineEditorTests() {
     auto* velocity = dynamic_cast<juce::Slider*>(child("Bass line velocity"));
     auto* style = dynamic_cast<juce::ComboBox*>(child("Bass line style"));
     require(steps && lowest && velocity && style && style->getSelectedId() == 1, "the bass line panel opens on Quarter notes");
-    for (auto* control : std::array<juce::Component*, 4>{steps, lowest, velocity, style})
+    auto* fills = dynamic_cast<juce::ToggleButton*>(child("Bass line fills"));
+    require(fills && !fills->getToggleState() && style->getNumItems() == 4, "Walking is offered and fills start off");
+    for (auto* control : std::array<juce::Component*, 5>{steps, lowest, velocity, style, fills})
         require(control->isVisible() && control->getWidth() > 40 && roll.getLocalBounds().contains(control->getBounds())
             && !control->getBounds().intersects(apply->getBounds()), "bass line controls fit without overlapping Apply");
     steps->setValue(16, juce::sendNotificationSync); lowest->setValue(36, juce::sendNotificationSync); velocity->setValue(100, juce::sendNotificationSync);
