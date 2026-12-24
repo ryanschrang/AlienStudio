@@ -59,8 +59,8 @@ inline const char* soundName(Player player, Style style) noexcept {
     return "Concert Piano";
 }
 inline int soundPreset(Player player, Style style) noexcept {
-    for (std::size_t i = 0; i < synth::presetNames.size(); ++i)
-        if (std::string_view(synth::presetNames[i]) == soundName(player, style)) return static_cast<int>(i);
+    for (std::size_t i = 0; i < alien::presetNames.size(); ++i)
+        if (std::string_view(alien::presetNames[i]) == soundName(player, style)) return static_cast<int>(i);
     return -1;
 }
 
