@@ -271,7 +271,7 @@ struct MidiClipEnvelope {
 };
 
 struct PianoRollPattern {
-    static constexpr std::size_t maxNotes = 2048;
+    static constexpr std::size_t maxNotes = 4096;
     static constexpr int defaultLoopSteps = 64, maxLoopSteps = 256, ticksPerStep = 240;
     static constexpr double timeQuantum = 1.0 / ticksPerStep, minLength = timeQuantum;
     static int toTicks(double steps) noexcept {

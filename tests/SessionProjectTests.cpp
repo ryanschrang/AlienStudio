@@ -151,6 +151,28 @@ static void pluginStateLimitTests() {
     require(root.deleteRecursively(), "remove plugin limit directory");
 }
 
+// LIVE-04 (format 162): the supported profile is 128 scenes and 4,096 notes a clip.
+static void capacityLimitTests() {
+    require(alien::supportedSessionScenes == 128, "the supported profile has 128 scenes");
+    require(alien::PianoRollPattern::maxNotes == 4096, "a clip holds 4,096 notes");
+    if constexpr (alien::maxSessionScenes >= alien::supportedSessionScenes) {
+        auto source = std::make_unique<alien::SessionProjectData>(1, alien::supportedSessionScenes);
+        auto big = std::make_shared<alien::PianoRollPattern>();
+        for (std::size_t i = 0; i < alien::PianoRollPattern::maxNotes; ++i)
+            require(big->add(static_cast<int>(i % 128), static_cast<double>(i % 64), 0.5) != 0, "the big clip fills");
+        require(big->add(60, 0, 1) == 0, "note 4,097 is refused");
+        source->clips[static_cast<std::size_t>(alien::supportedSessionScenes - 1)][0].pattern = *big;
+        const auto text = alien::serializeSessionProject(*source);
+        auto loaded = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        require(alien::parseSessionProject(text, *loaded, error) && loaded->sceneCount() == alien::supportedSessionScenes, "128 scenes save and open");
+        require(alien::serializeSessionProject(*loaded) == text, "and open equal");
+        auto older = juce::JSON::parse(alien::serializeSessionProject(alien::SessionProjectData{}));
+        older.getDynamicObject()->setProperty("version", 161);
+        require(alien::parseSessionProject(juce::JSON::toString(older), *loaded, error), "a format 161 file still opens");
+    }
+}
+
 // Master volume is optional in the file so older projects keep opening unchanged.
 static void masterVolumeFormatTests() {
     alien::SessionProjectData source;
@@ -1676,7 +1698,7 @@ int main() {
     automationFormatTests();
     controllerMappingFormatTests();
     recordingSettingsFormatTests();
-    masterVolumeFormatTests();
+    capacityLimitTests(); masterVolumeFormatTests();
     pluginStateLimitTests();
     parameterPersistenceTests();
     portableProjectTests();

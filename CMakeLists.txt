@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Threads REQUIRED)
 # Session capacity profile (T1-04, src/SessionCapacity.h). Release defaults are 32 tracks and 64 scenes.
 set(ALIEN_SESSION_TRACKS 32 CACHE STRING "Compiled Session track capacity (16-64; default 32)")
-set(ALIEN_SESSION_SCENES 64 CACHE STRING "Compiled Session scene capacity (32-256; default 64)")
+set(ALIEN_SESSION_SCENES 128 CACHE STRING "Compiled Session scene capacity (32-256; default 128)")
 add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_MAX_SESSION_SCENES=${ALIEN_SESSION_SCENES})
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
@@ -92,6 +92,11 @@ juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE Br
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
 target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
 juce_generate_juce_header(AlienStudio)
+# 8 MB of stack for every thread (Windows gives 1 MB): the Piano Roll tools keep note selections on the stack,
+# and at 4,096 notes a clip (LIVE-04) one Debug frame is 660 KB and calls another of 340 KB.
+if(MSVC)
+    target_link_options(AlienStudio PRIVATE /STACK:8388608)
+endif()
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
 set(ALIEN_STARTER_PACK "${CMAKE_CURRENT_SOURCE_DIR}/content/Starter Pack")
@@ -475,8 +480,8 @@ if(BUILD_TESTING)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(CommandEngineTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
-    # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB (16 MB since the track groove, MIDI-05, grew the command and track types).
-    target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:16777216>")
+    # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB (16 MB since the track groove, MIDI-05, grew the command and track types; 32 MB since LIVE-04 doubled a clip's notes).
+    target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 180)   # a Debug run on CI took 43 s of the old 60 s before PARITY-32 added its checks
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
@@ -1344,7 +1349,7 @@ if(BUILD_TESTING)
     foreach(target IN ITEMS PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
             PianoRollClipboardTests PianoRollTransposeTests PianoRollSplitTests TypingPianoFocusTests
             MidiRecordingTests ProjectMergeTests SessionProjectTests ToneEngineTests RackIntegrationTests RackPluginInstrumentTests
-            SidechainTests)
+            SidechainTests PianoRollMultiClipTests)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()
