@@ -239,6 +239,7 @@ private:
         for (auto* c : std::initializer_list<juce::Component*>{&moodLabel, &partLabel, &lengthLabel, &promptLabel, &prompt, &startLabel,
                  &sharedButton, &sendButton, &cancelButton, &acceptButton, &rejectButton})
             c->setVisible(!settingsOpen);
+        result.setVisible(!settingsOpen || !result.isEmpty());   // no empty box under Settings
         for (auto* c : std::initializer_list<juce::Component*>{&sent, &sharedNote}) c->setVisible(!settingsOpen && sharedButton.getToggleState());
         resized();
     }
