@@ -23,6 +23,8 @@ ProjectController::~ProjectController() {
     alive.reset();
     audioFileChooser.reset();
     projectFileChooser.reset();
+    backupCancelled.store(true);   // it stays remembered, so the next start makes up for it
+    backupPool.removeAllJobs(true, -1);
     pool.removeAllJobs(true, -1);
     engine.arrangementPreparing.store(false);
 }
@@ -490,6 +492,106 @@ bool ProjectController::keepProjectVersion(const juce::File& project, const Sess
     const auto kept = projectVersions(project);
     for (std::size_t i = maxProjectVersions; i < kept.size(); ++i) kept[i].deleteFile();
     return true;
+}
+
+namespace {
+// Backup.json: {"folder": where, "waiting": the projects whose last save is not backed up yet}.
+struct BackupSettings { juce::String folder; juce::StringArray waiting; };
+BackupSettings readBackupSettings() {
+    const auto json = juce::JSON::parse(ProjectController::backupSettingsFile().loadFileAsString());
+    BackupSettings s;
+    if (json.getDynamicObject() == nullptr) return s;
+    s.folder = json["folder"].toString();
+    if (const auto* list = json["waiting"].getArray()) for (const auto& path : *list) if (juce::File::isAbsolutePath(path.toString())) s.waiting.addIfNotAlreadyThere(path.toString());
+    return s;
+}
+bool writeBackupSettings(const BackupSettings& s) {
+    auto json = std::make_unique<juce::DynamicObject>();
+    json->setProperty("folder", s.folder);
+    juce::Array<juce::var> waiting; for (const auto& path : s.waiting) waiting.add(path);
+    json->setProperty("waiting", waiting);
+    const auto file = ProjectController::backupSettingsFile();
+    return file.getParentDirectory().createDirectory().wasOk() && file.replaceWithText(juce::JSON::toString(juce::var(json.release())));
+}
+void rememberBackup(const juce::File& project, bool waiting) {
+    auto s = readBackupSettings();
+    if (s.waiting.contains(project.getFullPathName()) == waiting) return;
+    if (waiting) s.waiting.add(project.getFullPathName()); else s.waiting.removeString(project.getFullPathName());
+    writeBackupSettings(s);
+}
+}
+
+juce::File ProjectController::backupFolder() {
+    const auto path = readBackupSettings().folder;
+    return juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File{};
+}
+
+bool ProjectController::setBackupFolder(const juce::File& folder) {
+    if (folder == juce::File{}) return writeBackupSettings({});   // off: nothing waits either
+    if (!folder.isDirectory()) return false;
+    auto s = readBackupSettings();
+    s.folder = folder.getFullPathName();
+    return writeBackupSettings(s);
+}
+
+void ProjectController::backUpSaved() {
+    if (projectFile.existsAsFile() && backupFolder() != juce::File{}) queueBackup(projectFile, BackupSays::alone);
+}
+
+void ProjectController::backUpNow() {
+    if (busy || backupFolder() == juce::File{}) return;
+    if (projectFile == juce::File{} || isDirty() || !projectFile.existsAsFile()) save();   // which backs it up
+    else backUpSaved();
+}
+
+void ProjectController::resumeBackups() {
+    if (backupFolder() == juce::File{}) return;
+    for (const auto& path : readBackupSettings().waiting) {
+        if (juce::File(path).existsAsFile()) queueBackup(juce::File(path), BackupSays::onlyProblems);
+        else if (juce::File(path).getParentDirectory().isDirectory()) rememberBackup(juce::File(path), false);   // deleted since
+    }
+}
+
+void ProjectController::queueBackup(const juce::File& project, BackupSays says) {
+    rememberBackup(project, true);
+    const auto same = std::find_if(backupQueue.begin(), backupQueue.end(), [&](const WaitingBackup& w) { return w.project == project; });
+    if (same != backupQueue.end()) same->says = says;   // it reads the file when its turn comes, so once is enough
+    else backupQueue.push_back({project, says});
+    startNextBackup();
+}
+
+void ProjectController::startNextBackup() {
+    if (backingUp != juce::File{} || backupQueue.empty()) return;
+    const auto folder = backupFolder();
+    if (folder == juce::File{}) { backupQueue.clear(); return; }
+    backingUp = backupQueue.front().project;
+    backupSays = backupQueue.front().says;
+    backupQueue.erase(backupQueue.begin());
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, folder, project = backingUp] {
+        const auto result = project_backup::run(folder, project, [this] { return backupCancelled.load(); });
+        juce::MessageManager::callAsync([this, token, project, result] {
+            if (token.lock() != nullptr) finishBackup(project, result);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    backupPool.addJob(std::move(job));
+}
+
+void ProjectController::finishBackup(const juce::File& project, const project_backup::Result& result) {
+    const auto name = project.getFileName();
+    backingUp = juce::File{};
+    const bool saved = backupSays == BackupSays::afterSave, quiet = backupSays == BackupSays::onlyProblems;
+    const bool savedAgain = std::any_of(backupQueue.begin(), backupQueue.end(), [&](const WaitingBackup& w) { return w.project == project; });
+    if (result.error.isEmpty() && !result.cancelled && !savedAgain) rememberBackup(project, false);
+    if (result.error.isNotEmpty())
+        status((saved ? "Saved " + name + ", but it could not be backed up" : name + " could not be backed up") + juce::String(". The next save tries again."), result.error);
+    else if (!result.missing.isEmpty())
+        status((saved ? "Saved and backed up " : "Backed up ") + name + ", but " + juce::String(result.missing.size()) + (result.missing.size() == 1 ? " sound" : " sounds") + " could not be read",
+               "Not in the backup:\n" + result.missing.joinIntoString("\n"));
+    else if (result.inside) { if (!saved && !quiet) status(name + " is in the backup folder itself, so it is not copied", project.getFullPathName()); }
+    else if (!result.cancelled && !quiet) status((saved ? "Saved and backed up " : "Backed up ") + name, result.file.getFullPathName());
+    startNextBackup();
 }
 
 void ProjectController::openVersion(const juce::File& version) {
@@ -2402,16 +2504,17 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
     const auto savingId = history.currentId();
     const auto target = file.hasFileExtension("alienstudio") ? file : file.withFileExtension("alienstudio");
     const bool keepVersion = !portable && keepsVersionHistory();
+    const bool backUp = !portable && backupFolder() != juce::File{};
     setBusy(true);
     status(portable ? ui8("Collecting audio\xe2\x80\xa6") : ui8("Saving project\xe2\x80\xa6"), {});
     std::weak_ptr<int> token = alive;
-    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, target, project, portable, keepVersion, savingId, done] {
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, target, project, portable, keepVersion, savingId, done, backUp] {
         auto saved = std::make_shared<SessionProjectData>();
         juce::String error, versionError;
         const bool success = writeSessionProjectFile(target, project, portable, *saved, error);
         // CLOUD-01: a version that cannot be kept is reported, but the save itself stands.
         if (success && keepVersion) keepProjectVersion(target, project, versionError);
-        juce::MessageManager::callAsync([this, token, target, success, saved, project, error, versionError, savingId, done] {
+        juce::MessageManager::callAsync([this, token, target, success, saved, project, error, versionError, savingId, done, backUp] {
             if (token.lock() == nullptr) return;
             setBusy(false);
             if (!success) { status("Save failed: " + error, error); if (done) done(false); return; }
@@ -2463,6 +2566,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
                 status("Saved " + target.getFileName() + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 could not keep a version: ")) + versionError, target.getFullPathName());
             else status("Saved " + target.getFileName(), target.getFullPathName());
             historyChanged();
+            if (backUp) queueBackup(target, versionError.isEmpty() ? BackupSays::afterSave : BackupSays::onlyProblems);   // keeps that message
             if (done) done(true);
         });
         return juce::ThreadPoolJob::jobHasFinished;

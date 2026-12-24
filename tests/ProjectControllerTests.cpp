@@ -408,6 +408,149 @@ static void pluginVersionTests() {
     std::cout << "PASS: plugin versions recorded and compared" << std::endl;
 }
 
+// CLOUD-01: a copy of each save in a folder the person chose, each sound once, in a file that opens by itself.
+static void backupTests() {
+    using PC = alien::ProjectController;
+    namespace pb = alien::project_backup;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioBackup", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    PC::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    std::atomic<bool> cancel{false}; juce::String error;
+    const auto makeClip = [](float level) {
+        auto clip = std::make_shared<alien::SessionAudioClip>();
+        clip->sampleRate = 8000; clip->channels = 1; clip->frames = 80; clip->left.assign(80, level); clip->buildWaveform();
+        return clip;
+    };
+    const auto work = root.getChildFile("Work"), away = root.getChildFile("Backups"), song = work.getChildFile("Song.alienstudio");
+    const auto loop = work.getChildFile("samples/loop.wav"), kick = work.getChildFile("samples/kick.wav");
+    require(loop.getParentDirectory().createDirectory().wasOk() && away.createDirectory().wasOk(), "folders");
+    require(alien::writeClipWav(loop, *makeClip(0.2f), cancel, error) && alien::writeClipWav(kick, *makeClip(0.3f), cancel, error), "write samples");
+
+    juce::String text, tip;
+    ToneEngine engine; auto owner = std::make_unique<PC>(engine); PC& c = *owner;
+    c.onProjectStatus = [&](const juce::String& t, const juce::String& d) { text = t; tip = d; };
+    alien::command::routeDrumPadEdits(c);
+    alien::command::CommandEngine commands(c);
+    const auto settle = [](PC& p) { for (int i = 0; i < 800 && (p.isBusy() || p.isBackingUp()); ++i) pump(10); require(!p.isBusy() && !p.isBackingUp(), "work finishes"); };
+    const auto save = [&](const juce::File& file) { bool ok = false; c.writeProject(file, false, [&](bool r) { ok = r; }); settle(c); return ok; };
+    const auto tempo = [&](double bpm) { require(commands.execute(alien::command::SetTempo{bpm}).ok, "tempo"); };
+    const auto names = [](const juce::File& folder) { juce::StringArray a; for (const auto& f : folder.findChildFiles(juce::File::findFiles, false)) a.add(f.getFileName()); a.sort(false); return a; };
+    require(alien::command::installDecodedAudio(c, loop, 1, 2, makeClip(0.2f)).ok, "install clip");
+    c.loadDrum(kick, 2, 3); settle(c);
+
+    // Off until a folder is chosen; then every save is copied.
+    const auto folder = away.getChildFile("Song"), media = folder.getChildFile("media");
+    require(PC::backupFolder() == juce::File{} && save(song) && names(away).isEmpty() && !folder.exists(), "off by default");
+    require(!PC::setBackupFolder(root.getChildFile("Nowhere")) && PC::backupFolder() == juce::File{}, "a folder that is not there cannot be chosen");
+    require(PC::setBackupFolder(away) && PC::backupFolder() == away, "the folder is stored");
+    tempo(133);
+    require(save(song) && text == "Saved and backed up Song.alienstudio" && tip.startsWith(folder.getFullPathName()), "a save is backed up, and says so");
+    auto backups = pb::backupsIn(folder, "Song");
+    require(backups.size() == 1 && media.getNumberOfChildFiles(juce::File::findFiles) == 2, "one project file and its two sounds");
+    tempo(140);
+    require(save(song) && pb::backupsIn(folder, "Song").size() == 2 && media.getNumberOfChildFiles(juce::File::findFiles) == 2, "another save copies no sound again");
+    require(save(song) && pb::backupsIn(folder, "Song").size() == 2, "a save without a change adds none");
+
+    // The same content under another name is kept once; a sound that changed in place is kept again.
+    const auto twin = work.getChildFile("samples/twin.wav");
+    require(kick.copyFileTo(twin), "a copy of a sound"); c.loadDrum(twin, 2, 4); settle(c);
+    require(save(song) && media.getNumberOfChildFiles(juce::File::findFiles) == 2, "the same content is stored once");
+    require(alien::writeClipWav(kick, *makeClip(0.6f), cancel, error) && kick.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::minutes(1)), "a sound changes on disk");
+    tempo(141);
+    require(save(song) && media.getNumberOfChildFiles(juce::File::findFiles) == 3, "its new content is stored beside the old");
+
+    // Another project of the same name, from another place, has its own folder.
+    const auto second = work.getChildFile("Other/Song.alienstudio");
+    require(second.getParentDirectory().createDirectory().wasOk() && save(second) && pb::backupsIn(away.getChildFile("Song (2)"), "Song").size() == 1
+            && pb::backupsIn(folder, "Song").size() == 4, "a project of the same name does not join or replace the first");
+    const auto mine = away.getChildFile("Mine");
+    require(mine.createDirectory().wasOk() && mine.getChildFile("notes.txt").replaceWithText("private"), "a folder of the person's own");
+    require(pb::folderFor(away, work.getChildFile("Mine.alienstudio")) == away.getChildFile("Mine (2)"), "is never used for backups");
+    require(save(song), "back to the first");
+
+    // Asked for: a clean project is copied as it is, an edited one is saved first.
+    tempo(144); c.backUpSaved(); settle(c);
+    require(c.isDirty() && text == "Backed up Song.alienstudio" && pb::backupsIn(folder, "Song").size() == 4, "backing up the saved file does not save the edit");
+    c.backUpNow(); settle(c);
+    require(!c.isDirty() && text == "Saved and backed up Song.alienstudio" && pb::backupsIn(folder, "Song").size() == 5, "backing up now saves it first");
+
+    // Its own copy is left alone when the project itself lives in the backup folder.
+    const auto within = away.getChildFile("Within.alienstudio");
+    require(save(within) && !away.getChildFile("Within").exists() && text == "Saved Within.alienstudio", "a project inside the backup folder is not copied into it");
+    require(save(song), "back to the first again");
+
+    // A sound that is gone: the rest is backed up, and the person is told.
+    const auto latest = [&] { return pb::backupsIn(folder, "Song").front(); };
+    require(loop.moveFileTo(work.getChildFile("hidden.wav")), "a sound goes missing");
+    tempo(142);
+    require(save(song) && text.startsWith("Saved and backed up Song.alienstudio, but 1 sound could not be read") && tip.contains("loop.wav"), "a missing sound is named");
+    require(work.getChildFile("hidden.wav").moveFileTo(loop), "and comes back");
+    tempo(143); require(save(song) && text == "Saved and backed up Song.alienstudio", "complete again");
+
+    // The folder is not there: the save stands, and the next start makes up for it.
+    const auto unplugged = root.getChildFile("Unplugged");
+    require(away.moveFileTo(unplugged), "the drive is pulled out");
+    tempo(150);
+    require(save(song) && song.existsAsFile() && !c.isDirty() && text.startsWith("Saved Song.alienstudio, but it could not be backed up") && !away.exists(), "the save stands and nothing is made up in its place");
+    require(unplugged.moveFileTo(away), "and put back");
+    const auto count = pb::backupsIn(folder, "Song").size();
+    {
+        ToneEngine later; PC next(later);
+        next.resumeBackups(); settle(next);
+        require(pb::backupsIn(folder, "Song").size() == count + 1, "the next start backs it up");
+        next.resumeBackups(); settle(next);
+        require(pb::backupsIn(folder, "Song").size() == count + 1, "once");
+    }
+
+    // Only the newest are kept, with the sounds they name. A backup that cannot be read stops sounds being deleted.
+    const auto bpmOf = [](const juce::File& file) { alien::SessionProjectData d; juce::String e; require(alien::parseSessionProject(file.loadFileAsString(), d, e), "a backup is a project"); return d.bpm; };
+    const auto stray = media.getChildFile("mine.wav"); stray.replaceWithText("not ours");
+    const auto again = [&](double bpm, int keep) {
+        alien::SessionProjectData d; juce::String e; alien::SessionProjectData w;
+        require(alien::parseSessionProject(song.loadFileAsString(), d, e), "read back"); d.bpm = bpm;
+        require(alien::writeSessionProjectFile(song, d, false, w, e), "changed on disk");
+        const auto r = pb::run(away, song, {}, keep);
+        require(r.error.isEmpty() && bpmOf(r.file) == bpm, "a backup of what is on disk");
+    };
+    const auto orphan = media.getChildFile("0000000000000010-0123456789abcdef_old.wav"); orphan.replaceWithText("no backup names this");
+    backups = pb::backupsIn(folder, "Song");
+    require(backups.size() > 3 && backups[1].replaceWithText("damaged"), "a backup that stays is damaged");
+    again(151, static_cast<int>(backups.size()));
+    require(!backups.back().exists() && orphan.existsAsFile(), "the oldest goes, but while a kept backup cannot be read no sound does");
+    backups[1].deleteFile();
+    for (int i = 0; i < 4; ++i) again(160 + i, 3);
+    backups = pb::backupsIn(folder, "Song");
+    require(backups.size() == 3 && bpmOf(backups[0]) == 163 && bpmOf(backups[2]) == 161, "the newest are kept, in order");
+    require(media.getNumberOfChildFiles(juce::File::findFiles) == 4 && !orphan.exists() && stray.existsAsFile(), "a sound no kept backup names goes; a file that is not ours stays");
+
+    // Stopping leaves nothing half done.
+    tempo(170); require(save(song), "a save");
+    const auto files = names(folder), sounds = names(media);
+    require(alien::writeClipWav(loop, *makeClip(0.9f), cancel, error) && loop.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::minutes(2)), "another change");
+    const auto stopped = pb::run(away, song, [] { return true; });
+    require(stopped.cancelled && names(folder) == files && names(media) == sounds, "a backup that is stopped leaves the last one as it was");
+
+    // It opens by itself, on a computer that has none of the original files.
+    tempo(171); require(save(song), "the last save");
+    const auto usb = root.getChildFile("Another computer");
+    require(folder.copyDirectoryTo(usb), "carried away");
+    PC::setBackupFolder({});
+    require(PC::backupFolder() == juce::File{} && save(song), "and it can be turned off");
+    require(text == "Saved Song.alienstudio", "a save then says only that");
+    owner.reset();
+    require(work.deleteRecursively() && away.deleteRecursively(), "the originals are gone");
+    {
+        ToneEngine other; PC opened(other);
+        opened.openProject(pb::backupsIn(usb, "Song").front()); settle(opened);
+        require(opened.document().bpm == 171 && opened.missingMedia().empty() && opened.document().clip(1, 2).hasAudio() && opened.document().tracks[2].drumAssets[3] != nullptr,
+                "a backup opens with its sounds");
+        opened.discardRecovery();
+    }
+    PC::recoveryDirectoryOverride() = juce::File{};
+    root.deleteRecursively();
+    std::cout << "PASS: backup folder" << std::endl;
+}
+
 static void sharedSnapshotTests() {
     using PC = alien::ProjectController;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -1962,6 +2105,7 @@ int main() {
     missingAudioTests();
     versionHistoryTests();
     pluginVersionTests();
+    backupTests();
     sharedSnapshotTests();
     recentProjectsAndTemplatesTests();
     stereoSplitTests();

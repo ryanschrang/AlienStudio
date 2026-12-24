@@ -83,6 +83,24 @@ static void applicationToolbarChecks() {
         state.busy=false;commands.clear();
         toolbar.queryVersions={};
     }
+    {   // CLOUD-01: File > Backup folder. Off, it only offers to choose one.
+        juce::String folder;toolbar.queryBackupFolder=[&]{return folder;};
+        auto backup=[&]{
+            std::vector<juce::PopupMenu::Item> items;auto menu=toolbar.getMenuForIndex(0,{});
+            for(juce::PopupMenu::MenuItemIterator top(menu);top.next();)
+                if(top.getItem().text=="Backup folder")
+                    if(auto* sub=top.getItem().subMenu.get())for(juce::PopupMenu::MenuItemIterator it(*sub);it.next();)if(!it.getItem().isSeparator)items.push_back(it.getItem());
+            return items;
+        };
+        auto items=backup();
+        require(items.size()==4&&items[0].itemID==Menu::chooseBackupFolder&&items[0].isEnabled&&!items[1].isEnabled&&!items[2].isEnabled&&!items[3].isEnabled,"no backup folder: only choosing one is offered");
+        folder="E:\\Backups";items=backup();
+        require(items.size()==5&&items[0].text==folder&&items[0].isSectionHeader,"the chosen folder is shown, as text only");
+        require(items[2].itemID==Menu::backUpNow&&items[3].itemID==Menu::openBackupFolder&&items[4].itemID==Menu::stopBackups&&items[2].isEnabled&&items[3].isEnabled&&items[4].isEnabled,"and the rest can be used");
+        state.busy=true;items=backup();commands.clear();toolbar.menuItemSelected(Menu::backUpNow,0);toolbar.menuItemSelected(Menu::stopBackups,0);
+        require(!items[2].isEnabled&&items[4].isEnabled&&commands==std::vector<int>{Menu::stopBackups},"backing up now waits for the project; turning it off does not");
+        state.busy=false;commands.clear();toolbar.queryBackupFolder={};
+    }
     {   // File > Open recent and File > New from template submenus
         Menu::RecentProjects recent;toolbar.queryRecentProjects=[&]{return recent;};
         Menu::Templates templates;toolbar.queryTemplates=[&]{return templates;};

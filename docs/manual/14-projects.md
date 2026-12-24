@@ -57,7 +57,7 @@ To combine the open project with a copy somebody else changed:
 
 Audio that only the other copy has is copied into a folder beside the merged project, so keep the other copy's media folder next to it until you have saved. The merge does not change any of the three projects.
 
-> **Caution:** Autosave and version history are stored on the same computer. They do not replace a backup. Copy important projects and their media to another drive or a cloud service regularly.
+> **Caution:** Autosave and version history are stored on the same computer. They do not replace a backup. Choose a backup folder on another drive, or in a folder that a cloud service syncs. See **Backing up your work** at the end of this chapter.
 
 > **Note:** A newer version of Alien Studio can save projects that an older version cannot open. Keep a copy of the project before you open it in a newer version.
 
@@ -137,7 +137,30 @@ The **Open project...** dialog can play the first 20 seconds of a project withou
 
 ## Backing up your work
 
-To keep a project safe for the long term:
+### Backing up each save automatically
+
+Alien Studio can copy each project that you save to a second place, for example a USB drive, a network share or a folder that OneDrive, Dropbox or Google Drive syncs. This is off until you choose a folder.
+
+1. Choose **File › Backup folder › Choose backup folder...**.
+2. Select a folder that is not on the same drive as your projects.
+
+From then on, each save is also backed up. The copy is made in the background, so you can continue to work. The status line shows **Saved and backed up** when it is complete.
+
+- Each project has its own folder with the newest 20 saves. Each file name contains the date and time.
+- Sounds are stored once in the **media** folder beside them. Do not move or rename that folder.
+- **Back up now** makes a backup without waiting for the next save. If the project has changes, it is saved first.
+- **Open backup folder** shows the backups. **Stop backing up** turns the function off and keeps the backups that exist.
+- **Save portable copy...** and templates are not backed up.
+
+If the drive is not connected, the project is still saved and the status line says that it could not be backed up. The backup is made at the next save, or when you next start Alien Studio.
+
+To go back to a backup, on this computer or another one, choose **File › Open project...** and select a file in the backup folder. Then choose **Save portable copy...** and select its normal place. This also brings the sounds back, so that the project does not depend on the backup folder.
+
+> **Note:** A backup contains the project and its audio, not the plugins.
+
+### Keeping a project for the long term
+
+To keep a finished project safe:
 
 1. Save a portable copy, so that all media is collected in one place.
 2. Export a stereo mix, and stems if you might remix the song later.
