@@ -1326,14 +1326,15 @@ public:
             if (const auto& sequence = pattern.notes[static_cast<std::size_t>(row)]) {
                 int low = 127, high = 0;
                 for (std::size_t n = 0; n < sequence->notes.size(); ++n) { low = std::min(low, sequence->notes[n].pitch); high = std::max(high, sequence->notes[n].pitch); }
-                g.setColour(colour.withAlpha(audible ? 0.9f : 0.35f));
                 for (std::size_t n = 0; n < sequence->notes.size(); ++n) {
                     const auto& note = sequence->notes[n];
+                    g.setColour(ui::noteColourFor(note.pitch).value_or(colour).withAlpha(audible ? 0.9f : 0.35f));
                     const float x = static_cast<float>(stepLeft(0) + note.startStep * cellWidth());
                     const float y = static_cast<float>(bounds.getBottom() - 6)
                         - static_cast<float>(note.pitch - low) / static_cast<float>(std::max(1, high - low)) * static_cast<float>(rh - 14);
                     g.fillRoundedRectangle(x, y, std::max(2.0f, static_cast<float>(note.lengthSteps * cellWidth()) - 1), 3.0f, 1.0f);
                 }
+                g.setColour(colour.withAlpha(audible ? 0.9f : 0.35f));
                 if (sequence->notes.size() == 0) g.drawText("Piano roll (empty) - click to edit", bounds.withTrimmedLeft(headerWidth() + 8), juce::Justification::centredLeft);
                 continue;
             }

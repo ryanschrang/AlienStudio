@@ -25,7 +25,9 @@
 #include "ExternalFileDrop.h"
 #include "MidiClipDrag.h"
 #include "PianoRollNoteInsert.h"
+#include "NoteLabel.h"
 #include "StarterPack.h"
+#include <algorithm>
 #include <bitset>
 #include <cmath>
 #include <functional>
@@ -39,7 +41,7 @@ namespace alien {
 
 // Message-thread editor. Publishing snapshots and playing notes belong to the
 // owner; drawing and pointer gestures never access the audio engine directly.
-class PianoRollEditor final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener {
+class PianoRollEditor final : public juce::Component, public juce::TooltipClient, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener {
 public:
     PianoRollEditor() {
         setName("Piano roll note editor");
@@ -1230,6 +1232,15 @@ public:
             if (!selection.contains(pattern.notes[i].id)) paintNote(g, pattern.notes[i], a, false);
         for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (selection.contains(pattern.notes[i].id)) paintNote(g, pattern.notes[i], a, true);
+        // Names go on after every block, so a name beside a short note is not covered by another.
+        for (const auto& [id, label] : noteLabels()) {
+            const auto* note = pattern.find(id);
+            const auto tint = noteTint ? noteTint(id) : std::nullopt;
+            const auto chosen = ui::noteColourFor(note->pitch);
+            const auto fill = tint ? *tint : chosen.value_or(juce::Colour(0xff3fc9a2));
+            drawNoteLabel(g, label, !label.inside ? juce::Colour(0xffe8eaed)
+                : chosen || tint ? noteInk(selection.contains(id) ? fill.brighter(0.55f) : fill) : juce::Colour(0xff073b2c));
+        }
         if (drag == Drag::marquee) {
             g.setColour(juce::Colour(0x304ce3cb));
             g.fillRect(marquee);
@@ -1534,6 +1545,31 @@ public:
 
     void mouseExit(const juce::MouseEvent&) override { releaseAudition(); }
 
+    // The names written on the shown notes, by note id.
+    std::vector<std::pair<std::uint32_t, NoteLabel>> noteLabels() const {
+        const auto a = areas();
+        std::vector<const PianoRollNote*> shown;
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
+            if (rowOnScreen(rows.rowOf(pattern.notes[i].pitch))) shown.push_back(&pattern.notes[i]);
+        std::sort(shown.begin(), shown.end(), [](const auto* x, const auto* y) {
+            return x->pitch != y->pitch ? x->pitch < y->pitch : x->startStep < y->startStep;
+        });
+        std::vector<std::pair<std::uint32_t, NoteLabel>> labels;
+        for (std::size_t i = 0; i < shown.size(); ++i) {
+            const bool followed = i + 1 < shown.size() && shown[i + 1]->pitch == shown[i]->pitch;
+            const float freeRight = followed ? noteBounds(*shown[i + 1], a).getX() : static_cast<float>(a.grid.getRight());
+            if (const auto label = layoutNoteLabel(noteBounds(*shown[i], a), freeRight, noteName(shown[i]->pitch)))
+                labels.push_back({shown[i]->id, *label});
+        }
+        return labels;
+    }
+
+    // A block too small for any text still says which note it is under the pointer.
+    juce::String getTooltip() override {
+        const auto* note = pattern.find(hitNote(getMouseXYRelative().toFloat(), areas()));
+        return note != nullptr ? noteName(note->pitch) : juce::String();
+    }
+
     void mouseMove(const juce::MouseEvent& e) override {
         const auto a = areas();
         if (const auto* note = pattern.find(hitNote(e.position, a))) {
@@ -1766,19 +1802,23 @@ private:
     // A note's colour: another clip's when editing several, otherwise the piano roll's own.
     juce::Colour noteColour(std::uint32_t id) const {
         const auto tint = noteTint ? noteTint(id) : std::nullopt;
-        return tint.value_or(juce::Colour(0xff3fc9a2));
+        if (tint) return *tint;
+        const auto* note = pattern.find(id);
+        const auto chosen = note != nullptr ? ui::noteColourFor(note->pitch) : std::nullopt;
+        return chosen.value_or(juce::Colour(0xff3fc9a2));
     }
     void paintNote(juce::Graphics& g, const PianoRollNote& note, const Areas& a, bool isSelected) const {
         if (!rowOnScreen(rows.rowOf(note.pitch))) return;
         const auto bounds = noteBounds(note, a);
         const auto opacity = 0.25f + 0.75f * note.probability;
         const auto tint = noteTint ? noteTint(note.id) : std::nullopt;   // a note of another clip being edited
-        const auto soundColour = note.performance.channel == 0 ? juce::Colour(0xff3fc9a2)
+        const auto chosen = ui::noteColourFor(note.pitch);   // the user's colour for this note name
+        const auto soundColour = chosen ? *chosen : note.performance.channel == 0 ? juce::Colour(0xff3fc9a2)
             : juce::Colour::fromHSV((note.performance.channel - 1) / 16.0f, 0.62f, 0.84f, 1.0f);
         g.setColour((isSelected ? soundColour.brighter(0.55f) : tint.value_or(soundColour)).withMultipliedAlpha(opacity));
         g.fillRoundedRectangle(bounds, 2.0f);
-        g.setColour(isSelected ? juce::Colour(0xffffffff) : juce::Colour(0xff7af0cf));
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 1.5f, 1.0f);
+        g.setColour(isSelected ? juce::Colour(0xffffffff) : chosen ? chosen->brighter(0.6f) : juce::Colour(0xff7af0cf));
+        if (bounds.getWidth() > 4.0f && bounds.getHeight() > 4.0f) g.drawRoundedRectangle(bounds.reduced(0.5f), 1.5f, 1.0f);
         g.setColour(juce::Colour(0xff073b2c));
         g.drawVerticalLine(juce::roundToInt(bounds.getRight() - 3.0f), bounds.getY() + 2.0f, bounds.getBottom() - 2.0f);
         if (note.performance.portamento && bounds.getWidth() > 7.0f) {
@@ -1801,10 +1841,6 @@ private:
             g.setColour(juce::Colour(0xccffd36b));
             g.strokePath(pressure, juce::PathStrokeType(1.2f));
             g.setColour(juce::Colour(0xff073b2c));
-        }
-        if (bounds.getWidth() > 35.0f && bounds.getHeight() > 12.0f) {
-            g.setFont(juce::FontOptions(10.0f));
-            g.drawText(noteName(note.pitch), bounds.reduced(4.0f, 0.0f), juce::Justification::centredLeft);
         }
     }
     void paintGhost(juce::Graphics& g, const PianoRollGhostNote& ghost, const Areas& a) const {

@@ -129,3 +129,4 @@ The **Appearance** settings change how Alien Studio looks and responds. The sett
 - **Open plugin editors in one tabbed window** groups plugin editors as tabs in one window (see Section 13.6).
 - **Language** sets the language of the user interface, English or Español.
 - An option to colour tracks automatically when you rename them (see Section 8.7).
+- **Note colours** gives each note name its own colour on MIDI note blocks; **Default note colours** puts them back (see Section 6).

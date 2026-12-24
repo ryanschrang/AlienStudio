@@ -97,6 +97,7 @@ public:
         keymap = alien::keys::loadKeymap(alien::keys::keymapFile());
         alien::locale::setLanguage(appearance.language);
         alien::ui::wheelMovesControls = appearance.wheelMovesControls;
+        alien::ui::noteColours = appearance.noteColours;
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();
         if (appearance.scale != 1.0f)
@@ -2664,6 +2665,7 @@ private:
         alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
         alien::keys::saveKeymap(keymap, alien::keys::keymapFile());
         alien::ui::wheelMovesControls = appearance.wheelMovesControls;
+        alien::ui::noteColours = appearance.noteColours;
         if (pluginHost.tabbedEditors != appearance.tabbedPluginEditors) {
             pluginHost.closeEditorWindows();   // open ones belong to the other arrangement
             pluginHost.tabbedEditors = appearance.tabbedPluginEditors;

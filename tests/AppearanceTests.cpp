@@ -223,6 +223,33 @@ int main() {
         require(failures == 0, "every built-in theme meets the contrast minimums");
     }
 
+    {   // A colour per note name is saved across launches, and can be put back to the default.
+        const auto file = dir.getChildFile("Colours.json");
+        dir.createDirectory();
+        alien::prefs::Appearance appearance;
+        for (const auto& colour : appearance.noteColours) require(!colour, "every note starts on the default colour");
+        appearance.noteColours[0] = juce::Colour(0xffff0000);
+        appearance.noteColours[11] = juce::Colour(0xff0000ff);
+        require(alien::prefs::saveAppearance(appearance, file), "note colours save");
+        const auto loaded = alien::prefs::loadAppearance(file);
+        require(loaded.noteColours[0] == std::optional<juce::Colour>(juce::Colour(0xffff0000))
+                    && loaded.noteColours[11] == std::optional<juce::Colour>(juce::Colour(0xff0000ff)) && !loaded.noteColours[1],
+                "note colours load as they were saved");
+        file.replaceWithText("{\"format\":\"AlienStudioAppearance\",\"version\":1,\"noteColours\":[\"nonsense\",\"#00ff00\"]}");
+        const auto damaged = alien::prefs::loadAppearance(file);
+        require(!damaged.noteColours[0] && damaged.noteColours[1] == std::optional<juce::Colour>(juce::Colour(0xff00ff00)),
+                "a bad colour is left at the default and the rest are kept");
+
+        alien::AppearancePanel panel(loaded, stock);
+        std::optional<alien::prefs::Appearance> published;
+        panel.onChanged = [&](const alien::prefs::Appearance& next, const alien::keys::Keymap&) { published = next; };
+        panel.chooseNoteColour(2, juce::Colour(0xff123456));
+        require(published && published->noteColours[2] == std::optional<juce::Colour>(juce::Colour(0xff123456)),
+                "picking a note colour applies it");
+        panel.resetNoteColoursButton().onClick ? panel.resetNoteColoursButton().onClick() : void();
+        for (const auto& colour : published->noteColours) require(!colour, "Default colours clears every note colour");
+    }
+
     dir.deleteRecursively();
     std::cout << "AppearanceTests passed\n";
     return 0;

@@ -181,6 +181,8 @@ enum class Id {
     appearanceWheel,
     appearanceEditorTabs,
     appearanceResetShortcuts,
+    appearanceNoteColours,
+    appearanceDefaultNoteColours,
     appearanceStatusSaved,
     appearanceStatusFallback,
     appearanceStatusThemeUpdated,
@@ -344,6 +346,8 @@ inline const char* english(Id id) {
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
         case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
+        case Id::appearanceNoteColours: return "Note colours";
+        case Id::appearanceDefaultNoteColours: return "Default note colours";
         case Id::appearanceStatusSaved: return "Saved on this computer. Song files are unchanged. Editors keep their own keys.";
         case Id::appearanceStatusFallback: return "Custom skin could not be read. Showing Graphite.";
         case Id::appearanceStatusThemeUpdated: return "Theme updated.";
@@ -498,6 +502,8 @@ inline const char* spanish(Id id) {
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
+        case Id::appearanceNoteColours: return "Colores de las notas";
+        case Id::appearanceDefaultNoteColours: return "Colores predeterminados";
         case Id::appearanceStatusSaved: return "Guardado en este equipo. Los archivos de canción no cambian. Los editores conservan sus propias teclas.";
         case Id::appearanceStatusFallback: return "No se pudo leer la piel personalizada. Mostrando Graphite.";
         case Id::appearanceStatusThemeUpdated: return "Tema actualizado.";

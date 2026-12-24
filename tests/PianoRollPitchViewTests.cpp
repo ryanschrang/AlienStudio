@@ -41,6 +41,41 @@ static void rowLists() {
     std::puts("PASS: row lists for All, Used and Scale");
 }
 
+// Every note block is named, however small; the user's note colours paint it.
+static void namesAndColours() {
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 64;   // 12.7 px a step
+    p.add(60, 0, 1);                        // short, with room after it
+    p.add(62, 8, 1); p.add(62, 9, 1);       // back to back: no room after the first
+    p.add(64, 16, 8);
+    editor.setPattern(p);
+    const auto named = [&](const char* message) {
+        const auto labels = editor.noteLabels();
+        const auto notes = editor.getPattern().notes;
+        require(labels.size() == notes.size(), message);
+        for (std::size_t i = 0; i < notes.size(); ++i) {
+            const auto found = std::find_if(labels.begin(), labels.end(), [&](const auto& l) { return l.first == notes[i].id; });
+            require(found != labels.end() && found->second.text.isNotEmpty() && found->second.fontHeight >= 6.0f, message);
+        }
+    };
+    named("short notes are named too");
+    editor.setSize(900, 300);
+    named("notes on low rows are named too");
+
+    editor.setSize(900, 520);
+    PianoRollPattern one; one.loopSteps = 16; one.add(60, 0, 4);
+    editor.setPattern(one);
+    const juce::Point<int> inNote{juce::roundToInt(64.0f + 3.5f * stepWidth), juce::roundToInt(cell(11, 0).y)};
+    const auto pixel = [&] { return editor.createComponentSnapshot(editor.getLocalBounds(), false, 1.0f).getPixelAt(inNote.x, inNote.y); };
+    const auto standard = pixel();
+    ui::noteColours[0] = juce::Colour(0xffd01020);
+    require(pixel() == juce::Colour(0xffd01020), "a C takes the colour chosen for C");
+    ui::noteColours[0].reset();
+    require(pixel() == standard, "the default colour comes back");
+    std::puts("PASS: note names and note colours");
+}
+
 static void views() {
     PianoRollEditor editor;
     editor.setSize(900, 520);
@@ -344,6 +379,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
+    namesAndColours();
     gestures(); controllerDrag();
     arrows();
     spanishLabels();

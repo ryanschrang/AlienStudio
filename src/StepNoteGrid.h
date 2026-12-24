@@ -2,6 +2,7 @@
 // The Steps page's note grid: one note per sixteenth step, drawn on pitch rows beside a keyboard, with a velocity
 // lane below. Every edit is a SetStepOn, SetStepPitch or SetStepVelocity command, and a drag is one Undo step.
 #include "CommandEngine.h"
+#include "NoteLabel.h"
 #include "PianoRollScale.h"
 #include "ProjectController.h"
 #include "StudioWidgets.h"
@@ -122,15 +123,16 @@ public:
                 const auto i = static_cast<std::size_t>(s);
                 if (!steps.on[i]) continue;
                 const auto note = cellBounds(s, steps.pitch[i]).toFloat().reduced(1.5f, 1.0f);
-                g.setColour(col::accent.withAlpha(0.45f + 0.55f * static_cast<float>(steps.velocity[i]) / 127.0f));
+                const auto chosen = ui::noteColourFor(steps.pitch[i]);
+                const auto fill = chosen.value_or(col::accent);
+                g.setColour(fill.withAlpha(0.45f + 0.55f * static_cast<float>(steps.velocity[i]) / 127.0f));
                 g.fillRoundedRectangle(note, 3.0f);
-                g.setColour(col::accent);
+                g.setColour(fill);
                 g.drawRoundedRectangle(note, 3.0f, 1.0f);
-                if (note.getWidth() >= 30.0f) {
-                    g.setColour(col::accentInk);
-                    g.setFont(ui::monoFont(10.5f, true));
-                    g.drawText(noteName(steps.pitch[i]), note.toNearestInt(), juce::Justification::centred, false);
-                }
+                const bool followed = s + 1 < stepCount && steps.on[i + 1] && steps.pitch[i + 1] == steps.pitch[i];
+                const float freeRight = static_cast<float>(followed ? stepLeft(s + 1) : right);
+                if (const auto label = layoutNoteLabel(note, freeRight, noteName(steps.pitch[i])))
+                    drawNoteLabel(g, *label, !label->inside ? col::text : chosen ? noteInk(fill) : col::accentInk);
             }
             if (hasKeyboardFocus(true)) {
                 g.setColour(col::text);
