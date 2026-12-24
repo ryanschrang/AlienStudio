@@ -240,17 +240,18 @@ public:
                 }
                 {   // CLOUD-01
                     const auto folder = queryBackupFolder ? queryBackupFolder() : juce::String{};
-                    const bool on = folder.isNotEmpty();
                     juce::PopupMenu backup;
-                    const auto subItem = [&](int id, juce::String text, bool isEnabled) {
-                        juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = isEnabled;
+                    const auto subItem = [&](int id, juce::String text) {
+                        juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = enabled(id, s);
                         backup.addItem(std::move(entry));
                     };
-                    if (on) backup.addSectionHeader(folder);
-                    subItem(chooseBackupFolder, locale::tr(locale::Id::chooseBackupFolder), true);
-                    subItem(backUpNow, locale::tr(locale::Id::backUpNow), on && enabled(backUpNow, s));
-                    subItem(openBackupFolder, locale::tr(locale::Id::openBackupFolder), on);
-                    subItem(stopBackups, locale::tr(locale::Id::stopBackups), on);
+                    if (folder.isNotEmpty()) backup.addSectionHeader(folder);
+                    subItem(chooseBackupFolder, locale::tr(locale::Id::chooseBackupFolder));
+                    if (folder.isNotEmpty()) {
+                        subItem(backUpNow, locale::tr(locale::Id::backUpNow));
+                        subItem(openBackupFolder, locale::tr(locale::Id::openBackupFolder));
+                        subItem(stopBackups, locale::tr(locale::Id::stopBackups));
+                    }
                     menu.addSubMenu(locale::tr(locale::Id::backupFolder), backup);
                 }
                 menu.addSeparator();

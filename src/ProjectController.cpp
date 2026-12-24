@@ -476,11 +476,13 @@ bool ProjectController::keepProjectVersion(const juce::File& project, const Sess
     const auto folder = versionDirectory(project);
     if (!folder.createDirectory().wasOk()) { error = "could not create " + folder.getFileName(); return false; }
     const auto previous = projectVersions(project);
-    const auto stamp = project.getFileNameWithoutExtension() + " " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
+    auto stamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
     // Within one second the newest so far has the highest number; pruning frees lower ones, which must not be reused.
+    // When the clock was put back (summer time, another time zone) this one follows the newest too, or it would be the first to go.
     int n = 1;
     if (!previous.empty())
-        if (const auto key = versionKey(project, previous.front()); key && project.getFileNameWithoutExtension() + " " + key->first == stamp) n = key->second + 1;
+        if (const auto key = versionKey(project, previous.front()); key && key->first >= stamp) { stamp = key->first; n = key->second + 1; }
+    stamp = project.getFileNameWithoutExtension() + " " + stamp;
     const auto named = [&] { return folder.getChildFile(n == 1 ? stamp + ".alienstudio" : stamp + " (" + juce::String(n) + ").alienstudio"); };
     auto version = named();
     while (version.exists() && n < 10000) { ++n; version = named(); }

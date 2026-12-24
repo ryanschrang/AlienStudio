@@ -93,7 +93,7 @@ static void applicationToolbarChecks() {
             return items;
         };
         auto items=backup();
-        require(items.size()==4&&items[0].itemID==Menu::chooseBackupFolder&&items[0].isEnabled&&!items[1].isEnabled&&!items[2].isEnabled&&!items[3].isEnabled,"no backup folder: only choosing one is offered");
+        require(items.size()==1&&items[0].itemID==Menu::chooseBackupFolder&&items[0].isEnabled,"no backup folder: only choosing one is offered");
         folder="E:\\Backups";items=backup();
         require(items.size()==5&&items[0].text==folder&&items[0].isSectionHeader,"the chosen folder is shown, as text only");
         require(items[2].itemID==Menu::backUpNow&&items[3].itemID==Menu::openBackupFolder&&items[4].itemID==Menu::stopBackups&&items[2].isEnabled&&items[3].isEnabled&&items[4].isEnabled,"and the rest can be used");

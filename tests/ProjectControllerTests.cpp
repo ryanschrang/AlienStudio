@@ -301,6 +301,13 @@ static void versionHistoryTests() {
     require(PC::setKeepVersionHistory(false) && !PC::keepsVersionHistory(), "and it can be turned off");
     require(commands.execute(alien::command::SetTempo{140}).ok && save(song) && PC::projectVersions(song).size() == static_cast<std::size_t>(PC::maxProjectVersions)
             && bpmOf(PC::projectVersions(song)[0]) == 84, "once off, saves keep no versions and the kept ones stay");
+
+    // The clock was put back (summer time, another time zone): the save just made is still the newest, not the first to go.
+    for (const auto& version : PC::projectVersions(song))
+        require(version.moveFileTo(version.getSiblingFile("Song 2099" + version.getFileName().substring(9))), "versions from a later time");
+    auto afterwards = alien::toProjectData(c.document()); afterwards.bpm = 99; juce::String clockError;
+    require(PC::keepProjectVersion(song, afterwards, clockError) && PC::projectVersions(song).size() == static_cast<std::size_t>(PC::maxProjectVersions)
+            && bpmOf(PC::projectVersions(song)[0]) == 99, "a version kept after the clock went back is the newest");
     c.discardRecovery();
     PC::recoveryDirectoryOverride() = juce::File{};
     root.deleteRecursively();
@@ -522,6 +529,12 @@ static void backupTests() {
     backups = pb::backupsIn(folder, "Song");
     require(backups.size() == 3 && bpmOf(backups[0]) == 163 && bpmOf(backups[2]) == 161, "the newest are kept, in order");
     require(media.getNumberOfChildFiles(juce::File::findFiles) == 4 && !orphan.exists() && stray.existsAsFile(), "a sound no kept backup names goes; a file that is not ours stays");
+
+    // The clock was put back (summer time, another time zone): the save just made is still the newest, not the first to go.
+    for (const auto& file : backups) require(file.moveFileTo(file.getSiblingFile("Song 2099" + file.getFileName().substring(9))), "backups from a later time");
+    again(164, 3);
+    backups = pb::backupsIn(folder, "Song");
+    require(backups.size() == 3 && bpmOf(backups[0]) == 164 && bpmOf(backups[1]) == 163, "a backup made after the clock went back is the newest");
 
     // Stopping leaves nothing half done.
     tempo(170); require(save(song), "a save");

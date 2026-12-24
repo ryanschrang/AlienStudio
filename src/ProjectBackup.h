@@ -219,10 +219,12 @@ inline Result run(const juce::File& backups, const juce::File& project, const Ca
 
     const auto name = project.getFileNameWithoutExtension();
     const auto before = backupsIn(folder, name);
-    const auto stamp = name + " " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
-    // Within one second the newest so far has the highest number; one freed by pruning must not be used again.
+    auto stamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
+    // Within one second the newest so far has the highest number; one freed by pruning must not be used again. When the
+    // clock was put back (summer time, another time zone) this one follows the newest too, or it would be the first to go.
     int n = 1;
-    if (!before.empty()) if (const auto newest = detail::orderOf(name, before.front()); name + " " + newest.substring(0, 19) == stamp) n = newest.substring(20).getIntValue() + 1;
+    if (!before.empty()) if (const auto newest = detail::orderOf(name, before.front()); newest.substring(0, 19) >= stamp) { stamp = newest.substring(0, 19); n = newest.substring(20).getIntValue() + 1; }
+    stamp = name + " " + stamp;
     const auto target = folder.getChildFile(n == 1 ? stamp + ".alienstudio" : stamp + " (" + juce::String(n) + ").alienstudio");
     SessionProjectData written;
     if (target.exists() || !writeSessionProjectFile(target, data, false, written, error)) return fail("Could not write the backup: " + error);
