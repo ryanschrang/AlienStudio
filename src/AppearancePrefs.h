@@ -87,6 +87,7 @@ struct Appearance {
     locale::Language language{locale::Language::english};
     bool wheelMovesControls{true};   // REQ-14
     bool tabbedPluginEditors{false};   // REQ-15
+    bool stationFaces{false};   // stock effects with a Field Station face open with it
     std::array<std::optional<juce::Colour>, 12> noteColours{};   // C to B; unset keeps the default
 };
 
@@ -201,6 +202,9 @@ inline ResolvedTheme resolveTheme(const Appearance& appearance) {
     return {ui::graphitePalette(), false};
 }
 
+// High contrast always keeps the standard windows.
+inline bool showsStationFaces(const Appearance& appearance) { return appearance.stationFaces && appearance.theme != ThemeId::highContrast; }
+
 inline juce::var toVar(const Appearance& appearance) {
     auto* root = new juce::DynamicObject();
     root->setProperty("format", appearanceFormat);
@@ -211,6 +215,7 @@ inline juce::var toVar(const Appearance& appearance) {
     root->setProperty("language", locale::languageId(appearance.language));
     root->setProperty("wheelMovesControls", appearance.wheelMovesControls);
     root->setProperty("tabbedPluginEditors", appearance.tabbedPluginEditors);
+    root->setProperty("stationFaces", appearance.stationFaces);
     juce::Array<juce::var> noteColours;   // C to B; an empty string keeps the default
     for (const auto& colour : appearance.noteColours) noteColours.add(colour ? colourToHex(*colour) : juce::String());
     root->setProperty("noteColours", noteColours);
@@ -244,6 +249,7 @@ inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
     if (parsed.hasProperty("language"))
         appearance.language = locale::languageFromId(parsed["language"].toString());
     if (parsed.hasProperty("tabbedPluginEditors")) appearance.tabbedPluginEditors = static_cast<bool>(parsed["tabbedPluginEditors"]);
+    if (parsed.hasProperty("stationFaces")) appearance.stationFaces = static_cast<bool>(parsed["stationFaces"]);
     if (parsed.hasProperty("wheelMovesControls")) appearance.wheelMovesControls = static_cast<bool>(parsed["wheelMovesControls"]);
     if (const auto* colours = parsed["noteColours"].getArray())
         for (int i = 0; i < juce::jmin(colours->size(), static_cast<int>(appearance.noteColours.size())); ++i)

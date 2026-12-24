@@ -426,8 +426,11 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
         const auto key = sidechainKey(buffer);   // another track's signal, when the host keys it
+        raise(inputPeak, blockPeak(left, right, buffer.getNumSamples()));
         compressor.process(left, right, buffer.getNumSamples(), settings(), key.first, key.second);
+        raise(outputPeak, blockPeak(left, right, buffer.getNumSamples()));
         reduction.store(static_cast<float>(compressor.lastBlockReductionDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0.0; }
     dsp::Compressor::Settings settings() const noexcept {
@@ -435,8 +438,24 @@ public:
     }
     // Gain reduction in the most recent block, for the editor's meter.
     float gainReductionDb() const noexcept { return reduction.load(std::memory_order_relaxed); }
+    // The highest input and output peak (linear, louder side) since the last call, for the editor's meters.
+    // Not fresh: no block has run since then, because audio stopped or the effect is bypassed.
+    struct Levels { float input{}, output{}; bool fresh{}; };
+    Levels takeLevels() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), outputPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
+    }
 
 private:
+    static float blockPeak(const float* left, const float* right, int count) noexcept {
+        const auto l = juce::FloatVectorOperations::findMinAndMax(left, count), r = juce::FloatVectorOperations::findMinAndMax(right, count);
+        return std::max({-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd(), 0.0f});
+    }
+    // Audio thread, lock-free: keeps the higher value while the editor may be taking it.
+    static void raise(std::atomic<float>& held, float peak) noexcept {
+        float was = held.load(std::memory_order_relaxed);
+        while (peak > was && !held.compare_exchange_weak(was, peak, std::memory_order_relaxed)) {}
+    }
     static Layout layout() {
         Layout l;
         l.add(floatParameter(comp::threshold, "Threshold", {-60, 0, -24}, -18, dbFormat()));
@@ -449,7 +468,8 @@ private:
         return l;
     }
     Source threshold, ratio, attack, release, knee, makeup, mix;
-    std::atomic<float> reduction{0.0f};
+    std::atomic<float> reduction{0.0f}, inputPeak{0.0f}, outputPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Compressor compressor;
 };
 

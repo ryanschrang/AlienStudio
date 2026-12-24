@@ -101,6 +101,7 @@ public:
         alien::locale::setLanguage(appearance.language);
         alien::ui::wheelMovesControls = appearance.wheelMovesControls;
         alien::ui::noteColours = appearance.noteColours;
+        alien::ui::stationFaces = alien::prefs::showsStationFaces(appearance);
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();
         if (appearance.scale != 1.0f)
@@ -2711,6 +2712,10 @@ private:
         if (pluginHost.tabbedEditors != appearance.tabbedPluginEditors) {
             pluginHost.closeEditorWindows();   // open ones belong to the other arrangement
             pluginHost.tabbedEditors = appearance.tabbedPluginEditors;
+        }
+        if (const bool faces = alien::prefs::showsStationFaces(appearance); alien::ui::stationFaces != faces) {
+            pluginHost.closeEditorWindows();   // an open effect window keeps the face it was opened with
+            alien::ui::stationFaces = faces;
         }
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();

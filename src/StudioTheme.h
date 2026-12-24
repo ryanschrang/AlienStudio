@@ -194,6 +194,10 @@ inline constexpr float title = 15.0f;
 // REQ-14: off, the mouse wheel leaves faders and knobs alone and scrolls whatever is behind them. Message thread.
 inline bool wheelMovesControls = true;
 
+// Stock effect windows open with their Field Station face where they have one. Off, or on the High contrast
+// theme, they open with the standard one (prefs::showsStationFaces decides). Message thread.
+inline bool stationFaces = false;
+
 // The user's colour for each note name (C to B, all octaves alike); unset keeps a view's own colour. Message thread.
 inline std::array<std::optional<juce::Colour>, 12> noteColours{};
 inline std::optional<juce::Colour> noteColourFor(int pitch) { return noteColours[static_cast<std::size_t>(((pitch % 12) + 12) % 12)]; }

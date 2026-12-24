@@ -281,6 +281,25 @@ int main() {
         for (const auto& colour : published->noteColours) require(!colour, "Default colours clears every note colour");
     }
 
+    {   // Field Station faces: off unless chosen, kept across launches, and never on the High contrast theme.
+        const auto file = dir.getChildFile("Faces.json");
+        dir.createDirectory();
+        alien::prefs::Appearance appearance;
+        require(!appearance.stationFaces && !alien::prefs::showsStationFaces(appearance), "stock effects open with the standard window unless chosen");
+        alien::AppearancePanel panel(appearance, stock);
+        std::optional<alien::prefs::Appearance> published;
+        panel.onChanged = [&](const alien::prefs::Appearance& next, const alien::keys::Keymap&) { published = next; };
+        panel.stationFacesButton().setToggleState(true, juce::sendNotificationSync);
+        require(published && published->stationFaces && alien::prefs::showsStationFaces(*published), "the switch in Appearance turns the faces on");
+        require(alien::prefs::saveAppearance(*published, file) && alien::prefs::loadAppearance(file).stationFaces, "and the choice is kept");
+        alien::AppearancePanel reopened(alien::prefs::loadAppearance(file), stock);
+        require(reopened.stationFacesButton().getToggleState(), "the panel shows the saved choice");
+        for (const auto& option : alien::prefs::builtinThemes) {
+            published->theme = option.id;
+            require(alien::prefs::showsStationFaces(*published) == (option.id != alien::prefs::ThemeId::highContrast), "every theme but High contrast shows the faces");
+        }
+    }
+
     dir.deleteRecursively();
     std::cout << "AppearanceTests passed\n";
     return 0;
