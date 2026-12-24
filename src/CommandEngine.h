@@ -242,7 +242,7 @@ struct SetMacroEnvelope { RackStage stage{RackStage::track}; int rack{-1}, macro
 // PARITY-34 (format 155): a rack macro's Shaper (a drawn row of 2 to 16 steps from -1 to 1, as comma-separated text, repeating once per division) and its formula remapper (an expression of x, t, s that bends the macro's value).
 struct SetMacroShaper { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; juce::String steps; int division{2}; double depth{0.5}, smooth{0}, phase{0}; };
 struct SetMacroFormula { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; juce::String text{"x"}; };
-struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int shape{}; bool sync{true}; double rate{1}; int division{2}; double depth{0.5}, phase{}; };
+struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int shape{}; bool sync{true}; double rate{1}; int division{2}; double depth{0.5}, phase{}; bool fast{}; };
 struct DeleteScene { int scene{-1}; };
 
 // The project tempo, and the Song's tempo and time signature changes. Tempo edits unfreeze frozen tracks.

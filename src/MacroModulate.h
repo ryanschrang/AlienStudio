@@ -26,7 +26,7 @@ inline std::vector<command::Command> lfoOnParameter(RackStage stage, int rack, i
                                                     const MacroLfo& lfo, std::uint64_t instance, const juce::String& parameterId,
                                                     float valueNow = -1.0f) {
     auto edits = retarget(stage, rack, macro, currentTargets, instance, parameterId, valueNow);
-    edits.push_back(command::SetMacroLfo{stage, rack, macro, true, lfo.shape, lfo.sync, lfo.rate, lfo.division, lfo.depth, lfo.phase});
+    edits.push_back(command::SetMacroLfo{stage, rack, macro, true, lfo.shape, lfo.sync, lfo.rate, lfo.division, lfo.depth, lfo.phase, lfo.fast});
     return edits;
 }
 

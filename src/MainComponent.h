@@ -5178,7 +5178,7 @@ private:
         {   // PARITY-34 part 1: an LFO that moves the macro around the knob while the audio runs
             static constexpr const char* shapeNames[alien::lfoShapeCount] = {"Sine", "Triangle", "Saw", "Square", "Random"};
             static constexpr const char* divisionNames[alien::lfoDivisionCount] = {"1/16 note", "1/8 note", "1/4 note", "1/2 note", "1 bar", "2 bars", "4 bars", "8 bars"};
-            static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+            static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f};
             static constexpr float depths[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
             const auto& lfo = current.lfo;
             juce::PopupMenu lfoMenu, shape, rate, depth;
@@ -5186,8 +5186,9 @@ private:
             for (int s = 0; s < alien::lfoShapeCount; ++s) shape.addItem(20 + s, shapeNames[s], true, lfo.shape == s);
             lfoMenu.addSubMenu("Shape", shape);
             lfoMenu.addItem(30, "Synced to the tempo", true, lfo.sync);
+            lfoMenu.addItem(31, "Audio rate", true, lfo.fast && !lfo.sync);
             if (lfo.sync) for (int d = 0; d < alien::lfoDivisionCount; ++d) rate.addItem(40 + d, divisionNames[d], true, lfo.division == d);
-            else for (int r = 0; r < 7; ++r) rate.addItem(60 + r, juce::String(rates[r]) + " Hz", true, std::abs(lfo.rate - rates[r]) < 0.001f);
+            else for (int r = 0; r < (lfo.fast ? 12 : 7); ++r) rate.addItem(60 + r, juce::String(rates[r]) + " Hz", true, std::abs(lfo.rate - rates[r]) < 0.001f);
             lfoMenu.addSubMenu(lfo.sync ? "Cycle length" : "Rate", rate);
             for (int d = 0; d < 5; ++d) depth.addItem(80 + d, juce::String(juce::roundToInt(depths[d] * 100.0f)) + "%", true, std::abs(lfo.depth - depths[d]) < 0.001f);
             lfoMenu.addSubMenu("Depth", depth);
@@ -5309,16 +5310,18 @@ private:
                 return;
             }
             if (id >= 10 && id < 100) {
-                static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+                static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f};
                 static constexpr float depths[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
                 auto lfo = current.lfo;
                 if (id == 10) lfo.on = !lfo.on;
                 else if (id >= 20 && id < 30) { lfo.shape = id - 20; lfo.on = true; }
                 else if (id == 30) lfo.sync = !lfo.sync;
+                else if (id == 31) { lfo.fast = lfo.sync || !lfo.fast; lfo.sync = false; lfo.on = lfo.on || lfo.fast; }
                 else if (id >= 40 && id < 60) { lfo.division = id - 40; lfo.sync = true; }
                 else if (id >= 60 && id < 80) { lfo.rate = rates[id - 60]; lfo.sync = false; }
                 else if (id >= 80 && id < 90) { lfo.depth = depths[id - 80]; lfo.on = true; }
-                safe->runMacroCommands({cmd::SetMacroLfo{stage, rack, macro, lfo.on, lfo.shape, lfo.sync, lfo.rate, lfo.division, lfo.depth, lfo.phase}}, "Change macro LFO");
+                lfo.rate = std::min(lfo.rate, lfo.highestRate());   // leaving audio rate brings a fast rate back in range
+                safe->runMacroCommands({cmd::SetMacroLfo{stage, rack, macro, lfo.on, lfo.shape, lfo.sync, lfo.rate, lfo.division, lfo.depth, lfo.phase, lfo.fast}}, "Change macro LFO");
                 return;
             }
             if (id == 1) {

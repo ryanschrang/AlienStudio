@@ -2576,6 +2576,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 161) {   // before 161 no LFO ran at audio rate
+        const auto hasFast = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return m.lfo.fast; });
+        };
+        if (hasFast(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasFast)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasFast) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasFast)) {
+            error = "An audio-rate LFO requires format 161.";
+            return false;
+        }
+    }
     if (formatVersion < 107) {   // before 107 a macro follower had no response curve or threshold
         const auto hasShape = [](const PluginRackState& rack) {
             return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return m.follower.curve != 0.0f || m.follower.threshold != 0.0f; });

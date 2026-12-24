@@ -44,7 +44,7 @@ struct TestEffect final : juce::AudioProcessor {
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++processed; }
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { if (cutoff != nullptr) { lowest = std::min(lowest, cutoff->get()); highest = std::max(highest, cutoff->get()); } ++processed; }
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++bypassed; }
     int processed{}, bypassed{};
     double getTailLengthSeconds() const override { return 0; }
@@ -60,6 +60,7 @@ struct TestEffect final : juce::AudioProcessor {
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
     juce::AudioParameterFloat* cutoff{};
+float lowest{1.0f}, highest{0.0f};   // the cutoff values processBlock has seen
     juce::AudioParameterFloat* mix{};
 };
 
@@ -548,6 +549,42 @@ static void envelopeInEngine() {
     std::puts("PASS: a track's notes start its macro envelope in the engine");
 }
 
+// REQ-29: an audio-rate LFO steps every 16 samples, inside one device callback.
+static void audioRateLfo() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    host.restore(racks, master, 48000);
+    auto& first = effectAt(*engine->plugins, 0, 0);
+    std::array<float, 512> left{}, right{};
+    const auto render = [&](int samples) {
+        float* outputs[]{left.data(), right.data()};
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, samples, {});
+    };
+    const auto span = [&](bool fast) {
+        auto song = std::make_unique<ArrangementPlayback>();
+        automation::MacroLfoPlayback playback;
+        playback.track = 7; playback.macro = 0; playback.base = 0.5f;
+        playback.lfo.on = true; playback.lfo.shape = static_cast<int>(LfoShape::square); playback.lfo.sync = false;
+        playback.lfo.rate = 500.0f; playback.lfo.depth = 0.5f; playback.lfo.fast = fast;
+        playback.targets = {{{racks[0].effects[0].instanceId, "cutoff"}, 0.0f, 1.0f}};
+        song->lfos.push_back(playback);
+        require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+        for (int b = 0; b < 3; ++b) render(512);
+        first.lowest = 1.0f; first.highest = 0.0f;
+        render(512);
+        return std::pair{first.lowest, first.highest};
+    };
+    const auto slow = span(false);
+    require(slow.first == slow.second, "without audio rate one device block holds one value");
+    const auto quick = span(true);
+    require(quick.first < 0.01f && quick.second > 0.99f, "an audio-rate LFO reaches both ends inside one device block");
+    render(7);
+    std::puts("PASS: an audio-rate macro LFO steps inside a device block");
+}
+
 // REQ-29: a note envelope on a macro: its shape per block, the notes that start it, and what it adds to the knob.
 // PARITY-34 (format 153): the Shaper adds its step to the macro, then the formula bends the sum; neither allocates.
 static void macroShapersAndFormulas() {
@@ -882,7 +919,7 @@ int main() {
     macros();
     macroLanes();
     macroLfos();
-    macroFollowers(); macroEnvelopes(); envelopeInEngine(); macroShapersAndFormulas();
+    macroFollowers(); macroEnvelopes(); envelopeInEngine(); audioRateLfo(); macroShapersAndFormulas();
     macroEngine();
     engine();
     rackAndMaster();

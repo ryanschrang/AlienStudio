@@ -184,6 +184,9 @@ static void macroLfoChecks() {
         require(lfo.apply(0.4f, 0, 1.3) == 0.4f, "an LFO with no depth leaves the knob alone");
         require(lfo.valid() && !alien::MacroLfo{true, 5}.valid() && !alien::MacroLfo{true, 0, true, 1, 8}.valid() && !alien::MacroLfo{true, 0, false, 99.0f}.valid()
                 && !alien::MacroLfo{true, 0, true, 1, 2, 1.5f}.valid() && !alien::MacroLfo{true, 0, true, 1, 2, 0.5f, -0.1f}.valid(), "an LFO's settings must be in range");
+        require(alien::MacroLfo{true, 0, false, 500.0f, 2, 0.5f, 0.0f, true}.valid() && !alien::MacroLfo{true, 0, false, 500.0f}.valid()
+                && !alien::MacroLfo{true, 0, true, 500.0f, 2, 0.5f, 0.0f, true}.valid() && !alien::MacroLfo{true, 0, false, 2000.0f, 2, 0.5f, 0.0f, true}.valid(),
+                "up to 1000 Hz only at audio rate and free-running");
     }
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
     c.pushDocumentToEngine();
@@ -245,6 +248,19 @@ static void macroLfoChecks() {
         auto restored = std::make_unique<alien::SessionProjectData>();
         juce::String error;
         require(alien::parseSessionProject(alien::serializeSessionProject(*data), *restored, error) && restored->plugins[0].macros[1].lfo == lfoOf(), "the LFO is saved with the project");
+    }
+    // REQ-29: audio rate is a setting of the LFO, in the command, its script form and the saved project.
+    {
+        const cmd::Command quick = cmd::SetMacroLfo{RackStage::track, 0, 1, true, 1, false, 500.0, 4, 0.75, 0.25, true};
+        require(commands.execute(quick).changed && lfoOf().fast && lfoOf().rate == 500.0f, "an LFO runs at audio rate");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(quick), juce::JSON::parse(juce::JSON::toString(cmd::arguments(quick))), error);
+        require(parsed && std::get<cmd::SetMacroLfo>(*parsed).fast, "audio rate round-trips through the script form");
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        const auto text = alien::serializeSessionProject(*data);
+        require(alien::parseSessionProject(text, *restored, error) && restored->plugins[0].macros[1].lfo == lfoOf(), "audio rate is saved with the project");
+        c.undo();
     }
 }
 

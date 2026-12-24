@@ -792,6 +792,11 @@ private:
     void allSoundOff(bool stopRack = true) noexcept;
     void discardPendingNotes() noexcept;
     void resetTransport() noexcept;
+    // REQ-29: while an LFO runs at audio rate the device block is cut into short chunks, so the parameter steps often.
+    bool fastModulation() const noexcept {
+        return song != nullptr && std::any_of(song->lfos.begin(), song->lfos.end(),
+            [](const alien::automation::MacroLfoPlayback& m) { return m.lfo.on && m.lfo.fast && !m.lfo.sync; });
+    }
     // Immutable snapshot owned by arrangementMailbox; only the audio thread moves it.
     const alien::ArrangementPlayback* song = arrangementMailbox.current();
     static constexpr double tickEpsilon = 1.0e-7;   // slack for comparing the playhead with whole-tick boundaries
