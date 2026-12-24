@@ -62,6 +62,8 @@ struct AraSlot {
     } head;
     std::map<std::uint64_t, std::shared_ptr<const juce::AudioBuffer<float>>> audio;
     std::vector<std::uint8_t> pending;   // saved ARA data waiting for the document it belongs to
+    std::vector<ara::RegionLevel> levels;   // the clips' gain, fades and envelopes
+    float gain{1.0f};
     std::unique_ptr<ara::Session> session;
 
     bool bind(juce::AudioProcessor& plugin, juce::String& error) {
@@ -83,6 +85,8 @@ struct AraSlot {
                 audio[file.key] = std::move(samples);
             }
         session->apply(message.document);
+        levels = message.levels;
+        gain = message.gain;
         // A source that has left the document is let go, so the host can delete its file.
         std::erase_if(audio, [&](const auto& held) {
             return std::none_of(message.files.begin(), message.files.end(), [&](const ara::SourceFile& f) { return f.key == held.first; });
@@ -105,7 +109,7 @@ struct AraSlot {
             if (auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin)) session->select(*instance, region);
     }
     // Before the instance it is bound to goes, which must be released by now.
-    void reset() { session.reset(); audio.clear(); pending.clear(); bound = false; }
+    void reset() { session.reset(); audio.clear(); pending.clear(); levels.clear(); gain = 1.0f; bound = false; }
 #else
     void select(juce::AudioProcessor&, std::uint32_t) {}
     void reset() {}
@@ -425,6 +429,11 @@ int workerMain(const std::string& channelName) {
                     else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
                 }
             }
+           #if JUCE_PLUGINHOST_ARA
+            if (araSlot.bound && channels > 0)
+                ara::applyLevels(araSlot.levels, araSlot.gain, static_cast<double>(araSlot.head.now.samples) / araSlot.head.rate, 1.0 / araSlot.head.rate,
+                                 planar.data(), channels > 1 ? planar.data() + frames : nullptr, frames);
+           #endif
             // An ARA renderer replaces its input with the regions it was given. What the host still plays itself (a warped
             // clip, monitoring) arrives as that input, so it is added back.
             if (araSlot.bound)

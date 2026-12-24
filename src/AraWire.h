@@ -15,7 +15,12 @@ struct SourceFile {
     std::string path;   // the decoded audio, as SharedAudio wrote it
     bool operator==(const SourceFile&) const = default;
 };
-struct DocumentMessage { Document document; std::vector<SourceFile> files; };
+// How loud the host plays a region, as points in song seconds with straight lines between them. ARA has no notion of
+// clip gain, fades or envelopes, so the worker applies them to what the plug-in renders.
+struct LevelPoint { double seconds{}; float left{1.0f}, right{1.0f}; };
+struct RegionLevel { std::vector<LevelPoint> points; };
+// `levels` is in song order and the spans do not overlap; `gain` is the level anywhere outside them.
+struct DocumentMessage { Document document; std::vector<SourceFile> files; std::vector<RegionLevel> levels{}; float gain{1.0f}; };
 struct SlotState { std::vector<std::uint8_t> plugin, archive; };
 // The transport position of one block, carried with its audio.
 struct BlockPosition { std::int64_t samples{}; std::int64_t playing{}; };
@@ -82,9 +87,34 @@ template <class Stream> void visit(Stream& s, DocumentMessage& message) {
     s.list(d.tempo, [&](TempoEntry& x) { s.value(x.seconds); s.value(x.quarter); });
     s.list(d.bars, [&](BarSignature& x) { s.value(x.quarter); s.value(x.numerator); s.value(x.denominator); });
     s.list(message.files, [&](SourceFile& x) { s.value(x.key); s.text(x.path); });
+    s.list(message.levels, [&](RegionLevel& x) { s.list(x.points, [&](LevelPoint& p) { s.value(p.seconds); s.value(p.left); s.value(p.right); }); });
+    s.value(message.gain);
 }
 inline constexpr char slotMagic[4]{'A', 'R', 'A', '1'};
 }  // namespace wire
+
+// Scales one block of the plug-in's output, which starts at `seconds` and advances `step` a sample. `right` may be
+// null. No allocation: the worker's audio thread calls it.
+inline void applyLevels(const std::vector<RegionLevel>& levels, float outside, double seconds, double step,
+                        float* left, float* right, int frames) noexcept {
+    std::size_t k = 0;
+    for (int i = 0; i < frames; ++i) {
+        const double at = seconds + step * i;
+        while (k < levels.size() && (levels[k].points.empty() || levels[k].points.back().seconds <= at)) ++k;
+        float l = outside, r = outside;
+        if (k < levels.size() && at >= levels[k].points.front().seconds) {
+            const auto& points = levels[k].points;
+            const auto after = std::upper_bound(points.begin(), points.end(), at, [](double t, const LevelPoint& p) { return t < p.seconds; });
+            const auto& a = *(after - 1);
+            const auto& b = *after;
+            const auto part = static_cast<float>((at - a.seconds) / (b.seconds - a.seconds));
+            l = a.left + (b.left - a.left) * part;
+            r = a.right + (b.right - a.right) * part;
+        }
+        left[i] *= l;
+        if (right != nullptr) right[i] *= r;
+    }
+}
 
 // One track's part of the document, with its sequence as row 0: what that track's instance is told.
 inline Document forTrack(const Document& all, int row) {

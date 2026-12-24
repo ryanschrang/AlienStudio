@@ -44,6 +44,8 @@ public:
         std::set<std::uint64_t> used;
         for (const auto& insert : inserts) {
             DocumentMessage message{forTrack(whole, insert.track), {}};
+            message.levels = levelsOf(song, message.document);
+            message.gain = timeline::audioClipLevel;
             bool shared = true;
             for (const auto& source : message.document.sources) {
                 const auto key = source.info.key;
@@ -67,6 +69,62 @@ public:
     }
 
 private:
+    // What ToneEngine multiplies each of these clips by, so a clip sounds the same whether or not the plug-in renders it.
+    static std::vector<RegionLevel> levelsOf(const timeline::Timeline& song, const Document& document) {
+        using namespace timeline;
+        const auto tempo = song.tempoMap();
+        const auto seconds = [&](double tick) { return tempo.secondsBetween(0.0, tick); };
+        std::vector<RegionLevel> levels;
+        for (const auto& played : document.regions) {
+            const auto found = std::find_if(song.regions.begin(), song.regions.end(), [&](const Region& r) { return r.id == played.id; });
+            if (found == song.regions.end() || found->muted) continue;
+            const Region& r = *found;
+            const auto levelAt = [&](double into) {
+                const double content = static_cast<double>(r.offset) + into;
+                double gain = r.gain * envelopeValue(r.volumeEnvelope, envelopeTick(content, r.volumeLoop), 1.0);
+                if (r.fadeIn > 0) gain *= fadeGain(r.fadeInCurve, into / static_cast<double>(r.fadeIn));
+                if (r.fadeOut > 0) gain *= fadeGain(r.fadeOutCurve, (static_cast<double>(r.length) - into) / static_cast<double>(r.fadeOut));
+                if (r.crossfade > 0) gain *= fadeGain(r.crossfadeCurve, into / static_cast<double>(r.crossfade));
+                const double level = gain * audioClipLevel, pan = envelopeValue(r.panEnvelope, envelopeTick(content, r.panLoop), 0.0);
+                return LevelPoint{seconds(static_cast<double>(r.start) + into), static_cast<float>(level * (1.0 - std::max(0.0, pan))),
+                                  static_cast<float>(level * (1.0 + std::min(0.0, pan)))};
+            };
+            // Sampled every 5 ms, keeping only the points a straight line would miss.
+            const double length = static_cast<double>(r.length);
+            const auto steps = std::max(1, static_cast<int>(std::ceil((seconds(static_cast<double>(r.end())) - seconds(static_cast<double>(r.start))) / 0.005)));
+            RegionLevel level;
+            auto kept = levelAt(0.0), last = kept;
+            level.points.push_back(kept);
+            double low[2]{-1.0e30, -1.0e30}, high[2]{1.0e30, 1.0e30};   // the slopes that still pass every point skipped
+            for (int i = 1; i <= steps; ++i) {
+                const auto next = levelAt(length * i / steps);
+                const float now[2]{next.left, next.right}, from[2]{kept.left, kept.right};
+                double span = next.seconds - kept.seconds;
+                bool straight = true;
+                for (int c = 0; c < 2; ++c) {
+                    const double slope = (now[c] - from[c]) / span;
+                    straight = straight && slope >= low[c] && slope <= high[c];
+                }
+                if (!straight) {
+                    level.points.push_back(last);
+                    kept = last;
+                    span = next.seconds - kept.seconds;
+                    low[0] = low[1] = -1.0e30;
+                    high[0] = high[1] = 1.0e30;
+                }
+                const float anchor[2]{kept.left, kept.right};
+                for (int c = 0; c < 2; ++c) {
+                    low[c] = std::max(low[c], (now[c] - 1.0e-4 - anchor[c]) / span);
+                    high[c] = std::min(high[c], (now[c] + 1.0e-4 - anchor[c]) / span);
+                }
+                last = next;
+            }
+            level.points.push_back(last);
+            levels.push_back(std::move(level));
+        }
+        std::sort(levels.begin(), levels.end(), [](const RegionLevel& a, const RegionLevel& b) { return a.points.front().seconds < b.points.front().seconds; });
+        return levels;
+    }
     // Hashing every sample on every edit would stall the screen, so a clip seen before is recognised by where its audio
     // is and a few of its samples.
     struct Known { const float* left{}; std::size_t frames{}; std::uint64_t sample{}, key{}; };
