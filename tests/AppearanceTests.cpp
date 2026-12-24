@@ -1,3 +1,4 @@
+#include "AlertColumns.h"
 #include "AppearancePrefs.h"
 #include "AppearancePanel.h"
 #include "Branding.h"
@@ -11,8 +12,38 @@ static void require(bool value, const char* message) {
 
 static juce::KeyPress chord(int code, int mods) { return {code, juce::ModifierKeys(mods), 0}; }
 
+// A window with as many fields as Export song: nothing may cover anything else, and it must fit a 768-pixel screen.
+static void longAlertFitsTheScreen() {
+    const juce::String message = "Compressed copies share the same render. Title, artist and album are written to WAV and compressed files.";
+    juce::AlertWindow window("Export song", message, juce::MessageBoxIconType::NoIcon);
+    for (int i = 0; i < 10; ++i) window.addComboBox("combo" + juce::String(i), {"Split mono (left and right files)"}, "Choice");
+    for (int i = 0; i < 6; ++i) window.addTextEditor("text" + juce::String(i), {}, "Field");
+    window.addButton("Choose destination...", 1);
+    window.addButton("Cancel", 0);
+    alien::layout::twoColumns(window, message, 620);
+    window.enterModalState(false);
+
+    require(window.getHeight() <= 720, "a long alert window fits a 768-pixel screen");
+    juce::Array<juce::Rectangle<int>> taken;
+    int fields = 0, buttons = 0;
+    for (auto* child : window.getChildren()) {
+        const bool field = dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<juce::TextEditor*>(child) != nullptr;
+        const bool button = dynamic_cast<juce::Button*>(child) != nullptr;
+        if (!field && !button) continue;
+        (field ? fields : buttons) += 1;
+        auto area = child->getBounds();
+        if (field) area.setTop(area.getY() - 14);   // the name painted above it
+        require(window.getLocalBounds().contains(area), "every field and button is inside the window");
+        for (const auto& other : taken) require(!other.intersects(area), "no field or button covers another");
+        taken.add(area);
+    }
+    require(fields == 16 && buttons == 2, "all the fields and buttons were checked");
+    window.exitModalState(0);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    longAlertFitsTheScreen();
     const auto stock = alien::keys::Keymap::stock();
     require(stock.shortcutFor(alien::keys::Action::commandPalette) == "Ctrl+K", "the command palette default is Ctrl+K");
     require(stock.shortcutFor(alien::keys::Action::save) == "Ctrl+S", "save default is Ctrl+S");
