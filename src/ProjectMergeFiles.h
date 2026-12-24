@@ -107,6 +107,24 @@ inline Result merge(const Prepared& prepared, const Choices& takeTheirs = {}) {
     return out;
 }
 
+// The files a merged project's text names that cannot be found now, each listed once: the full path where there is
+// one, else the path as saved.
+inline juce::StringArray missingFiles(const Prepared& prepared, const juce::String& merged) {
+    juce::StringArray out;
+    SessionProjectData data;
+    juce::String error;
+    if (!parseSessionProject(merged, data, error)) return out;
+    forEachProjectFile(data, [&](juce::String& path) {
+        if (path.isEmpty()) return true;
+        const auto found = prepared.media.find(path);
+        auto file = found != prepared.media.end() ? found->second.file
+                  : juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File{};
+        if (!file.existsAsFile()) out.addIfNotAlreadyThere(file == juce::File{} ? path : file.getFullPathName());
+        return true;
+    });
+    return out;
+}
+
 // Saves a merged project's text as a new project. `copied` counts the audio files brought beside it.
 inline bool write(const Prepared& prepared, const juce::String& merged, const juce::File& target, int& copied, juce::String& error) {
     copied = 0;

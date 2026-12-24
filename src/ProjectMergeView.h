@@ -22,6 +22,7 @@ public:
                 choice->addItem("Mine: " + c.mine, 1);
                 choice->addItem("Theirs: " + c.theirs, 2);
                 choice->setSelectedId(1, juce::dontSendNotification);
+                choice->onChange = [this] { if (changed) changed(); };
                 choice->setTooltip("Mine: " + c.mine + "\nTheirs: " + c.theirs);
                 addAndMakeVisible(*label); addAndMakeVisible(*choice);
                 ids.push_back(c.id); labels.push_back(std::move(label)); boxes.push_back(std::move(choice));
@@ -32,7 +33,10 @@ public:
             for (std::size_t i = 0; i < ids.size(); ++i) if (boxes[i]->getSelectedId() == 2) out.insert(ids[i]);
             return out;
         }
-        void setAll(bool theirs) { for (auto& box : boxes) box->setSelectedId(theirs ? 2 : 1, juce::dontSendNotification); }
+        void setAll(bool theirs) {
+            for (auto& box : boxes) box->setSelectedId(theirs ? 2 : 1, juce::dontSendNotification);
+            if (changed) changed();
+        }
         int heightNeeded() const { return static_cast<int>(ids.size()) * rowHeight; }
         void resized() override {
             for (std::size_t i = 0; i < boxes.size(); ++i) {
@@ -42,6 +46,7 @@ public:
             }
         }
         static constexpr int rowHeight = 30;
+        std::function<void()> changed;   // a choice was made
         std::vector<juce::String> ids;
         std::vector<std::unique_ptr<juce::Label>> labels;
         std::vector<std::unique_ptr<juce::ComboBox>> boxes;
@@ -62,9 +67,14 @@ public:
         allTheirs.onClick = [this] { if (rows != nullptr) rows->setAll(true); };
         save.onClick = [this] { chooseTarget(); };
         viewport.setScrollBarsShown(true, false);
+        missing.setMultiLine(true, false);
+        missing.setReadOnly(true);
+        missing.setTitle("Files that cannot be found");
         for (auto* c : std::initializer_list<juce::Component*>{&help, &chooseBase, &baseName, &chooseOther, &otherName, &viewport, &status, &allMine, &allTheirs, &save})
             addAndMakeVisible(c);
         status.setJustificationType(juce::Justification::topLeft);
+        addChildComponent(missingTitle); addChildComponent(missing);
+        missingTitle.setText("Files that cannot be found", juce::dontSendNotification);
         enable();
         setSize(760, 480);
     }
@@ -100,15 +110,19 @@ public:
                 out.keepChoices = true;
             }
             const auto merged = project_merge::merge(*from, choices);
+            out.missing = merged.ok ? project_merge::missingFiles(*from, merged.project) : juce::StringArray{};
+            out.listed = true;
             int copied = 0;
             if (!merged.ok) out.message = merged.error;
             else if (project_merge::write(*from, merged.project, target, copied, out.message))
                 out.message = "Saved " + target.getFileName() + (copied > 0 ? " with " + juce::String(copied) + (copied == 1 ? " audio file" : " audio files") + " from the other copy" : juce::String{})
-                            + ". Open it with File > Open to hear it. The project you have open is unchanged.";
+                            + ". Open it with File > Open to hear it. The project you have open is unchanged."
+                            + (out.missing.isEmpty() ? juce::String{} : juce::String(" Some of its files cannot be found."));
         });
     }
 
-    bool busy() const noexcept { return working; }
+    bool busy() const noexcept { return working || listedRequest != request; }
+    juce::String missingText() const { return missing.getText(); }
     bool canSave() const { return save.isEnabled(); }
     juce::String statusText() const { return status.getText(); }
     ConflictRows* conflictRows() const noexcept { return rows; }
@@ -132,6 +146,10 @@ public:
         area.removeFromBottom(8);
         status.setBounds(area.removeFromTop(46));
         area.removeFromTop(4);
+        if (missing.isVisible()) {
+            missing.setBounds(area.removeFromBottom(80));
+            missingTitle.setBounds(area.removeFromBottom(22));
+        }
         viewport.setBounds(area);
         layoutRows();
     }
@@ -142,7 +160,9 @@ private:
         std::shared_ptr<const project_merge::Prepared> prepared;   // set by a check that worked
         std::vector<project_merge::Conflict> conflicts;
         bool checked{};
+        bool listed{};        // `missing` is for the choices now shown
         bool keepChoices{};   // the same conflicts as shown, so the rows stay
+        juce::StringArray missing;   // files the merge as chosen names that cannot be found
     };
 
     void layoutRows() {
@@ -151,6 +171,7 @@ private:
     void enable() {
         chooseBase.setEnabled(!working);
         chooseOther.setEnabled(!working);
+        viewport.setEnabled(!working);   // the choices being saved stay as they are
         save.setEnabled(!working && prepared != nullptr);
         const bool some = !working && rows != nullptr && !rows->ids.empty();
         allMine.setEnabled(some); allTheirs.setEnabled(some);
@@ -172,12 +193,37 @@ private:
             if (!out.keepChoices) { viewport.setViewedComponent(nullptr); rows = nullptr; }
             if (prepared != nullptr && !out.keepChoices) {
                 rows = new ConflictRows(out.conflicts);
+                rows->changed = [this] { listMissing(); };
                 viewport.setViewedComponent(rows, true);
                 layoutRows();
             }
         }
+        if (out.checked || out.listed) {
+            listedRequest = ++request;   // an older list still on its way is out of date
+            showMissing(out.missing);
+        }
         status.setText(out.message, juce::dontSendNotification);
         enable();
+    }
+    void showMissing(const juce::StringArray& files) {
+        missing.setText(files.joinIntoString("\n"), false);
+        missing.setVisible(!files.isEmpty());
+        missingTitle.setVisible(!files.isEmpty());
+        resized();
+    }
+    // A choice changed, so the merge may point at other files. Only the last request's answer is shown.
+    void listMissing() {
+        if (prepared == nullptr) return;
+        pool.addJob([input = prepared, choices = rows->choices(), number = ++request,
+                     safe = juce::Component::SafePointer<ProjectMergeView>(this)] {
+            const auto merged = project_merge::merge(*input, choices);
+            const auto files = merged.ok ? project_merge::missingFiles(*input, merged.project) : juce::StringArray{};
+            juce::MessageManager::callAsync([safe, files, number] {
+                if (!safe || number != safe->request) return;
+                safe->listedRequest = number;
+                safe->showMissing(files);
+            });
+        });
     }
     static constexpr const char* waitText = "Wait for the project operation or recording to finish, then try again.";
     void check() {
@@ -197,6 +243,7 @@ private:
         auto merged = project_merge::merge(*ready);
         // Choosing sides can also solve a merge that does not fit as it stands, so its conflicts are still shown.
         if (!merged.ok && merged.conflicts.empty()) { out.message = merged.error; return; }
+        if (merged.ok) out.missing = project_merge::missingFiles(*ready, merged.project);
         out.prepared = std::move(ready);
         out.conflicts = std::move(merged.conflicts);
         const auto count = static_cast<int>(out.conflicts.size());
@@ -232,7 +279,9 @@ private:
     juce::String openText;   // the open project as last merged
     std::shared_ptr<const project_merge::Prepared> prepared;
     bool working{};
-    juce::Label help, baseName, otherName, status;
+    int request{}, listedRequest{};   // lists of missing files asked for and shown
+    juce::Label help, baseName, otherName, status, missingTitle;
+    juce::TextEditor missing;
     juce::TextButton chooseBase{"Version you both started from..."}, chooseOther{"The other copy..."}, allMine{"Keep all mine"}, allTheirs{"Use all theirs"}, save{"Save merged project..."};
     juce::Viewport viewport;
     ConflictRows* rows{};   // owned by the viewport
