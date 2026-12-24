@@ -107,10 +107,12 @@ struct Writer {
         const auto human = (chance(s.take, bar.index, offset, what + 1000) - 0.5) * 0.12;
         return static_cast<float>(std::clamp((0.3 + 0.7 * s.loudness / 100.0) * (accent + human), 0.05, 1.0));
     }
-    void put(const Bar& bar, std::int64_t offset, std::int64_t length, int pitch, double accent) {
+    // `until`: the Song tick the note must have stopped by, the end of its chord.
+    void put(const Bar& bar, std::int64_t offset, std::int64_t length, int pitch, double accent,
+             std::int64_t until = std::numeric_limits<std::int64_t>::max()) {
         if (offset < 0 || offset >= bar.length || length <= 0 || pitch < 0 || pitch > 127) return;
         const auto start = std::max(from, bar.start + swung(bar, offset, s));
-        const auto end = std::min({to, bar.end(), bar.start + (offset + length >= bar.length ? bar.length : swung(bar, offset + length, s))});
+        const auto end = std::min({to, until, bar.end(), bar.start + (offset + length >= bar.length ? bar.length : swung(bar, offset + length, s))});
         if (bar.start + swung(bar, offset, s) < from || end <= start) return;
         out.push_back({start, end - start, pitch, loud(bar, offset, pitch, accent)});
     }
@@ -199,6 +201,7 @@ inline std::vector<Onset> chosen(const Writer& w, const Bar& bar, std::vector<On
     std::sort(all.begin(), all.end(), [](const Onset& a, const Onset& b) { return a.offset < b.offset; });
     return all;
 }
+// The chord that sounds when a note is heard, which swing can move past a chord change.
 inline const timeline::SongChord* chordAt(const std::vector<timeline::SongChord>& chords, std::int64_t tick) noexcept {
     for (const auto& c : chords) if (c.start <= tick && tick < c.end) return &c;
     return nullptr;
@@ -261,7 +264,7 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
     const auto onsets = chosen(w, bar, std::move(all), chords, whole);
     for (std::size_t i = 0; i < onsets.size(); ++i) {
         const auto& o = onsets[i];
-        const auto* chord = chordAt(chords, bar.start + o.offset);
+        const auto* chord = chordAt(chords, bar.start + swung(bar, o.offset, s));
         if (chord == nullptr) continue;
         const auto next = i + 1 < onsets.size() ? onsets[i + 1].offset : bar.length;
         const auto end = std::min({next, o.offset + o.hold, chord->end - bar.start});
@@ -281,7 +284,7 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
         }
         // A short gap before the next note, so repeated notes are heard as separate.
         const auto length = std::max<std::int64_t>(sixteenth / 2, (end - o.offset) - sixteenth / 4);
-        w.put(bar, o.offset, std::min(length, end - o.offset), pitch, o.offset == 0 ? 0.9 : o.kind == approach ? 0.65 : 0.78);
+        w.put(bar, o.offset, std::min(length, end - o.offset), pitch, o.offset == 0 ? 0.9 : o.kind == approach ? 0.65 : 0.78, chord->end);
     }
 }
 
@@ -351,7 +354,7 @@ inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
     const auto onsets = chosen(w, bar, std::move(all), chords, whole);
     for (std::size_t i = 0; i < onsets.size(); ++i) {
         const auto& o = onsets[i];
-        const auto* chord = chordAt(chords, bar.start + o.offset);
+        const auto* chord = chordAt(chords, bar.start + swung(bar, o.offset, s));
         if (chord == nullptr) continue;
         const auto& voice = voices[static_cast<std::size_t>(chord - chords.data())];
         if (voice.count == 0) continue;
@@ -362,11 +365,11 @@ inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
         if (o.kind == 1) {
             // An octave above the chord, so it never repeats a key that is still held.
             const auto which = static_cast<std::size_t>(chance(s.take, bar.index, o.offset, 400) * static_cast<double>(voice.count));
-            w.put(bar, o.offset, end - o.offset, voice.values[which] + 12, 0.5);
+            w.put(bar, o.offset, end - o.offset, voice.values[which] + 12, 0.5, chord->end);
             continue;
         }
         for (std::size_t v = 0; v < voice.count; ++v)
-            w.put(bar, o.offset, end - o.offset, voice.values[v], (o.offset == 0 ? 0.72 : 0.62) + (v + 1 == voice.count ? 0.08 : 0.0));
+            w.put(bar, o.offset, end - o.offset, voice.values[v], (o.offset == 0 ? 0.72 : 0.62) + (v + 1 == voice.count ? 0.08 : 0.0), chord->end);
     }
 }
 } // namespace detail
