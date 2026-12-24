@@ -7,6 +7,7 @@ namespace alien {
 
 inline constexpr int cueOnMain = -1;
 inline constexpr int cueMuted = -2;
+inline constexpr int noAltSpeakers = -1;
 inline constexpr int physicalOutputLimit = 64;
 inline constexpr float monitorDimGain = 0.1f; // -20 dB
 
@@ -20,6 +21,10 @@ struct CueOutputControls {
     // Control Room keys on the main monitor (REQ-27). Monitoring only, like dim solo: never saved, and meters,
     // exports, Cue and direct outputs do not hear them.
     std::atomic<bool> monitorDim{}, monitorMute{}, monitorMono{};
+    // Speaker sets (REQ-27): while on, the monitor plays on the pair that starts at this zero-based physical channel
+    // instead of the main speakers. With that pair not open on the device, the main speakers keep playing.
+    std::atomic<bool> altSpeakers{};
+    std::atomic<int> altPair{noAltSpeakers};
 };
 
 // JUCE packs active device channels into consecutive callback buffers. The first

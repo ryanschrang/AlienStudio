@@ -209,6 +209,62 @@ static void monitorControls() {
     require(approx(l, 0.3f) && approx(r, 0.1f), "with all three off the mix is back as it was");
 }
 
+// REQ-27: the Alt key moves the monitor to a second pair of outputs, while the device has that pair open.
+static void speakerSets() {
+    Rig rig;
+    auto& cue = rig.engine->cueOutput;
+    std::array<std::array<float, 1024>, 4> out{};
+    int channels = 4;
+    float jump = 0.0f, last = 0.0f;   // the biggest step between two samples of the second pair
+    const auto play = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b) {
+            float* outputs[]{out[0].data(), out[1].data(), out[2].data(), out[3].data()};
+            rig.engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, channels, 1024, {});
+            if (channels == 4) for (const float s : out[2]) { jump = std::max(jump, std::abs(s - last)); last = s; }
+        }
+    };
+    const auto at = [&](int c) { return out[static_cast<std::size_t>(c)][1023]; };
+    rig.track(0).pan.store(-1.0f);   // 0.3 left, 0.1 right
+    cue.activeChannels.store(0b1111);
+    cue.altPair.store(2);
+    play(12);
+    require(approx(at(0), 0.3f) && approx(at(1), 0.1f) && at(2) == 0.0f && at(3) == 0.0f, "the main speakers play and the second pair is silent");
+    jump = 0.0f; last = 0.0f;
+    const auto before = allocations;
+    cue.altSpeakers.store(true);
+    play(12);
+    require(allocations == before, "switching speakers allocates nothing");
+    require(at(0) == 0.0f && at(1) == 0.0f && approx(at(2), 0.3f) && approx(at(3), 0.1f), "Alt moves the mix to the second pair");
+    require(jump < 0.01f, "and glides there without a step");
+    require(approx(rig.engine->masterControls.peak.load(), 0.3f), "the master meter does not change");
+    cue.monitorMono.store(true); cue.monitorDim.store(true);
+    play(12);
+    require(approx(at(2), 0.02f) && approx(at(3), 0.02f) && at(0) == 0.0f, "Mono and Dim act on the second pair too");
+    cue.monitorDim.store(false); cue.monitorMono.store(false); cue.monitorMute.store(true);
+    play(12);
+    require(at(2) == 0.0f && at(3) == 0.0f, "and so does Mute");
+    cue.monitorMute.store(false);
+    // A track sent straight to the same outputs is heard with the mix, not replaced by it.
+    rig.track(1).output.store(-2);
+    play(12);
+    require(approx(at(2), 0.3f) && approx(at(3), 0.1f), "a direct track and the mix add up on the shared pair");
+    rig.track(1).output.store(-1);
+    // Cue on the same pair keeps working, and a pair the device does not have open leaves the main speakers playing.
+    cue.target.store(2);
+    play(12);
+    require(approx(at(2), 0.3f), "Cue can share the pair");
+    cue.target.store(alien::cueOnMain);
+    cue.altPair.store(4);
+    play(12);
+    require(approx(at(0), 0.3f) && at(2) == 0.0f, "a pair that is not open falls back to the main speakers");
+    cue.altPair.store(2);
+    play(12);
+    require(at(0) == 0.0f, "back on the second pair");
+    cue.activeChannels.store(0b11); channels = 2;
+    play(12);
+    require(approx(at(0), 0.3f) && approx(at(1), 0.1f), "a device with one pair plays on the main speakers");
+}
+
 static void soloAcrossBuses() {
     Rig rig;
     rig.route(0, 0);
@@ -989,6 +1045,7 @@ int main(int argc, char** argv) {
     dimSolo();
     postFaderInserts();
     monitorControls();
+    speakerSets();
     busDelayCompensation();
     busRoutingLogic();
     busToBusAudio();
