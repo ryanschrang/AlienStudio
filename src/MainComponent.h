@@ -18,6 +18,7 @@
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
 #include "AraCoordinator.h"
+#include "AlertColumns.h"
 #include "AraNotesToSong.h"
 #include "StepSequencerView.h"
 #include "ChannelRackView.h"
@@ -3518,8 +3519,8 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title, artist and album are written to WAV and compressed files; copyright to WAV, MP3 and M4A.",
-                                             juce::MessageBoxIconType::NoIcon, this);
+        const juce::String about = "Compressed copies share the same render. Title, artist and album are written to WAV and compressed files; copyright to WAV, MP3 and M4A.";
+        auto* window = new juce::AlertWindow("Export song", about, juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
         window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Lossless format");
@@ -3565,6 +3566,7 @@ private:
                                                                      juce::dontSendNotification);
         window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        alien::layout::twoColumns(*window, about, 620);   // 16 fields in one column do not fit a screen
         juce::Component::SafePointer<MainComponent> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to, offeredBars](int result) {
             if (safe == nullptr || result != 1) return;
