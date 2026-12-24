@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include <optional>
 #include <cmath>
 
 // Alien Studio visual system: one set of design tokens, a LookAndFeel that
@@ -192,6 +193,10 @@ inline constexpr float title = 15.0f;
 
 // REQ-14: off, the mouse wheel leaves faders and knobs alone and scrolls whatever is behind them. Message thread.
 inline bool wheelMovesControls = true;
+
+// The user's colour for each note name (C to B, all octaves alike); unset keeps a view's own colour. Message thread.
+inline std::array<std::optional<juce::Colour>, 12> noteColours{};
+inline std::optional<juce::Colour> noteColourFor(int pitch) { return noteColours[static_cast<std::size_t>(((pitch % 12) + 12) % 12)]; }
 
 inline juce::Colour trackColour(int index) {
     static const std::array<juce::Colour, 8> palette{

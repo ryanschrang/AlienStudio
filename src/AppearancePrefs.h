@@ -87,6 +87,7 @@ struct Appearance {
     locale::Language language{locale::Language::english};
     bool wheelMovesControls{true};   // REQ-14
     bool tabbedPluginEditors{false};   // REQ-15
+    std::array<std::optional<juce::Colour>, 12> noteColours{};   // C to B; unset keeps the default
 };
 
 inline juce::File appearanceFile() {
@@ -210,6 +211,9 @@ inline juce::var toVar(const Appearance& appearance) {
     root->setProperty("language", locale::languageId(appearance.language));
     root->setProperty("wheelMovesControls", appearance.wheelMovesControls);
     root->setProperty("tabbedPluginEditors", appearance.tabbedPluginEditors);
+    juce::Array<juce::var> noteColours;   // C to B; an empty string keeps the default
+    for (const auto& colour : appearance.noteColours) noteColours.add(colour ? colourToHex(*colour) : juce::String());
+    root->setProperty("noteColours", noteColours);
     return juce::var(root);
 }
 
@@ -241,6 +245,9 @@ inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
         appearance.language = locale::languageFromId(parsed["language"].toString());
     if (parsed.hasProperty("tabbedPluginEditors")) appearance.tabbedPluginEditors = static_cast<bool>(parsed["tabbedPluginEditors"]);
     if (parsed.hasProperty("wheelMovesControls")) appearance.wheelMovesControls = static_cast<bool>(parsed["wheelMovesControls"]);
+    if (const auto* colours = parsed["noteColours"].getArray())
+        for (int i = 0; i < juce::jmin(colours->size(), static_cast<int>(appearance.noteColours.size())); ++i)
+            appearance.noteColours[static_cast<std::size_t>(i)] = colourFromHex(colours->getReference(i).toString());
     if (ok != nullptr) *ok = true;
     return appearance;
 }

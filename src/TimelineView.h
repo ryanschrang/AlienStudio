@@ -4067,6 +4067,7 @@ private:
                 if (b <= a) continue;
                 const float x = static_cast<float>(x0 + a * ppt), w = std::max(1.5f, static_cast<float>((b - a) * ppt));
                 if (x + w < visibleLeft || x > visibleRight) continue;
+                g.setColour(ui::noteColourFor(n.pitch).value_or(ink));
                 const float y = inner.getY() + (high == low ? span * 0.5f : span * static_cast<float>(high - n.pitch) / static_cast<float>(high - low));
                 g.fillRect(x, y, w, noteH);
             }

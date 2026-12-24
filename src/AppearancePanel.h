@@ -1,6 +1,8 @@
 #pragma once
 #include "AppearancePrefs.h"
 #include "Keymap.h"
+#include "NoteLabel.h"
+#include <juce_gui_extra/juce_gui_extra.h>
 
 // Options panel for language, theme, UI scale and the window keymap. Edits apply as soon as they are made.
 namespace alien {
@@ -44,6 +46,21 @@ public:
         addAndMakeVisible(editorTabs);
         editorTabs.setToggleState(appearance.tabbedPluginEditors, juce::dontSendNotification);
         editorTabs.onClick = [this] { appearance.tabbedPluginEditors = editorTabs.getToggleState(); publish({}); };
+        addAndMakeVisible(noteColoursLabel);
+        for (int i = 0; i < 12; ++i) {
+            auto& swatch = noteSwatches[static_cast<std::size_t>(i)];
+            addAndMakeVisible(swatch);
+            swatch.setButtonText(juce::MidiMessage::getMidiNoteName(i, true, false, 4));
+            swatch.setName("Colour for " + swatch.getButtonText());
+            swatch.onClick = [this, i] { pickNoteColour(i); };
+        }
+        showNoteColours();
+        addAndMakeVisible(resetNoteColours);
+        resetNoteColours.onClick = [this] {
+            appearance.noteColours = {};
+            showNoteColours();
+            publish(locale::tr(locale::Id::appearanceStatusSaved));
+        };
         addAndMakeVisible(list);
         list.setName("Shortcuts");
         list.setModel(this);
@@ -67,9 +84,17 @@ public:
         if (resolved.usedFallback) status.setText(locale::tr(locale::Id::appearanceStatusFallback), juce::dontSendNotification);
         else status.setText(locale::tr(locale::Id::appearanceStatusSaved), juce::dontSendNotification);
         setWantsKeyboardFocus(true);
-        setSize(560, 500);
+        setSize(560, 564);
     }
 
+    // A colour for one note name (0 is C), or the default again.
+    void chooseNoteColour(int pitchClass, std::optional<juce::Colour> colour) {
+        if (pitchClass < 0 || pitchClass >= 12) return;
+        appearance.noteColours[static_cast<std::size_t>(pitchClass)] = colour;
+        showNoteColours();
+        publish(locale::tr(locale::Id::appearanceStatusSaved));
+    }
+    juce::Button& resetNoteColoursButton() noexcept { return resetNoteColours; }
     const juce::ComboBox& themeBox() const noexcept { return theme; }
     const juce::ComboBox& languageBox() const noexcept { return language; }
 
@@ -84,7 +109,7 @@ public:
         g.fillAll(ui::colours::surface);
         g.setColour(ui::colours::textDim);
         g.setFont(ui::font(12.0f));
-        g.drawText(locale::tr(locale::Id::appearanceShortcutsHeading), 16, 114, 200, 18, juce::Justification::centredLeft);
+        g.drawText(locale::tr(locale::Id::appearanceShortcutsHeading), 16, list.getY() - 20, 200, 18, juce::Justification::centredLeft);
     }
 
     void resized() override {
@@ -107,6 +132,14 @@ public:
         area.removeFromTop(8);
         wheel.setBounds(area.removeFromTop(28));
         editorTabs.setBounds(area.removeFromTop(28));
+        area.removeFromTop(4);
+        row = area.removeFromTop(28);
+        resetNoteColours.setBounds(row.removeFromRight(160));
+        noteColoursLabel.setBounds(row);
+        area.removeFromTop(4);
+        row = area.removeFromTop(28);
+        for (int i = 0; i < 12; ++i)
+            noteSwatches[static_cast<std::size_t>(i)].setBounds(row.removeFromLeft(row.getWidth() / (12 - i)).reduced(1, 0));
         area.removeFromTop(22);
         status.setBounds(area.removeFromBottom(36));
         area.removeFromBottom(8);
@@ -120,6 +153,46 @@ public:
     }
 
 private:
+    // A colour wheel in a call-out; the pick is applied once, when the call-out closes.
+    struct NoteColourPicker final : juce::Component {
+        NoteColourPicker(juce::Colour start, std::function<void(juce::Colour)> doneIn) : initial(start), done(std::move(doneIn)) {
+            selector.setCurrentColour(start, juce::dontSendNotification);
+            addAndMakeVisible(selector);
+            setSize(260, 280);
+        }
+        ~NoteColourPicker() override {
+            if (selector.getCurrentColour() != initial && done) done(selector.getCurrentColour());
+        }
+        void resized() override { selector.setBounds(getLocalBounds()); }
+        juce::ColourSelector selector{juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders
+                                      | juce::ColourSelector::showColourspace};
+        juce::Colour initial;
+        std::function<void(juce::Colour)> done;
+    };
+
+    void pickNoteColour(int pitchClass) {
+        const auto start = appearance.noteColours[static_cast<std::size_t>(pitchClass)].value_or(juce::Colour(0xff3fc9a2));
+        auto picker = std::make_unique<NoteColourPicker>(start,
+            [safe = juce::Component::SafePointer<AppearancePanel>(this), pitchClass](juce::Colour colour) {
+                if (safe != nullptr) safe->chooseNoteColour(pitchClass, colour);
+            });
+        juce::CallOutBox::launchAsynchronously(std::move(picker), noteSwatches[static_cast<std::size_t>(pitchClass)].getScreenBounds(), nullptr);
+    }
+
+    void showNoteColours() {
+        for (int i = 0; i < 12; ++i) {
+            auto& swatch = noteSwatches[static_cast<std::size_t>(i)];
+            const auto& colour = appearance.noteColours[static_cast<std::size_t>(i)];
+            if (colour) {
+                swatch.setColour(juce::TextButton::buttonColourId, *colour);
+                swatch.setColour(juce::TextButton::textColourOffId, noteInk(*colour));
+            } else {
+                swatch.removeColour(juce::TextButton::buttonColourId);
+                swatch.removeColour(juce::TextButton::textColourOffId);
+            }
+        }
+    }
+
     static constexpr int customComboId() noexcept { return static_cast<int>(prefs::builtinThemes.size()) + 1; }
 
     static int languageIdFor(locale::Language language) {
@@ -176,6 +249,9 @@ private:
         wheel.setName(locale::tr(locale::Id::appearanceWheel));
         resetKeys.setButtonText(locale::tr(locale::Id::appearanceResetShortcuts));
         resetKeys.setName(locale::tr(locale::Id::appearanceResetShortcuts));
+        noteColoursLabel.setText(locale::tr(locale::Id::appearanceNoteColours), juce::dontSendNotification);
+        resetNoteColours.setButtonText(locale::tr(locale::Id::appearanceDefaultNoteColours));
+        resetNoteColours.setName(locale::tr(locale::Id::appearanceDefaultNoteColours));
         const int customId = theme.getSelectedId();
         theme.clear(juce::dontSendNotification);
         for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
@@ -311,11 +387,12 @@ private:
 
     prefs::Appearance appearance;
     keys::Keymap keymap;
-    juce::Label languageLabel, themeLabel, scaleLabel, status;
+    juce::Label languageLabel, themeLabel, scaleLabel, status, noteColoursLabel;
+    std::array<juce::TextButton, 12> noteSwatches;
     juce::ComboBox language, theme, scale;
     juce::ToggleButton wheel;   // REQ-14
     juce::ToggleButton editorTabs;   // REQ-15
-    juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys;
+    juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys, resetNoteColours;
     juce::ListBox list;
     std::unique_ptr<juce::FileChooser> chooser;
     bool capturing{false};

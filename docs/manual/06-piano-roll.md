@@ -33,6 +33,18 @@ Choose a **Snap** value to set the grid resolution for new and moved notes. Adju
 
 > **Caution:** A duplicated clip can be linked to its source. Editing a linked clip changes every linked placement. Create an independent copy if you want to change only one placement.
 
+## Note names and note colours
+
+Every note block shows its note name, such as C#4. When a block is too small for that at the current size, Alien Studio uses, in this order: smaller text, the name just to the right of the block, or the note letter without the octave number. If not even the letter fits, point at the block to read its name. The **Steps** note grid names its blocks in the same way.
+
+To tell notes apart by colour, you can give each note name its own colour. All octaves of a note share it: every C is the same colour.
+
+1. Open **Theme, shortcuts and scaling** from the **Options** menu.
+2. Under **Note colours**, click a note and pick a colour. The colour is applied when you click outside the colour picker.
+3. To remove all your note colours, click **Default note colours**.
+
+The colours are saved on this computer and used by the Piano Roll, the **Steps** grid and the small note previews in **Song** and the **Rack**. A note with a chosen colour no longer takes the colour of its MIDI channel. When you edit several clips at once, the other clips keep their clip colour.
+
 ## Note tools
 
 The note tools transform the selected notes. Select the notes or a range, apply a tool, then listen. Press `Ctrl+Z` to undo the change if you do not like the result.

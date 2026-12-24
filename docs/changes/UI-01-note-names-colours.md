@@ -1,0 +1,2 @@
+checklist-id: UI-01
+checklist: Note names and note colours: every Piano Roll and Steps note block is named (smaller, beside the block or without the octave when the block is small; the pointer's tooltip when even a letter has no room), and Theme, shortcuts and scaling has a colour per note name (all octaves alike) with Default note colours, saved in Appearance.json; Song and Rack note previews use the chosen colours. PianoRollPitchViewTests and AppearanceTests cover it.
