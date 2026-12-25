@@ -1264,6 +1264,7 @@ public:
             phase += speed / rate; if (phase >= 1) phase -= std::floor(phase);
         }
     }
+    double position() const noexcept { return phase; }   // how far through its sweep it is, 0 to 1
 private:
     double rate{44100}, coefficient{}, phase{}, speed{}, depth{}, offset{}, mix{};
     bool ready{}, initialised{};
