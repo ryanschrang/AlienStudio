@@ -63,15 +63,18 @@ public:
             b.getProperties().set("style", "tab");
             b.setRadioGroupId(1001);
             b.setTooltip("Show the " + name + " view");
-            b.onClick = [this, i] { if (onViewSelected) onViewSelected(viewTabs[static_cast<std::size_t>(i)]); };
+            b.onClick = [this, i] { if (onViewSelected) onViewSelected(switchViews[static_cast<std::size_t>(i)]); };
         }
 
         addAndMakeVisible(extraViews);
-        // The Song (arrangement) is a main view now. The ids stay "tab index + 1", as before.
-        extraViews.addItem("Drums", 5);
-        extraViews.addItem("Audio lab", 7); extraViews.addItem("Plugins", 8);
+        // The views without a button of their own. A combo id is the place in moreViews plus one.
+        extraViews.addItem("Drums", 1);
+        extraViews.addItem("Audio lab", 2); extraViews.addItem("Plugins", 3);
         extraViews.setTextWhenNothingSelected("More...");
-        extraViews.onChange = [this] { if (onViewSelected && extraViews.getSelectedId() > 0) onViewSelected(extraViews.getSelectedId() - 1); };
+        extraViews.onChange = [this] {
+            const int chosen = extraViews.getSelectedId();
+            if (onViewSelected && chosen > 0 && chosen <= static_cast<int>(moreViews.size())) onViewSelected(moreViews[static_cast<std::size_t>(chosen - 1)]);
+        };
         addAndMakeVisible(songMode);
         songMode.setButtonText("Song mode");
         songMode.setName("Song mode");
@@ -205,7 +208,7 @@ public:
         openButton.onClick = [this] { if (onOpen) onOpen(); };
     }
 
-    std::function<void(int)> onViewSelected;
+    std::function<void(views::Id)> onViewSelected;   // a view button or a "More..." entry was chosen
     std::function<void()> onRecordToggled;
     std::function<void(bool)> onMetronomeToggled;
     std::function<void(const RecordSettings&)> onRecordSettingsChanged;
@@ -242,11 +245,12 @@ public:
     std::function<void(double)> onTempoChanged;
     std::function<void(int)> onSyncSourceChanged; // 0 internal, 1 MIDI Clock, 2 Ableton Link, 3 MIDI Time Code
 
-    void setActiveView(int index) {
-        const bool inSwitch = std::find(viewTabs.begin(), viewTabs.end(), index) != viewTabs.end();
-        extraViews.setSelectedId(index >= 0 && !inSwitch ? index + 1 : 0, juce::dontSendNotification);
+    // Lights the button, or picks the "More..." entry, of the view showing. The empty id: none (the devices are showing).
+    void setActiveView(views::Id view) {
+        const auto more = std::find(moreViews.begin(), moreViews.end(), view);
+        extraViews.setSelectedId(more != moreViews.end() ? static_cast<int>(more - moreViews.begin()) + 1 : 0, juce::dontSendNotification);
         for (std::size_t i = 0; i < viewButtons.size(); ++i)
-            viewButtons[i].setToggleState(viewTabs[i] == index, juce::dontSendNotification);
+            viewButtons[i].setToggleState(switchViews[i] == view, juce::dontSendNotification);
     }
     void setSongMode(bool on) { songMode.setToggleState(on, juce::dontSendNotification); }
     void setSyncSource(int source) { syncSource.setSelectedId(source + 1, juce::dontSendNotification); }
@@ -572,7 +576,8 @@ private:
     // tabs, so it keeps the last index and the numbers of the rest do not change.
     // The Song is the arrangement tab (index 5); it sits after Session and before Mixer in the view switch.
     static constexpr int viewCount = 6;
-    static constexpr std::array<int, viewCount> viewTabs{0, 1, 2, 5, 3, rackTabIndex};
+    static constexpr std::array<views::Id, viewCount> switchViews{views::steps, views::pianoRoll, views::session, views::song, views::mixer, views::rack};
+    static constexpr std::array<views::Id, 3> moreViews{views::drums, views::audioLab, views::plugins};
     std::array<ui::GlyphButton, viewCount> viewButtons;
     ui::GlyphButton songMode;
     juce::ComboBox syncSource;

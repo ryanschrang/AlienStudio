@@ -445,13 +445,14 @@ static void explorerFilesReachTheRoll() {
     const auto drums = [&](const juce::File&) { ++asked; return true; };
     const auto notDrums = [&](const juce::File&) { ++asked; return false; };
     const juce::StringArray wav{"C:/kick.wav"};
-    require(landingTab(wav, 3, false, drums) == sessionTab && landingTab(wav, songTab, true, drums) == sessionTab, "audio over another view, or the devices, opens the Session");
-    require(landingTab(wav, sessionTab, false, drums) == -1 && landingTab(wav, songTab, false, drums) == -1, "audio stays on the Session or the Song");
+    namespace views = alien::views;
+    require(landingView(wav, views::mixer, false, drums) == views::session && landingView(wav, views::song, true, drums) == views::session, "audio over another view, or the devices, opens the Session");
+    require(landingView(wav, views::session, false, drums).empty() && landingView(wav, views::song, false, drums).empty(), "audio stays on the Session or the Song");
     require(asked == 0, "audio never reads a file");
-    require(landingTab(one, sessionTab, false, drums) == channelRackTab && landingTab(one, songTab, false, notDrums) == pianoRollTab, "MIDI opens where it can land, by what it holds");
+    require(landingView(one, views::session, false, drums) == views::rack && landingView(one, views::song, false, notDrums) == views::pianoRoll, "MIDI opens where it can land, by what it holds");
     asked = 0;
-    require(landingTab(one, pianoRollTab, false, drums) == -1 && landingTab(one, channelRackTab, false, notDrums) == -1 && asked == 0, "MIDI stays on the piano roll or rack, without reading it");
-    require(landingTab(both, 3, false, drums) == -1 && landingTab({"C:/notes.txt"}, 3, false, drums) == -1, "several files or another kind stay put");
+    require(landingView(one, views::pianoRoll, false, drums).empty() && landingView(one, views::rack, false, notDrums).empty() && asked == 0, "MIDI stays on the piano roll or rack, without reading it");
+    require(landingView(both, views::mixer, false, drums).empty() && landingView({"C:/notes.txt"}, views::mixer, false, drums).empty(), "several files or another kind stay put");
     std::puts("PASS: files from Explorer reach the piano roll, and open a view that can take them");
 }
 

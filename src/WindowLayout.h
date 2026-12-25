@@ -1,16 +1,19 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "ViewRegistry.h"
+#include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 #include <cmath>
 
 // Local UI preferences, in JUCE logical desktop coordinates. Never part of a
 // song, undo state, audio callback, plugin state or device configuration.
 namespace alien::layout {
-inline constexpr int viewCount = 9;
-inline constexpr std::array<const char*, viewCount> viewKeys{"steps", "pianoRoll", "session", "mixer", "drums", "song", "audioLab", "plugins", "rack"};
 struct WindowState {
     juce::Rectangle<int> bounds{80, 80, 1280, 800};
     juce::Rectangle<int> workArea{0, 0, 1920, 1080};
@@ -24,8 +27,10 @@ struct PanelState {
 };
 struct State {
     WindowState mainWindow;
-    std::array<PanelState, viewCount> panels{};
-    int selectedView{};
+    // Both are keyed by view id (ViewRegistry.h), never by tab position, so adding or moving a view
+    // leaves saved layouts readable. A view with no entry in panels is docked.
+    std::map<std::string, PanelState, std::less<>> panels;
+    std::string selectedView{views::steps};
     bool devices{}, keyboard{};
     bool operator==(const State&) const = default;
 };
@@ -36,9 +41,17 @@ inline bool validRect(juce::Rectangle<int> r) {
         && std::abs(static_cast<double>(r.getX())) <= 1000000 && std::abs(static_cast<double>(r.getY())) <= 1000000;
 }
 inline bool valid(const WindowState& w) { return validRect(w.bounds) && validRect(w.workArea); }
+// A well-formed view id. Whether this build has such a view is for the registry to say: a layout
+// written by a build with other views still loads, and its unknown ids are ignored where they are used.
+inline bool validViewId(std::string_view id) {
+    return !id.empty() && id.size() <= 64 && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
+}
 inline bool valid(const State& s) {
-    if (!valid(s.mainWindow) || s.selectedView < 0 || s.selectedView >= viewCount) return false;
-    for (const auto& p : s.panels) if ((p.detached && !p.window) || (p.window && !valid(*p.window))) return false;
+    if (!valid(s.mainWindow) || !validViewId(s.selectedView)) return false;
+    for (const auto& [id, p] : s.panels)
+        if (!validViewId(id) || (p.detached && !p.window) || (p.window && !valid(*p.window))) return false;
     return true;
 }
 inline std::vector<juce::Rectangle<int>> displays() {
@@ -220,13 +233,13 @@ inline juce::String serialize(const State& s) {
     if (!valid(s)) return {};
     auto root = juce::var(new juce::DynamicObject()); auto* o = root.getDynamicObject();
     o->setProperty("format", "AlienStudioWindowLayout"); o->setProperty("version", 1);
-    o->setProperty("main", windowToVar(s.mainWindow)); o->setProperty("selectedView", viewKeys[static_cast<std::size_t>(s.selectedView)]);
+    o->setProperty("main", windowToVar(s.mainWindow)); o->setProperty("selectedView", juce::String(s.selectedView));
     o->setProperty("devices", s.devices); o->setProperty("keyboard", s.keyboard);
     auto panels = juce::var(new juce::DynamicObject());
-    for (std::size_t i = 0; i < s.panels.size(); ++i) {
-        auto p = juce::var(new juce::DynamicObject()); p.getDynamicObject()->setProperty("detached", s.panels[i].detached);
-        if (s.panels[i].window) p.getDynamicObject()->setProperty("window", windowToVar(*s.panels[i].window));
-        panels.getDynamicObject()->setProperty(viewKeys[i], p);
+    for (const auto& [id, panel] : s.panels) {
+        auto p = juce::var(new juce::DynamicObject()); p.getDynamicObject()->setProperty("detached", panel.detached);
+        if (panel.window) p.getDynamicObject()->setProperty("window", windowToVar(*panel.window));
+        panels.getDynamicObject()->setProperty(juce::Identifier(juce::String(id)), p);
     }
     o->setProperty("panels", panels); return juce::JSON::toString(root);
 }
@@ -236,16 +249,20 @@ inline bool parse(const juce::String& json, State& destination) {
         || static_cast<int>(o->getProperty("version")) != 1 || !o->getProperty("devices").isBool() || !o->getProperty("keyboard").isBool()) return false;
     State candidate;
     if (!readWindow(o->getProperty("main"), candidate.mainWindow)) return false;
-    candidate.selectedView = -1;
-    for (int i = 0; i < viewCount; ++i) if (o->getProperty("selectedView").toString() == viewKeys[static_cast<std::size_t>(i)]) candidate.selectedView = i;
+    // The selected view is saved by id. A layout that holds the old tab number instead is still read.
+    const auto selected = o->getProperty("selectedView");
+    if (selected.isInt()) candidate.selectedView = std::string(views::idForLegacyIndex(static_cast<int>(selected)));
+    else if (selected.isString()) candidate.selectedView = selected.toString().toStdString();
+    else return false;
     candidate.devices = static_cast<bool>(o->getProperty("devices")); candidate.keyboard = static_cast<bool>(o->getProperty("keyboard"));
     const auto panels = o->getProperty("panels"); const auto* list = panels.getDynamicObject();
-    if (!list || list->getProperties().size() != viewCount) return false;
-    for (std::size_t i = 0; i < candidate.panels.size(); ++i) {
-        const auto entry = list->getProperty(viewKeys[i]); const auto* p = entry.getDynamicObject();
+    if (!list || list->getProperties().size() > 256) return false;
+    for (const auto& entry : list->getProperties()) {
+        const auto* p = entry.value.getDynamicObject();
         if (!p || !p->getProperty("detached").isBool()) return false;
-        candidate.panels[i].detached = static_cast<bool>(p->getProperty("detached"));
-        if (p->hasProperty("window")) { WindowState w; if (!readWindow(p->getProperty("window"), w)) return false; candidate.panels[i].window = w; }
+        PanelState panel; panel.detached = static_cast<bool>(p->getProperty("detached"));
+        if (p->hasProperty("window")) { WindowState w; if (!readWindow(p->getProperty("window"), w)) return false; panel.window = w; }
+        candidate.panels[entry.name.toString().toStdString()] = std::move(panel);
     }
     if (!valid(candidate)) return false; destination = std::move(candidate); return true;
 }

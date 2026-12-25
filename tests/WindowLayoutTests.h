@@ -6,9 +6,10 @@ static void windowLayoutChecks() {
     namespace layout = alien::layout;
     layout::State state;
     state.mainWindow = {{-1800, 80, 1100, 700}, {-1920, 0, 1920, 1040}, true};
-    state.selectedView = 8; state.devices = true; state.keyboard = true;
-    state.panels[3] = {true, layout::WindowState{{150, 70, 1200, 600}, {0, 0, 1920, 1040}, false}};
-    state.panels[5] = {false, layout::WindowState{{200, 100, 1000, 500}, {0, 0, 1920, 1040}, true}};
+    state.selectedView = "rack"; state.devices = true; state.keyboard = true;
+    for (const auto view : alien::views::legacyTabOrder) state.panels[std::string(view)] = {};   // the app writes an entry for every view
+    state.panels["mixer"] = {true, layout::WindowState{{150, 70, 1200, 600}, {0, 0, 1920, 1040}, false}};
+    state.panels["song"] = {false, layout::WindowState{{200, 100, 1000, 500}, {0, 0, 1920, 1040}, true}};
     const auto json = layout::serialize(state);
     layout::State parsed;
     require(layout::parse(json, parsed) && parsed == state, "layout round trip retains stable view keys, normal/maximized geometry and cached docked bounds");
@@ -18,14 +19,42 @@ static void windowLayoutChecks() {
     };
     damage([](auto& v) { v.getDynamicObject()->setProperty("version", 2); });
     damage([](auto& v) { v.getDynamicObject()->setProperty("keyboard", 1); });
-    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", "unknown"); });
+    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", ""); });
+    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", "not an id!"); });
+    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", true); });
+    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", 9); });
+    damage([](auto& v) { v.getDynamicObject()->setProperty("selectedView", -1); });
+    damage([](auto& v) { v.getDynamicObject()->removeProperty("selectedView"); });
     damage([](auto& v) { v.getProperty("main", {}).getDynamicObject()->setProperty("maximized", "true"); });
     damage([](auto& v) { auto r = v.getProperty("main", {}).getProperty("bounds", {}); r.getArray()->set(2, 0); v.getProperty("main", {}).getDynamicObject()->setProperty("bounds", r); });
     damage([](auto& v) { auto r = v.getProperty("main", {}).getProperty("bounds", {}); r.getArray()->set(2, -20); v.getProperty("main", {}).getDynamicObject()->setProperty("bounds", r); });
     damage([](auto& v) { auto r = v.getProperty("main", {}).getProperty("bounds", {}); r.getArray()->set(0, 2000000); v.getProperty("main", {}).getDynamicObject()->setProperty("bounds", r); });
     damage([](auto& v) { auto r = v.getProperty("main", {}).getProperty("bounds", {}); r.getArray()->set(1, .5); v.getProperty("main", {}).getDynamicObject()->setProperty("bounds", r); });
-    damage([](auto& v) { v.getProperty("panels", {}).getDynamicObject()->removeProperty("rack"); });
+    damage([](auto& v) { v.getProperty("panels", {}).getDynamicObject()->setProperty("rack", 3); });
+    damage([](auto& v) { v.getDynamicObject()->removeProperty("panels"); });
     damage([](auto& v) { v.getProperty("panels", {}).getProperty("mixer", {}).getDynamicObject()->removeProperty("window"); });
+    // Views are saved by id. A layout from before that, holding the tab number, still opens on the same view.
+    const auto edited = [&](auto edit) { auto value = juce::JSON::parse(json); edit(value); return juce::JSON::toString(value); };
+    for (int index = 0; index < 9; ++index) {
+        layout::State old;
+        require(layout::parse(edited([&](auto& v) { v.getDynamicObject()->setProperty("selectedView", index); }), old)
+                && old.selectedView == alien::views::legacyTabOrder[static_cast<std::size_t>(index)],
+                "a layout that holds the old tab number loads as that tab's view id");
+        auto expected = state; expected.selectedView = old.selectedView;
+        require(old == expected, "and the rest of the old layout is kept");
+    }
+    require(juce::JSON::parse(json).getProperty("selectedView", {}).isString() && juce::JSON::parse(json).getProperty("selectedView", {}).toString() == "rack",
+            "the selected view is written as its id, never as a number");
+    // A layout written by a build with other views: an unknown view and a missing one are not damage.
+    layout::State other;
+    require(layout::parse(edited([](auto& v) {
+                v.getDynamicObject()->setProperty("selectedView", "futureView");
+                auto* panels = v.getProperty("panels", {}).getDynamicObject();
+                panels->setProperty("futureView", panels->getProperty("mixer")); panels->removeProperty("rack");
+            }), other)
+            && other.selectedView == "futureView" && other.panels.count("futureView") == 1 && other.panels.count("rack") == 0
+            && other.panels.at("mixer") == state.panels.at("mixer"),
+            "a layout naming a view this build lacks, or lacking one it has, still loads");
     const juce::Rectangle<int> left{-1920, 0, 1920, 1040}, right{0, 0, 1920, 1040};
     require(layout::fit(state.mainWindow, {right, left}, layout::mainLimits) == state.mainWindow.bounds, "unchanged negative-coordinate monitor keeps exact geometry");
     require(right.contains(layout::fit(state.mainWindow, {right}, layout::mainLimits)), "removed monitor brings the entire window and title bar onto primary");
@@ -40,7 +69,7 @@ static void windowLayoutChecks() {
     const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienLayoutTest", "", false);
     const auto file = directory.getChildFile("WindowLayout.json");
     require(layout::save(file, state) && layout::load(file) == state, "layout persists through an atomic temporary-file replacement and reload");
-    auto invalid = state; invalid.selectedView = -1;
+    auto invalid = state; invalid.selectedView.clear();
     require(!layout::save(file, invalid) && layout::load(file) == state, "invalid save leaves previous preference file intact");
     require(!layout::save(file.getChildFile("blocked.json"), state) && layout::load(file) == state, "write failure leaves earlier layout intact");
     require(file.replaceWithText("{broken") && layout::load(file) == layout::defaultState(), "corrupt preferences fall back to safe default layout");
