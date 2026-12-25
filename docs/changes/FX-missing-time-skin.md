@@ -1,0 +1,3 @@
+# Missing Time: a Field Station look for the Echo (no project format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, the Echo opens as Missing Time: a clock with a hand for each repeat, placed by Time, fainter by Feedback and lit when its repeat sounds, with a counter for how long the echo lasts (StockEffectsTests check the hands against the sound the Echo makes, the counter, the themes and the sizes; in the running app on Windows the hands followed the knobs and lit one after another for a single note). Stock effect knobs now show times and frequencies from 100 up as whole numbers, such as 552 ms, instead of 552.238 ms (StockEffectsTests).
