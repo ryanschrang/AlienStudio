@@ -1,0 +1,210 @@
+{
+ "AppearancePanel.h": {
+  "colour": 1,
+  "font": 2
+ },
+ "AssistantPanel.h": {
+  "colour": 3,
+  "font": 0
+ },
+ "AudioClipWaveform.h": {
+  "colour": 7,
+  "font": 0
+ },
+ "AudioToolsPanel.h": {
+  "colour": 10,
+  "font": 1
+ },
+ "ChannelRackView.h": {
+  "colour": 16,
+  "font": 13
+ },
+ "ClapHost.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "ClipBin.h": {
+  "colour": 0,
+  "font": 5
+ },
+ "ClipEditorView.h": {
+  "colour": 6,
+  "font": 0
+ },
+ "CommandPalette.h": {
+  "colour": 0,
+  "font": 4
+ },
+ "DjDeckView.h": {
+  "colour": 3,
+  "font": 1
+ },
+ "DjLearnOverlay.h": {
+  "colour": 1,
+  "font": 0
+ },
+ "DjModulePanel.h": {
+  "colour": 0,
+  "font": 1
+ },
+ "DjSamplerView.h": {
+  "colour": 1,
+  "font": 0
+ },
+ "FlLook.h": {
+  "colour": 11,
+  "font": 0
+ },
+ "FxDock.h": {
+  "colour": 0,
+  "font": 2
+ },
+ "HintBar.h": {
+  "colour": 0,
+  "font": 1
+ },
+ "HistoryPanel.h": {
+  "colour": 2,
+  "font": 1
+ },
+ "KeyZoneEditor.h": {
+  "colour": 0,
+  "font": 4
+ },
+ "MidiFxPanel.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "MidiInputPanel.h": {
+  "colour": 5,
+  "font": 0
+ },
+ "MidiOutputPanel.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "NoteLabel.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "OscSettingsPanel.h": {
+  "colour": 0,
+  "font": 4
+ },
+ "OutputRoutingView.h": {
+  "colour": 0,
+  "font": 1
+ },
+ "PatcherView.h": {
+  "colour": 0,
+  "font": 3
+ },
+ "PianoRollEditor.h": {
+  "colour": 69,
+  "font": 6
+ },
+ "PluginBrowser.h": {
+  "colour": 0,
+  "font": 3
+ },
+ "PluginCheck.h": {
+  "colour": 1,
+  "font": 0
+ },
+ "PluginEditorTabs.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "PluginHost.h": {
+  "colour": 4,
+  "font": 1
+ },
+ "PluginLibraryView.h": {
+  "colour": 0,
+  "font": 8
+ },
+ "PluginPanel.h": {
+  "colour": 1,
+  "font": 0
+ },
+ "PluginPresetBrowser.h": {
+  "colour": 0,
+  "font": 4
+ },
+ "PresetBrowser.h": {
+  "colour": 0,
+  "font": 2
+ },
+ "SampleBrowser.h": {
+  "colour": 0,
+  "font": 3
+ },
+ "SandboxPluginWorkerMain.cpp": {
+  "colour": 1,
+  "font": 0
+ },
+ "SessionClipButton.h": {
+  "colour": 10,
+  "font": 3
+ },
+ "SessionTrackStrip.h": {
+  "colour": 4,
+  "font": 3
+ },
+ "SessionView.h": {
+  "colour": 2,
+  "font": 4
+ },
+ "ShellPanels.h": {
+  "colour": 2,
+  "font": 7
+ },
+ "SpectrumView.h": {
+  "colour": 14,
+  "font": 0
+ },
+ "StepNoteGrid.h": {
+  "colour": 0,
+  "font": 3
+ },
+ "StepSequencerView.h": {
+  "colour": 0,
+  "font": 1
+ },
+ "StockEffectEditors.h": {
+  "colour": 26,
+  "font": 11
+ },
+ "StudioWidgets.h": {
+  "colour": 4,
+  "font": 3
+ },
+ "SysExPanel.h": {
+  "colour": 2,
+  "font": 0
+ },
+ "TempoLaneView.h": {
+  "colour": 0,
+  "font": 2
+ },
+ "TimelineView.h": {
+  "colour": 10,
+  "font": 26
+ },
+ "TopBar.h": {
+  "colour": 0,
+  "font": 2
+ },
+ "TrackMixerPanel.h": {
+  "colour": 2,
+  "font": 16
+ },
+ "TrackSidechainView.h": {
+  "colour": 0,
+  "font": 1
+ },
+ "VideoPreview.h": {
+  "colour": 3,
+  "font": 0
+ }
+}
