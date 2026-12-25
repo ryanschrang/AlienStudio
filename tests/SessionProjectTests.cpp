@@ -1804,7 +1804,7 @@ int main() {
     missingRegion->setProperty("crossfade", "long");
     require(!alien::parseSessionProject(juce::JSON::toString(missingEdit), restored, error),
         "a crossfade that is not a whole number of ticks is rejected");
-    missingRegion->setProperty("crossfade", 2 * alien::timeline::ticksPerBar);
+    missingRegion->setProperty("crossfade", (juce::int64) (2 * alien::timeline::ticksPerBar));
     require(!alien::parseSessionProject(juce::JSON::toString(missingEdit), restored, error),
         "a crossfade longer than its region is rejected");
     missingRegion->removeProperty("crossfade");

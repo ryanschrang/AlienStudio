@@ -599,7 +599,7 @@ static void sharedSnapshotTests() {
     require(controller.document().bpm == 132 && controller.currentFile() == juce::File{} && controller.isDirty()
             && file.loadFileAsString() == content, "opening a snapshot restores edits as an unsaved copy");
     controller.discardRecovery();
-    PC::recoveryDirectoryOverride() = {};
+    PC::recoveryDirectoryOverride() = juce::File();
     require(root.deleteRecursively(), "remove snapshot test folder");
 }
 
