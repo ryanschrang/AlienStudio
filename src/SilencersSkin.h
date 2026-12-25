@@ -31,10 +31,8 @@ inline const juce::Path& tiePath() {
     static const auto p = path("M582 520H618L612 546L630 676L600 706L570 676L588 546Z");
     return p;
 }
-// Light themes use deep colours, which need lifting to look lit on a dark screen.
-inline juce::Colour lit(juce::Colour colour) { return station::readable(station::darkTheme() ? colour : colour.withMultipliedBrightness(1.6f), station::screen()); }
-inline juce::Colour warm() { return lit(ui::colours::warning); }
-inline juce::Colour cool() { return lit(ui::colours::accent); }
+inline juce::Colour warm() { return station::lit(ui::colours::warning); }
+inline juce::Colour cool() { return station::lit(ui::colours::accent); }
 
 // He is lit on a dark screen on every theme: dark themes shade him from their panel colours, light ones from the screen's.
 struct Tones {
@@ -207,14 +205,7 @@ inline void paintLive(juce::Graphics& g, const station::Board& board, const std:
     station::write(g, "HELD", at(986.0f, 31.0f, 60.0f, 20.0f), 15.0f * s, dim, Justification::centredLeft);
     station::write(g, "BACK", at(986.0f, 50.0f, 60.0f, 20.0f), 15.0f * s, dim, Justification::centredLeft);
     station::write(g, station::decibels(-heldBackDb, 1) + " dB", at(1030.0f, 28.0f, 118.0f, 46.0f), 31.0f * s, warm(), Justification::centredRight, true, 0.0f);
-    station::write(g, "ALIEN STUDIO", at(116.0f, 30.0f, 220.0f, 22.0f), 19.0f * s, text, Justification::centredLeft, false, 0.12f);
-    station::write(g, "STOCK EFFECT", at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, textDim, Justification::centredLeft, false, 0.12f);
-    station::write(g, "THE SILENCERS", at(450.0f, 63.0f, 300.0f, 20.0f), 17.0f * s, station::readable(warning, station::plate()), Justification::centred, false, 0.24f);
-    const auto note = station::lettering(18.0f * s, false, 0.1f);
-    const juce::String words("YOU HEARD NOTHING ABOVE");
-    station::write(g, words, at(82.0f, 666.0f, 340.0f, 24.0f), 18.0f * s, text, Justification::centredLeft, false, 0.1f);
-    station::write(g, station::decibels(thresholdDb, 1) + " dB", at(94.0f, 666.0f, 140.0f, 24.0f).translated(juce::GlyphArrangement::getStringWidth(note, words), 0.0f), 19.0f * s,
-                   station::readable(warning, station::plate()), Justification::centredLeft, true, 0.02f);
+    station::paintWords(g, board, "The Silencers", warning, "You heard nothing above", station::decibels(thresholdDb, 1) + " dB");
 }
 
 } // namespace alien::stock::silencers

@@ -3,6 +3,7 @@
 // effects' host parameters, so dragging, typing a value, double-clicking to reset
 // and (soon) automation all go through the same parameters the audio thread reads.
 #include "StockEffects.h"
+#include "MissingTimeSkin.h"
 #include "SilencersSkin.h"
 #include "StudioTheme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -113,6 +114,45 @@ protected:
     int desiredWidth, desiredHeight;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<std::function<void()>> followers;
+};
+
+// What every Field Station window shares: one board scaled as a piece, the metal knobs, the still picture and
+// following the theme. `lampColour` is the face's own colour in the current theme.
+class StationEditor : public EffectEditor {
+public:
+    ~StationEditor() override { stopTimer(); knobs.clear(); }   // they wear knobLook, which goes before the base class does
+protected:
+    using Lamp = juce::Colour (*)();
+    StationEditor(Effect& e, Lamp lampColour) : StationEditor(e, lampColour, station::Board::sizeFor(station::Board::scaleFor(station::Board::screenArea()))) {}
+    void addStationKnob(const char* id, const juce::String& name) { addKnob(id, name).wear(knobLook); }
+    // Puts a knob on the board; `value` is the height of the number under it.
+    void placeKnob(std::size_t i, float x, float y, float w, float h, float value) {
+        knobs[i]->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, juce::roundToInt(w * board.scale), juce::jmax(14, juce::roundToInt(value * board.scale)));
+        knobs[i]->setBounds(board.place(x, y, w, h));
+    }
+    void redraw(juce::Rectangle<float> r) { repaint(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()).expanded(1)); }
+    // Each tick: the theme may have changed while the window was open.
+    void followTheme() {
+        if (accent == lamp()) return;
+        accent = lamp();
+        for (auto& k : knobs) {
+            k->slider.setColour(juce::Slider::rotarySliderFillColourId, accent);
+            k->slider.sendLookAndFeelChange();   // the value under it takes the new colour too
+        }
+        repaint();
+    }
+    // Quick up, slow down, and exactly on target in the end so a still meter stops repainting.
+    static double settle(double shown, double target) {
+        const double next = shown + (target - shown) * (target > shown ? 0.5 : 0.15);
+        return std::abs(next - target) < 0.002 ? target : next;
+    }
+    static constexpr int patience = 10;   // ticks without sound before meters fall: a third of a second, longer than any audio block
+    station::KnobLook knobLook;
+    station::Picture picture;
+    station::Board board;
+private:
+    StationEditor(Effect& e, Lamp lampColour, juce::Point<int> size) : EffectEditor(e, lampColour(), size.x, size.y), lamp(lampColour) { setOpaque(true); }
+    Lamp lamp;
 };
 
 // ---- Equaliser -------------------------------------------------------------------
@@ -459,23 +499,25 @@ private:
 
 // The Compressor's Field Station face (SilencersSkin.h): the sunglasses show the level going in and out, the tie
 // what is held back.
-class SilencersEditor final : public EffectEditor {
+class SilencersEditor final : public StationEditor {
 public:
-    explicit SilencersEditor(CompressorEffect& e) : SilencersEditor(e, silencers::sizeFor(silencers::scaleFor(station::Board::screenArea()))) {}
-    ~SilencersEditor() override { stopTimer(); knobs.clear(); }   // they wear knobLook, which goes before the base class does
+    explicit SilencersEditor(CompressorEffect& e) : StationEditor(e, [] { return ui::colours::warning; }), curve(e), shownThreshold(e.settings().thresholdDb) {
+        addAndMakeVisible(curve);
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {comp::threshold, "Threshold"}, {comp::ratio, "Ratio"}, {comp::attack, "Attack"}, {comp::release, "Release"},
+                 {comp::knee, "Knee"}, {comp::makeup, "Make-up"}, {comp::mix, "Mix"}})
+            addStationKnob(id, name);
+        finishSetup();
+    }
     void paint(juce::Graphics& g) override {
         picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { silencers::paintStill(still, effect.getName()); });
         silencers::paintLive(g, board, needles, heldBack, shownThreshold);
     }
     void resized() override {
         board = station::Board::fit(getLocalBounds());
-        const auto cell = [this](std::size_t i, float x, float y, float w, float h, float value) {
-            knobs[i]->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, juce::roundToInt(w * board.scale), juce::jmax(14, juce::roundToInt(value * board.scale)));
-            knobs[i]->setBounds(board.place(x, y, w, h));
-        };
-        cell(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); cell(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
-        cell(2, 35.0f, 422.0f, 118.0f, 168.0f, 22.0f); cell(3, 153.0f, 422.0f, 118.0f, 168.0f, 22.0f);
-        for (std::size_t i = 0; i < 3; ++i) cell(4 + i, 917.0f + 87.0f * static_cast<float>(i), 140.0f, 87.0f, 126.0f, 18.0f);
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 35.0f, 422.0f, 118.0f, 168.0f, 22.0f); placeKnob(3, 153.0f, 422.0f, 118.0f, 168.0f, 22.0f);
+        for (std::size_t i = 0; i < 3; ++i) placeKnob(4 + i, 917.0f + 87.0f * static_cast<float>(i), 140.0f, 87.0f, 126.0f, 18.0f);
         const auto& c = silencers::curveArea;
         curve.setBounds(board.place(c.getX(), c.getY(), c.getWidth(), c.getHeight()));
     }
@@ -486,7 +528,6 @@ public:
             wanted = {silencers::needleFor(now.input), silencers::needleFor(now.output)};
             wantedHeldBack = compressor.gainReductionDb();
         } else if (++quietTicks > patience) { wanted = {}; wantedHeldBack = 0.0; }
-        const auto redraw = [this](juce::Rectangle<float> r) { repaint(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()).expanded(1)); };
         const auto before = needles;
         const double heldBefore = heldBack, thresholdBefore = shownThreshold;
         for (std::size_t i = 0; i < needles.size(); ++i) needles[i] = static_cast<float>(settle(needles[i], wanted[i]));
@@ -497,37 +538,11 @@ public:
         if (thresholdBefore != shownThreshold) redraw({40.0f, 660.0f, 520.0f, 36.0f});
         curve.showLevels(silencers::needleDb(needles[0]), silencers::needleDb(needles[1]), needles[0] > 0.01f);
         curve.repaint();
-        if (accent != ui::colours::warning) {   // the theme changed while the window was open
-            accent = ui::colours::warning;
-            for (auto& k : knobs) {
-                k->slider.setColour(juce::Slider::rotarySliderFillColourId, accent);
-                k->slider.sendLookAndFeelChange();   // the value under it takes the new colour too
-            }
-            repaint();
-        }
+        followTheme();
     }
     float needle(int side) const noexcept { return needles[static_cast<std::size_t>(side)]; }
     int litStripes() const noexcept { return silencers::litStripes(heldBack); }
 private:
-    static constexpr int patience = 10;   // a third of a second, longer than any audio block
-    SilencersEditor(CompressorEffect& e, juce::Point<int> size)
-        : EffectEditor(e, ui::colours::warning, size.x, size.y), curve(e), shownThreshold(e.settings().thresholdDb) {
-        setOpaque(true);
-        addAndMakeVisible(curve);
-        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
-                 {comp::threshold, "Threshold"}, {comp::ratio, "Ratio"}, {comp::attack, "Attack"}, {comp::release, "Release"},
-                 {comp::knee, "Knee"}, {comp::makeup, "Make-up"}, {comp::mix, "Mix"}})
-            addKnob(id, name).wear(knobLook);
-        finishSetup();
-    }
-    // Quick up, slow down, and exactly on target in the end so a still meter stops repainting.
-    static double settle(double shown, double target) {
-        const double next = shown + (target - shown) * (target > shown ? 0.5 : 0.15);
-        return std::abs(next - target) < 0.002 ? target : next;
-    }
-    station::KnobLook knobLook;
-    station::Picture picture;
-    station::Board board;
     SilencersCurve curve;
     std::array<float, 2> needles{}, wanted{};
     double heldBack{}, wantedHeldBack{}, shownThreshold{};
@@ -1253,6 +1268,62 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 8, area.getWidth() / 8); }
 };
 
+// The Echo's Field Station face (MissingTimeSkin.h): a clock with a hand for each repeat, which lights as it sounds.
+class MissingTimeEditor final : public StationEditor {
+public:
+    explicit MissingTimeEditor(EchoEffect& e) : StationEditor(e, [] { return ui::colours::solo; }) {
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {echo::time, "Time"}, {echo::feedback, "Feedback"}, {echo::spread, "Spread"}, {echo::mix, "Mix"},
+                 {echo::hpHz, "HP"}, {echo::lpHz, "LP"}, {echo::modRate, "Mod Rate"}, {echo::modDepth, "Mod Depth"}})
+            addStationKnob(id, name);
+        e.takeHeard();   // everything that played before the window opened, as one long sound
+        followSettings();
+        finishSetup();
+    }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { missingtime::paintStill(still, effect.getName()); });
+        missingtime::paintLive(g, board, live);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 35.0f, 422.0f, 118.0f, 168.0f, 22.0f); placeKnob(3, 153.0f, 422.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(4, 927.0f, 140.0f, 120.0f, 128.0f, 18.0f); placeKnob(5, 1047.0f, 140.0f, 120.0f, 128.0f, 18.0f);
+        placeKnob(6, 927.0f, 324.0f, 120.0f, 146.0f, 20.0f); placeKnob(7, 1047.0f, 324.0f, 120.0f, 146.0f, 20.0f);
+    }
+    void tick() override {
+        followSettings();
+        const auto heard = static_cast<EchoEffect&>(effect).takeHeard();
+        if (heard.seconds > 0.0) { quietTicks = 0; past.add(heard.seconds, heard.peak); } else ++quietTicks;
+        const auto before = live.glow;
+        for (std::size_t i = 0; i < live.glow.size(); ++i) {
+            const bool shown = i == 0 || static_cast<int>(i) <= live.hands.count;
+            const double level = i == 0 ? 1.0 : live.hands.hand[i - 1].level;
+            const float wanted = shown && quietTicks <= patience ? missingtime::glowFor(level * past.heard(static_cast<double>(i) * shownTime * 0.001)) : 0.0f;
+            live.glow[i] = static_cast<float>(settle(live.glow[i], wanted));
+        }
+        if (before != live.glow) redraw(missingtime::clock);
+        followTheme();
+    }
+    int hands() const noexcept { return live.hands.count; }
+    float handGlow(int hand) const noexcept { return live.glow[static_cast<std::size_t>(hand)]; }   // 0 is the sound itself
+private:
+    void followSettings() {
+        const auto s = static_cast<EchoEffect&>(effect).settings();
+        if (s.timeMs == shownTime && s.feedback == shownFeedback) return;
+        shownTime = s.timeMs; shownFeedback = s.feedback;
+        live.hands = missingtime::handsFor(s.timeMs, s.feedback);
+        live.time = effect.parameters.getParameter(echo::time)->getCurrentValueAsText();
+        live.repeats = missingtime::repeatsUntilGone(s.feedback);
+        live.lost = missingtime::lostSeconds(s.timeMs, s.feedback);
+        repaint();
+    }
+    missingtime::Live live;
+    missingtime::Past past;
+    double shownTime{-1.0}, shownFeedback{-1.0};
+    int quietTicks{};
+};
+
 class FrequencyShifterEditor final : public EffectEditor {
 public:
     explicit FrequencyShifterEditor(FrequencyShifterEffect& e) : EffectEditor(e, juce::Colour(0xffb090e0), 480, 220) {
@@ -1603,7 +1674,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
-    if (id == catalog[30].id) return new EchoEditor(static_cast<EchoEffect&>(effect));
+    if (id == catalog[30].id) {
+        if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));
+        return new EchoEditor(static_cast<EchoEffect&>(effect));
+    }
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
     if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
     if (id == catalog[33].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
