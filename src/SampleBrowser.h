@@ -182,7 +182,7 @@ public:
             discoveryHits.clear();
             const auto folderToRescan = resumeFolderScan;
             const bool indexAgain = pendingShowAllIndex;
-            resumeFolderScan = {};
+            resumeFolderScan = juce::File();
             if (libraryView) {
                 // Keep a single pinned place selected across Discover; showLibraryResults()
                 // always resets placeScope to All places. Resume the interrupted index without
@@ -308,7 +308,7 @@ public:
             std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.getFullPathName().compareNatural(b.getFullPathName()) < 0; });
             juce::MessageManager::callAsync([safe, root, cancel, found = std::move(found)]() mutable {
                 if (!safe || cancel->load() || safe->discoverActive) return;
-                safe->resumeFolderScan = {};
+                safe->resumeFolderScan = juce::File();
                 safe->folderRoot = root; safe->files = std::move(found); safe->refreshLibraryCombos(); safe->rebuild();
                 const auto clips = static_cast<int>(std::count_if(safe->files.begin(), safe->files.end(), [](const auto& f) { return mididrag::supported(f); }));
                 safe->setStatus(juce::String(static_cast<int>(safe->files.size()) - clips) + " samples" + (clips > 0 ? " and " + juce::String(clips) + " MIDI clips" : juce::String())
