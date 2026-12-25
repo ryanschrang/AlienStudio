@@ -2,7 +2,7 @@
 // INTEL-01: the optional composition assistant's chord requests (docs/AI_ASSISTANT_PLAN.md). This file builds the one
 // request sent, reads the reply and plans the edit; it opens no connection and stores nothing. The reply is untrusted:
 // every chord is checked and any bad one refuses the whole proposal.
-#include "ChordSuggest.h"
+#include "ChordIdeas.h"
 #include <juce_core/juce_core.h>
 #include <cmath>
 #include <vector>
@@ -35,24 +35,50 @@ inline const char* providerName(Provider p) noexcept { return p == Provider::ant
 
 inline juce::String systemPrompt() {
     return "You suggest chord progressions for a music workstation. Answer only with the requested JSON. "
-           "Number bars from 1 at the start bar given. Chords must not overlap. Keep it musical and concise; "
+           "Number bars from 1 at the start bar given. Chords must not overlap. When the notes played there are listed, "
+           "choose chords that suit them. Keep it musical and concise; "
            "explain your choice in one or two plain sentences, without technical jargon.";
 }
 
 // The request in plain words, from the buttons picked in the window and anything extra typed. Mood and part may be empty.
-inline juce::String composeRequest(const juce::String& mood, const juce::String& part, int bars, const juce::String& extra) {
+// `kept` are the chords the user locked in the last answer.
+inline juce::String composeRequest(const juce::String& mood, const juce::String& part, int bars, const juce::String& extra,
+                                   const std::vector<ProposedChord>& kept = {}) {
     juce::String s;
     s << "Write " << bars << " bars of chords";
     if (part.isNotEmpty()) s << (part == "Intro" ? " for an " : " for a ") << part.toLowerCase();
     s << ".";
     if (mood.isNotEmpty()) s << " Mood: " << mood.toLowerCase() << ".";
+    if (!kept.empty()) {
+        s << " Keep these chords:";
+        for (std::size_t i = 0; i < kept.size(); ++i)
+            s << (i == 0 ? " " : ", ") << timeline::chordRootName(kept[i].root) << " " << timeline::chordQualityName(kept[i].quality) << " in bar " << kept[i].bar;
+        s << ".";
+    }
     if (const auto more = extra.trim(); more.isNotEmpty()) s << " Also: " << more;
     return s.substring(0, maxPromptLength);
 }
 
-// The whole song information a request carries: tempo, time signature, key, the chord track and what was asked. No
-// audio, file names or track names. `startBar` counts from 0.
-inline juce::String summary(const ProjectMusicalScale& scale, const timeline::Timeline& song, std::int64_t startBar, const juce::String& ask) {
+// The answer with the user's locked chords put back where they were: an answered chord gives up the bars they need.
+inline std::vector<ProposedChord> keepLocked(const std::vector<ProposedChord>& answer, const std::vector<ProposedChord>& kept) {
+    auto out = kept;
+    const auto taken = [&](int bar) { return std::any_of(kept.begin(), kept.end(), [bar](const auto& k) { return bar >= k.bar && bar < k.bar + k.bars; }); };
+    for (const auto& c : answer)
+        for (int bar = c.bar; bar < c.bar + c.bars; ++bar) {
+            if (taken(bar)) continue;
+            const int first = bar;
+            while (bar + 1 < c.bar + c.bars && !taken(bar + 1)) ++bar;
+            out.push_back({first, bar - first + 1, c.root, c.quality});
+        }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.bar < b.bar; });
+    return out;
+}
+
+// The whole song information a request carries: tempo, time signature, key, the chord track, the names of the notes
+// played in the bars asked about (`melody`, a set of pitch classes a bar) and what was asked. No audio, file names or
+// track names. `startBar` counts from 0.
+inline juce::String summary(const ProjectMusicalScale& scale, const timeline::Timeline& song, std::int64_t startBar, const juce::String& ask,
+                            const std::vector<std::uint16_t>& melody = {}) {
     juce::String s;
     const auto meter = song.meterMap().meterAtBar(startBar);
     s << "Tempo: " << juce::roundToInt(song.tempo) << " BPM\n"
@@ -70,6 +96,15 @@ inline juce::String summary(const ProjectMusicalScale& scale, const timeline::Ti
         if (++listed > 200) { s << "  (more chords left out)\n"; break; }
         s << "  bar " << juce::String(song.meterMap().barAt(static_cast<double>(c.start)).index + 1) << ": "
           << timeline::chordRootName(c.root) << " " << timeline::chordQualityName(c.quality) << "\n";
+    }
+    if (std::any_of(melody.begin(), melody.end(), [](auto m) { return m != 0; })) {
+        s << "Notes played where the new chords go:\n";
+        for (std::size_t i = 0; i < melody.size(); ++i) {
+            if (melody[i] == 0) continue;
+            s << "  bar " << juce::String(startBar + 1 + static_cast<std::int64_t>(i)) << ":";
+            for (int c = 0; c < 12; ++c) if ((melody[i] >> c) & 1u) s << " " << timeline::chordRootName(c);
+            s << "\n";
+        }
     }
     s << "The new chords start at bar " << juce::String(startBar + 1) << ".\n"
       << "Request: " << ask.trim().substring(0, maxPromptLength) << "\n";
