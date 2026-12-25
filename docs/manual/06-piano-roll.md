@@ -53,7 +53,8 @@ The note tools transform the selected notes. Select the notes or a range, apply 
 - **Stretch** makes the selection longer or shorter.
 - **Pitch mirror** inverts the melody around a pitch.
 - **Velocity ramps** create a gradual change in velocity.
-- **Melody generators** and the bass-line generator create new notes. They can follow the project scale and chord tools.
+- **Melody generators** create new notes. They can follow the project scale and chord tools.
+- **Bass line** writes a bass part from the chords on the Song's chord track. Choose a style: **Quarter notes**, **Root and fifth**, **Eighth notes** or **Walking**, which moves between the root, the fifth and the octave and steps into the next chord. Turn on **Fill before chord changes** to play two eighth notes that lead into each new chord.
 - **Suggest a pattern** lists the generators that fit the clip, each with a short reason. Choose one to open its settings, then apply it. The suggestions are worked out on your computer.
 
 ## Controller lanes

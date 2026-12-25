@@ -1,10 +1,42 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to ba541a32 (December 23, 2026).
-All 872 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 9947a6f7 (December 25, 2026).
+All 904 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-25 | [#1111](https://github.com/ryanschrang/AlienStudio/pull/1111) / 9947a6f7 | claude/intel-01-idea-board |
+| 2026-12-25 | [#1112](https://github.com/ryanschrang/AlienStudio/pull/1112) / e49945ac | FIX: compile the app and tests with GCC on Linux again • claude/festive-johnson-7umosb |
+| 2026-12-25 | [#1113](https://github.com/ryanschrang/AlienStudio/pull/1113) / 6b0a9aae | FX-02: Hollow Moon, a Field Station look for the Reverb • claude/fx-hollow-moon-skin-857977 |
+| 2026-12-25 | [#1110](https://github.com/ryanschrang/AlienStudio/pull/1110) / 4d2c2b42 | Merge remote-tracking branch 'origin/main' into claude/fx-6equj5-skin-bfdf68 • claude/fx-6equj5-skin-bfdf68 |
+| 2026-12-24 | [#1108](https://github.com/ryanschrang/AlienStudio/pull/1108) / 303af904 | FX-02: Alien Echo starts on its settings • claude/fx-echo-start |
+| 2026-12-24 | [#1109](https://github.com/ryanschrang/AlienStudio/pull/1109) / 24c5698c | FX-02: Missing Time, a Field Station look for the Echo • claude/fx-missing-time-skin |
+| 2026-12-24 | [#1107](https://github.com/ryanschrang/AlienStudio/pull/1107) / 11adbfe8 | INTEL-01: hide the empty message box under Settings • claude/intel-01-plain-assistant |
+| 2026-12-24 | [#1103](https://github.com/ryanschrang/AlienStudio/pull/1103) / 575a4ff5 | LIVE-04: give RackIntegrationTests 180 s (Debug CI hit the 60 s limit) • claude/live-04-capacity |
+| 2026-12-24 | [#1106](https://github.com/ryanschrang/AlienStudio/pull/1106) / ee8a226e | INTEL-01: drop the fences from the change note • claude/intel-01-walking-bass |
+| 2026-12-24 | [#1105](https://github.com/ryanschrang/AlienStudio/pull/1105) / 72ee4182 | PLUG-01: drop the fences from the change note • claude/plug-01-engine-ara-tail |
+| 2026-12-24 | [#1104](https://github.com/ryanschrang/AlienStudio/pull/1104) / 5883481a | Merge remote-tracking branch 'origin/main' into claude/fx-silencers-skin • claude/fx-silencers-skin |
+| 2026-12-24 | [#1102](https://github.com/ryanschrang/AlienStudio/pull/1102) / 5ddbee84 | LIVE-04: claim 128 scenes and 4,096 notes a clip • claude/live-04-capacity |
+| 2026-12-24 | [#1101](https://github.com/ryanschrang/AlienStudio/pull/1101) / 86f17ca0 | Merge remote-tracking branch 'origin/main' into claude/req-29-audio-rate • claude/req-29-audio-rate |
+| 2026-12-24 | [#1100](https://github.com/ryanschrang/AlienStudio/pull/1100) / 8d4ea343 | PLAYER-01: kept bass and keys parts follow chord changes (format 160) • claude/player-01-follow |
+| 2026-12-24 | [#1099](https://github.com/ryanschrang/AlienStudio/pull/1099) / 25617e14 | PARITY-38: put the change note under checklist row PLUG-01 • claude/recursing-tharp-a0077c |
+| 2026-12-24 | [#1097](https://github.com/ryanschrang/AlienStudio/pull/1097) / 7d049dfa | PARITY-38: record the in-app ARA check • claude/parity-38-app-check |
+| 2026-12-24 | [#1088](https://github.com/ryanschrang/AlienStudio/pull/1088) / 3b39353c | Show note names on every MIDI block and add a colour per note • claude/note-names-colours |
+| 2026-12-24 | [#1098](https://github.com/ryanschrang/AlienStudio/pull/1098) / fa51726e | Change note: the Export song window was checked by hand • claude/parity-38-export-window |
+| 2026-12-24 | [#1096](https://github.com/ryanschrang/AlienStudio/pull/1096) / 620dc641 | PARITY-42: list the files a merged project cannot find • claude/parity-42-missing-audio |
+| 2026-12-24 | [#1094](https://github.com/ryanschrang/AlienStudio/pull/1094) / 41f3b322 | PLAYER-01: Count the new Tools item in the menu test • claude/player-01-session-players |
+| 2026-12-24 | [#1093](https://github.com/ryanschrang/AlienStudio/pull/1093) / 7ffeb08d | Merge remote-tracking branch 'origin/main' into claude/ext-01-js-scripts • claude/ext-01-js-scripts |
+| 2026-12-23 | [#1095](https://github.com/ryanschrang/AlienStudio/pull/1095) / 71705999 | PARITY-38: file the change note under checklist row PLUG-01 • claude/parity-38-ara-clip-levels |
+| 2026-12-23 | [#1091](https://github.com/ryanschrang/AlienStudio/pull/1091) / b5beac4e | REQ-20: Alien Denoise, a live stock effect that learns a noise • claude/req-20-live-denoise |
+| 2026-12-23 | [#1092](https://github.com/ryanschrang/AlienStudio/pull/1092) / 742d9b39 | CLOUD-01: Keep the newest backup and version when the clock goes back • claude/cloud-01-backup-folder |
+| 2026-12-23 | [#1089](https://github.com/ryanschrang/AlienStudio/pull/1089) / 0cf3c834 | REQ-31: record plugin versions in saved projects and warn on a mismatch • claude/req-31-plugin-versions |
+| 2026-12-23 | [#1090](https://github.com/ryanschrang/AlienStudio/pull/1090) / 66137c6c | REQ-27: note the PR number • claude/req-27-speaker-sets |
+| 2026-12-23 | [#1085](https://github.com/ryanschrang/AlienStudio/pull/1085) / e7efd463 | PARITY-37: Keep scrolling a cable drag that rests at the edge, and update the manual • claude/parity-37-patcher-view-sizing |
+| 2026-12-23 | [#1087](https://github.com/ryanschrang/AlienStudio/pull/1087) / ca2f7935 | T1-04: wait on the stream worker's state in StreamedSessionPlaybackTests • claude/clever-meninsky-b3b7a5 |
+| 2026-12-23 | [#1086](https://github.com/ryanschrang/AlienStudio/pull/1086) / fc7fd17e | PARITY-39: move a note's formants on their own • claude/parity-39-formants |
+| 2026-12-23 | [#1084](https://github.com/ryanschrang/AlienStudio/pull/1084) / a25cc461 | Docs: Patcher view and ARA notes to MIDI • claude/user-docs-patcher-ara |
+| 2026-12-23 | [#1083](https://github.com/ryanschrang/AlienStudio/pull/1083) / 27dc43bf | Fix flaky window-restore check: give layout::Tracker its display source • claude/window-restore-flake |
+| 2026-12-23 | [#1082](https://github.com/ryanschrang/AlienStudio/pull/1082) / 059f9387 | PARITY-42: merge what a save would write, and re-merge safely when saving • claude/parity-42-merge-button |
 | 2026-12-23 | [#1081](https://github.com/ryanschrang/AlienStudio/pull/1081) / ba541a32 | Docs: tempo lane, and screenshots without the on-screen keyboard • claude/user-docs-tempo-lane-screenshots |
 | 2026-12-23 | [#1080](https://github.com/ryanschrang/AlienStudio/pull/1080) / 6aa75d7f | Merge remote-tracking branch 'origin/main' into claude/parity-38-ara-to-midi • claude/parity-38-ara-to-midi |
 | 2026-12-23 | [#1079](https://github.com/ryanschrang/AlienStudio/pull/1079) / de487b91 | PARITY-37: drawn Patcher view • claude/parity-37-patcher-view |
