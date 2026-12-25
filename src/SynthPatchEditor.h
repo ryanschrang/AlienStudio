@@ -1,4 +1,5 @@
 #pragma once
+#include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "UserSynthPatch.h"
 #include "WavetableImport.h"
@@ -64,7 +65,7 @@ public:
             slider.onValueChange = [this, i] {
                 const auto& edited = user_synth::controls[i];
                 preset.patch.*edited.field = sliders[i].getValue();
-                if (onAudition) onAudition(preset.patch, edited.retrigger);
+                changed(edited.retrigger);
             };
             if (!user_synth::isModulationKey(control.key)) addAndMakeVisible(labels[i]);
             addAndMakeVisible(slider);
@@ -84,7 +85,7 @@ public:
                 const auto& edited = user_synth::intControls[i];
                 preset.patch.*edited.field = choices[i].getSelectedId() - 1 + edited.min;
                 if (std::string_view(edited.key) == "fmAlgorithm") listOperators();   // 4 or 6 operators
-                if (onAudition) onAudition(preset.patch, true);
+                changed(true);
             };
             if (!inMatrix) addAndMakeVisible(choiceLabels[i]);
             addAndMakeVisible(box);
@@ -107,7 +108,7 @@ public:
                 slider.setTooltip("Retriggers the audition note to hear this change.");
                 slider.onValueChange = [this, k] {
                     preset.patch.addLevels[k] = static_cast<float>(levelSliders[k].getValue());
-                    if (onAudition) onAudition(preset.patch, true);
+                    changed(true);
                 };
                 addAndMakeVisible(levelLabels[k]);
                 addAndMakeVisible(slider);
@@ -153,7 +154,7 @@ public:
                 slider.setTooltip("Retriggers the audition note to hear this change.");
                 slider.onValueChange = [this, k] {
                     preset.patch.fmOps[static_cast<std::size_t>(shownOperator)].*user_synth::operatorControls[k].field = operatorSliders[k].getValue();
-                    if (onAudition) onAudition(preset.patch, true);
+                    changed(true);
                 };
                 addAndMakeVisible(operatorLabels[k]);
                 addAndMakeVisible(slider);
@@ -176,11 +177,18 @@ public:
             if (!user_synth::valid(preset)) { showStatus("Enter a preset name."); return; }
             showStatus(onSave && onSave(preset) ? "Preset saved." : "Could not save this preset.");
         };
-        setSize(460, visibleRows * 34 + 82 + tableHeight);
+        if (auto page = ui::stationFaces ? stationPage(preset.patch) : nullptr) wear(std::move(page));
+        else setSize(460, visibleRows * 34 + 82 + tableHeight);
     }
     ~SynthPatchEditor() override { if (onStop) onStop(); }
 
+    void paint(juce::Graphics& g) override { if (face) face->paint(g); }
+    void lookAndFeelChanged() override { if (face) face->followTheme(); }
+    // The Field Station case round this window's controls, or null in the standard window.
+    synthstation::Desk* desk() noexcept { return face.get(); }
+
     void resized() override {
+        if (face) { face->resized(); return; }
         auto area = getLocalBounds().reduced(12);
         for (std::size_t i = 0; i < sliders.size(); ++i) {
             if (!sliders[i].isVisible() || user_synth::isModulationKey(user_synth::controls[i].key)) continue;
@@ -273,6 +281,30 @@ public:
     HarmonicBars& harmonicBars() noexcept { return bars; }
 
 private:
+    // The Field Station page for a sound, or null for one that has none yet and keeps the standard window.
+    static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
+        switch (patch.waveform) {
+            case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            default: return nullptr;
+        }
+    }
+    // Puts the controls made above into the Field Station case, in place of the rows of the standard window.
+    void wear(std::unique_ptr<synthstation::Page> page) {
+        face = std::make_unique<synthstation::Desk>(*this, preset.patch);
+        for (std::size_t i = 0; i < sliders.size(); ++i) if (sliders[i].isVisible()) face->add(user_synth::controls[i], sliders[i]);
+        for (std::size_t i = 0; i < choices.size(); ++i) if (choices[i].isVisible()) face->add(user_synth::intControls[i].key, choices[i]);
+        face->add("name", name); face->add("audition", preview); face->add("save", saveButton); face->add("status", status);
+        const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
+        hide(labels); hide(choiceLabels); hide(matrixLabels);
+        setOpaque(true);
+        face->show(std::move(page));
+        const auto size = synthstation::DeskBoard::sizeFor(synthstation::DeskBoard::scaleFor(stock::station::Board::screenArea()));
+        setSize(size.x, size.y);
+    }
+    void changed(bool retrigger) {
+        if (face) face->settingChanged();
+        if (onAudition) onAudition(preset.patch, retrigger);
+    }
     void chooseWavetable() {
         chooser = std::make_shared<juce::FileChooser>("Import a wavetable", juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
         juce::Component::SafePointer<SynthPatchEditor> self(this);
@@ -303,14 +335,14 @@ private:
         if (slot == 0) { showStatus("There is no room for another wavetable in this session."); return false; }
         preset.patch.wtUser = slot;
         updateTableLabel();
-        if (onAudition) onAudition(preset.patch, true);
+        changed(true);
         return true;
     }
     void useBuiltIn() {
         preset.patch.wtUser = 0;
         working.fill(0.0f); working[0] = 1.0f; workingFrames = 1; shownFrame = 0;
         showFrame(); updateTableLabel();
-        if (onAudition) onAudition(preset.patch, true);
+        changed(true);
     }
     void addFrame() {
         if (workingFrames >= wavetable::userMaxFrames) { showStatus("A wavetable has at most 8 frames."); return; }
@@ -374,6 +406,7 @@ private:
     Audition onAudition;
     Save onSave;
     std::function<void()> onStop;
+    std::unique_ptr<synthstation::Desk> face;   // before the controls: they use its looks until they are gone
     std::array<juce::Slider, user_synth::controls.size()> sliders;
     std::array<juce::Label, user_synth::controls.size()> labels;
     std::array<juce::ComboBox, user_synth::intControls.size()> choices;

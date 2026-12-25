@@ -140,15 +140,9 @@ inline void paintHead(juce::Graphics& g, float x, float y, float size, juce::Col
     g.fillPath(eye, at);
 }
 
-// The whole metal body: frame, header with badge and title, and the emblem at the foot.
-inline void paintBody(juce::Graphics& g, const juce::String& effectName, const juce::String& faceName, juce::Colour lamp) {
+// What every header holds: the badge, and the name in raised letters round `middle` with a rule each side of the face's name.
+inline void paintNameplate(juce::Graphics& g, const juce::String& effectName, const juce::String& faceName, juce::Colour lamp, float middle = 600.0f) {
     using namespace ui::colours;
-    const auto black = juce::Colours::black;
-    const float depth = darkTheme() ? 0.38f : 0.14f;
-    g.fillAll(mixed(window, black, darkTheme() ? 0.7f : 0.3f));
-    paintPlate(g, cut({4.0f, 4.0f, 1192.0f, 712.0f}, 30.0f), mixed(surface, hover, 0.1f), mixed(surface, black, depth));
-    paintPlate(g, cut({16.0f, 14.0f, 1168.0f, 74.0f}, Corners{24.0f, 24.0f, 12.0f, 12.0f}));
-
     juce::Path badge;
     badge.addPolygon({68.0f, 51.5f}, 6, 35.0f);
     glow(g, badge, accent, 0.05f, 16.0f);
@@ -164,14 +158,25 @@ inline void paintBody(juce::Graphics& g, const juce::String& effectName, const j
     juce::Path letters;
     title.createPath(letters);
     letters.applyTransform(juce::AffineTransform::scale(juce::jmin(1.2f, 560.0f / box.getWidth()), 1.0f)
-                               .translated(600.0f - box.getCentreX() * juce::jmin(1.2f, 560.0f / box.getWidth()), 56.0f));
+                               .translated(middle - box.getCentreX() * juce::jmin(1.2f, 560.0f / box.getWidth()), 56.0f));
     if (darkTheme()) glow(g, letters, lamp, 0.03f, 18.0f);
     g.setColour(text);
     g.fillPath(letters);
     const auto side = juce::GlyphArrangement::getStringWidth(lettering(17.0f, false, 0.24f), faceName.toUpperCase()) * 0.5f + 18.0f;
     g.setColour(readable(lamp, plate()).withAlpha(0.8f));
-    g.fillRect(600.0f - side - 68.0f, 72.0f, 68.0f, 2.0f);
-    g.fillRect(600.0f + side, 72.0f, 68.0f, 2.0f);
+    g.fillRect(middle - side - 68.0f, 72.0f, 68.0f, 2.0f);
+    g.fillRect(middle + side, 72.0f, 68.0f, 2.0f);
+}
+// The whole metal body: frame, header with badge and title, and the emblem at the foot.
+inline void paintBody(juce::Graphics& g, const juce::String& effectName, const juce::String& faceName, juce::Colour lamp) {
+    using namespace ui::colours;
+    const auto black = juce::Colours::black;
+    const float depth = darkTheme() ? 0.38f : 0.14f;
+    g.fillAll(mixed(window, black, darkTheme() ? 0.7f : 0.3f));
+    paintPlate(g, cut({4.0f, 4.0f, 1192.0f, 712.0f}, 30.0f), mixed(surface, hover, 0.1f), mixed(surface, black, depth));
+    paintPlate(g, cut({16.0f, 14.0f, 1168.0f, 74.0f}, Corners{24.0f, 24.0f, 12.0f, 12.0f}));
+
+    paintNameplate(g, effectName, faceName, lamp);
 
     for (const float s : {-1.0f, 1.0f})
         for (int i = 0; i < 4; ++i) {
@@ -268,12 +273,19 @@ void paintDisplay(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour left
 
 // ---- Knobs ---------------------------------------------------------------------------------
 // A turned metal cap with a lit ring and tick marks, the control's name under it and its value under that.
-class KnobLook final : public juce::LookAndFeel_V4 {
+class KnobLook : public juce::LookAndFeel_V4 {
 public:
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
         slider.setScrollWheelEnabled(ui::wheelMovesControls);
         return juce::LookAndFeel_V4::getSliderLayout(slider);
     }
+    // A control whose own name is too long for the metal shows its "caption" property instead.
+    static juce::String nameOf(const juce::Slider& slider) { return slider.getProperties().getWithDefault("caption", slider.getName()).toString(); }
+    // The ring's colour: grey for a control marked "asleep", which works but changes nothing as things are set.
+    static juce::Colour lampOf(const juce::Slider& slider) {
+        return slider.getProperties()["asleep"] ? ui::colours::textFaint : slider.findColour(juce::Slider::rotarySliderFillColourId);
+    }
+    static juce::Colour valueColour(const juce::Slider& slider) { return readable(lampOf(slider), plate()); }
     // The height of the lettering for a control's name, for a dial and name drawn in this much room.
     static float nameSize(float width, float height) { return juce::jmin(juce::jmax(14.0f, height * 0.17f) * 0.86f, width * 0.15f); }
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position, float from, float to, juce::Slider& slider) override {
@@ -282,7 +294,7 @@ public:
         const auto name = area.removeFromBottom(nameHeight);
         const float outer = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f, unit = outer / 60.0f;   // drawn for a 120 px dial
         const auto centre = area.getCentre();
-        const auto lamp = slider.findColour(juce::Slider::rotarySliderFillColourId).withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.4f);
+        const auto lamp = lampOf(slider).withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.4f);
         const float angle = from + position * (to - from);
         const bool twoWay = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
         const float start = twoWay ? (from + to) * 0.5f : from, low = juce::jmin(start, angle), high = juce::jmax(start, angle);
@@ -332,13 +344,15 @@ public:
             g.setColour(ui::colours::accent);
             g.drawEllipse(disc(41.0f * unit), 1.5f);
         }
-        write(g, slider.getName().toUpperCase(), name.expanded(8.0f, 0.0f), nameSize(static_cast<float>(width), static_cast<float>(height)),
+        write(g, nameOf(slider).toUpperCase(), name.expanded(8.0f, 0.0f), nameSize(static_cast<float>(width), static_cast<float>(height)),
               slider.isEnabled() ? ui::colours::text : ui::colours::textFaint, juce::Justification::centred, false, 0.08f);
     }
     juce::Label* createSliderTextBox(juce::Slider& slider) override {
-        auto* label = juce::LookAndFeel_V4::createSliderTextBox(slider);
+        return dressValue(juce::LookAndFeel_V4::createSliderTextBox(slider), slider);
+    }
+    static juce::Label* dressValue(juce::Label* label, juce::Slider& slider) {
         label->setFont(lettering(static_cast<float>(slider.getTextBoxHeight()) * 0.92f, true, 0.02f));
-        label->setColour(juce::Label::textColourId, readable(slider.findColour(juce::Slider::rotarySliderFillColourId), plate()));
+        label->setColour(juce::Label::textColourId, valueColour(slider));
         label->setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
         label->setColour(juce::Label::outlineColourId, juce::Colours::transparentBlack);
         label->setColour(juce::TextEditor::textColourId, ui::colours::text);

@@ -3,9 +3,9 @@ title: Mothership, a Field Station look for the synth editor
 agent: claude
 branch: claude/fx-mothership-skin-74edbb
 status: in-progress
-pr: 
+pr: 1123
 cloud-agent: 
-files: src/SynthStation.h, src/MothershipSkin.h, src/SynthPatchEditor.h, src/PresetBrowser.h, src/FieldStation.h (small), src/StudioTheme.h (one word), src/UiLocale.h (one text), tests/PresetBrowserTests.h, docs/manual/04-interface.md, docs/manual/13-plugins.md
+files: src/FieldStationSynth.h, src/MothershipSkin.h, src/SynthPatchEditor.h, src/PresetBrowser.h, src/FieldStation.h (small), src/StudioTheme.h (one word), src/UiLocale.h (one text), tests/PresetBrowserTests.h, docs/manual/04-interface.md, docs/manual/13-plugins.md
 format-bump: none
 depends-on: none
 blocked-by: none

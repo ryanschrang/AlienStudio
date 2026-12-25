@@ -14,6 +14,8 @@ Open the **Devices** panel (`Shift+Tab`) to browse the factory sounds of the bui
 
 **Edit synth** opens the controls of the selected sound. Every control auditions as you change it, and **Save** keeps the sound in your preset library.
 
+Sine, saw and square sounds have a second look for this window, called **Mothership**. To use it, turn on the Field Station look in the **Appearance** settings (see Section 4.9).
+
 - Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
 - An additive sound has a drawbar slider for each of its first eight harmonics.
 - An operator FM sound combines four or six sine waves, called operators. See the next section.
