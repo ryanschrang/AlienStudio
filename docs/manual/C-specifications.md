@@ -8,6 +8,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | --- | --- |
 | Session tracks | 32 |
 | Session scenes | 128 |
+| MIDI notes per clip | 4,096 |
 | Return tracks | 8 (a new project starts with 4) |
 | Group buses | 8 |
 | VCAs | 8 |
@@ -65,6 +66,10 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
 - The chord assistant's own ideas have passed automated tests but have not been judged by ear. Its online part has not yet been used with a live request to either provider.
 - The parts that session players write have passed automated tests but have not been judged by ear.
+- Alien Denoise, formant moves in note-pitch editing, the audio-rate LFO, the Walking bass style and its fills, and the Alien Echo's start on its settings have passed automated tests but have not been checked by ear.
+- The backup folder has not been tried with a synced folder, a network share or a USB drive. The Merge window has not been tried on real projects from two computers.
+- Plugin version warnings have not been checked with real plugins. Switching to a second pair of speakers has not been tried on an interface with four outputs.
+- Crossfades between clips that an ARA plugin renders have been tested with the ARA test plugin only.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
 - A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.

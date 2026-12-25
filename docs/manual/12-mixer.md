@@ -170,6 +170,8 @@ Each macro can also move by itself. In the **Plugins** workspace, click a macro'
 
 To move a single parameter without mapping it first, choose **Move one parameter with the LFO** or **Move one parameter with a follower**. You can also move a control in a plugin's window, open the variations menu beside the macros and choose **Modulate**. Alien Studio attaches a free macro to that control.
 
+A free-running LFO can run fast enough to change the tone of a sound. In the macro menu, open **LFO** and choose **Audio rate**. The **Rate** list then goes up to 1000 Hz. Each plugin decides how smoothly it takes such fast changes, and they use more processing power. **Audio rate** is not used while the LFO is **Synced to the tempo**.
+
 An envelope follower turns the level of an audio signal into a modulation source. In the macro menu, open **Envelope follower** and choose the track with **Follow track**, or a return or the Master with **Follow return or master**. Then choose a **Response curve** (five shapes, from Square to Square root) and a **Threshold** (Off, 5%, 10%, 25% or 50%). Play an audio loop and listen to the modulation.
 
 ## Linked parameters

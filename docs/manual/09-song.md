@@ -239,7 +239,8 @@ Then click **Ask online AI**. The answer appears as the **Online** row, and you 
 2. Choose the **Player** and the **Style**: Pop, Rock, Hip-hop, House, Jazz or Ballad.
 3. In **Play in**, choose the song loop, the whole song or one section.
 4. In **Track**, choose **A new track**, or a track that is empty in that range. A new track gets a sound that suits the style. A new drum track gets a drum kit.
-5. Click **Add to Song**. Change the settings if you like, then click **Another take** to replace that part with a different performance.
+5. To make the part strike where another track's notes start, choose that track in **Follow**. Leave it on **The chord track only** otherwise.
+6. Click **Add to Song**. Change the settings if you like, then click **Another take** to replace that part with a different performance.
 
 | Control | What it does |
 | --- | --- |
@@ -248,7 +249,11 @@ Then click **Ask online AI**. The answer appears as the **Online** row, and you 
 | **Swing** | Delays every second eighth note, or sixteenth note in Hip-hop and House. 100% is a full triplet swing. Each style starts at its usual value. |
 | **Drum fills** | Plays a fill in the last beat of every 2, 4 or 8 bars, and before each new section. |
 
-Bass and keys rest where there is no chord. The results are ordinary MIDI clips, so you can edit them in the Piano Roll. If you change the chords later, click **Another take** to follow them. Each click is one Undo step.
+Bass and keys rest where there is no chord. The results are ordinary MIDI clips, so you can edit them in the Piano Roll. Each click is one Undo step.
+
+A bass or keys part keeps up with your chords while **Keep following the chords** is on, as it is to begin with. When you edit a chord on the chord track, the part is rewritten to fit, in the same Undo step. This stops for a part once you edit its clips by hand, so your own changes are never overwritten. Then click **Another take** to follow new chords.
+
+> **Note:** Only chord edits rewrite a part. Moving a section, changing the time signature or editing the track a player follows does not. A part that follows another track keeps that track's timing, so **Swing** does not apply to it.
 
 > **Note:** On a track of your own, the drummer uses the General MIDI drum notes. In a drum kit these are pads 1 (kick), 3 (snare), 7 (closed hat) and 11 (open hat), and so on.
 
