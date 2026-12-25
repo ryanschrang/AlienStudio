@@ -32,9 +32,29 @@ static void assistantPanelTests() {
     auto* result = dynamic_cast<juce::TextEditor*>(child("Assistant proposal"));
     const auto click = [](juce::Button* b) { b->triggerClick(); pump(30); };
     require(!enable->getToggleState() && !send->isEnabled() && !prompt->isEnabled(), "off by default");
+    require(key->isVisible() && !send->isVisible(), "Settings is open until the assistant is ready");
     click(enable);
     key->setText("test-key"); click(dynamic_cast<juce::Button*>(child("Save assistant key")));
     require(stored == "test-key" && key->getText().isEmpty() && !file.loadFileAsString().contains("test-key"), "the key goes to the store, not the settings file");
+    require(!key->isVisible() && send->isVisible(), "saving the key closes Settings");
+    require(send->isEnabled(), "buttons alone make a request: nothing has to be typed");
+    auto* happy = dynamic_cast<juce::Button*>(child("Assistant mood Happy"));
+    auto* sad = dynamic_cast<juce::Button*>(child("Assistant mood Sad"));
+    click(sad); click(happy);
+    require(happy->getToggleState() && !sad->getToggleState(), "one mood at a time");
+    click(dynamic_cast<juce::Button*>(child("Assistant part Chorus")));
+    click(dynamic_cast<juce::Button*>(child("Assistant length 4")));
+    require(shown->getText().contains("Write 4 bars of chords for a chorus. Mood: happy.") && !shown->getText().contains("JSON"), "the choices are shared, in plain words");
+    click(happy);
+    require(!shown->getText().contains("Mood:"), "a mood can be unpicked");
+    require(!shown->isVisible(), "What gets shared starts closed");
+    click(dynamic_cast<juce::Button*>(child("Assistant shared toggle")));
+    require(shown->isVisible(), "and opens");
+    {
+        assistant::Panel again(host, file);
+        for (auto* component : again.getChildren())
+            if (component->getName() == "Assistant API key") require(!component->isVisible(), "Settings stays closed once ready");
+    }
     prompt->setText("two bars", juce::sendNotificationSync); pump(20);
     require(send->isEnabled() && sends == 0 && shown->getText().contains("two bars") && shown->getText().contains("Chord track:"), "the user sees what will be sent first");
     click(send);
