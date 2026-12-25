@@ -42,6 +42,29 @@ Also load the Alien Studio project skill (`.opencode/skills/alien-studio` or
 - On pause, blocker, or handoff, update `.shared-context/progress/` (and a PR
   comment if helpful). See `references/status-schema.md`.
 
+## Several sessions at once
+
+Writing code runs in parallel; compiling does not. Two builds at once have
+frozen the shared PC and failed with file-lock errors.
+
+- One worktree, one branch and one claimed ID per session. Never share a
+  checkout between two sessions that write.
+- Pick items whose file sets are mostly disjoint. Two open PRs must not both
+  need a format bump or both append to the same hot file (list above); run
+  those one after the other.
+- Build and test only through `tools/agent_build.sh`, from the worktree root:
+  `setup` once, then `test <TestProgram>...` or `build <Target>...`. It hands
+  out turns in arrival order, one target per turn, at one compile job, and
+  waits for any build started outside it. `status` shows who has the turn.
+  Start it in the background and keep writing or reading code while it waits.
+- Ask for the smallest set of targets that covers the change. A full app build
+  holds everyone else's tests back for one target at a time, so leave it until
+  the tests pass.
+- Anything else that loads the PC for minutes (a whole test suite, an installer
+  build) goes through `tools/agent_build.sh run -- <command>`.
+- The shared test build folder `build-test/current` holds one build. Read its
+  `BUILD.txt` before replacing it, and say in your report whose build you replaced.
+
 ## Finishing or releasing
 
 - Fill Verified / Not verified / Test steps in the PR template.
