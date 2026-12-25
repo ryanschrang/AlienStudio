@@ -5,6 +5,7 @@
 #include "PianoRollSequence.h"
 #include "Timeline.h"
 #include "TrackRegistry.h"
+#include "VoiceLeading.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -315,32 +316,8 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
     }
 }
 
-// The voicing nearest to the one before it, so the hand moves as little as it can.
 inline ChordPitches voicing(const timeline::SongChord& chord, const ChordPitches& before) noexcept {
-    ChordPitches best;
-    double bestCost = std::numeric_limits<double>::max();
-    const auto count = tones(chord, 60).count;
-    for (int octave = 48; octave <= 72; octave += 12)
-        for (std::size_t inversion = 0; inversion < count; ++inversion) {
-            ChordStampSettings stamp;
-            stamp.root = octave + chord.root;
-            stamp.type = chord.quality;
-            stamp.inversion = static_cast<int>(inversion);
-            const auto candidate = chordPitches(stamp);
-            if (candidate.count == 0) continue;
-            double middle = 0.0, cost = 0.0;
-            for (std::size_t i = 0; i < candidate.count; ++i) middle += candidate.values[i];
-            middle /= static_cast<double>(candidate.count);
-            for (std::size_t i = 0; before.count > 0 && i < candidate.count; ++i) {
-                int nearest = 127;
-                for (std::size_t j = 0; j < before.count; ++j) nearest = std::min(nearest, std::abs(candidate.values[i] - before.values[j]));
-                cost += nearest;
-            }
-            // Around E4: a pull that keeps a long progression from drifting up or down the keyboard.
-            cost += std::abs(middle - 64.0) * (before.count == 0 ? 1.0 : 0.35);
-            if (cost < bestCost) { bestCost = cost; best = candidate; }
-        }
-    return best;
+    return nearestVoicing(chord.root, chord.quality, before);
 }
 
 inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords, const std::vector<ChordPitches>& voices,

@@ -193,23 +193,43 @@ Each suggestion shows a short reason. The suggestions use the key of the project
 
 ### The chord assistant
 
-**Tools › Chord assistant...** asks an online AI service for a chord progression. You pick what you want with buttons. It is optional and off by default.
+**Tools › Chord assistant...** gives you three chord progressions as soon as it opens. They are worked out on your computer from built-in music rules, so you need no account and nothing is sent anywhere.
 
-Set it up once. The window opens on **Settings** until this is done:
+- **Safe** uses plain chords from the key of your song.
+- **Colour** uses richer chords from the same key.
+- **Bold** adds at least one chord from outside the key, for surprise.
+
+To use them:
+
+1. Pick a **Part**, a **Mood** and a **Length** if you like. The rows change to suit. A chorus tends to start on the home chord, and a verse tends to end on a chord that leads onward.
+2. Choose where the chords go in **Start**: the Song loop, after the last chord, or a section.
+3. Choose the track to hear them on in **Hear on**. The list leaves out drum tracks and frozen tracks.
+4. Click a chord to hear it, or click **Play** to hear the whole row. The window makes no sound while the song is playing.
+5. Click **Add to song** on the row you want. It goes on the chord track and replaces any chords in its way. One Undo removes it.
+
+Your song does not change until you click **Add to song**.
+
+To shape a row, click a chord and read the line below the rows. It says why the chord is there and how many of the melody's notes it holds. Then:
+
+- Click **Lock** to keep the chord.
+- Click **Swap** to choose another chord for that bar. A swapped chord is locked.
+- Click **More ideas** to write new chords everywhere except the locked ones.
+
+The rows use the project key. If you have not set one, the key is read from the chord track, or from the notes in your clips. The top of the window shows which key is used. Muted clips and drum tracks are ignored.
+
+> **Note:** The window plays each chord close to the one before, as a keyboard player would. **Create MIDI clip** on a chord uses its plain form, so that clip can sound a little different.
+
+#### Ask an online AI
+
+An online AI service can add a fourth row. This is optional and off by default. Set it up once under **Settings**:
 
 1. Turn on **Use an online assistant**.
 2. Choose the **Service**. Make a key on that provider's website. A key is like a password for your account there, and the provider can charge you for each request.
 3. Paste the key and click **Save key**. The key is stored in Windows Credential Manager, never in a project. For OpenAI, also type a **Model** name.
 
-Then ask for chords:
+Then click **Ask online AI**. The answer appears as the **Online** row, and you can hear it, lock its chords, swap them and add it like the others. If you ask again, its locked chords stay.
 
-1. Pick a **Mood** and a **Part** if you like, and a **Length**. Type anything else you want, or leave it empty.
-2. Click **Suggest chords**.
-3. Read the chords, then click **Add to song** to put them on the chord track, or **Discard** to leave the song unchanged.
-
-The chords start at the bar where the Song loop starts. One Undo removes them.
-
-> **Note:** Click **What gets shared** to see the details sent: your choices and the song's tempo, time signature, key and chord track. Fixed instructions are also sent so the reply can be read as chords. No audio, file names or track names are sent, and nothing is sent until you click **Suggest chords**.
+> **Note:** Click **What gets shared** to see the details sent: your choices, your locked online chords, the song's tempo, time signature, key and chord track, and the names of the notes played in each bar you are asking about. Fixed instructions are also sent so the reply can be read as chords. No audio, file names or track names are sent, and nothing is sent until you click **Ask online AI**.
 
 ## Session players
 

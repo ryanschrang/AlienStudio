@@ -524,6 +524,7 @@ public:
         // The DJ window and audio use the module; they go before it does.
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
         if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
+        if (chordAssistantWindow != nullptr) delete chordAssistantWindow.getComponent();   // so does this one's
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
         audio.removeAudioCallback(&engine);
@@ -3255,13 +3256,14 @@ private:
         oscFeedbackSnapshot.bpm = bpm;
     }
 
-    // INTEL-01: the optional online chord assistant; off until the user turns it on.
+    // INTEL-01: the chord idea board, with an optional online assistant that is off until the user turns it on.
     void showChordAssistant() {
         if (projectBusy || activeCapture) return;
         if (chordAssistantWindow != nullptr) { chordAssistantWindow->toFront(true); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
         auto* panel = new alien::assistant::Panel(
-            alien::assistant::projectHost(controller, [safe] { if (safe != nullptr) safe->timelineView.refresh(); }),
+            alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
+                [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }),
             juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Assistant.json"));
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);

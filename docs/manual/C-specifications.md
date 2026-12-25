@@ -63,7 +63,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - ARA hosting has been tested with the ARA test plugin, not with a commercial one such as a pitch editor. Turning a plugin's notes into a MIDI track has been tested with automated tests only.
 - Video playback and video export have not yet been run on a Windows computer. Check an exported file from start to end before you deliver it.
 - The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
-- The chord assistant has not yet been used with a live request to either provider.
+- The chord assistant's own ideas have passed automated tests but have not been judged by ear. Its online part has not yet been used with a live request to either provider.
 - The parts that session players write have passed automated tests but have not been judged by ear.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
 - A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.

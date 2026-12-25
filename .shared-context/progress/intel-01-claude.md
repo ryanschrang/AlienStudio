@@ -1,14 +1,14 @@
 id: INTEL-01
-title: Chord and pattern suggestions (offline, plus an optional assistant)
+title: Chord assistant idea board
 agent: claude
-branch: claude/intel-01-suggestions
-status: in-progress
-pr: 1064
+branch: claude/intel-01-idea-board
+status: review
+pr: 1111
 cloud-agent: 
-files: src/ChordSuggest.h, src/PatternSuggest.h, src/Assistant*.h, src/PianoRollEditor.h, src/TimelineView.h, tests, CMakeLists.txt
+files: src/ChordIdeas.h, src/ChordAudition.h, src/VoiceLeading.h, src/ChordIdeaRow.h, src/Assistant*.h, src/ChordSuggest.h, src/SessionPlayer.h, src/MainComponent.h, tests, CMakeLists.txt, docs/manual
 format-bump: none
 depends-on: none
 blocked-by: none
-next: offline suggestions, then the assistant
-updated: 2026-12-23T00:00:00Z
+next: merge when the Debug build is green
+updated: 2026-12-25T01:12:00-05:00
 notes: Does not change the project format.

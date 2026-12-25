@@ -43,6 +43,10 @@ void requestTests() {
     require(summary.contains("Key: C major") && summary.contains("Tempo: 96") && summary.contains("Time signature: 4/4"), "the summary names key, tempo and meter");
     require(summary.contains("bar 5: G Dominant 7") && summary.contains("start at bar 5") && summary.contains("a lift for the chorus"), "and the chord track, the start and the request");
 
+    require(!summary.contains("Notes played"), "no melody, no line about one");
+    const auto sung = assistant::summary(c, song(), 4, "a lift", {std::uint16_t{0b10010001}, 0, std::uint16_t{0b100}});
+    require(sung.contains("  bar 5: C E G\n") && sung.contains("  bar 7: D\n") && !sung.contains("bar 6:"), "the notes in each bar are named, empty bars are not");
+
     const juce::String key = "sk-test-not-a-real-key";
     const assistant::Settings claude{assistant::Provider::anthropic, "claude-opus-5-6"};
     const auto request = assistant::buildRequest(claude, key, summary);
@@ -107,6 +111,16 @@ void composeTests() {
     require(!assistant::systemPrompt().isEmpty() && assistant::systemPrompt().contains("jargon"), "the explanation is asked for in plain words");
 }
 
+void keepTests() {
+    const std::vector<assistant::ProposedChord> kept{{3, 1, 7, ChordType::major}};
+    require(assistant::composeRequest("", "", 4, "and slow", kept) == "Write 4 bars of chords. Keep these chords: G Major in bar 3. Also: and slow", "locked chords are asked for");
+    const auto out = assistant::keepLocked({{1, 2, 0, ChordType::major}, {3, 2, 5, ChordType::major}}, kept);
+    require(out.size() == 3 && out[0].bars == 2 && out[1].bar == 3 && out[1].root == 7 && out[2].bar == 4 && out[2].bars == 1 && out[2].root == 5,
+            "and stay even when the answer ignores them");
+    const auto split = assistant::keepLocked({{1, 4, 0, ChordType::major}}, {{2, 1, 7, ChordType::major}});
+    require(split.size() == 3 && split[0].bars == 1 && split[2].bar == 3 && split[2].bars == 2, "a long chord is split around one");
+}
+
 void errorTests() {
     const assistant::Settings claude{assistant::Provider::anthropic, "claude-opus-5-6"};
     const auto say = [&](int status, const char* body) { return assistant::parseReply(claude, status, body).error; };
@@ -136,6 +150,7 @@ int main() {
     requestTests();
     replyTests();
     composeTests();
+    keepTests();
     errorTests();
     planTests();
     std::cout << "AssistantTests passed\n";
