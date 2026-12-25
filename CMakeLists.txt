@@ -247,6 +247,9 @@ if(BUILD_TESTING)
     add_executable(TapTempoTests tests/TapTempoTests.cpp)
     target_include_directories(TapTempoTests PRIVATE src)
     add_test(NAME TapTempoTests COMMAND TapTempoTests)
+    add_executable(ViewRegistryTests tests/ViewRegistryTests.cpp)
+    target_include_directories(ViewRegistryTests PRIVATE src)
+    add_test(NAME ViewRegistryTests COMMAND ViewRegistryTests)
 
     set_tests_properties(RecordingQueueTests PROPERTIES TIMEOUT 30)
     add_executable(MidiInputTests tests/MidiInputTests.cpp)
@@ -715,6 +718,18 @@ if(BUILD_TESTING)
     target_link_libraries(PianoRollKeyboardTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME PianoRollKeyboardTests COMMAND PianoRollKeyboardTests)
+
+    # UISCALE-03: what the custom-painted editors (timeline, piano roll, channel rack grid, step note grid) tell a screen reader.
+    add_executable(AccessibleCanvasTests tests/AccessibleCanvasTests.cpp)
+    target_include_directories(AccessibleCanvasTests PRIVATE src tests)
+    target_compile_definitions(AccessibleCanvasTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
+    target_link_libraries(AccessibleCanvasTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # It holds engines, controllers and whole views; a Debug build overflows Windows' default 1 MB stack.
+    target_link_options(AccessibleCanvasTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME AccessibleCanvasTests COMMAND AccessibleCanvasTests)
+    set_tests_properties(AccessibleCanvasTests PROPERTIES TIMEOUT 120)
 
     # Piano-roll pitch rows (PROD-06 part 2): All / Used / Scale rows, scale shading, gestures on hidden rows.
     add_executable(PianoRollPitchViewTests tests/PianoRollPitchViewTests.cpp)
@@ -1290,6 +1305,7 @@ endif()
 # they link AlienCore; otherwise each builds those sources with its own JUCE settings.
 if(BUILD_TESTING)
     set(ALIEN_PROJECT_CONTROLLER_TESTS
+        AccessibleCanvasTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
@@ -1317,6 +1333,7 @@ endif()
 # A new test that fails to link with undefined ToneEngine, RackPlayer or SessionProject functions belongs in one of these lists.
 if(BUILD_TESTING)
     set(ALIEN_TONE_ENGINE_TESTS
+        AccessibleCanvasTests
         ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
@@ -1369,6 +1386,7 @@ endif()
 set(ALIEN_HEAVY_TEST_LANES 0 CACHE STRING "At most this many ProjectController tests compile at once (0 = no limit)")
 if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
     set(alien_heavy_tests
+        AccessibleCanvasTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests

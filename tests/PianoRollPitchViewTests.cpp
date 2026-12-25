@@ -76,7 +76,7 @@ static void namesAndColours() {
     std::puts("PASS: note names and note colours");
 }
 
-static void views() {
+static void pitchViews() {
     PianoRollEditor editor;
     editor.setSize(900, 520);
     PianoRollPattern p; p.loopSteps = 16;
@@ -378,7 +378,7 @@ static void stepRecording() {
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
-    views();
+    pitchViews();
     namesAndColours();
     gestures(); controllerDrag();
     arrows();

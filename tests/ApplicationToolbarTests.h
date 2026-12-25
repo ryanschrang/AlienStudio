@@ -35,12 +35,15 @@ static void applicationToolbarChecks() {
     commands.clear();toolbar.menuItemSelected(Menu::exportMidi,0);
     require(commands==std::vector<int>{Menu::exportMidi},"MIDI export command dispatches");
     commands.clear();
-    state.view=5;state.metronome=true;state.songMode=true;
-    require(entry(2,Menu::viewBase+5).isTicked&&!entry(2,Menu::viewBase+2).isTicked,"View reflects active Song tab");
+    state.view=alien::views::song;state.metronome=true;state.songMode=true;
+    require(entry(2,Menu::commandForView(alien::views::song)).isTicked&&!entry(2,Menu::commandForView(alien::views::session)).isTicked,"View reflects active Song tab");
+    require(Menu::commandForView(alien::views::song)==Menu::viewBase+5&&Menu::viewForCommand(Menu::viewBase+8)==alien::views::rack
+            &&Menu::viewForCommand(Menu::viewBase+9).empty()&&Menu::viewForCommand(Menu::devices).empty()&&Menu::commandForView("nowhere")==0,
+            "View menu commands map to view ids and back, in the order the menu always had");
     require(entry(3,Menu::metronome).isTicked&&entry(3,Menu::songMode).isTicked,"transport toggles reflect live state");
     state.deviceView=true;state.keyboardVisible=false;
     require(!entry(2,Menu::detachView).isEnabled,"Devices page is not a detachable editor tab");
-    require(entry(2,Menu::devices).isTicked&&!entry(2,Menu::viewBase+5).isTicked&&!entry(2,Menu::keyboard).isTicked,"devices and hidden keyboard reflected independently");
+    require(entry(2,Menu::devices).isTicked&&!entry(2,Menu::commandForView(alien::views::song)).isTicked&&!entry(2,Menu::keyboard).isTicked,"devices and hidden keyboard reflected independently");
     state.playing=true;state.recording=true;
     require(entry(3,Menu::playStop).text=="Stop playback"&&entry(3,Menu::record).text=="Stop recording","transport command labels match playback and recording");
     require(!entry(4,Menu::audioSettings).isEnabled&&!entry(0,Menu::newProject).isEnabled,"recording blocks device changes and project replacement");
@@ -287,8 +290,8 @@ static void applicationToolbarChecks() {
     require(commands==std::vector<int>{Menu::audioSettings,Menu::midiSettings},"quick-access buttons dispatch settings commands");
     require(piano&&!piano->getToggleState(),"piano icon starts unlit while piano is hidden");
     toolbar.onCommand=[&](int id){commands.push_back(id);if(id==Menu::keyboard)state.keyboardVisible=!state.keyboardVisible;toolbar.refreshState();};
-    for(int view=0;view<Menu::viewCount;++view) {
-        state.view=view;state.keyboardVisible=false;toolbar.refreshState();
+    for(const auto& item:Menu::viewMenu) {
+        state.view=item.view;state.keyboardVisible=false;toolbar.refreshState();
         clickButton(*piano);
         require(state.keyboardVisible&&piano->getToggleState()&&entry(2,Menu::keyboard).isTicked,"piano icon reveals panel in every workspace and lights up");
         toolbar.menuItemSelected(Menu::keyboard,2);
@@ -306,7 +309,7 @@ static void renderToolbarPreview(const juce::File& file) {
     shell.setSize(1280,alien::ApplicationToolbar::height+alien::TopBar::height);
     toolbar.setBounds(0,0,1280,alien::ApplicationToolbar::height);
     transport.setBounds(0,alien::ApplicationToolbar::height,1280,alien::TopBar::height);
-    transport.setActiveView(5);transport.setSongMode(true);
+    transport.setActiveView(alien::views::song);transport.setSongMode(true);
     auto image=shell.createComponentSnapshot(shell.getLocalBounds());
     auto output=file.createOutputStream();require(output!=nullptr,"toolbar preview output");
     output->setPosition(0);output->truncate();juce::PNGImageFormat png;
