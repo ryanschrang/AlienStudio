@@ -1,4 +1,5 @@
 #pragma once
+#include "AccessibleCanvas.h"
 #include "VideoExport.h"
 // The Arrangement screen: a horizontal timeline where Session clips (MIDI and
 // audio) and Channel Rack patterns are placed, moved, trimmed, split, copied and
@@ -76,7 +77,7 @@ inline command::Result enableWarp(ProjectController& controller, std::uint32_t i
 }
 } // namespace tlui
 
-class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient {
+class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient, public ui::AccessibleCanvas {
 public:
     static constexpr int headerWidth = 156, markerStripHeight = 20, loopStripHeight = 16, rulerHeight = 24;
     static constexpr int sectionStripHeight = 20, sectionTop = markerStripHeight + loopStripHeight + rulerHeight;
@@ -114,6 +115,7 @@ public:
 
     explicit TimelineCanvas(ProjectController& projectController) : controller(projectController) {
         setName("Arrangement timeline");
+        describeCanvas(*this, "Arrangement timeline");
         setHelpText("Alt-drag an audio clip's body to slip its source without moving its boundaries. "
                     "Drag right to reveal later source audio; drag left to reveal earlier audio. "
                     "Slip is unsnapped. Edges trim and top-corner handles edit fades. Right-click audio for warp markers; drag their bottom handles to retime source audio. "
@@ -2460,7 +2462,22 @@ private:
         return found;
     }
     void say(const juce::String& text) { if (onMessage) onMessage(text); }
-    void stateChanged() { repaint(); if (onStateChanged) onStateChanged(); }
+    void stateChanged() { repaint(); summaryMayHaveChanged(*this); if (onStateChanged) onStateChanged(); }
+public:
+    // ---- screen readers (UISCALE-03) ----
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return makeCanvasHandler(*this); }
+    // "Drums, bar 5.1, 3 clips selected": the focused row, the edit cursor, and what is selected.
+    juce::String accessibleSummary() const override {
+        auto text = laneName(focus) + ", bar " + barBeat(cursor) + ", ";
+        if (const auto* marker = markerById(selectedMarker)) text += "marker " + juce::String::fromUTF8(marker->name.c_str()) + " selected";
+        else text += ui::spokenCount(static_cast<int>(selected.size()), "clip", "clips") + " selected";
+        if (timeSelection) text += ", time selection bar " + barBeat(timeSelection->first) + " to " + barBeat(timeSelection->second);
+        return text;
+    }
+    juce::String accessibleTransientDetail() const override {
+        return playhead >= 0 ? "Playing at bar " + barBeat(playhead) : juce::String();
+    }
+private:
     void notifyView() { if (onViewChanged) onViewChanged(); }
     const timeline::Marker* markerById(std::uint32_t id) const {
         for (const auto& m : committed().markers) if (m.id == id) return &m;

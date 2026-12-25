@@ -44,6 +44,7 @@
 #include "HintBar.h"
 #include "DetachableView.h"
 #include "ViewModes.h"
+#include "ViewRegistry.h"
 #include "ShellPanels.h"
 #include "StudioWidgets.h"
 #include "DrumSamplerPanel.h"
@@ -167,13 +168,13 @@ public:
             return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
         };
 
-        addWorkspace("16-step sequencer", stepsView);
-        addWorkspace("Piano roll", pianoRoll);
-        addWorkspace("Session", sessionView);
-        addWorkspace("Mixer", mixerPanel);
-        addWorkspace("Drums", drumPanel);
-        addWorkspace("Arrangement", timelineView);
-        addWorkspace("Audio lab", audioTools);
+        addWorkspace(alien::views::steps, "16-step sequencer", stepsView);
+        addWorkspace(alien::views::pianoRoll, "Piano roll", pianoRoll);
+        addWorkspace(alien::views::session, "Session", sessionView);
+        addWorkspace(alien::views::mixer, "Mixer", mixerPanel);
+        addWorkspace(alien::views::drums, "Drums", drumPanel);
+        addWorkspace(alien::views::song, "Arrangement", timelineView);
+        addWorkspace(alien::views::audioLab, "Audio lab", audioTools);
         // The Drums page's edits run as commands (ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad).
         alien::command::routeDrumPadEdits(controller);
         alien::command::routeMidiRecordingEdits(controller);
@@ -245,8 +246,8 @@ public:
         audioTools.onSettings = [this] { showAudioSettings(); };
         audioTools.onWarp = [this] { chooseTempoWarp(); };
         audioTools.onRecover = [this] { chooseTakeRecovery(); };
-        addWorkspace("Plugins", pluginPanel);
-        addWorkspace("Channel rack", rackView); // index 8: earlier tab numbers never change
+        addWorkspace(alien::views::plugins, "Plugins", pluginPanel);
+        addWorkspace(alien::views::rack, "Channel rack", rackView);
         rackView.onTitleChanged = [this] { updateEditorTitle(); };
         rackView.rackGrid().onOpenPianoRoll = [this](int channel) { openRackChannel(channel); };
         // A channel can be played by any scanned VST3 instrument (T1-09).
@@ -460,7 +461,7 @@ public:
             if (pluginIndex >= 0 && pluginIndex < static_cast<int>(palettePluginChoices.size())) {
                 const auto& row = palettePluginChoices[static_cast<std::size_t>(pluginIndex)];
                 if (row.blocked) return;
-                showView(7);
+                showView(alien::views::plugins);
                 pluginPanel.pluginBrowser().select(row.choice);
                 addPlugin(row.instrument, row.choice);
                 return;
@@ -602,7 +603,7 @@ public:
             });
             return;
         }
-        if (projectBusy) { audioTools.setStatus("Finish saving the take or audio operation before closing."); showView(6); return; }
+        if (projectBusy) { audioTools.setStatus("Finish saving the take or audio operation before closing."); showView(alien::views::audioLab); return; }
 
         confirmDiscardChanges("close Alien Studio", [this, quit] {
             controller.discardRecovery();
@@ -617,20 +618,20 @@ public:
     alien::layout::State windowLayoutState() const {
         alien::layout::State state;
         if (captureMainWindow) state.mainWindow = captureMainWindow();
-        state.selectedView = juce::jlimit(0, alien::layout::viewCount - 1, tabs.getCurrentTabIndex());
+        state.selectedView = std::string(currentView());
         state.devices = workspace.isDeviceView(); state.keyboard = keyboardVisible;
-        for (std::size_t i = 0; i < detachableViews.size(); ++i)
-            if (detachableViews[i]) state.panels[i] = detachableViews[i]->layoutState();
+        for (const auto& entry : viewRegistry) state.panels[entry.id] = entry.view->layoutState();
         return state;
     }
     void restoreWindowLayout(const alien::layout::State& state) {
         if (!alien::layout::valid(state)) return;
         releaseNotes();
         dockingAll = true;
-        for (std::size_t i = 0; i < detachableViews.size(); ++i)
-            if (detachableViews[i]) detachableViews[i]->restoreLayout(state.panels[i]);
+        // A view the saved layout does not know (added since it was written) stays docked.
+        for (const auto& entry : viewRegistry)
+            if (const auto saved = state.panels.find(entry.id); saved != state.panels.end()) entry.view->restoreLayout(saved->second);
         dockingAll = false;
-        tabs.setCurrentTabIndex(state.selectedView, false);
+        selectTab(state.selectedView, false);   // a view this build does not have leaves the current one showing
         changeListenerCallback(nullptr); // the restored editor uses the ordinary view/playback routing
         workspace.showDevices(state.devices); keyboardVisible = state.keyboard;
         resized(); syncViewButtons(); applicationToolbar.refreshState();
@@ -833,25 +834,28 @@ private:
         devicesView.midiOut().setTrackTargets(targets);
     }
 
-    void addWorkspace(const juce::String& title,juce::Component& view) {
-        static_assert(alien::ApplicationToolbar::viewCount == alien::layout::viewCount);
-        const int index=tabs.getNumTabs();
-        jassert(index<static_cast<int>(detachableViews.size()));
+    // Registers a workspace view under its id. Tab order is registration order; nothing else depends on it.
+    void addWorkspace(alien::views::Id id,const juce::String& title,juce::Component& view) {
         auto panel=std::make_unique<alien::DetachableView>(title,view);
+        if(!viewRegistry.add(id,title.toStdString(),*panel)){jassertfalse;return;}
         panel->onWindowOpened=[this](juce::Component& window){window.addKeyListener(this);typingInput.addAuxiliaryRoot(window);};
         panel->onWindowClosed=[this](juce::Component& window){window.removeKeyListener(this);typingInput.removeAuxiliaryRoot(window);};
         panel->onWindowDeactivated=[this]{applicationWindowDeactivated();};
-        panel->onDocked=[this,index]{
-            if(!dockingAll){showView(index);if(auto* window=getTopLevelComponent())window->toFront(true);}
+        panel->onDocked=[this,key=std::string(id)]{
+            if(!dockingAll){showView(key);if(auto* window=getTopLevelComponent())window->toFront(true);}
             applicationToolbar.refreshState();
         };
         tabs.addTab(title,alien::ui::colours::surface,panel.get(),false);
-        detachableViews[static_cast<size_t>(index)]=std::move(panel);
+        detachableViews.push_back(std::move(panel));
     }
-    alien::DetachableView* currentWorkspace() const {
-        const int index=tabs.getCurrentTabIndex();
-        return index>=0&&index<static_cast<int>(detachableViews.size())?detachableViews[static_cast<size_t>(index)].get():nullptr;
+    // The id of the view whose tab is showing (empty before any view is registered).
+    alien::views::Id currentView() const { return viewRegistry.idAt(tabs.getCurrentTabIndex()); }
+    bool isCurrentView(alien::views::Id id) const { return !id.empty() && currentView() == id; }
+    // Selects a view's tab without the rest of showView. An id that is not registered changes nothing.
+    void selectTab(alien::views::Id id, bool notify = true) {
+        if (const int index = viewRegistry.indexOf(id); index >= 0) tabs.setCurrentTabIndex(index, notify);
     }
+    alien::DetachableView* currentWorkspace() const { return viewRegistry.view(currentView()); }
     void wireApplicationToolbar() {
         using Menu=alien::ApplicationToolbar;
         applicationToolbar.queryState=[this] {
@@ -860,7 +864,7 @@ private:
             s.pluginsOff=pluginHost.externalPluginsOff;
             s.djModuleFound=djModuleFound;
             s.recording=controller.isRecording()||activeCapture!=nullptr;
-            s.playing=engine.playing.load();s.view=tabs.getCurrentTabIndex();
+            s.playing=engine.playing.load();s.view=currentView();
             s.deviceView=workspace.isDeviceView();s.keyboardVisible=keyboardVisible;
             s.metronome=controller.document().recording.metronome;s.songMode=songPlayback;
             s.hasSong=controller.timeline().hasRegions();
@@ -894,7 +898,7 @@ private:
         };
         applicationToolbar.onCommand=[this](int id) {
             using Menu=alien::ApplicationToolbar;
-            if(id>=Menu::viewBase&&id<Menu::viewBase+Menu::viewCount){showView(id-Menu::viewBase);return;}
+            if(const auto view=Menu::viewForCommand(id);!view.empty()){showView(view);return;}
             if(id>=Menu::versionBase&&id<Menu::versionBase+Menu::versionCount){openProjectVersion(id-Menu::versionBase);return;}
             if(id>=Menu::recentBase&&id<Menu::recentBase+Menu::recentCount){openRecentProject(id-Menu::recentBase);return;}
             if(id>=Menu::templateBase&&id<Menu::templateBase+Menu::templateCount){openProjectTemplate(id-Menu::templateBase);return;}
@@ -940,9 +944,9 @@ private:
                 case Menu::separateAudioStems:chooseAudioForSeparation();break;
 #endif
                 case Menu::addStemsFromFolder:chooseStemFolder();break;
-                case Menu::exportSong:showView(5);chooseWavExport();break;
-                case Menu::exportLoop:showView(5);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
-                case Menu::exportMidi:showView(5);chooseMidiSongExport();break;
+                case Menu::exportSong:showView(alien::views::song);chooseWavExport();break;
+                case Menu::exportLoop:showView(alien::views::song);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
+                case Menu::exportMidi:showView(alien::views::song);chooseMidiSongExport();break;
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
                 case Menu::undo:undo();break;
                 case Menu::redo:redo();break;
@@ -965,17 +969,17 @@ private:
                 case Menu::chordAssistant:showChordAssistant();break;
                 case Menu::sessionPlayers:showSessionPlayers();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
-                case Menu::plugins:showView(7);break;
+                case Menu::plugins:showView(alien::views::plugins);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
                 case Menu::presetBrowser:workspace.showDevices(true);devicesView.presets().focusSearch();break;
-                case Menu::pluginBrowser:showView(7);pluginPanel.pluginBrowser().focusSearch();break;
+                case Menu::pluginBrowser:showView(alien::views::plugins);pluginPanel.pluginBrowser().focusSearch();break;
                 case Menu::detachView:if(auto* view=currentWorkspace())view->detach();break;
                 case Menu::dockView:if(auto* view=currentWorkspace())view->dock();break;
                 case Menu::dockAllViews:
                     dockingAll=true;for(auto& view:detachableViews)if(view)view->dock();dockingAll=false;break;
                 case Menu::saveWindowLayout:saveWindowLayout();break;
                 case Menu::resetWindowLayout:resetWindowLayout();break;
-                case Menu::recoverTakes:showView(6);chooseTakeRecovery();break;
+                case Menu::recoverTakes:showView(alien::views::audioLab);chooseTakeRecovery();break;
                 case Menu::shortcuts: showAppearance(); break;
                 case Menu::commandPalette:openCommandPalette();break;
                 case Menu::userManual:openHelpDocument(alien::help::Document::userManual);break;
@@ -1056,7 +1060,7 @@ private:
 
     // Wiring ------------------------------------------------------------------
     void wireTopBar() {
-        topBar.onViewSelected = [this](int index) { showView(index); };
+        topBar.onViewSelected = [this](alien::views::Id view) { showView(view); };
         topBar.onPlayToggled = [this] { togglePlay(); };
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
@@ -1202,7 +1206,7 @@ private:
         on = on || engine.syncSource.load() == alien::SyncSource::mtc;
         songPlayback = on;
         topBar.setSongMode(on);
-        const int mode = modeForTab(tabs.getCurrentTabIndex());
+        const int mode = modeForView(currentView());
         if (engine.patternMode.exchange(mode) != mode) releaseNotes();
         if (on && !controller.timeline().hasRegions())
             statusBar.setProjectStatus("Song mode is on, but the Song is empty. Place patterns or clips in the Song view.",
@@ -1235,7 +1239,7 @@ private:
             if(result.ok && result.changed){refreshExtraViews();timelineView.setStatus("Track unfrozen; original clips and saved settings restored.");}
             else if(!result.ok)timelineView.setStatus(result.error);
         };
-        timelineView.onTitleChanged = [this] { if (tabs.getCurrentTabIndex() == 5) updateEditorTitle(); };
+        timelineView.onTitleChanged = [this] { if (isCurrentView(alien::views::song)) updateEditorTitle(); };
         auto& canvas = timelineView.timelineCanvas();
         canvas.canSplitStereo = [this](std::uint32_t id) { return alien::stereo_split::refusal(controller.document(), id).isEmpty(); };
         canvas.onSplitStereo = [this](std::uint32_t id) {
@@ -1316,20 +1320,20 @@ private:
         if (!alien::timeline::isPatternRow(row) && controller.document().isValidCell(row, source))
             if (const auto id = controller.document().clip(row, source).rackClip; id != 0) {
                 controller.selectRackPattern(controller.rackPatternForClip(id)); rackView.refresh();
-                showView(alien::rackTabIndex); return;
+                showView(alien::views::rack); return;
             }
         if (alien::timeline::isPatternRow(row)) {
             controller.selectRackPattern(source);
             rackView.refresh();
-            showView(alien::rackTabIndex);
+            showView(alien::views::rack);
             return;
         }
         controller.selectClip(row, source);
         rollTarget = {};
         loadSelectedClip();
         sessionView.refreshFromDocument();
-        if (controller.document().selectedClip().isAudioClip()) showView(2);
-        else { showView(1); pianoRoll.grabKeyboardFocus(); }
+        if (controller.document().selectedClip().isAudioClip()) showView(alien::views::session);
+        else { showView(alien::views::pianoRoll); pianoRoll.grabKeyboardFocus(); }
     }
 
     // Double-click on a placement clip: edit its notes in the piano roll. Every region that plays it follows.
@@ -1342,7 +1346,7 @@ private:
         rollTarget = {false, 0, clip, id};
         loadSelectedClip();
         sessionView.refreshFromDocument();
-        showView(1);
+        showView(alien::views::pianoRoll);
         pianoRoll.grabKeyboardFocus();
     }
 
@@ -1381,7 +1385,7 @@ private:
             pluginsOffFile = juce::File{};
             restorePlugins(true);
             refreshAll();
-            tabs.setCurrentTabIndex(controller.document().selectedClip().isAudioClip() ? 2 : 1);
+            selectTab(controller.document().selectedClip().isAudioClip() ? alien::views::session : alien::views::pianoRoll);
         };
         controller.onDocumentRestored = [this] { restorePlugins(); refreshAll(); };
         controller.installedPluginVersion = [this](std::uint64_t instance, const juce::String& description) {
@@ -1401,7 +1405,7 @@ private:
             if (multiClip.active()) loadSelectedClip();   // a clip being edited changed underneath: merge it again
             else refreshGhostNotes();
             const auto& d = controller.document();
-            if (track == d.selectedTrack && scene == d.selectedScene) tabs.setCurrentTabIndex(2);
+            if (track == d.selectedTrack && scene == d.selectedScene) selectTab(alien::views::session);
         };
     }
 
@@ -1583,19 +1587,19 @@ private:
             if (pattern < 0) return;
             controller.selectRackPattern(pattern);
             rackView.refresh();
-            showView(alien::rackTabIndex);
+            showView(alien::views::rack);
         };
         sessionView.onEditClip = [this](int track, int scene) {
             if (const auto id = controller.document().clip(track, scene).rackClip; id != 0) {
                 controller.selectRackPattern(controller.rackPatternForClip(id)); rackView.refresh();
-                showView(alien::rackTabIndex); return;
+                showView(alien::views::rack); return;
             }
             rollTarget = {};
             controller.selectClip(track, scene);
             loadSelectedClip();
-            if (controller.document().selectedClip().isAudioClip()) tabs.setCurrentTabIndex(2);
+            if (controller.document().selectedClip().isAudioClip()) selectTab(alien::views::session);
             else {
-                tabs.setCurrentTabIndex(1);
+                selectTab(alien::views::pianoRoll);
                 pianoRoll.grabKeyboardFocus();
             }
         };
@@ -1656,13 +1660,13 @@ private:
             sessionView.repaint();
         };
         devicesView.samples().onDragStarted = [this](bool song) {
-            if (isDragAndDropActive()) showView(song ? 5 : 2);
+            if (isDragAndDropActive()) showView(song ? alien::views::song : alien::views::session);
         };
         // A dragged MIDI clip opens where it can land: a drum groove the Channel Rack, anything else the piano roll.
         devicesView.samples().onMidiDragStarted = [this](const juce::File& file) {
             if (!isDragAndDropActive()) return;
             const auto clip = alien::midi_import::read(file);
-            showView(clip.ok() && clip.drums() ? 8 : 1);
+            showView(clip.ok() && clip.drums() ? alien::views::rack : alien::views::pianoRoll);
         };
         devicesView.samples().onPreview = [this](const alien::SessionAudioClip& clip, bool matchTempo) {
             engine.factoryPresetPreview.stop();
@@ -1941,8 +1945,8 @@ private:
             statusBar.setProjectStatus("Song mode is off while recording MIDI into a clip.", "Turn Song mode on again after the take.");
         }
         // Recording plays Session clips, so make sure the view that does so is showing.
-        if (workspace.isDeviceView() || (tabs.getCurrentTabIndex() != 1 && tabs.getCurrentTabIndex() != 2)) {
-            showView(1);
+        if (workspace.isDeviceView() || (!isCurrentView(alien::views::pianoRoll) && !isCurrentView(alien::views::session))) {
+            showView(alien::views::pianoRoll);
             engine.patternMode.store(1); // the tab change reaches the engine only a moment later
             releaseNotes();
         }
@@ -2095,9 +2099,9 @@ private:
     }
 
     // The engine plays what the view shows; the piano roll editing a rack channel plays the rack's pattern.
-    int modeForTab(int tab) const {
-        if (tab == 1 && rollTarget.rack && !songPlayback && !engine.rackPerformMode.load()) return alien::rackMode;
-        return alien::patternModeForTab(tab, engine.patternMode.load(), songPlayback, engine.rackPerformMode.load());
+    int modeForView(alien::views::Id view) const {
+        if (view == alien::views::pianoRoll && rollTarget.rack && !songPlayback && !engine.rackPerformMode.load()) return alien::rackMode;
+        return alien::patternModeForView(view, engine.patternMode.load(), songPlayback, engine.rackPerformMode.load());
     }
     // FL Studio's channel piano roll: the piano roll edits a rack channel's steps in the selected pattern as notes.
     void openRackChannel(int channel) {
@@ -2105,8 +2109,8 @@ private:
         rollTarget = {true, channel};
         rollEditRefused = false;
         loadSelectedClip();
-        showView(1);
-        const int mode = modeForTab(1);
+        showView(alien::views::pianoRoll);
+        const int mode = modeForView(alien::views::pianoRoll);
         if (engine.patternMode.exchange(mode) != mode) releaseNotes();
         pianoRoll.grabKeyboardFocus();
         statusBar.setProjectStatus("Editing " + juce::String(controller.channelRack().info[static_cast<std::size_t>(channel)].name)
@@ -2118,35 +2122,36 @@ public:
     // one that can, as a drag out of the browser does, and the next move lands on it.
     bool isInterestedInFileDrag(const juce::StringArray& files) override { return alien::filedrop::anySample(files) || alien::filedrop::anyMidi(files) || alien::filedrop::anyWithExtension(files, "mp4;mov;m4v"); }
     void fileDragEnter(const juce::StringArray& files, int, int) override {
-        const int tab = alien::filedrop::landingTab(files, tabs.getCurrentTabIndex(), workspace.isDeviceView(), [](const juce::File& file) {
+        const auto view = alien::filedrop::landingView(files, currentView(), workspace.isDeviceView(), [](const juce::File& file) {
             const auto clip = alien::midi_import::read(file);
             return clip.ok() && clip.drums();
         });
-        if (tab >= 0) showView(tab);
+        if (!view.empty()) showView(view);
     }
     void filesDropped(const juce::StringArray& files, int, int) override {
         statusBar.setProjectStatus(files.size() == 1 ? juce::String("Drop audio on a Session cell or a Song lane, and MIDI on the piano roll or Channel Rack. Nothing was imported.")
                                                      : juce::String(alien::filedrop::oneFileMessage), {});
     }
 private:
-    void showView(int index) {
+    void showView(alien::views::Id id) {
+        if (!viewRegistry.contains(id)) return;
         if (workspace.isDeviceView()) workspace.showDevices(false);
-        tabs.setCurrentTabIndex(index);
+        selectTab(id);
         syncViewButtons();
         if(auto* view=currentWorkspace();view&&view->isDetached())view->bringToFront();
     }
 
     void syncViewButtons() {
-        topBar.setActiveView(workspace.isDeviceView() ? -1 : tabs.getCurrentTabIndex());
+        topBar.setActiveView(workspace.isDeviceView() ? alien::views::Id{} : currentView());
         updateEditorTitle();
     }
 
     void updateEditorTitle() {
         const auto& d = controller.document();
         const auto dot = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
-        switch (tabs.getCurrentTabIndex()) {
-        case 0: workspace.setEditorTitle("Step Sequencer", stepsView.subtitle()); break;
-        case 1:
+        const auto view = currentView();
+        if (view == alien::views::steps) workspace.setEditorTitle("Step Sequencer", stepsView.subtitle());
+        else if (view == alien::views::pianoRoll) {
             if (rollTarget.rack) {
                 const auto& rack = controller.channelRack();
                 const auto& name = rack.info[static_cast<std::size_t>(rollTarget.channel)].name;
@@ -2159,16 +2164,14 @@ private:
                                          + (name.isNotEmpty() ? dot + name : juce::String{}));
             } else workspace.setEditorTitle("Piano Roll", d.tracks[static_cast<std::size_t>(d.selectedTrack)].name + dot
                                             + d.scenes[static_cast<std::size_t>(d.selectedScene)].name);
-            break;
-        case 2: workspace.setEditorTitle("Session", sessionView.subtitle()); break;
-        case 3: workspace.setEditorTitle("Mixer", juce::String(d.trackCount()) + " channels"); break;
-        case 4: workspace.setEditorTitle("Drum Sampler", "128 sample pads per track"); break;
-        case 5: workspace.setEditorTitle("Song", timelineView.subtitle()); break;
-        case 6: workspace.setEditorTitle("Audio Lab", "Record a take or render a tempo match"); break;
-        case 7: workspace.setEditorTitle("Plugin Rack", "VST3 instruments and ordered track / master FX"); break;
-        case 8: workspace.setEditorTitle("Channel Rack", rackView.subtitle()); break;
-        default: break;
         }
+        else if (view == alien::views::session) workspace.setEditorTitle("Session", sessionView.subtitle());
+        else if (view == alien::views::mixer) workspace.setEditorTitle("Mixer", juce::String(d.trackCount()) + " channels");
+        else if (view == alien::views::drums) workspace.setEditorTitle("Drum Sampler", "128 sample pads per track");
+        else if (view == alien::views::song) workspace.setEditorTitle("Song", timelineView.subtitle());
+        else if (view == alien::views::audioLab) workspace.setEditorTitle("Audio Lab", "Record a take or render a tempo match");
+        else if (view == alien::views::plugins) workspace.setEditorTitle("Plugin Rack", "VST3 instruments and ordered track / master FX");
+        else if (view == alien::views::rack) workspace.setEditorTitle("Channel Rack", rackView.subtitle());
     }
 
     void updateOctave() { keyboardDock.setOctave(typingInput.typing.octave()); }
@@ -2504,9 +2507,9 @@ private:
             alien::saveAudioDeviceSettings(alien::audioDeviceSettingsFile(), audio.createStateXml().get());
             return;
         }
-        const int tab = tabs.getCurrentTabIndex();
-        const int newMode = modeForTab(tab);
-        if (tab == 1 && rollTarget.rack) loadSelectedClip();   // the rack may have changed while another view showed
+        const auto view = currentView();
+        const int newMode = modeForView(view);
+        if (view == alien::views::pianoRoll && rollTarget.rack) loadSelectedClip();   // the rack may have changed while another view showed
         if (engine.patternMode.exchange(newMode) != newMode) releaseNotes();
         else pianoRoll.releaseAudition();
         syncViewButtons();
@@ -2914,7 +2917,7 @@ private:
             statusBar.setProjectStatus(state == State::empty ? "This pad has an empty Session slot." : "This pad's audio is offline.", {});
             return;
         }
-        if (tabs.getCurrentTabIndex() != 2) showView(2);
+        if (!isCurrentView(alien::views::session)) showView(alien::views::session);
         setSongMode(false);
         sessionView.handleControllerClip(track, scene);
     }
@@ -3813,7 +3816,7 @@ private:
         if (projectBusy || controller.isBusy() || exportCancellation) return;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         exportCancellation = cancel;
-        showView(5);
+        showView(alien::views::song);
         setProjectBusy(true);
         timelineView.setExporting(true);
         timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
@@ -6444,5 +6447,6 @@ private:
     juce::ThreadPool scanPool{1};   // plugin scans can take minutes; they must not queue behind audio-tool jobs
     bool dockingAll{};
     // Destroy windows/wrappers before the original editors, typing router and controller.
-    std::array<std::unique_ptr<alien::DetachableView>,alien::ApplicationToolbar::viewCount> detachableViews;
+    alien::views::Registry<alien::DetachableView> viewRegistry;   // by id; points into detachableViews
+    std::vector<std::unique_ptr<alien::DetachableView>> detachableViews;
 };

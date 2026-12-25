@@ -2,6 +2,7 @@
 #include "CommandPaletteSearch.h"
 #include "Keymap.h"
 #include "StudioWidgets.h"
+#include "ViewRegistry.h"
 #include <array>
 #include <functional>
 #include <set>
@@ -41,7 +42,7 @@ public:
         fileNaming,                              // File > File naming..., REQ-24
         chooseBackupFolder = 1120, backUpNow, openBackupFolder, stopBackups,   // File > Backup folder, CLOUD-01
         openPluginsOff = 1060, loadOffPlugins,
-        viewBase = 2000, viewCount = 9,
+        viewBase = 2000,                         // View > one item per view, in viewMenu order
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
         recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
         templateBase = 2300, templateCount = 32  // File > New from template
@@ -50,7 +51,7 @@ public:
         bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
         bool metronome{}, songMode{}, hasSong{}, hasLoop{};
         bool viewDetached{}, hasDetachedViews{};
-        int view{};
+        views::Id view{views::steps};            // the view showing; empty for none
         juce::String undoLabel, redoLabel;
         bool pluginsOff{};
         bool djModuleFound{};
@@ -115,9 +116,25 @@ public:
             locale::tr(locale::Id::menuTools)
         };
     }
+    // The View menu's view items, in the order shown. A command id is viewBase plus the place here.
+    struct ViewItem { views::Id view; locale::Id name; };
+    static constexpr std::array<ViewItem, 9> viewMenu{{
+        {views::steps, locale::Id::viewSteps}, {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
+        {views::mixer, locale::Id::viewMixer}, {views::drums, locale::Id::viewDrums}, {views::song, locale::Id::viewSong},
+        {views::audioLab, locale::Id::viewAudioLab}, {views::plugins, locale::Id::viewPlugins}, {views::rack, locale::Id::viewChannelRack}
+    }};
+    // The view a View-menu command shows, or the empty id for any other command.
+    static constexpr views::Id viewForCommand(int id) noexcept {
+        return id >= viewBase && id < viewBase + static_cast<int>(viewMenu.size()) ? viewMenu[static_cast<std::size_t>(id - viewBase)].view : views::Id{};
+    }
+    // The View-menu command that shows a view, or 0 for a view the menu does not list.
+    static constexpr int commandForView(views::Id view) noexcept {
+        for (std::size_t i = 0; i < viewMenu.size(); ++i) if (viewMenu[i].view == view) return viewBase + static_cast<int>(i);
+        return 0;
+    }
     State currentState() const { return queryState ? queryState() : State{}; }
     static bool enabled(int id, const State& s) {
-        if (id >= viewBase && id < viewBase + viewCount) return true;
+        if (!viewForCommand(id).empty()) return true;
         const bool idle = !s.busy && !s.recording;
         if (id >= versionBase && id < versionBase + versionCount) return idle;
         if (id >= recentBase && id < recentBase + recentCount) return idle;
@@ -143,7 +160,7 @@ public:
             case userManual: case whatsNew:
             case keepVersionHistory: case chooseBackupFolder: case openBackupFolder: case stopBackups: return true;
             case backUpNow: return idle;
-            case detachView: return !s.deviceView && s.view >= 0 && s.view < viewCount;
+            case detachView: return !s.deviceView && !s.view.empty();
             case dockView: return !s.deviceView && s.viewDetached;
             case dockAllViews: return s.hasDetachedViews;
             default: return false;
@@ -275,13 +292,8 @@ public:
                                                  : locale::tr(locale::Id::redoNamed) + s.redoLabel,
                      keymap.shortcutFor(keys::Action::redo)); item(undoHistory, "Undo history..."); break;
             case 2: {
-                const std::array<locale::Id, viewCount> names{
-                    locale::Id::viewSteps, locale::Id::viewPianoRoll, locale::Id::viewSession,
-                    locale::Id::viewMixer, locale::Id::viewDrums, locale::Id::viewSong,
-                    locale::Id::viewAudioLab, locale::Id::viewPlugins, locale::Id::viewChannelRack
-                };
-                for (int i = 0; i < viewCount; ++i)
-                    item(viewBase + i, locale::tr(names[static_cast<size_t>(i)]), {}, !s.deviceView && s.view == i);
+                for (std::size_t i = 0; i < viewMenu.size(); ++i)
+                    item(viewBase + static_cast<int>(i), locale::tr(viewMenu[i].name), {}, !s.deviceView && s.view == viewMenu[i].view);
                 menu.addSeparator();
                 item(presetBrowser, locale::tr(locale::Id::factoryPresetBrowser));
                 item(sampleBrowser, locale::tr(locale::Id::localSampleBrowser));

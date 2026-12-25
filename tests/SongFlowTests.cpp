@@ -44,18 +44,17 @@ static juce::ComboBox* moreList(TopBar& bar) {
 
 // ---- which tab plays what ----------------------------------------------------------------
 static void viewModes() {
-    constexpr int tabCount = 9;
-    for (int tab = 0; tab < tabCount; ++tab)
+    for (const auto view : views::legacyTabOrder)
         for (int mode = 0; mode <= 3; ++mode)
-            require(patternModeForTab(tab, mode, false) == patternModeForTab(tab, mode),
+            require(patternModeForView(view, mode, false) == patternModeForView(view, mode),
                     "with Song mode off, every tab plays exactly what it always did");
-    require(patternModeForTab(5, 0) == songMode, "the Song tab plays the song with the switch off");
-    for (const int tab : {0, 1, 2, 5, rackTabIndex})
+    require(patternModeForView(views::song, 0) == songMode, "the Song tab plays the song with the switch off");
+    for (const auto view : {views::steps, views::pianoRoll, views::session, views::song, views::rack})
         for (int mode = 0; mode <= 3; ++mode)
-            require(patternModeForTab(tab, mode, true) == songMode, "with Song mode on, Steps, Piano Roll, Session, Song and Rack all play the song");
-    for (const int tab : {3, 4, 6, 7})
+            require(patternModeForView(view, mode, true) == songMode, "with Song mode on, Steps, Piano Roll, Session, Song and Rack all play the song");
+    for (const auto view : {views::mixer, views::drums, views::audioLab, views::plugins, views::Id{"not a view"}, views::Id{}})
         for (int mode = 0; mode <= 3; ++mode)
-            require(patternModeForTab(tab, mode, true) == mode, "Mixer, Drums, Audio lab and Plugins play nothing of their own, so the mode stays");
+            require(patternModeForView(view, mode, true) == mode, "Mixer, Drums, Audio lab and Plugins play nothing of their own, so the mode stays");
     std::cout << "PASS: Song mode picks the song on every playing tab\n";
 }
 
@@ -63,21 +62,24 @@ static void viewModes() {
 static void viewSwitch() {
     TopBar bar;
     bar.setSize(1400, TopBar::height);
-    int chosen = -1;
-    bar.onViewSelected = [&](int index) { chosen = index; };
-    const auto views = viewButtons(bar);
-    require(views.size() == 6, "the top bar has six view buttons");
-    const std::array<std::pair<const char*, int>, 6> expected{{{"Steps", 0}, {"Piano Roll", 1}, {"Session", 2}, {"Song", 5}, {"Mixer", 3}, {"Rack", rackTabIndex}}};
+    alien::views::Id chosen;
+    bar.onViewSelected = [&](alien::views::Id view) { chosen = view; };
+    const auto buttons = viewButtons(bar);
+    require(buttons.size() == 6, "the top bar has six view buttons");
+    const std::array<std::pair<const char*, alien::views::Id>, 6> expected{{{"Steps", alien::views::steps}, {"Piano Roll", alien::views::pianoRoll},
+        {"Session", alien::views::session}, {"Song", alien::views::song}, {"Mixer", alien::views::mixer}, {"Rack", alien::views::rack}}};
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        require(views[i]->getButtonText() == expected[i].first, "the buttons read Steps, Piano Roll, Session, Song, Mixer, Rack from left to right");
-        chosen = -1;
-        clickButton(*views[i]);
-        require(chosen == expected[i].second, "each button opens its own tab, and the old tab numbers did not change");
+        require(buttons[i]->getButtonText() == expected[i].first, "the buttons read Steps, Piano Roll, Session, Song, Mixer, Rack from left to right");
+        chosen = {};
+        clickButton(*buttons[i]);
+        require(chosen == expected[i].second, "each button opens its own view, by id");
     }
-    bar.setActiveView(5);
-    for (auto* b : views) require(b->getToggleState() == (b->getButtonText() == "Song"), "the Song button lights while the Song is shown");
-    bar.setActiveView(rackTabIndex);
-    for (auto* b : views) require(b->getToggleState() == (b->getButtonText() == "Rack"), "and the Rack button for the rack");
+    bar.setActiveView(alien::views::song);
+    for (auto* b : buttons) require(b->getToggleState() == (b->getButtonText() == "Song"), "the Song button lights while the Song is shown");
+    bar.setActiveView(alien::views::rack);
+    for (auto* b : buttons) require(b->getToggleState() == (b->getButtonText() == "Rack"), "and the Rack button for the rack");
+    bar.setActiveView({});
+    for (auto* b : buttons) require(!b->getToggleState(), "no button is lit while the devices are shown");
     std::cout << "PASS: six view buttons in order, with the Song after Session\n";
 }
 
@@ -130,26 +132,30 @@ static void tempoControls() {
 static void moreListContents() {
     TopBar bar;
     bar.setSize(1400, TopBar::height);
-    int chosen = -1;
-    bar.onViewSelected = [&](int index) { chosen = index; };
+    alien::views::Id chosen;
+    bar.onViewSelected = [&](alien::views::Id view) { chosen = view; };
     auto* more = ::moreList(bar);
     require(more != nullptr, "the More... list is there");
     juce::StringArray items;
     for (int i = 0; i < more->getNumItems(); ++i) items.add(more->getItemText(i));
     require(items == juce::StringArray({"Drums", "Audio lab", "Plugins"}), "More... lists Drums, Audio lab and Plugins, and no longer Arrange");
-    const std::array<std::pair<int, int>, 3> ids{{{5, 4}, {7, 6}, {8, 7}}};
-    for (const auto& [id, tab] : ids) {
-        chosen = -1;
-        more->setSelectedId(id, juce::sendNotificationSync);
-        require(chosen == tab, "each More... entry opens the same tab it always did");
+    const std::array<alien::views::Id, 3> opens{alien::views::drums, alien::views::audioLab, alien::views::plugins};
+    for (int i = 0; i < 3; ++i) {
+        chosen = {};
+        more->setSelectedItemIndex(i, juce::sendNotificationSync);
+        require(chosen == opens[static_cast<std::size_t>(i)], "each More... entry opens the same view it always did");
     }
-    bar.setActiveView(4);
-    require(more->getSelectedId() == 5, "the list shows Drums while Drums is open");
+    bar.setActiveView(alien::views::drums);
+    require(more->getText() == "Drums", "the list shows Drums while Drums is open");
     for (auto* b : viewButtons(bar)) require(!b->getToggleState(), "and no view button is lit");
-    bar.setActiveView(5);
+    bar.setActiveView(alien::views::plugins);
+    require(more->getText() == "Plugins", "and Plugins while the Plugins view is open");
+    bar.setActiveView(alien::views::song);
     require(more->getSelectedId() == 0, "opening the Song clears the More... list");
-    bar.setActiveView(0);
+    bar.setActiveView(alien::views::steps);
     require(more->getSelectedId() == 0, "and so does opening Steps");
+    bar.setActiveView(alien::views::drums); bar.setActiveView({});
+    require(more->getSelectedId() == 0, "and so does showing the devices");
     std::cout << "PASS: More... holds Drums, Audio lab and Plugins\n";
 }
 

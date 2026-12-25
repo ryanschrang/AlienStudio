@@ -977,8 +977,8 @@ static void patternBankAndToolbar() {
 static void topBarButton() {
     TopBar bar;
     bar.setSize(1400, TopBar::height);
-    int chosen = -1;
-    bar.onViewSelected = [&](int index) { chosen = index; };
+    alien::views::Id chosen;
+    bar.onViewSelected = [&](alien::views::Id view) { chosen = view; };
     std::vector<juce::TextButton*> views;
     for (auto* child : bar.getChildren())
         if (auto* b = dynamic_cast<juce::TextButton*>(child); b != nullptr && b->getName().startsWith("Show ")) views.push_back(b);
@@ -991,15 +991,16 @@ static void topBarButton() {
         for (auto* other : views) if (other != b) require(!b->getBounds().intersects(other->getBounds()), "and none overlap");
     }
     clickButton(*rackButton);
-    require(chosen == 8, "it opens the Channel Rack tab (index 8) without renumbering the others");
-    const std::array<std::pair<const char*, int>, 5> others{{{"Show Steps view", 0}, {"Show Piano Roll view", 1}, {"Show Session view", 2}, {"Show Song view", 5}, {"Show Mixer view", 3}}};
-    for (const auto& [name, tab] : others)
-        for (auto* b : views) if (b->getName() == name) { clickButton(*b); require(chosen == tab, "the older view buttons keep their tabs"); }
-    bar.setActiveView(8);
+    require(chosen == alien::views::rack, "it opens the Channel Rack view");
+    const std::array<std::pair<const char*, alien::views::Id>, 5> others{{{"Show Steps view", alien::views::steps}, {"Show Piano Roll view", alien::views::pianoRoll},
+        {"Show Session view", alien::views::session}, {"Show Song view", alien::views::song}, {"Show Mixer view", alien::views::mixer}}};
+    for (const auto& [name, view] : others)
+        for (auto* b : views) if (b->getName() == name) { clickButton(*b); require(chosen == view, "the older view buttons keep their views"); }
+    bar.setActiveView(alien::views::rack);
     require(rackButton->getToggleState(), "the button lights while the rack is shown");
-    bar.setActiveView(4);
+    bar.setActiveView(alien::views::drums);
     require(!rackButton->getToggleState(), "and goes out for other views");
-    bar.setActiveView(0);
+    bar.setActiveView(alien::views::steps);
     for (auto* b : views) require(b->getToggleState() == (b->getName() == "Show Steps view"), "only the shown view is lit");
     std::cout << "PASS: top-bar Rack button\n";
 }
@@ -1155,7 +1156,7 @@ static void snapshots() {
         const auto tall = rig.view.createComponentSnapshot(rig.view.getLocalBounds(), true, 1.0f);
         require(hasDetail(tall), "a full rack draws");
         writePng(tall, directory, "rack-16-channels.png");
-        TopBar bar; bar.setSize(1180, TopBar::height); bar.setActiveView(8);
+        TopBar bar; bar.setSize(1180, TopBar::height); bar.setActiveView(alien::views::rack);
         writePng(bar.createComponentSnapshot(bar.getLocalBounds(), true, 1.0f), directory, "topbar.png");
     }
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);

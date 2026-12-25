@@ -6,6 +6,7 @@
 #include "AudioImportFormats.h"
 #include "MidiClipDrag.h"
 #include "SampleDrag.h"
+#include "ViewRegistry.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace alien::filedrop {
@@ -30,19 +31,18 @@ inline juce::DragAndDropTarget::SourceDetails details(const juce::var& payload, 
     return {payload, nullptr, {x, y}};
 }
 
-// The main window's tabs that can take a file.
-enum Tab { pianoRollTab = 1, sessionTab = 2, songTab = 5, channelRackTab = 8 };
-// Where a file held over a view that cannot take it should open, as a drag from the browser does; -1 stays put
+// Where a file held over a view that cannot take it should open, as a drag from the browser does; the empty id stays put
 // (several files, or already on a view that can take it). `drums` is asked only when a MIDI file needs a new view.
 template <typename IsDrums>
-int landingTab(const juce::StringArray& paths, int currentTab, bool devicesShown, IsDrums&& drums) {
-    if (paths.size() != 1) return -1;
-    if (anyWithExtension(paths, "mp4;mov;m4v")) return !devicesShown && currentTab == songTab ? -1 : static_cast<int>(songTab);   // PARITY-43
-    if (anySample(paths)) return !devicesShown && (currentTab == sessionTab || currentTab == songTab) ? -1 : static_cast<int>(sessionTab);
+views::Id landingView(const juce::StringArray& paths, views::Id current, bool devicesShown, IsDrums&& drums) {
+    const views::Id stay{};
+    if (paths.size() != 1) return stay;
+    if (anyWithExtension(paths, "mp4;mov;m4v")) return !devicesShown && current == views::song ? stay : views::song;   // PARITY-43
+    if (anySample(paths)) return !devicesShown && (current == views::session || current == views::song) ? stay : views::session;
     if (anyMidi(paths)) {
-        if (!devicesShown && (currentTab == pianoRollTab || currentTab == channelRackTab)) return -1;
-        return drums(juce::File(paths[0])) ? channelRackTab : pianoRollTab;
+        if (!devicesShown && (current == views::pianoRoll || current == views::rack)) return stay;
+        return drums(juce::File(paths[0])) ? views::rack : views::pianoRoll;
     }
-    return -1;
+    return stay;
 }
 } // namespace alien::filedrop

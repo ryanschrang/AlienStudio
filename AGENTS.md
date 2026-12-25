@@ -8,6 +8,7 @@ Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 wi
 - Check open PRs/issues for that ID first; do not duplicate an active hard claim.
 - Soft shared state lives under `.shared-context/` (progress, decisions, advisory locks). Soft only; stale locks expected; never overrides an open PR.
 - No secrets in `.shared-context/`. Soft files do not authorize overriding another agent's open PR. Cloud-agent IDs in soft status are not ownership.
+- Several sessions may write code at the same time, one worktree and one claimed ID each. Local builds and test runs on the shared PC never overlap: run them through `tools/agent_build.sh` (`setup`, `build`, `test`, `run --`, `status`), which queues them one target at a time. Do not call `cmake --build` directly or copy an older helper script.
 - Product build/audio/command rules: follow this file and `.opencode/skills/alien-studio/SKILL.md`.
 
 ## Development rules

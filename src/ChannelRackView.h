@@ -1,4 +1,5 @@
 #pragma once
+#include "AccessibleCanvas.h"
 #include "ChannelMacroPanel.h"
 // The Channel Rack screen: one row per sound, a grid of steps for the selected
 // pattern, and a graph editor for velocity, pan, pitch and probability. It is
@@ -25,7 +26,7 @@
 
 namespace alien {
 
-class ChannelRackGrid final : public juce::Component, public juce::TooltipClient {
+class ChannelRackGrid final : public juce::Component, public juce::TooltipClient, public ui::AccessibleCanvas {
 public:
     static constexpr int rulerHeight = 20, minCell = 15, maxCell = 44, minRow = 28, maxRow = 38;
     // Where the header's parts are centred (x) or start (nameLeft), in pixels from the left edge. The name column
@@ -40,6 +41,7 @@ public:
 
     explicit ChannelRackGrid(ProjectController& projectController) : controller(projectController) {
         setName("Channel rack grid");
+        describeCanvas(*this, "Channel rack grid", "Arrows move the step cursor, Enter toggles a step, Shift with Up or Down changes its pitch.");
         setWantsKeyboardFocus(true);
     }
 
@@ -64,6 +66,24 @@ public:
     // How the key zone editor is shown: left empty, in a call-out next to the channel's name; tests take the panel.
     std::function<void(std::unique_ptr<KeyZoneEditor>, juce::Rectangle<int>)> zoneEditorLauncher;
 
+    // ---- screen readers (UISCALE-03) -------------------------------------------
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return makeCanvasHandler(*this); }
+    // "Kick, 2 channels selected, step 5, on": the channel shown, how many are selected, and the cursor's step.
+    juce::String accessibleSummary() const override {
+        if (!project().validChannel(selected)) return "No channel selected";
+        auto text = juce::String::fromUTF8(project().info[static_cast<std::size_t>(selected)].name.c_str());
+        if (const auto count = static_cast<int>(selectedChannels().size()); count > 1) text += ", " + juce::String(count) + " channels selected";
+        if (cursor >= 0 && cursor < length()) {
+            text += ", step " + juce::String(cursor + 1);
+            if (ranged) text += ", steps " + juce::String(rangeStart() + 1) + " to " + juce::String(rangeEnd() + 1) + " selected";
+            text += stepOf(selected, cursor).on ? ", on" : ", off";
+        }
+        return text;
+    }
+    juce::String accessibleTransientDetail() const override {
+        return playhead >= 0 ? "Playing step " + juce::String(playhead + 1) : juce::String();
+    }
+
     // ---- state ---------------------------------------------------------------
     // The selected channel is the one the graph editor shows. Several channels can be selected as in FL Studio
     // (Ctrl-click adds or removes one, Shift-click a range, Ctrl+A all); the selected channel is always one of
@@ -75,14 +95,14 @@ public:
         const auto mask = bit(next);
         if (next == selected && marked == mask) return;
         selected = anchor = next; marked = mask; repaint();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
     }
     // Shows `channel` in the graph editor, keeping the selection when it is part of it (a click on a step or a knob).
     void focusChannel(int channel) {
         if (!isChannelSelected(channel)) { selectChannel(channel); return; }
         if (channel == selected) return;
         selected = channel; repaint();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
     }
     bool isChannelSelected(int row) const noexcept { return row >= 0 && row < project().channelCount && (marked & bit(row)) != 0; }
     std::vector<int> selectedChannels() const {
@@ -99,7 +119,7 @@ public:
             if (selected == channel) selected = selectedChannels().front();
         } else { marked |= bit(channel); selected = channel; }
         anchor = channel; repaint();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
     }
     // Shift-click: every channel from the last one clicked to this one.
     void extendSelection(int channel) {
@@ -108,14 +128,14 @@ public:
         marked = 0;
         for (int r = juce::jmin(from, channel); r <= juce::jmax(from, channel); ++r) marked |= bit(r);
         selected = channel; repaint();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
     }
     void selectAllChannels() {
         if (project().channelCount == 0) return;
         marked = 0;
         for (int r = 0; r < project().channelCount; ++r) marked |= bit(r);
         repaint();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
     }
     // Called after the document changed behind the view's back (undo, open, new).
     void refresh() {
@@ -1662,13 +1682,16 @@ private:
         repaint();
     }
     void describeCursor() {
-        if (!project().validChannel(selected) || cursor >= length()) { setDescription({}); return; }
+        if (!project().validChannel(selected) || cursor >= length()) { setDescription({}); summaryMayHaveChanged(*this); return; }
         const auto& step = stepOf(selected, cursor);
         setDescription(juce::String::fromUTF8(project().info[static_cast<std::size_t>(selected)].name.c_str()) + ", step " + juce::String(cursor + 1)
                        + (ranged ? ", steps " + juce::String(rangeStart() + 1) + " to " + juce::String(rangeEnd() + 1) + " selected" : juce::String())
                        + ". " + (step.on ? "On, velocity " + juce::String(step.velocity) + ", pitch " + juce::String(step.pitch) : juce::String("Off"))
                        + ". Arrows move, Enter toggles, Shift with Up or Down changes pitch.");
+        summaryMayHaveChanged(*this);
     }
+    // Tells the screen reader, then the owner.
+    void selectionChanged() { summaryMayHaveChanged(*this); if (onSelectionChanged) onSelectionChanged(); }
     void focusGained(FocusChangeType) override { repaint(); }
     void focusLost(FocusChangeType) override { repaint(); }
 
@@ -1690,7 +1713,7 @@ private:
     void changed() {
         repaint();
         if (onStructureChanged) onStructureChanged();
-        if (onSelectionChanged) onSelectionChanged();
+        selectionChanged();
         scrollRowIntoView(selected);
     }
     void repaintCell(int row, int step) { repaint(cellBounds(row, step).expanded(1)); }

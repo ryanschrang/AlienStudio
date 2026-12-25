@@ -416,15 +416,15 @@ static void tracksThatAreNotInUseFallBackToTheMaster() {
 static void tabsChooseTheEngineMode() {
     using namespace alien;
     // Every tab that plays something maps to its own mode, exactly as before the rack existed.
-    require(patternModeForTab(0, 2) == 0, "Steps plays the 16-step sequencer");
-    require(patternModeForTab(1, 0) == 1 && patternModeForTab(2, 0) == 1, "Piano roll and Session play clips");
-    require(patternModeForTab(5, 0) == 2, "Arrangement plays the song");
-    require(patternModeForTab(8, 0) == 3 && rackTabIndex == 8, "the Channel Rack tab plays the rack");
-    require(patternModeForTab(rackTabIndex, 1) == rackMode, "the rack mode is the engine's mode 3");
+    require(patternModeForView(views::steps, 2) == 0, "Steps plays the 16-step sequencer");
+    require(patternModeForView(views::pianoRoll, 0) == 1 && patternModeForView(views::session, 0) == 1, "Piano roll and Session play clips");
+    require(patternModeForView(views::song, 0) == 2, "Arrangement plays the song");
+    require(patternModeForView(views::rack, 0) == 3 && views::idForLegacyIndex(8) == views::rack, "the Channel Rack tab plays the rack");
+    require(patternModeForView(views::rack, 1) == rackMode, "the rack mode is the engine's mode 3");
     // Tabs with no playback of their own leave the current mode alone.
-    for (int tab : {3, 4, 6, 7, 9, -1, 100})
+    for (const auto view : {views::mixer, views::drums, views::audioLab, views::plugins, views::Id{"unknown"}, views::Id{}})
         for (int current = 0; current < 4; ++current)
-            require(patternModeForTab(tab, current) == current, "tabs with no playback keep the current mode");
+            require(patternModeForView(view, current) == current, "tabs with no playback keep the current mode");
     require(stepsMode == 0 && sessionMode == 1 && songMode == 2 && rackMode == 3, "the mode numbers match the engine's");
 }
 
@@ -554,10 +554,10 @@ static void rackPortamentoCallback() {
 }
 
 static void performLaunches() {
-    for (int tab : {1, 2, alien::rackTabIndex}) {
-        require(alien::patternModeForTab(tab, alien::sessionMode, false, true) == alien::sessionMode,
+    for (const auto view : {alien::views::pianoRoll, alien::views::session, alien::views::rack}) {
+        require(alien::patternModeForView(view, alien::sessionMode, false, true) == alien::sessionMode,
                 "editing the shared source keeps Perform transport");
-        require(alien::patternModeForTab(tab, alien::sessionMode, true, true) == alien::songMode,
+        require(alien::patternModeForView(view, alien::sessionMode, true, true) == alien::songMode,
                 "Song mode still takes precedence over Perform launches");
     }
     Rig rig(8000);
