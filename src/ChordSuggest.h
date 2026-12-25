@@ -35,6 +35,11 @@ struct SuggestKey {
 };
 
 namespace detail {
+// Where each degree usually goes, strongest first.
+inline constexpr int majorMoves[7][5]{{3, 4, 5, 1, 2}, {4, 6, 3, 0, -1}, {5, 3, 1, -1, -1}, {4, 0, 1, 5, -1},
+                                      {0, 5, 3, 2, -1}, {1, 3, 4, 2, -1}, {0, 2, 4, -1, -1}};
+inline constexpr int minorMoves[7][5]{{3, 5, 6, 4, 2}, {4, 0, 6, -1, -1}, {5, 3, 6, -1, -1}, {4, 6, 0, 5, -1},
+                                      {0, 5, 3, -1, -1}, {2, 3, 1, 6, 4}, {2, 0, 5, -1, -1}};
 inline SuggestKey keyFrom(int tonic, std::uint16_t mask, bool assumed) {
     SuggestKey key;
     key.tonic = tonic;
@@ -135,12 +140,7 @@ inline std::vector<ChordSuggestion> suggestNextChords(const ProjectMusicalScale&
 
     const auto& last = chords.back();
     const int degree = detail::degreeOf(key, last.root);
-    // Where each degree usually goes, strongest first.
-    static constexpr int majorMoves[7][5]{{3, 4, 5, 1, 2}, {4, 6, 3, 0, -1}, {5, 3, 1, -1, -1}, {4, 0, 1, 5, -1},
-                                          {0, 5, 3, 2, -1}, {1, 3, 4, 2, -1}, {0, 2, 4, -1, -1}};
-    static constexpr int minorMoves[7][5]{{3, 5, 6, 4, 2}, {4, 0, 6, -1, -1}, {5, 3, 6, -1, -1}, {4, 6, 0, 5, -1},
-                                          {0, 5, 3, -1, -1}, {2, 3, 1, 6, 4}, {2, 0, 5, -1, -1}};
-    const auto& moves = key.minor ? minorMoves : majorMoves;
+    const auto& moves = key.minor ? detail::minorMoves : detail::majorMoves;
     if (degree >= 0)
         for (int i = 0; i < 5 && moves[degree][i] >= 0; ++i)
             add(moves[degree][i], 90.0 - 8.0 * i, std::string("a usual step after ") + detail::numeral(degree, key.minor));

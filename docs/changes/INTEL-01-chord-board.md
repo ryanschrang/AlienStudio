@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Tools > Chord assistant is an idea board: Safe, Colour and Bold progressions worked out on this computer from the key, the melody, the part and the mood. Hear them on a track, keep or swap single chords, then add a row as one Undo step. The online assistant is an optional fourth row and is now also sent the note names in the chosen bars (ChordIdeasTests, AssistantTests, ProjectControllerTests; whether the ideas sound good has not been judged, and no live request has been made).
