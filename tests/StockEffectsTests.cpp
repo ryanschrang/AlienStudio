@@ -438,6 +438,89 @@ static void saturatorEffectTests() {
     check(l[static_cast<std::size_t>(100 + dsp::Saturator::latency)] == 1.0f, "a click comes out exactly the reported latency later");
 }
 
+// The Echo starts on its settings: new, or after a reset, nothing glides from an older value.
+using EchoSettings = std::vector<std::pair<const char*, double>>;
+static void setEcho(stock::Effect& e, const EchoSettings& settings) { for (const auto& [id, value] : settings) setParam(e, id, value); }
+
+static void echoStartTests() {
+    namespace echo = stock::echo;
+    const EchoSettings plain{{echo::time, 200}, {echo::feedback, 0.5}, {echo::modDepth, 0}, {echo::spread, 0}, {echo::mix, 1}};
+    const auto runTone = [](stock::Effect& e) {   // 20 ms of sound at the very start, then silence
+        auto l = sine(1000, 0.5, 960); l.resize(48000, 0.0f);
+        auto r = l; process(e, l, r);
+        return std::pair{l, r};
+    };
+    const auto checkStart = [&](stock::Effect& e, const std::string& when) {
+        const auto [l, r] = runTone(e);
+        for (const auto* side : {&l, &r}) {
+            check(peak(*side, 0, 960) < 1e-6, when + ": at full Mix the dry sound is not heard");
+            check(peak(*side, 960, 9600) < 1e-6, when + ": silence until the first repeat is due");
+            checkNear(peak(*side, 9600, 10560), 0.5, 0.001, when + ": the first repeat comes on time, at full level");
+        }
+    };
+    auto fresh = make("echo");
+    setEcho(*fresh, plain);
+    checkStart(*fresh, "new Echo");
+
+    auto used = make("echo");
+    setEcho(*used, {{echo::time, 20}, {echo::feedback, 0}, {echo::mix, 0}});
+    { auto l = noise(48000, 0.5, 1), r = l; process(*used, l, r); }
+    used->reset();
+    setEcho(*used, plain);
+    checkStart(*used, "Echo after a reset");
+
+    // Every setting, not only Time and Mix: what is heard does not depend on what was set before the reset.
+    const EchoSettings all{{echo::time, 10}, {echo::feedback, 0.8}, {echo::hpHz, 700}, {echo::lpHz, 2500},
+                           {echo::modRate, 7}, {echo::modDepth, 0.9}, {echo::spread, 0.8}, {echo::mix, 0.6}};
+    auto settled = make("echo");                    // already on these settings before the reset
+    setEcho(*settled, all);
+    { std::vector<float> l(96000, 0.0f), r = l; process(*settled, l, r); }
+    settled->reset();
+    const auto expected = runTone(*settled);
+    auto first = make("echo");
+    setEcho(*first, all);
+    check(runTone(*first) == expected, "a new Echo starts on every one of its settings");
+    for (const auto& [id, value] : all) {           // one at a time, so each setting is proven on its own
+        auto e = make("echo");
+        setEcho(*e, all);
+        auto* p = e->parameters.getParameter(id);
+        p->setValueNotifyingHost(p->getValue() < 0.5f ? 1.0f : 0.0f);
+        { std::vector<float> l(96000, 0.0f), r = l; process(*e, l, r); }
+        e->reset();
+        setParam(*e, id, value);
+        check(runTone(*e) == expected, std::string("after a reset the Echo starts on its new setting: ") + id);
+    }
+}
+
+// Only a start jumps: a setting changed while sound is playing still glides.
+static void echoGlideTests() {
+    namespace echo = stock::echo;
+    const auto biggestStep = [](const std::vector<float>& x) {
+        double step = 0; for (std::size_t i = 1; i < x.size(); ++i) step = std::max(step, static_cast<double>(std::abs(x[i] - x[i - 1])));
+        return step;
+    };
+    {   // Mix from dry to wet under a steady level, before any repeat arrives: a fade, not a cut.
+        auto e = make("echo");
+        setEcho(*e, {{echo::time, 2000}, {echo::modDepth, 0}, {echo::mix, 0}});
+        std::vector<float> l(4800, 0.5f), r = l; process(*e, l, r);
+        check(peak(l, 0, 4800) == 0.5 && biggestStep(l) == 0.0, "at no Mix the Echo passes the sound untouched");
+        setParam(*e, echo::mix, 1);
+        std::vector<float> after(24000, 0.5f), other = after; process(*e, after, other);
+        check(after.front() > 0.49f && biggestStep(after) < 0.005 && std::abs(after.back()) < 1e-6f, "Mix glides while sound is playing");
+    }
+    {   // Time under a rising line: the repeat slides to its new place, so the line never jumps.
+        auto e = make("echo");
+        setEcho(*e, {{echo::time, 100}, {echo::feedback, 0}, {echo::modDepth, 0}, {echo::mix, 1}});
+        const auto rising = [](int from) { std::vector<float> x(48000); for (int i = 0; i < 48000; ++i) x[static_cast<std::size_t>(i)] = static_cast<float>((from + i) * 1.0e-5); return x; };
+        auto l = rising(0), r = l; process(*e, l, r);
+        const float last = l.back();
+        setParam(*e, echo::time, 200);
+        auto after = rising(48000), other = after; process(*e, after, other);
+        check(std::abs(after.front() - last) < 1e-4 && biggestStep(after) < 1e-4, "Time glides while sound is playing");
+        checkNear(after.back(), (95999 - 9600) * 1.0e-5, 1e-4, "and arrives at the new Time");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The looper's buttons act on a press, so they load released whatever was saved.
 static bool momentary(const juce::String& id) {
@@ -1647,6 +1730,8 @@ int main() {
     allocationTests();
     filterEffectTests();
     saturatorEffectTests();
+    echoStartTests();
+    echoGlideTests();
     stateTests();
     phaserHostTests();
     chorusHostTests();
