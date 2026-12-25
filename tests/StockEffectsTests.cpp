@@ -1871,6 +1871,187 @@ static void sixEquj5WindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// Hollow Moon's picture is the Reverb's own behaviour: how the sound dies away, when it starts, and how big the room is.
+static void hollowMoonTests() {
+    namespace skin = stock::hollowmoon;
+    // A click through the Reverb itself, measured against what the window draws.
+    struct Case { double size, damping, preDelay; };
+    for (const auto& c : {Case{0.0, 1.0, 0.0}, Case{0.5, 0.5, 10.0}, Case{0.72, 0.35, 100.0}, Case{0.8, 0.0, 24.0}, Case{1.0, 1.0, 10.0}, Case{1.0, 0.0, 0.0}}) {
+        const std::string name = " (size " + std::to_string(c.size) + ", damping " + std::to_string(c.damping) + ", pre-delay " + std::to_string(c.preDelay) + ")";
+        const skin::Decay decay(c.size, c.damping, c.preDelay);
+        auto e = make("reverb");
+        setParam(*e, stock::reverb::mix, 1); setParam(*e, stock::reverb::size, c.size); setParam(*e, stock::reverb::damping, c.damping); setParam(*e, stock::reverb::preDelay, c.preDelay);
+        std::vector<float> l(48000 * 16, 0.0f), r = l;
+        l[0] = r[0] = 1.0f;
+        process(*e, l, r);
+        const auto first = std::find_if(l.begin(), l.end(), [](float v) { return std::abs(v) > 1.0e-6f; }) - l.begin();
+        checkNear(decay.begins(), static_cast<double>(first) / rate, 0.001, "the trace starts when the reverb does" + name);
+        // Level over 50 ms, every 10 ms.
+        std::vector<double> level;
+        for (std::size_t from = 0; from + 2400 <= l.size(); from += 480) {
+            double sum = 0;
+            for (std::size_t i = from; i < from + 2400; ++i) sum += static_cast<double>(l[i]) * l[i] + static_cast<double>(r[i]) * r[i];
+            level.push_back(sum);
+        }
+        const double loudest = *std::max_element(level.begin(), level.end());
+        const auto heardDb = [&](double seconds) { return 10.0 * std::log10(level[static_cast<std::size_t>(std::max(0.0, seconds - 0.025) * 100.0 + 0.5)] / loudest + 1.0e-30); };
+        double gone = 0;
+        for (std::size_t i = 0; i < level.size(); ++i) if (level[i] > loudest * 1.0e-6) gone = static_cast<double>(i) * 0.01 + 0.025;
+        checkNear(decay.ringsFor() / gone, 1.0, 0.06, "the time shown is when the sound is 60 dB down" + name);
+        for (const double part : {0.25, 0.5, 0.75}) {
+            const double at = decay.begins() + part * (decay.ringsFor() - decay.begins());
+            checkNear(decay.levelDb(at), heardDb(at), 3.5, "the trace is as high as the reverb is loud, " + std::to_string(part) + " of the way" + name);
+        }
+        checkNear(decay.levelDb(decay.ringsFor()), -60.0, 0.1, "the trace ends 60 dB down" + name);
+        check(decay.levelDb(decay.begins() * 0.9) < -100.0, "nothing is drawn before the reverb starts" + name);
+    }
+    check(skin::Decay(0.9, 0.5, 0).ringsFor() > skin::Decay(0.4, 0.5, 0).ringsFor() && skin::Decay(0.5, 0.0, 0).ringsFor() > skin::Decay(0.5, 1.0, 0).ringsFor(),
+          "a bigger room rings for longer, a damped one for less");
+    check(skin::seconds(0.734) == "0.73 s" && skin::seconds(1.16) == "1.2 s" && skin::seconds(0.997) == "1.0 s" && skin::seconds(11.53) == "11.5 s", "times are short to read");
+    for (const double time : {0.4, 0.95, 1.2, 4.0, 11.8}) {
+        const auto axis = skin::axisFor(time);
+        check(axis.span >= time && axis.span <= 2.6 * time + 0.01, "the trace fills a good part of its screen");
+        check(axis.span / axis.step >= 3.0 && axis.span / axis.step <= 8.01, "with a readable number of times under it");
+    }
+
+    // The hollow is Size: the wall moves out as it grows, and a point on the wall gives the size back.
+    check(skin::reachFor(0.0) > 0.2f && skin::reachFor(1.0) < 1.0f && skin::reachFor(0.4) < skin::reachFor(0.6), "the hollow grows with Size and stays inside the moon");
+    for (const double size : {0.0, 0.25, 0.72, 1.0}) {
+        checkNear(skin::sizeFor(skin::gauge(skin::handleFor(size))), size, 1e-5, "the handle is on the wall");
+        checkNear(skin::sizeFor(skin::gauge(skin::moon.translated(-skin::cut * skin::radius * skin::reachFor(size), 0.0f))), size, 1e-5, "and so is the far side");
+        const auto hollow = skin::hollowPath(skin::reachFor(size)).getBounds();
+        check(skin::display.reduced(8.0f).contains(hollow) && std::abs(hollow.getHeight() - 2.0f * skin::radius * skin::reachFor(size)) < 0.5f, "the hollow is drawn to its size");
+        check(hollow.contains(skin::lightFor(size)), "the light hangs inside the hollow");
+    }
+    check(skin::sizeFor(0.0f) == 0.0 && skin::sizeFor(5.0f) == 1.0, "pulling too far stops at the ends");
+
+    // The city's windows are Mix, the width of the rings is Width.
+    check(skin::litWindows(0.0) == 0 && skin::litWindows(1.0) == skin::windowCount && skin::litWindows(0.5) == skin::windowCount / 2 && skin::litWindows(0.01) == 1, "the windows lit are the Mix");
+    check(skin::ringWidth(1.0) == 1.0f && skin::ringWidth(0.0) < 0.5f && skin::ringWidth(0.0) > 0.1f, "the rings are as wide as Width");
+
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto width = [&](const char* text, float size, bool bold = false) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold), text); };
+        for (std::size_t i = 0; i < skin::readoutWords.size(); ++i)
+            check(width(skin::readoutWords[i], skin::readoutWordSize) <= skin::readoutWordAreas[i].getWidth() * scale, std::string("the read-out's words are shown whole: ") + skin::readoutWords[i]);
+        check(width(skin::hint[0], skin::hintSize, true) <= skin::hintArea.getWidth() * scale && width(skin::hint[1], skin::hintSize) <= skin::hintArea.getWidth() * scale, "the hint is shown whole");
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        check(ui::contrastRatio(skin::light(), stock::station::screen()) >= 4.5, std::string("the moonlight is readable on the screen: ") + name);
+        check(ui::contrastRatio(skin::moonlight(), stock::station::plate()) >= 4.5, std::string("...and clear against the metal: ") + name);
+        for (const auto other : {ui::colours::accent, ui::colours::warning}) check(skin::moonlight() != other, std::string("the moonlight is its own colour: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void hollowMoonWindowTests() {
+    namespace skin = stock::hollowmoon;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("reverb");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::ReverbEditor*>(standard.get()) != nullptr, "the Reverb's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::HollowMoonEditor*>(editor.get());
+    check(panel != nullptr, "Hollow Moon opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()) && panel->knobCount() == 5, "every Reverb setting has a knob");
+    auto& hollow = panel->hollow();
+    const auto size = [&] { return getParam(*e, stock::reverb::size); };
+    for (const float scale : {1.0f, 0.6f}) {
+        const std::string which = scale < 1.0f ? " (smallest window)" : "";
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        check(!hollow.getBounds().isEmpty() && panel->getLocalBounds().contains(hollow.getBounds()), "the moon is inside the window" + which);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(hollow.getBounds()), "no knob covers the moon" + which);
+        const auto at = [&](juce::Point<float> onBoard) { return onBoard * scale - hollow.getPosition().toFloat(); };
+        const auto drag = [&](juce::Point<float> from, juce::Point<float> to) {
+            hollow.mouseDown(mouseAt(hollow, at(from), at(from)));
+            hollow.mouseDrag(mouseAt(hollow, at(to), at(from)));
+            hollow.mouseUp(mouseAt(hollow, at(to), at(from)));
+            panel->refreshFromParameters();
+        };
+        setParam(*e, stock::reverb::size, 0.3f); panel->refreshFromParameters();
+        drag(skin::handleFor(0.3), skin::handleFor(0.8));
+        checkNear(size(), 0.8, 0.01, "dragging the wall changes Size" + which);
+        checkNear(panel->knob(0).slider.getValue(), size(), 1e-4, "and the Size knob follows" + which);
+        const auto left = [&](double s) { return skin::moon.translated(-skin::cut * skin::radius * skin::reachFor(s), 0.0f); };
+        drag(left(0.8), left(0.5));
+        checkNear(size(), 0.5, 0.01, "the wall can be taken anywhere" + which);
+        drag(skin::handleFor(0.5), skin::handleFor(0.5).translated(900.0f, -400.0f));
+        checkNear(size(), 1.0, 1e-4, "pulling it past the moon stops at the biggest room" + which);
+        setParam(*e, stock::reverb::size, 0.5f); panel->refreshFromParameters();
+        drag(skin::lightFor(0.5), skin::handleFor(0.9));
+        checkNear(size(), 0.5, 1e-4, "dragging anything but the wall moves nothing" + which);
+        const auto slow = skin::handleFor(0.5).translated(4.0f, -3.0f);
+        drag(slow, slow);
+        checkNear(size(), 0.5, 1e-4, "a click near the wall does not make it jump" + which);
+        setParam(*e, stock::reverb::size, 0.9f); panel->refreshFromParameters();
+        hollow.mouseDoubleClick(mouseAt(hollow, at(skin::handleFor(0.9)), at(skin::handleFor(0.9)), 2));
+        checkNear(size(), 0.5, 1e-4, "double-clicking the wall puts Size back" + which);
+    }
+    panel->setSize(1200, 720);
+
+    // The picture follows every control, also when automation moves it.
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    for (auto [id, value, part, name] : std::initializer_list<std::tuple<const char*, float, juce::Rectangle<float>, const char*>>{
+             {stock::reverb::size, 0.8f, skin::display, "Size"}, {stock::reverb::damping, 0.0f, skin::trace, "Damping"}, {stock::reverb::width, 0.2f, skin::display, "Width"},
+             {stock::reverb::preDelay, 90.0f, skin::trace, "Pre-delay"}, {stock::reverb::mix, 0.9f, skin::display, "Mix"}}) {
+        const auto before = shot();
+        setParam(*e, id, value);
+        check(differs(before, shot(), part), std::string("the picture follows ") + name);
+    }
+    checkNear(panel->ringsFor(), skin::Decay(0.8, 0.0, 90.0).ringsFor(), 1e-6, "the time shown is for the current settings");
+
+    const auto frame = [&] { return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f).getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    panel->refreshFromParameters();
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::moonlight(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            panel->refreshFromParameters();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("hollowmoon-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        };
+        const auto set = [&](float room, float damping, float width, float preDelay, float mix) {
+            setParam(*e, stock::reverb::size, room); setParam(*e, stock::reverb::damping, damping); setParam(*e, stock::reverb::width, width);
+            setParam(*e, stock::reverb::preDelay, preDelay); setParam(*e, stock::reverb::mix, mix);
+        };
+        set(0.72f, 0.35f, 0.9f, 24.0f, 0.28f);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(1.0f, 0.0f, 1.0f, 100.0f, 1.0f); save("biggest");
+        set(0.0f, 1.0f, 0.0f, 0.0f, 0.0f); save("smallest");
+        panel->setSize(720, 432); set(0.5f, 0.5f, 1.0f, 10.0f, 0.25f); save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1902,6 +2083,8 @@ int main() {
     missingTimeWindowTests();
     sixEquj5Tests();
     sixEquj5WindowTests();
+    hollowMoonTests();
+    hollowMoonWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();

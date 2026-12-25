@@ -3,6 +3,7 @@
 // effects' host parameters, so dragging, typing a value, double-clicking to reset
 // and (soon) automation all go through the same parameters the audio thread reads.
 #include "StockEffects.h"
+#include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -935,6 +936,115 @@ private:
     double lastKey{-1.0};
 };
 
+// Hollow Moon's room: the wall can be taken anywhere and dragged to change Size.
+class HollowMoonRoom final : public juce::Component {
+public:
+    explicit HollowMoonRoom(ReverbEffect& e) : size(*e.parameters.getParameter(reverb::size)) {}
+    void layOut(const station::Board& now) {
+        board = now;
+        const auto& r = hollowmoon::glass;
+        setBounds(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()));
+    }
+    void show(const hollowmoon::Settings& settings, const hollowmoon::Decay& decay) { shown = settings; dying = decay; repaint(); }
+    void paint(juce::Graphics& g) override {
+        g.addTransform(juce::AffineTransform::translation(-getPosition().toFloat()));
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            hollowmoon::paintHollow(g, shown, dying, dragging || over);
+        }
+        hollowmoon::paintHint(g, board);
+    }
+    void mouseMove(const juce::MouseEvent& e) override { hover(onWall(e.position)); }
+    void mouseExit(const juce::MouseEvent&) override { hover(false); }
+    void mouseDown(const juce::MouseEvent& e) override {
+        dragging = onWall(e.position);
+        if (!dragging) return;
+        grip = hollowmoon::gauge(onBoard(e.position)) - hollowmoon::reachFor(plainValue(size));   // so the wall does not jump to the pointer
+        size.beginChangeGesture();
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!dragging || e.position == e.mouseDownPosition) return;
+        size.setValueNotifyingHost(size.convertTo0to1(static_cast<float>(hollowmoon::sizeFor(hollowmoon::gauge(onBoard(e.position)) - grip))));
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!std::exchange(dragging, false)) return;
+        size.endChangeGesture();
+        hover(onWall(e.position));
+        repaint();
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (!onWall(e.position)) return;
+        size.beginChangeGesture(); size.setValueNotifyingHost(size.getDefaultValue()); size.endChangeGesture();
+    }
+private:
+    juce::Point<float> onBoard(juce::Point<float> p) const { return (p + getPosition().toFloat()) / board.scale; }
+    // Within 14 pixels of the wall, measured on the line to the moon's middle.
+    bool onWall(juce::Point<float> p) const {
+        const auto at = onBoard(p);
+        const float gauge = hollowmoon::gauge(at);
+        return gauge > 0.0f && at.getDistanceFrom(hollowmoon::moon) * std::abs(1.0f - hollowmoon::reachFor(plainValue(size)) / gauge) * board.scale < 14.0f;
+    }
+    void hover(bool now) {
+        if (std::exchange(over, now) == now) return;
+        setMouseCursor(now ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+    juce::RangedAudioParameter& size;
+    station::Board board;
+    hollowmoon::Settings shown;
+    hollowmoon::Decay dying;
+    float grip{};
+    bool dragging{}, over{};
+};
+
+// The Reverb's Field Station face (HollowMoonSkin.h): the hollow is as big as Size, and the trace is how the reverb dies away.
+class HollowMoonEditor final : public StationEditor {
+public:
+    explicit HollowMoonEditor(ReverbEffect& e) : StationEditor(e, hollowmoon::moonlight), room(e) {
+        addAndMakeVisible(room);
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {reverb::size, "Size"}, {reverb::damping, "Damping"}, {reverb::width, "Width"}, {reverb::preDelay, "Pre-delay"}, {reverb::mix, "Mix"}})
+            addStationKnob(id, name);
+        followSettings();
+        finishSetup();
+    }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { hollowmoon::paintStill(still, effect.getName()); });
+        hollowmoon::paintLive(g, board, decay);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        room.layOut(board);
+        placeKnob(0, 884.0f, 138.0f, 180.0f, 186.0f, 24.0f);
+        std::size_t i = 1;
+        for (const auto& [x, width] : std::initializer_list<std::pair<float, float>>{{774.0f, 95.0f}, {870.0f, 95.0f}, {966.0f, 111.0f}, {1078.0f, 95.0f}})   // Pre-delay is the longest name
+            placeKnob(i++, x, 341.0f, width, 116.0f, 18.0f);
+    }
+    void tick() override { followSettings(); followTheme(); }
+    HollowMoonRoom& hollow() { return room; }
+    double ringsFor() const noexcept { return decay.ringsFor(); }
+private:
+    void followSettings() {
+        const auto now = [this](const char* id) { return static_cast<double>(plainValue(*effect.parameters.getParameter(id))); };
+        const hollowmoon::Settings settings{now(reverb::size), now(reverb::damping), now(reverb::width), now(reverb::preDelay), now(reverb::mix)};
+        if (settings == shown) return;
+        const bool sameSound = settings.size == shown.size && settings.damping == shown.damping && settings.preDelayMs == shown.preDelayMs;
+        shown = settings;
+        if (!sameSound) {
+            decay = hollowmoon::Decay(settings.size, settings.damping, settings.preDelayMs);
+            redraw(hollowmoon::trace);
+            redraw(hollowmoon::readout);
+            redraw({40.0f, 660.0f, 520.0f, 36.0f});
+        }
+        room.show(shown, decay);
+    }
+    HollowMoonRoom room;
+    hollowmoon::Settings shown{-1.0};   // nothing drawn yet
+    hollowmoon::Decay decay;
+};
+
 // ---- Filter ------------------------------------------------------------------------------
 
 namespace filtermap {
@@ -1753,7 +1863,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new SilencersEditor(static_cast<CompressorEffect&>(effect));
         return new CompressorEditor(static_cast<CompressorEffect&>(effect));
     }
-    if (id == catalog[2].id) return new ReverbEditor(static_cast<ReverbEffect&>(effect));
+    if (id == catalog[2].id) {
+        if (ui::stationFaces) return new HollowMoonEditor(static_cast<ReverbEffect&>(effect));
+        return new ReverbEditor(static_cast<ReverbEffect&>(effect));
+    }
     if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
     if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
     if (id == catalog[5].id) return new FilterEditor(static_cast<FilterEffect&>(effect));

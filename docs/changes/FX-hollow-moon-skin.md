@@ -1,0 +1,3 @@
+# Hollow Moon: a Field Station look for the Reverb (no project format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, the Reverb opens as Hollow Moon: a moon cut open, with a hollow as big as Size whose wall can be dragged, rings that fade as the reverb does and are as wide as Width, a city with as many windows lit as Mix, and a trace of how the reverb of a click dies away with the time it takes to fall 60 dB (StockEffectsTests check the trace and the times against sound the Reverb makes, the wall at the largest and smallest window size, that every control shows in the picture, and the themes).
