@@ -1,0 +1,3 @@
+# Blurry Evidence: a Field Station look for the Bit Crusher (no project format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, the Bit Crusher opens as Blurry Evidence: a clear night photo crushed the way the sound is, with as many shades as Bits allows, blocks as many dots wide as Reduction and the clear photo blended back in by Mix, beside a test tone going in and out of the effect, the number of levels, and the samples kept each second (StockEffectsTests check the photo, the tone and both figures against sound the Bit Crusher makes, that a new Bit Crusher shows the clear photo, that the photo is only drawn again when it changes, the lettering at the largest and smallest window size, and the themes).

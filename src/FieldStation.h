@@ -225,6 +225,28 @@ inline void paintReadout(juce::Graphics& g, juce::Rectangle<float> r, float corn
     g.setColour(ui::colours::lineStrong.withAlpha(0.8f));
     g.strokePath(p, juce::PathStrokeType(1.4f));
 }
+// The shine on a display's glass and the light round its edge, over whatever is behind it.
+inline void paintGlass(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour left, juce::Colour right) {
+    const auto glassArea = r.reduced(8.0f);
+    const auto glass = cut(glassArea, 22.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.07f), glassArea.getX(), glassArea.getY(),
+                                           juce::Colours::transparentWhite, glassArea.getX() + 130.0f, glassArea.getY() + 190.0f, false));
+    g.fillPath(glass);
+    g.setGradientFill(twoLamps(glassArea, left, right, 0.25f));
+    g.strokePath(glass, juce::PathStrokeType(2.0f));
+    for (const bool onLeft : {true, false})
+        for (const bool atTop : {true, false}) {
+            const float x = onLeft ? glassArea.getX() + 8.0f : glassArea.getRight() - 8.0f, dx = onLeft ? 1.0f : -1.0f;
+            const float y = atTop ? glassArea.getY() + 8.0f : glassArea.getBottom() - 8.0f, dy = atTop ? 1.0f : -1.0f;
+            juce::Path mark;
+            mark.startNewSubPath(x, y + 32.0f * dy);
+            mark.lineTo(x, y + 18.0f * dy);
+            mark.lineTo(x + 18.0f * dx, y);
+            mark.lineTo(x + 34.0f * dx, y);
+            g.setColour(onLeft ? left : right);
+            g.strokePath(mark, juce::PathStrokeType(4.0f));
+        }
+}
 // The main display: a deep bezel lit by both lamps. `picture` paints what is behind the glass, clipped to it.
 template <typename Paint>
 void paintDisplay(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour left, juce::Colour right, Paint&& picture) {
@@ -240,24 +262,8 @@ void paintDisplay(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour left
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(glass);
         picture();
-        g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.07f), glassArea.getX(), glassArea.getY(),
-                                               juce::Colours::transparentWhite, glassArea.getX() + 130.0f, glassArea.getY() + 190.0f, false));
-        g.fillRect(glassArea);
     }
-    g.setGradientFill(twoLamps(glassArea, left, right, 0.25f));
-    g.strokePath(glass, juce::PathStrokeType(2.0f));
-    for (const bool onLeft : {true, false})
-        for (const bool atTop : {true, false}) {
-            const float x = onLeft ? glassArea.getX() + 8.0f : glassArea.getRight() - 8.0f, dx = onLeft ? 1.0f : -1.0f;
-            const float y = atTop ? glassArea.getY() + 8.0f : glassArea.getBottom() - 8.0f, dy = atTop ? 1.0f : -1.0f;
-            juce::Path mark;
-            mark.startNewSubPath(x, y + 32.0f * dy);
-            mark.lineTo(x, y + 18.0f * dy);
-            mark.lineTo(x + 18.0f * dx, y);
-            mark.lineTo(x + 34.0f * dx, y);
-            g.setColour(onLeft ? left : right);
-            g.strokePath(mark, juce::PathStrokeType(4.0f));
-        }
+    paintGlass(g, r, left, right);
 }
 
 // ---- Knobs ---------------------------------------------------------------------------------
@@ -363,6 +369,7 @@ public:
         }
         g.drawImage(image, area.toFloat());
     }
+    void redrawNext() { image = {}; }   // for a picture that something else changes too
 private:
     static std::array<juce::Colour, 16> theme() {
         using namespace ui::colours;
