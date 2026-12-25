@@ -2,12 +2,177 @@
 #include "AppearancePrefs.h"
 #include "ApplicationToolbar.h"
 #include "Keymap.h"
+#include "PianoRollEditor.h"
 #include "UiLocale.h"
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 
 static void require(bool value, const char* message) {
     if (!value) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
+}
+
+// The Piano Roll's wording as the text-matching table (UiPhrases.h, removed by UISCALE-04) listed it: the English it
+// matched and the Spanish it gave. Each is now an id in the one catalogue and must read exactly as it did.
+using Id = alien::locale::Id;
+struct FormerPhrase { Id id; const char* en; const char* es; };
+static const FormerPhrase formerPhrases[] = {
+        {Id::rollSnap, "Snap", "Ajuste"}, {Id::rollOff, "Off", "Desactivado"}, {Id::rollVelocity, "Velocity", "Velocidad"},
+        {Id::rollChance, "Chance", "Probabilidad"}, {Id::rollClear, "Clear", "Borrar"}, {Id::rollLoadExample, "Load example", "Cargar ejemplo"},
+        {Id::rollHighToLow, "High to low", "De agudo a grave"}, {Id::rollChord, "Chord", "Acorde"},
+        {Id::rollUseSongChord, "Use Song chord", "Usar acorde de la canción"}, {Id::rollPreview, "Preview", "Escuchar"},
+        {Id::rollRoot, "Root", "Tónica"}, {Id::rollScale, "Scale", "Escala"}, {Id::rollHighlightScale, "Highlight scale", "Resaltar escala"},
+        {Id::rollSnapNotePitches, "Snap note pitches", "Ajustar alturas"}, {Id::rollSnapToSongChords, "Snap to Song chords", "Ajustar a los acordes"},
+        {Id::rollFollowProjectScale, "Follow project scale", "Seguir la escala del proyecto"},
+        {Id::rollUseAsProjectScale, "Use as project scale", "Usar como escala del proyecto"}, {Id::rollApply, "Apply", "Aplicar"},
+        {Id::rollCancel, "Cancel", "Cancelar"}, {Id::rollDone, "Done", "Listo"}, {Id::rollSongChords, "Song chords", "Acordes de la canción"},
+        {Id::rollScaleSteps, "Scale steps", "Grados de la escala"}, {Id::rollProjectScale, "Project scale", "Escala del proyecto"},
+        {Id::rollAll, "All", "Todas"}, {Id::rollUsed, "Used", "Usadas"}, {Id::rollRandomSeed, "Random seed", "Semilla aleatoria"},
+        {Id::rollInversion, "Inversion", "Inversión"}, {Id::rollTonicOctave, "Tonic octave", "Octava de la tónica"},
+        {Id::rollPitchMidi, "Pitch (MIDI)", "Altura (MIDI)"}, {Id::rollStrum, "Strum", "Rasgueo"}, {Id::rollChop, "Chop", "Trocear"},
+        {Id::rollRandomize, "Randomize", "Aleatorizar"}, {Id::rollQuantize, "Quantize", "Cuantizar"},
+        {Id::rollChordStamp, "Chord stamp", "Sello de acordes"}, {Id::rollInvertUp, "Invert up", "Invertir hacia arriba"},
+        {Id::rollInvertDown, "Invert down", "Invertir hacia abajo"}, {Id::rollReverse, "Reverse", "Invertir en el tiempo"},
+        {Id::rollArpeggiate, "Arpeggiate", "Arpegiar"}, {Id::rollChordProgression, "Chord progression", "Progresión de acordes"},
+        {Id::rollEuclideanRhythm, "Euclidean rhythm", "Ritmo euclídeo"}, {Id::rollSeedMelody, "Seed melody", "Melodía con semilla"},
+        {Id::rollLegato, "Legato", "Ligado"}, {Id::rollFlam, "Flam", "Redoble corto"}, {Id::rollRecombine, "Recombine", "Recombinar"},
+        {Id::rollShapeMelody, "Shape melody", "Dar forma a la melodía"}, {Id::rollConnect, "Connect", "Conectar"},
+        {Id::rollTimeWarp, "Time warp", "Deformar el tiempo"}, {Id::rollVelocityRamp, "Velocity ramp", "Rampa de velocidad"},
+        {Id::rollPitchMirror, "Pitch mirror", "Espejo de alturas"}, {Id::rollDouble, "Double", "Duplicar voces"},
+        {Id::rollStretch, "Stretch", "Estirar"}, {Id::rollMajor, "Major", "Mayor"}, {Id::rollMinor, "Minor", "Menor"},
+        {Id::rollDiminished, "Diminished", "Disminuido"}, {Id::rollAugmented, "Augmented", "Aumentado"},
+        {Id::rollSuspended2, "Suspended 2", "Suspendido 2"}, {Id::rollSuspended4, "Suspended 4", "Suspendido 4"},
+        {Id::rollDominant7, "Dominant 7", "Dominante 7"}, {Id::rollMajor7, "Major 7", "Mayor 7"}, {Id::rollMinor7, "Minor 7", "Menor 7"},
+        {Id::rollNaturalMinor, "Natural minor", "Menor natural"}, {Id::rollHarmonicMinor, "Harmonic minor", "Menor armónica"},
+        {Id::rollMelodicMinor, "Melodic minor", "Menor melódica"}, {Id::rollDorian, "Dorian", "Dórico"},
+        {Id::rollMixolydian, "Mixolydian", "Mixolidio"}, {Id::rollMajorPentatonic, "Major pentatonic", "Pentatónica mayor"},
+        {Id::rollMinorPentatonic, "Minor pentatonic", "Pentatónica menor"}, {Id::rollChromatic, "Chromatic", "Cromática"},
+        {Id::rollShufflePitches, "Shuffle pitches", "Barajar alturas"}, {Id::rollRotatePitches, "Rotate pitches", "Rotar alturas"},
+        {Id::rollShuffleVelocities, "Shuffle velocities", "Barajar velocidades"}, {Id::rollRise, "Rise", "Subida"}, {Id::rollFall, "Fall", "Bajada"},
+        {Id::rollArch, "Arch", "Arco"}, {Id::rollValley, "Valley", "Valle"}, {Id::rollWave, "Wave", "Onda"},
+        {Id::rollAnyPitch, "Any pitch", "Cualquier altura"}, {Id::rollSongChordTones, "Song chord tones", "Notas del acorde"},
+        {Id::rollMidiPitch, "MIDI pitch", "Altura MIDI"}, {Id::rollSnapToProjectScale, "Snap to project scale", "Ajustar a la escala"},
+        {Id::rollScaleDegree, "Scale degree", "Grado de la escala"}, {Id::rollStepRecording, "Step recording", "Grabación por pasos"},
+        {Id::rollSelectAll, "Select all", "Seleccionar todo"}, {Id::rollCopy, "Copy", "Copiar"}, {Id::rollPaste, "Paste", "Pegar"},
+        {Id::rollDuplicate, "Duplicate", "Duplicar"}, {Id::rollTransposeUpASemitone, "Transpose up a semitone", "Subir un semitono"},
+        {Id::rollTransposeDownASemitone, "Transpose down a semitone", "Bajar un semitono"},
+        {Id::rollTransposeUpAnOctave, "Transpose up an octave", "Subir una octava"},
+        {Id::rollTransposeDownAnOctave, "Transpose down an octave", "Bajar una octava"},
+        {Id::rollTransposeUpAScaleStep, "Transpose up a scale step", "Subir un grado"},
+        {Id::rollTransposeDownAScaleStep, "Transpose down a scale step", "Bajar un grado"},
+        {Id::rollSplitSelectedNotesAtCursor, "Split selected notes at cursor", "Dividir las notas en el cursor"},
+        {Id::rollToggleSlideNotes, "Toggle slide notes", "Alternar notas deslizantes"}, {Id::rollTrackDefault, "Track default", "El de la pista"},
+        {Id::rollMidiChannel, "MIDI Channel", "Canal MIDI"}, {Id::rollNoteColourAndMidiChannel, "Note colour and MIDI channel", "Color y canal MIDI"},
+        {Id::rollResetVelocityDeviation, "Reset velocity deviation", "Restablecer desviación de velocidad"},
+        {Id::rollExtractGrooveFromClip, "Extract groove from clip", "Extraer groove del clip"},
+        {Id::rollExtractGrooveFromAudioToGroovePool, "Extract groove from audio to Groove Pool", "Extraer groove del audio a la reserva"},
+        {Id::rollEditLiveGroove, "Edit live groove...", "Editar groove en directo..."},
+        {Id::rollBakeTheLiveGrooveIntoTheNotes, "Bake the live groove into the notes", "Fijar el groove en las notas"},
+        {Id::rollRemoveTheLiveGroove, "Remove the live groove", "Quitar el groove en directo"},
+        {Id::rollClearGroovePool, "Clear groove pool", "Vaciar la reserva de grooves"}, {Id::rollGroovePool, "Groove Pool", "Reserva de grooves"},
+        {Id::rollClearMpeExpression, "Clear MPE expression", "Borrar expresión MPE"}, {Id::rollMpeExpression, "MPE expression", "Expresión MPE"},
+        {Id::rollLaneBelowTheNotes, "Lane below the notes", "Carril bajo las notas"}, {Id::rollAddLane, "Add lane", "Añadir carril"},
+        {Id::rollDrawControllers, "Draw controllers", "Dibujar controladores"}, {Id::rollFreehand, "Freehand", "A mano alzada"},
+        {Id::rollStepsOnTheGrid, "Steps on the grid", "Pasos en la rejilla"},
+        {Id::rollLineClickToClick, "Line, click to click", "Línea, de clic a clic"},
+        {Id::rollRemoveThisLane, "Remove this lane", "Quitar este carril"},
+        {Id::rollCaptureMidi, "Capture MIDI (what you just played)", "Capturar MIDI (lo que acaba de tocar)"},
+        {Id::rollImportMidiClip, "Import MIDI clip...", "Importar clip MIDI..."},
+        {Id::rollImportFromStarterPack, "Import from Starter Pack", "Importar del paquete inicial"},
+        {Id::rollImportMusicxmlClip, "Import MusicXML clip...", "Importar clip MusicXML..."},
+        {Id::rollExportMidiClip, "Export MIDI clip...", "Exportar clip MIDI..."},
+        {Id::rollExportMusicxmlClip, "Export MusicXML clip...", "Exportar clip MusicXML..."},
+        {Id::rollCNotesOnly, "C notes only", "Solo las notas Do"}, {Id::rollAllNotes, "All notes", "Todas las notas"},
+        {Id::rollKeyboardLabels, "Keyboard labels", "Nombres del teclado"}, {Id::rollUsedNotes, "Used notes", "Notas usadas"},
+        {Id::rollScaleNotes, "Scale notes", "Notas de la escala"}, {Id::rollShowRows, "Show rows", "Mostrar filas"},
+        {Id::rollOtherClipsInThisScene, "Other clips in this scene", "Otros clips de esta escena"},
+        {Id::rollThisTracksClipsInOtherScenes, "This track's clips in other scenes", "Clips de esta pista en otras escenas"},
+        {Id::rollEditThemWithThisClip, "Edit them with this clip", "Editarlos con este clip"}, {Id::rollGhostNotes, "Ghost notes", "Notas fantasma"},
+        {Id::rollCc1Modulation, "CC 1 Modulation", "CC 1 Modulación"}, {Id::rollCc7Volume, "CC 7 Volume", "CC 7 Volumen"},
+        {Id::rollCc11Expression, "CC 11 Expression", "CC 11 Expresión"}, {Id::rollCc64Sustain, "CC 64 Sustain", "CC 64 Pedal de sustain"},
+        {Id::rollPitchBend, "Pitch Bend", "Rueda de tono"}, {Id::rollChannelPressure, "Channel Pressure", "Presión de canal"},
+        {Id::rollKeyPressure, "Key pressure", "Presión por tecla"}, {Id::rollProgramChange, "Program Change", "Cambio de programa"},
+        {Id::rollMpePressure, "MPE pressure", "Presión MPE"}, {Id::rollMpePitchBend, "MPE pitch bend", "Tono MPE"},
+        {Id::rollMpeSlide, "MPE slide", "Deslizamiento MPE"},
+};
+
+static juce::String utf8(const char* text) { return juce::String::fromUTF8(text); }
+static juce::Component* named(juce::Component& parent, const char* name) {
+    for (auto* child : parent.getChildren())
+        if (child->getName() == name) return child;
+    return nullptr;
+}
+static bool hasLabel(juce::Component& parent, const juce::String& text) {
+    for (auto* child : parent.getChildren())
+        if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->getText() == text) return true;
+    return false;
+}
+static juce::String buttonText(juce::Component& parent, const char* name) {
+    auto* button = dynamic_cast<juce::Button*>(named(parent, name));
+    return button != nullptr ? button->getButtonText() : juce::String("(no such button)");
+}
+static juce::String choiceText(juce::ComboBox& box, int id) { return box.getItemText(box.indexOfItemId(id)); }
+static bool lists(const juce::PopupMenu& menu, const juce::String& text) {
+    for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)
+        if (it.getItem().text == text) return true;
+    return false;
+}
+static juce::String itemText(const juce::PopupMenu& menu, int id) {
+    for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)
+        if (it.getItem().itemID == id) return it.getItem().text;
+    return {};
+}
+
+// What a Piano Roll shows in one language: labels, buttons, drop-downs (with what is chosen), the open tool panel and
+// the Edit menu. The expected texts are the ones the old table produced.
+static void pianoRollShows(alien::PianoRollEditor& roll, bool spanish) {
+    const auto say = [spanish](const char* en, const char* es) { return utf8(spanish ? es : en); };
+    auto* tools = dynamic_cast<juce::ComboBox*>(named(roll, "Piano roll processing tool"));
+    auto* scale = dynamic_cast<juce::ComboBox*>(named(roll, "Scale type"));
+    auto* snap = dynamic_cast<juce::ComboBox*>(named(roll, "Piano roll grid snap"));
+    require(tools != nullptr && scale != nullptr && snap != nullptr, "piano roll drop-downs are found by name");
+
+    require(hasLabel(roll, say("Snap", "Ajuste")) && hasLabel(roll, say("Velocity", "Velocidad"))
+                && hasLabel(roll, say("Chance", "Probabilidad")), "piano roll toolbar labels");
+    require(buttonText(roll, "Clear piano roll notes") == say("Clear", "Borrar"), "piano roll Clear button");
+    require(buttonText(roll, "Load example piano roll melody") == say("Load example", "Cargar ejemplo"), "piano roll example button");
+    require(buttonText(roll, "Piano roll rows shown") == say("All", "Todas"), "piano roll rows button");
+    require(buttonText(roll, "Piano roll edit actions") == "Edit", "a button with no translation stays as it is");
+
+    require(choiceText(*tools, 1) == say("Strum", "Rasgueo") && choiceText(*tools, 9) == say("Reverse", "Invertir en el tiempo")
+                && choiceText(*tools, 23) == say("Stretch", "Estirar"), "piano roll tool names");
+    require(choiceText(*tools, 24) == "Bass line", "a tool with no translation stays as it is");
+    require(tools->getSelectedId() == 5 && tools->getText() == say("Chord stamp", "Sello de acordes"),
+            "the chosen tool stays chosen and reads in the current language");
+    require(choiceText(*scale, 8) == say("Minor pentatonic", "Pentatónica menor") && choiceText(*scale, 9) == "Blues"
+                && choiceText(*scale, 10) == say("Chromatic", "Cromática"), "piano roll scale names");
+    require(scale->getSelectedId() == 3 && scale->getText() == say("Harmonic minor", "Menor armónica"),
+            "the chosen scale stays chosen and reads in the current language");
+    require(choiceText(*snap, 9) == say("Off", "Desactivado") && choiceText(*snap, 1) == "1/16" && snap->getSelectedId() == 1,
+            "piano roll snap choices");
+
+    // The Chord stamp panel is open: its labels and buttons change with the tool, and follow the language too.
+    require(hasLabel(roll, say("Chord", "Acorde")) && hasLabel(roll, say("Inversion", "Inversión")), "tool panel labels");
+    require(buttonText(roll, "Apply piano roll processing") == say("Apply", "Aplicar")
+                && buttonText(roll, "Cancel piano roll processing") == say("Cancel", "Cancelar")
+                && buttonText(roll, "Preview chord stamp") == say("Preview", "Escuchar")
+                && buttonText(roll, "Use Song chord for stamp") == say("Use Song chord", "Usar acorde de la canción"),
+            "tool panel buttons");
+
+    const auto menu = roll.buildEditMenu();
+    require(lists(menu, say("Copy", "Copiar")) && lists(menu, say("Step recording", "Grabación por pasos"))
+                && lists(menu, say("Groove Pool", "Reserva de grooves")) && lists(menu, say("Ghost notes", "Notas fantasma"))
+                && lists(menu, say("Off", "Desactivado")) && lists(menu, say("Used notes", "Notas usadas")),
+            "Edit menu items and submenus");
+    require(lists(menu, say("Pitch Bend", "Rueda de tono")) && lists(menu, say("MPE slide", "Deslizamiento MPE"))
+                && lists(menu, say("Freehand", "A mano alzada")) && lists(menu, say("Key pressure", "Presión por tecla")),
+            "lane names in the Edit menu");
+    require(lists(menu, say("MIDI Channel", "Canal MIDI") + " 16"), "a menu item built from a translated wording and a number");
+    require(itemText(menu, 10) == say("Transpose up a scale step (C Harmonic minor)", "Subir un grado (C Menor armónica)"),
+            "a menu item built from a translated wording and the chosen scale");
+    require(lists(menu, "Articulation") && lists(menu, "Load groove from file..."), "menu items with no translation stay as they are");
+    require(alien::PianoRollEditor::noteLaneName(alien::PianoRollEditor::NoteLane::velocity) == say("Velocity", "Velocidad"),
+            "the velocity lane name");
 }
 
 int main() {
@@ -86,6 +251,41 @@ int main() {
         require(alien::locale::tr(id).isNotEmpty(), "english catalogue has no empty string");
         alien::locale::setLanguage(alien::locale::Language::spanish);
         require(alien::locale::tr(id).isNotEmpty(), "spanish catalogue has no empty string");
+    }
+
+    // Every wording the removed text-matching table held has an id, the same English and the same Spanish.
+    for (const auto& phrase : formerPhrases) {
+        require(phrase.es[0] != '\0' && alien::locale::spanish(phrase.id) != nullptr, "a former table entry has Spanish text");
+        alien::locale::setLanguage(alien::locale::Language::english);
+        require(alien::locale::tr(phrase.id) == utf8(phrase.en), "a former table entry reads the same in English");
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        require(alien::locale::tr(phrase.id) == utf8(phrase.es), "a former table entry reads the same in Spanish");
+    }
+    require(std::size(formerPhrases) == 141, "all 141 former table entries are checked");
+    // An id with no Spanish text reads in English; an id outside the catalogue reads as nothing in either language.
+    require(alien::locale::spanish(alien::locale::Id::count) == nullptr && alien::locale::tr(alien::locale::Id::count).isEmpty(),
+            "an id with no text falls back to English, which is empty past the end of the catalogue");
+    alien::locale::setLanguage(alien::locale::Language::english);
+    require(alien::locale::tr(alien::locale::Id::rollHighToLow) == "High to low", "back in English after Spanish");
+
+    {   // A Piano Roll built in Spanish, switched to English and back, with a tool panel open and choices made.
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        alien::PianoRollEditor roll;
+        roll.setSize(900, 520);
+        auto* tools = dynamic_cast<juce::ComboBox*>(named(roll, "Piano roll processing tool"));
+        auto* scale = dynamic_cast<juce::ComboBox*>(named(roll, "Scale type"));
+        auto* open = dynamic_cast<juce::TextButton*>(named(roll, "Open piano roll processing settings"));
+        require(tools != nullptr && scale != nullptr && open != nullptr && open->onClick != nullptr, "piano roll controls are found by name");
+        scale->setSelectedId(3, juce::sendNotificationSync);
+        tools->setSelectedId(5, juce::dontSendNotification);
+        open->onClick();
+        pianoRollShows(roll, true);
+        alien::locale::setLanguage(alien::locale::Language::english);
+        roll.applyLanguage();
+        pianoRollShows(roll, false);
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        roll.applyLanguage();
+        pianoRollShows(roll, true);
     }
 
     alien::locale::setLanguage(alien::locale::Language::english);
