@@ -5,6 +5,7 @@
 #include "StockEffects.h"
 #include "MissingTimeSkin.h"
 #include "SilencersSkin.h"
+#include "SixEquj5Skin.h"
 #include "StudioTheme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -131,15 +132,20 @@ protected:
         knobs[i]->setBounds(board.place(x, y, w, h));
     }
     void redraw(juce::Rectangle<float> r) { repaint(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()).expanded(1)); }
+    // The colour of one knob's ring and value; a face with several groups of knobs gives each its own.
+    virtual juce::Colour knobColour(std::size_t) const { return lamp(); }
     // Each tick: the theme may have changed while the window was open.
     void followTheme() {
-        if (accent == lamp()) return;
+        bool changed = accent != lamp();
         accent = lamp();
-        for (auto& k : knobs) {
-            k->slider.setColour(juce::Slider::rotarySliderFillColourId, accent);
-            k->slider.sendLookAndFeelChange();   // the value under it takes the new colour too
+        for (std::size_t i = 0; i < knobs.size(); ++i) {
+            auto& slider = knobs[i]->slider;
+            if (slider.findColour(juce::Slider::rotarySliderFillColourId) == knobColour(i)) continue;
+            slider.setColour(juce::Slider::rotarySliderFillColourId, knobColour(i));
+            slider.sendLookAndFeelChange();   // the value under it takes the new colour too
+            changed = true;
         }
-        repaint();
+        if (changed) repaint();
     }
     // Quick up, slow down, and exactly on target in the end so a still meter stops repainting.
     static double settle(double shown, double target) {
@@ -171,7 +177,7 @@ inline double yToGain(float y, float height) { return std::clamp((0.5 - static_c
 
 // Response curve with a draggable handle per band: drag to set frequency and gain,
 // wheel to change the width (Q) of a bell, double-click to flatten a band.
-class EqCurve final : public juce::Component {
+class EqCurve : public juce::Component {
 public:
     explicit EqCurve(EqEffect& e) : eqEffect(e) {
         static const std::array<std::array<const char*, 3>, 4> ids{{
@@ -201,8 +207,12 @@ public:
     juce::Point<float> handlePosition(int band) const {
         const auto s = eqEffect.settings();
         const auto& b = s.band[static_cast<std::size_t>(band)];
-        return {eqmap::frequencyToX(b.frequency, plotWidth()), eqmap::gainToY(b.gainDb, plotHeight())};
+        const auto area = plot();
+        return {area.getX() + eqmap::frequencyToX(b.frequency, area.getWidth()), area.getY() + eqmap::gainToY(b.gainDb, area.getHeight())};
     }
+    // Where the graph is inside this component; a face can leave room round it for its scales.
+    virtual juce::Rectangle<float> plot() const { return getLocalBounds().toFloat(); }
+    juce::String frequencyText(int band) const { return frequency[static_cast<std::size_t>(band)]->getCurrentValueAsText(); }
     float plotWidth() const { return static_cast<float>(getWidth()); }
     float plotHeight() const { return static_cast<float>(getHeight()); }
 
@@ -227,12 +237,8 @@ public:
             g.setColour(textFaint);
             g.drawText((db > 0 ? "+" : "") + juce::String(static_cast<int>(db)), juce::Rectangle<float>(3.0f, y - 12.0f, 28.0f, 12.0f), juce::Justification::left);
         }
-        juce::Path curve;
+        const auto curve = responsePath();
         const float zero = eqmap::gainToY(0.0, plotHeight());
-        for (int x = 0; x <= getWidth(); x += 2) {
-            const float y = eqmap::gainToY(responseDb(eqmap::xToFrequency(static_cast<float>(x), plotWidth())), plotHeight());
-            if (x == 0) curve.startNewSubPath(0.0f, y); else curve.lineTo(static_cast<float>(x), y);
-        }
         juce::Path fill(curve);
         fill.lineTo(plotWidth(), zero); fill.lineTo(0.0f, zero); fill.closeSubPath();
         g.setColour(accent.withAlpha(0.14f));
@@ -268,7 +274,8 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if (dragged < 0) return;
-        moveBand(dragged, eqmap::xToFrequency(e.position.x, plotWidth()), eqmap::yToGain(e.position.y, plotHeight()));
+        const auto area = plot();
+        moveBand(dragged, eqmap::xToFrequency(e.position.x - area.getX(), area.getWidth()), eqmap::yToGain(e.position.y - area.getY(), area.getHeight()));
     }
     void mouseUp(const juce::MouseEvent&) override {
         if (dragged >= 0) { end(frequency[static_cast<std::size_t>(dragged)]); end(gain[static_cast<std::size_t>(dragged)]); }
@@ -294,13 +301,26 @@ public:
             }
         }
     }
+protected:
+    // The response over the plot, a point every other pixel.
+    juce::Path responsePath() const {
+        const auto area = plot();
+        juce::Path curve;
+        for (int x = 0; static_cast<float>(x) <= area.getWidth(); x += 2) {
+            const juce::Point<float> at(area.getX() + static_cast<float>(x),
+                                        area.getY() + eqmap::gainToY(responseDb(eqmap::xToFrequency(static_cast<float>(x), area.getWidth())), area.getHeight()));
+            if (x == 0) curve.startNewSubPath(at); else curve.lineTo(at);
+        }
+        return curve;
+    }
+    int draggedBand() const noexcept { return dragged; }   // -1: none
+    EqEffect& eqEffect;
 private:
     static void begin(juce::RangedAudioParameter* p) { if (p) p->beginChangeGesture(); }
     static void end(juce::RangedAudioParameter* p) { if (p) p->endChangeGesture(); }
     static void set(juce::RangedAudioParameter* p, double value) {
         if (p) p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(value)));
     }
-    EqEffect& eqEffect;
     std::array<juce::RangedAudioParameter*, 4> frequency{}, gain{}, quality{};
     int dragged{-1};
     juce::Colour accent{ui::colours::accent};
@@ -351,6 +371,90 @@ private:
     EqCurve curve;
     std::vector<Heading> groups;
     float lastHash{-1.0f};
+};
+
+// 6EQUJ5's screen: the same curve and handles, drawn over the printout.
+class SignalCurve final : public EqCurve {
+public:
+    using EqCurve::EqCurve;
+    void layOut(const station::Board& board) {
+        scale = board.scale;
+        const auto& r = sixequj5::glass;
+        setBounds(board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()));
+    }
+    juce::Rectangle<float> plot() const override { return (sixequj5::plot * scale).translated(static_cast<float>(-getX()), static_cast<float>(-getY())); }
+    void paint(juce::Graphics& g) override {
+        const auto settings = eqEffect.settings();
+        sixequj5::Live live;
+        live.area = plot();
+        live.scale = scale;
+        live.response = responsePath();
+        for (int b = 0; b < 4; ++b) live.handles[static_cast<std::size_t>(b)] = handlePosition(b);
+        live.signal = sixequj5::signalIn(settings);
+        live.held = draggedBand();
+        if (live.held >= 0) {
+            const auto& band = settings.band[static_cast<std::size_t>(live.held)];
+            live.heldHz = frequencyText(live.held);
+            live.heldDb = (band.gainDb >= 0.05 ? "+" : "") + station::decibels(band.gainDb, 1) + " dB";
+        }
+        sixequj5::paintLive(g, getLocalBounds().toFloat(), live, eqmap::frequencyToX, eqmap::gainToY);
+    }
+private:
+    float scale{1.0f};
+};
+
+// The EQ's Field Station face (SixEquj5Skin.h): 6EQUJ5 is circled under the band that boosts most.
+class SixEquj5Editor final : public StationEditor {
+public:
+    explicit SixEquj5Editor(EqEffect& e) : StationEditor(e, [] { return ui::colours::accent; }), curve(e) {
+        addAndMakeVisible(curve);
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {eq::lowFreq, "Freq"}, {eq::lowGain, "Gain"},
+                 {eq::m1Freq, "Freq"}, {eq::m1Gain, "Gain"}, {eq::m1Q, "Q"},
+                 {eq::m2Freq, "Freq"}, {eq::m2Gain, "Gain"}, {eq::m2Q, "Q"},
+                 {eq::highFreq, "Freq"}, {eq::highGain, "Gain"}, {eq::output, "Level"}})
+            addStationKnob(id, name);
+        followSettings();
+        finishSetup();
+        followTheme();   // each band's knobs start in its colour
+    }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { sixequj5::paintStill(still, effect.getName(), eqmap::frequencyToX, eqmap::gainToY); });
+        sixequj5::paintWords(g, board, marked, marked.band >= 0 ? curve.frequencyText(marked.band) : juce::String());
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        curve.layOut(board);
+        for (std::size_t group = 0; group < sixequj5::groups.size(); ++group)
+            for (int k = 0; k < sixequj5::groups[group].count; ++k) {
+                const int index = sixequj5::groups[group].first + k;
+                placeKnob(static_cast<std::size_t>(index), sixequj5::knobX(index, static_cast<int>(group)) + 2.0f, 512.0f, sixequj5::cell - 4.0f, 122.0f, 18.0f);
+            }
+    }
+    void tick() override { followSettings(); followTheme(); }
+    SignalCurve& response() { return curve; }
+    sixequj5::Signal signal() const noexcept { return marked; }
+private:
+    juce::Colour knobColour(std::size_t index) const override {
+        for (std::size_t group = 0; group + 1 < sixequj5::groups.size(); ++group)
+            if (static_cast<int>(index) < sixequj5::groups[group + 1].first) return sixequj5::bandColour(static_cast<int>(group));
+        return ui::colours::textDim;   // the output level belongs to no band
+    }
+    void followSettings() {
+        auto& equaliser = static_cast<EqEffect&>(effect);
+        const auto s = equaliser.settings();
+        std::array<double, 13> now{equaliser.currentSampleRate()};
+        for (std::size_t b = 0; b < s.band.size(); ++b) { now[3 * b + 1] = s.band[b].frequency; now[3 * b + 2] = s.band[b].gainDb; now[3 * b + 3] = s.band[b].q; }
+        if (now == drawn) return;
+        drawn = now;
+        marked = sixequj5::signalIn(s);
+        curve.repaint();
+        redraw(sixequj5::topGain);
+        redraw({40.0f, 660.0f, 520.0f, 36.0f});
+    }
+    SignalCurve curve;
+    sixequj5::Signal marked;
+    std::array<double, 13> drawn{};   // what the curve was last drawn for
 };
 
 // ---- Dynamics ----------------------------------------------------------------------
@@ -1641,7 +1745,10 @@ private:
 
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
-    if (id == catalog[0].id) return new EqEditor(static_cast<EqEffect&>(effect));
+    if (id == catalog[0].id) {
+        if (ui::stationFaces) return new SixEquj5Editor(static_cast<EqEffect&>(effect));
+        return new EqEditor(static_cast<EqEffect&>(effect));
+    }
     if (id == catalog[1].id) {
         if (ui::stationFaces) return new SilencersEditor(static_cast<CompressorEffect&>(effect));
         return new CompressorEditor(static_cast<CompressorEffect&>(effect));
