@@ -143,11 +143,11 @@ inline void paintRecord(juce::Graphics& g) {
         g.drawEllipse(around(middle, r + 1.5f), 0.7f);
     }
     for (const float towards : {0.95f, 0.95f + juce::MathConstants<float>::pi})   // light on the grooves: two soft beams from the middle
-        for (int i = 1; i <= 26; ++i) {
-            const float half = 0.62f * static_cast<float>(i) / 26.0f;
+        for (int i = 1; i <= 13; ++i) {
+            const float half = 0.62f * static_cast<float>(i) / 13.0f;
             juce::Path beam;
             beam.addPieSegment(around(middle, recordRadius), towards - half, towards + half, labelRadius / recordRadius);
-            g.setColour(gold().withAlpha(0.018f));
+            g.setColour(gold().withAlpha(0.034f));
             g.fillPath(beam);
         }
     g.setColour(gold().withAlpha(0.8f));
