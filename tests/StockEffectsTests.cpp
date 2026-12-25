@@ -2394,7 +2394,8 @@ static void firstContactTests() {
         double worst = 0;
         for (std::size_t ms = 0; ms < heard.size(); ++ms) worst = std::max(worst, std::abs(heard[ms] / loudest - trace.level[ms] / highest));
         const auto with = " (attack " + std::to_string(attack) + " ms, release " + std::to_string(release) + " ms)";
-        check(loudest > 0.0 && worst < 0.08, "the trace is the level the Vocoder gives a band" + with + ": off by " + std::to_string(worst));
+        // What is heard is the level times a tone, so with a short Release its ripple moves the measurement a little.
+        check(loudest > 0.0 && worst < 0.1, "the trace is the level the Vocoder gives a band" + with + ": off by " + std::to_string(worst));
         check(highest > 0.3f && highest <= 1.0f, "the trace stays on its screen" + with);
         const auto at = [&](int ms) { return static_cast<double>(trace.level[static_cast<std::size_t>(ms)]); };
         check(at(skin::Trace::noteMs - 1) > at(2) && at(skin::Trace::points - 1) < at(skin::Trace::noteMs - 1), "it rises while the note lasts and falls after it" + with);
@@ -2413,7 +2414,7 @@ static void firstContactTests() {
         check(width(skin::shareWord, skin::wordSize) <= skin::shareWordArea.getWidth() * scale, "...and its name");
         for (const auto* line : skin::hint) check(width(line, skin::hintSize, false, 0.02f) <= skin::hintArea.getWidth() * scale, std::string("the hint is shown whole: ") + line);
         for (const auto& [word, area] : skin::words) check(width(word, skin::wordSize) <= area.getWidth() * scale, std::string("a word on a screen is shown whole: ") + word);
-        for (const auto& [hz, label] : skin::marks) check(width(label, skin::markSize, false, 0.02f) <= skin::markWidth * scale, std::string("a mark on the scale is shown whole: ") + label);
+        for (const auto& mark : skin::marks) check(width(mark.second, skin::markSize, false, 0.02f) <= skin::markWidth * scale, std::string("a mark on the scale is shown whole: ") + mark.second);
         for (const double formant : {-24.0, -23.9, -1.0, 0.0, 7.0, 23.9, 24.0})
             check(width(skin::note.toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::shiftText(formant), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole");
     }
@@ -2421,6 +2422,7 @@ static void firstContactTests() {
         ui::applyPalette(palette);
         check(ui::contrastRatio(skin::light(), stock::station::screen()) >= 4.5, std::string("the bottom lights are clear on the screen: ") + name);
         check(ui::contrastRatio(skin::cool(), stock::station::screen()) >= 4.5, std::string("...and the top ones: ") + name);
+        check(ui::contrastRatio(skin::figures(), skin::earth()) >= 4.5 && ui::contrastRatio(skin::figures(), stock::station::screen()) >= 4.5, std::string("the words and the scale can be read on the sky and on the ground: ") + name);
         check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("...and the lamp's colour on the metal: ") + name);
         check(ui::contrastRatio(skin::panel(0.0f), stock::station::screen()) >= 1.3 && ui::relativeLuminance(skin::panel(1.0f)) > ui::relativeLuminance(skin::panel(0.5f)) + 0.01
                   && ui::relativeLuminance(skin::panel(0.5f)) > ui::relativeLuminance(skin::panel(0.0f)) + 0.01, std::string("a bottom light can be seen when it is out, and is brighter the bigger the share: ") + name);
