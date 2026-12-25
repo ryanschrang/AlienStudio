@@ -1630,6 +1630,164 @@ static void missingTimeWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// 6EQUJ5 marks one thing: the band that boosts most.
+static void sixEquj5Tests() {
+    namespace skin = stock::sixequj5;
+    dsp::ParametricEq::Settings s;
+    s.band = {{{100, 0, 0.7071}, {400, 0, 1}, {3000, 0, 1}, {8000, 0, 0.7071}}};
+    check(skin::signalIn(s).band < 0, "a flat EQ has no signal");
+    s.band[1].gainDb = -9; s.band[2].gainDb = 0.04;
+    check(skin::signalIn(s).band < 0, "a cut is not a signal, nor is a boost that reads 0.0 dB");
+    s.band[0].gainDb = 3; s.band[2].gainDb = 8.5; s.band[3].gainDb = 4;
+    const auto signal = skin::signalIn(s);
+    check(signal.band == 2 && signal.hz == 3000.0 && signal.db == 8.5, "the signal is the band with the biggest boost");
+    s.band[0].gainDb = 8.5;
+    check(skin::signalIn(s).band == 0, "of two equal boosts the lower band is marked");
+    check(skin::strengthFor(0.1) > 0.2f && skin::strengthFor(3) < skin::strengthFor(9) && skin::strengthFor(18) <= 1.0f, "a bigger boost glows brighter");
+
+    // The pen loop hangs under its handle and never leaves the screen, whatever the band and window size.
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto glass = skin::glass * scale, plot = skin::plot * scale;
+        for (const double hz : {20.0, 1000.0, 20000.0})
+            for (const double db : {0.1, 6.0, 18.0}) {
+                const juce::Point<float> handle(plot.getX() + stock::eqmap::frequencyToX(hz, plot.getWidth()), plot.getY() + stock::eqmap::gainToY(db, plot.getHeight()));
+                const auto loop = skin::loopFor(plot, handle, scale);
+                check(glass.contains(skin::penLoop(loop).getBounds().expanded(1.5f * scale)), "the loop stays on the screen");
+                check(loop.getY() > handle.y + 12.0f * scale && std::abs(loop.getCentreX() - handle.x) < 0.01f, "the loop hangs under its handle");
+                check(skin::letterPitch(loop, scale) >= 10.0f, "the six characters have room");
+            }
+        for (std::size_t i = 0; i < skin::topWords.size(); ++i)
+            check(juce::GlyphArrangement::getStringWidth(stock::station::lettering(skin::topWordSize * scale), skin::topWords[i]) <= skin::topWordAreas[i].getWidth() * scale,
+                  std::string("the read-out's words are shown whole: ") + skin::topWords[i]);
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        for (int b = 0; b < 4; ++b) {
+            check(ui::contrastRatio(skin::light(b), stock::station::screen()) >= 4.5, std::string("a band's light is readable on the screen: ") + name);
+            for (int other = 0; other < b; ++other) check(skin::bandColour(b) != skin::bandColour(other), std::string("each band has its own colour: ") + name);
+        }
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static juce::MouseEvent mouseAt(juce::Component& target, juce::Point<float> position, juce::Point<float> down, int clicks = 1) {
+    return {juce::Desktop::getInstance().getMainMouseSource(), position, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+            juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+            &target, &target, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), clicks, position != down};
+}
+
+static void sixEquj5WindowTests() {
+    namespace skin = stock::sixequj5;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("eq");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::EqEditor*>(standard.get()) != nullptr, "the EQ's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::SixEquj5Editor*>(editor.get());
+    check(panel != nullptr, "6EQUJ5 opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()) && panel->knobCount() == 11, "every EQ setting has a knob");
+    auto& curve = panel->response();
+    const auto drag = [&](juce::Point<float> from, juce::Point<float> to) {
+        curve.mouseDown(mouseAt(curve, from, from));
+        curve.mouseDrag(mouseAt(curve, to, from));
+        curve.mouseUp(mouseAt(curve, to, from));
+        panel->refreshFromParameters();
+    };
+    // The handles work the same at the largest and the smallest size.
+    for (const float scale : {1.0f, 0.6f}) {
+        const std::string size = scale < 1.0f ? " (smallest window)" : "";
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        check(!panel->getLocalBounds().isEmpty() && panel->getLocalBounds().contains(curve.getBounds()), "the curve is inside the window" + size);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(curve.getBounds()), "no knob covers the curve" + size);
+        for (const char* id : {stock::eq::lowGain, stock::eq::m1Gain, stock::eq::m2Gain, stock::eq::highGain}) setParam(*e, id, 0);
+        setParam(*e, stock::eq::m1Freq, 400); setParam(*e, stock::eq::m1Q, 1);
+        panel->refreshFromParameters();
+        checkNear(curve.responseDb(1000.0), 0.0, 1e-9, "a flat EQ draws a flat curve" + size);
+        check(panel->signal().band < 0, "and nothing is circled" + size);
+
+        const auto area = curve.plot();
+        const juce::Point<float> target(area.getX() + stock::eqmap::frequencyToX(2000.0, area.getWidth()), area.getY() + stock::eqmap::gainToY(9.0, area.getHeight()));
+        drag(curve.handlePosition(1), target);
+        checkNear(getParam(*e, stock::eq::m1Freq), 2000.0, 2.0, "dragging a handle sets the band's frequency" + size);
+        checkNear(getParam(*e, stock::eq::m1Gain), 9.0, 0.02, "...and its gain" + size);
+        checkNear(curve.handlePosition(1).getDistanceFrom(target), 0.0, 0.1, "the handle stays under the pointer" + size);
+        check(panel->signal().band == 1, "6EQUJ5 moves to the band that boosts most" + size);
+        setParam(*e, stock::eq::highGain, 12); panel->refreshFromParameters();
+        check(panel->signal().band == 3, "...and on to a bigger boost, also when a knob or automation made it" + size);
+
+        const double before = getParam(*e, stock::eq::m1Q);
+        curve.mouseWheelMove(mouseAt(curve, target, target), {0.0f, 0.5f, false, false, false});
+        check(getParam(*e, stock::eq::m1Q) > before + 0.05, "the wheel over a handle changes the band's Q" + size);
+        const auto high = curve.handlePosition(3);
+        curve.mouseDoubleClick(mouseAt(curve, high, high, 2));
+        checkNear(getParam(*e, stock::eq::highGain), 0.0, 0.01, "double-clicking a handle flattens the band" + size);
+        panel->refreshFromParameters();
+        check(panel->signal().band == 1, "and 6EQUJ5 goes back" + size);
+        const auto empty = juce::Point<float>(area.getX() + 4.0f, area.getBottom() - 4.0f);
+        drag(empty, area.getCentre());
+        checkNear(getParam(*e, stock::eq::m1Freq), 2000.0, 2.0, "dragging an empty part of the screen moves nothing" + size);
+    }
+    panel->setSize(1200, 720);
+
+    // The curve is what the EQ does to a sound.
+    setParam(*e, stock::eq::m1Q, 1); setParam(*e, stock::eq::lowGain, -6); setParam(*e, stock::eq::highGain, 5);
+    for (const double hz : {60.0, 2000.0, 12000.0}) {
+        auto l = sine(hz, 0.05, 48000), r = l;
+        process(*e, l, r);
+        checkNear(20.0 * std::log10(peak(l, 24000, 48000) / 0.05), curve.responseDb(hz), 0.15, "the curve shows the change in level the EQ makes at " + std::to_string(static_cast<int>(hz)) + " Hz");
+    }
+
+    // The colours follow the theme, also while the window is open.
+    const auto ring = [&](std::size_t k) { return panel->knob(k).slider.findColour(juce::Slider::rotarySliderFillColourId); };
+    const auto frame = [&] { return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f).getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    panel->refreshFromParameters();
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(ring(0) == skin::bandColour(0) && ring(1) == skin::bandColour(0) && ring(2) == skin::bandColour(1) && ring(4) == skin::bandColour(1) && ring(5) == skin::bandColour(2)
+              && ring(7) == skin::bandColour(2) && ring(8) == skin::bandColour(3) && ring(9) == skin::bandColour(3), "each band's knobs take its colour in the new theme");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            panel->refreshFromParameters();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("6equj5-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        };
+        const auto set = [&](std::initializer_list<std::pair<const char*, float>> values) { for (auto [id, value] : values) setParam(*e, id, value); };
+        set({{stock::eq::lowFreq, 95.0f}, {stock::eq::lowGain, 3.5f}, {stock::eq::m1Freq, 340.0f}, {stock::eq::m1Gain, -5.0f}, {stock::eq::m1Q, 0.9f}, {stock::eq::m2Freq, 2400.0f},
+             {stock::eq::m2Gain, 8.5f}, {stock::eq::m2Q, 1.8f}, {stock::eq::highFreq, 9000.0f}, {stock::eq::highGain, 4.0f}, {stock::eq::output, -2.0f}});
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        panel->refreshFromParameters();
+        const auto held = curve.handlePosition(1);
+        curve.mouseDown(mouseAt(curve, held, held)); save("dragging"); curve.mouseUp(mouseAt(curve, held, held));
+        set({{stock::eq::highFreq, 20000.0f}, {stock::eq::highGain, 18.0f}}); save("edge");
+        panel->setSize(720, 432); set({{stock::eq::highGain, 0.0f}, {stock::eq::m2Gain, 1.0f}, {stock::eq::lowGain, 0.0f}}); save("small");
+        panel->setSize(1200, 720); set({{stock::eq::m1Gain, 0.0f}, {stock::eq::m2Gain, 0.0f}}); save("flat");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1657,6 +1815,8 @@ int main() {
     compressorSkinTests();
     missingTimeTests();
     missingTimeWindowTests();
+    sixEquj5Tests();
+    sixEquj5WindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();
