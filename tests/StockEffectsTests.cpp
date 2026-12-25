@@ -2264,6 +2264,238 @@ static void blurryEvidenceWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// Erratic Flight flies where the Auto Pan puts the sound: towards the louder side, on a trail as wide as the sound is loud.
+static void erraticFlightTests() {
+    namespace skin = stock::erraticflight;
+    using Shape = dsp::AutoPan::Shape;
+    const auto panner = [](const skin::Settings& s) {
+        auto e = make("autopan");
+        setParam(*e, stock::autopan::rate, s.rateHz); setParam(*e, stock::autopan::depth, s.depth); setParam(*e, stock::autopan::phase, s.phaseDegrees);
+        setParam(*e, stock::autopan::mix, s.mix); setParam(*e, stock::autopan::shape, s.shape == Shape::triangle ? 1 : 0);
+        return e;
+    };
+    const std::vector<skin::Settings> cases{{1, 0.7, 180, 1, Shape::sine}, {1, 1, 180, 1, Shape::sine}, {2.5, 1, 180, 1, Shape::triangle}, {4, 0.6, 90, 0.8, Shape::triangle},
+                                            {0.5, 1, 0, 1, Shape::sine}, {10, 0.35, 45, 0.5, Shape::sine}, {3, 0, 180, 1, Shape::sine}, {3, 1, 180, 0, Shape::triangle}};
+    const auto named = [](const skin::Settings& s) {
+        return " (" + std::to_string(s.rateHz) + " Hz, depth " + std::to_string(s.depth) + ", phase " + std::to_string(s.phaseDegrees) + ", mix " + std::to_string(s.mix) + (s.shape == Shape::triangle ? ", triangle)" : ", sine)");
+    };
+    const auto apart = [](double a, double b) { const double d = std::abs(a - b); return std::min(d, 1.0 - d); };   // two places in a sweep, which goes round
+
+    // A steady sound through the effect comes out at the levels that are drawn, and the saucer is on the side that is louder.
+    for (const auto& s : cases) {
+        auto e = panner(s);
+        auto& effect = static_cast<stock::AutoPanEffect&>(*e);
+        const auto set = effect.settings();
+        std::vector<float> l(48000, 1.0f), r = l;
+        process(*e, l, r);
+        double worst = 0, misplaced = 0, farthest = 0;
+        for (std::size_t i = 0; i < l.size(); ++i) {
+            const double phase = static_cast<double>(i) * set.rateHz / rate;
+            const auto drawn = skin::gains(set, phase);
+            worst = std::max({worst, std::abs(drawn.left - l[i]), std::abs(drawn.right - r[i])});
+            if (l[i] + r[i] < 0.05f) continue;   // nearly silent: there is no side to be on
+            const double side = (static_cast<double>(r[i]) - l[i]) / (static_cast<double>(r[i]) + l[i]);
+            misplaced = std::max(misplaced, std::abs(skin::trackCentre + skin::trackSpan * side - skin::saucerPlace(set, phase).x));
+            farthest = std::max(farthest, std::abs(side));
+        }
+        checkNear(worst, 0.0, 1e-4, "the levels drawn are the levels the Auto Pan gives each side" + named(s));
+        checkNear(misplaced, 0.0, 0.05, "the saucer is as far to one side as the sound is" + named(s));
+        if (set.rateHz >= 1.0) checkNear(skin::reach(set), farthest, 5e-3, "the farthest it goes is worked out right" + named(s));
+        checkNear(apart(effect.sweepPosition(), std::fmod(48000.0 * set.rateHz / rate, 1.0)), 0.0, 1e-3, "the effect says how far through its sweep it is" + named(s));
+    }
+    {
+        auto e = panner({4, 0.6, 90, 0.8, Shape::triangle});
+        std::vector<float> l(48000, 1.0f), r = l;
+        process(*e, l, r);
+        const int sweep = juce::roundToInt(skin::sweepSeconds(4) * rate);
+        double worst = 0, moved = 0;
+        for (int i = 0; i + sweep < 48000; ++i) {
+            worst = std::max(worst, static_cast<double>(std::abs(l[static_cast<std::size_t>(i)] - l[static_cast<std::size_t>(i + sweep)])));
+            moved = std::max(moved, static_cast<double>(std::abs(l[static_cast<std::size_t>(i)] - l[static_cast<std::size_t>(i + sweep / 2)])));
+        }
+        check(worst < 1e-4 && moved > 0.2, "one sweep takes as long as the read-out says");
+    }
+
+    // What the picture means.
+    const skin::Settings full{1, 1, 180, 1, Shape::sine};
+    checkNear(skin::balance(skin::gains(full, 0.25)), -1.0, 1e-9, "when only the left side sounds, the saucer is at the left edge");
+    checkNear(skin::balance(skin::gains(full, 0.75)), 1.0, 1e-9, "and at the right edge when only the right does");
+    checkNear(skin::balance(skin::gains(full, 0.0)), 0.0, 1e-9, "with both sides alike it is in the middle");
+    check(skin::balance({0.0, 0.0}) == 0.0, "silence has no side");
+    bool still = true, untouched = true;
+    for (double phase = 0; phase < 1.0; phase += 0.01) {
+        still = still && std::abs(skin::balance(skin::gains({2, 1, 0, 1, Shape::sine}, phase))) < 1e-9 && std::abs(skin::balance(skin::gains({2, 1, 0, 1, Shape::triangle}, phase))) < 1e-9;
+        for (const auto& off : {skin::Settings{2, 0, 180, 1, Shape::sine}, skin::Settings{2, 1, 180, 0, Shape::triangle}}) {
+            const auto g = skin::gains(off, phase);
+            untouched = untouched && g.left == 1.0 && g.right == 1.0;
+        }
+    }
+    check(still, "at Phase 0 both sides move together, so the saucer stays in the middle");
+    check(untouched, "with Depth or Mix at 0 nothing changes: full level on both sides");
+    checkNear(skin::reach({1, 1, 180, 1, Shape::sine}), 1.0, 1e-6, "at full Depth it goes all the way to each side");
+    checkNear(skin::reach({1, 1, 0, 1, Shape::sine}), 0.0, 1e-9, "and nowhere at Phase 0");
+    check(skin::reach({1, 0.7, 180, 1, Shape::sine}) > skin::reach({1, 0.4, 180, 1, Shape::sine}) && skin::reach({1, 0.7, 180, 1, Shape::sine}) > skin::reach({1, 0.7, 180, 0.5, Shape::sine})
+              && skin::reach({1, 0.7, 180, 1, Shape::sine}) > skin::reach({1, 0.7, 60, 1, Shape::sine}), "less Depth, less Mix or less Phase: not as far");
+    check(skin::trailWidth(1.0) > skin::trailWidth(0.5) && skin::trailWidth(0.5) > skin::trailWidth(0.0) && skin::trailWidth(0.0) > 0.0, "a louder sound leaves a wider trail, and a silent one can still be seen");
+    for (const double side : {-1.0, 1.0}) {
+        const float x = skin::trackCentre + skin::trackSpan * static_cast<float>(side);
+        check(x - skin::saucerRadius >= skin::sky.getX() && x + skin::saucerRadius <= skin::sky.getRight(), "the saucer stays on the screen at the edge of its track");
+    }
+    check(skin::saucerPlace(full, 0.3).y == skin::saucerY && skin::saucerY - skin::saucerRadius > skin::sky.getY() && skin::saucerY + skin::saucerRadius < skin::sky.getBottom(), "it stays at one height, and the trail passes under it");
+
+    check(skin::sweepText(1) == "1.00 s" && skin::sweepText(4) == "0.25 s" && skin::sweepText(10) == "0.10 s" && skin::sweepText(0.5) == "2.00 s" && skin::sweepText(0.05) == "20.0 s", "the time one sweep takes is short to read");
+    check(skin::reachText(0.538) == "54 % each way" && skin::reachText(1.0) == "100 % each way" && skin::reachText(0.0) == "0 % each way", "and so is how far it goes");
+
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+        for (const double hz : {0.05, 0.07, 0.11, 1.0, 3.33, 10.0})
+            check(width(skin::sweepText(hz), skin::sweepSize, true, 0.0f) <= skin::sweepArea.getWidth() * scale, "the time of a sweep is shown whole");
+        for (const auto& word : skin::words) check(width(word.text, skin::wordSize) <= word.area.getWidth() * scale, std::string("a word on the face is shown whole: ") + word.text);
+        for (const auto* line : skin::hint) check(width(line, skin::hintSize, false, 0.02f) <= skin::hintArea.getWidth() * scale, std::string("the hint is shown whole: ") + line);
+        for (int key = 0; key < 2; ++key)
+            check(width(stock::autopan::shapeNames()[key].toUpperCase(), skin::keySize) <= skin::keyWordArea(key).getWidth() * scale, "a Shape key's name is shown whole");
+        check(width(skin::note.toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width("100 % each way", 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole");
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        check(ui::contrastRatio(skin::light(), stock::station::screen()) >= 4.5, std::string("the trail and the left level are clear on the screen: ") + name);
+        check(ui::contrastRatio(skin::cool(), stock::station::screen()) >= 4.5, std::string("and so is the right level: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("...and the lamp's colour on the metal: ") + name);
+        check(ui::contrastRatio(skin::keyText(true), skin::keyFill(true)) >= 4.5 && ui::contrastRatio(skin::keyText(false), skin::keyFill(false)) >= 4.5, std::string("a Shape key is easy to read, lit or not: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void erraticFlightWindowTests() {
+    namespace skin = stock::erraticflight;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("autopan");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::AutoPanEditor*>(standard.get()) != nullptr, "the Auto Pan's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::ErraticFlightEditor*>(editor.get());
+    check(panel != nullptr, "Erratic Flight opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 5, "every Auto Pan setting has a knob, and Shape has its two keys");
+    const auto set = [&](double hz, double depth, double phase, double mix, int shape) {
+        setParam(*e, stock::autopan::rate, hz); setParam(*e, stock::autopan::depth, depth); setParam(*e, stock::autopan::phase, phase);
+        setParam(*e, stock::autopan::mix, mix); setParam(*e, stock::autopan::shape, shape);
+    };
+    set(2, 0.5, 90, 0.8, 0);
+    panel->refreshFromParameters();
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "2.00 Hz" && shownText(1) == "50 %" && shownText(2) == "90 deg" && shownText(3) == "80 %",
+          "the values read as in the standard window: " + (shownText(0) + ", " + shownText(1) + ", " + shownText(2) + ", " + shownText(3)).toStdString());
+
+    // Shape: one key for each, the lit one is the shape in use.
+    auto &sineKey = panel->shapeKey(0), &triangleKey = panel->shapeKey(1);
+    check(sineKey.getToggleState() && !triangleKey.getToggleState(), "the Sine key is lit for a sine");
+    triangleKey.onClick();
+    check(getParam(*e, stock::autopan::shape) == 1.0 && triangleKey.getToggleState() && !sineKey.getToggleState(), "pressing Triangle chooses the triangle and lights its key");
+    sineKey.onClick();
+    check(getParam(*e, stock::autopan::shape) == 0.0 && sineKey.getToggleState(), "and Sine goes back");
+    setParam(*e, stock::autopan::shape, 1);
+    panel->refreshFromParameters();
+    check(triangleKey.getToggleState() && !sineKey.getToggleState(), "the keys follow automation too");
+    for (auto* key : {&sineKey, &triangleKey})
+        check(key->getWantsKeyboardFocus() && key->getTitle().startsWith("Shape") && key->getTooltip().isNotEmpty(), "a key can be reached from the keyboard and says what it is");
+
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (int key = 0; key < 2; ++key) {
+            const auto r = panel->shapeKey(key).getBounds();
+            check(panel->getLocalBounds().contains(r) && r.getHeight() >= 24 && r.getWidth() >= 80, "a Shape key is inside the window and large enough to press");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(r), "no knob covers a Shape key");
+        }
+        check(!sineKey.getBounds().intersects(triangleKey.getBounds()), "the two keys are apart");
+        for (std::size_t k = 0; k < panel->knobCount(); ++k)
+            for (const auto& part : {skin::display, skin::waveDisplay, skin::hintArea})
+                check(!panel->knob(k).getBounds().toFloat().intersects(part * scale), "no knob covers a screen or the hint");
+    }
+    panel->setSize(1200, 720);
+
+    // The picture follows every control, also when automation moves it.
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    set(1, 0.7, 180, 1, 0);
+    for (auto [id, value, name] : std::initializer_list<std::tuple<const char*, float, const char*>>{{stock::autopan::depth, 0.95f, "Depth"}, {stock::autopan::phase, 40.0f, "Phase"}, {stock::autopan::mix, 0.3f, "Mix"}, {stock::autopan::shape, 1.0f, "Shape"}}) {
+        const auto before = shot();
+        setParam(*e, id, value);
+        const auto after = shot();
+        check(differs(before, after, skin::sky.reduced(30.0f)), std::string("the trail follows ") + name);
+        check(differs(before, after, skin::plot), std::string("and so do the two levels: ") + name);
+    }
+    {
+        const auto before = shot();
+        setParam(*e, stock::autopan::rate, 5);
+        const auto after = shot();
+        check(differs(before, after, skin::sweepArea), "the time of a sweep follows Rate");
+        check(!differs(before, after, skin::sky.reduced(30.0f)), "which does not change the trail's shape");
+    }
+
+    // The saucer is where the effect is in its sweep.
+    set(1, 1, 180, 1, 0);
+    const auto parked = shot();
+    checkNear(panel->saucerPhase(), 0.0, 1e-6, "before any sound the saucer waits at the start of a sweep");
+    { std::vector<float> l(12000, 0.5f), r = l; process(*e, l, r); }   // a quarter of a sweep
+    const auto left = shot();
+    checkNear(panel->saucerPhase(), 0.25, 1e-3, "a quarter of a sweep on, the saucer is a quarter of the way too");
+    checkNear(panel->saucerPlace().x, skin::trackCentre - skin::trackSpan, 0.5, "which is at the left edge, where only the left side sounds");
+    check(differs(parked, left, skin::sky.reduced(30.0f)), "and the picture shows it there");
+    { std::vector<float> l(24000, 0.5f), r = l; process(*e, l, r); }
+    panel->refreshFromParameters();
+    checkNear(panel->saucerPlace().x, skin::trackCentre + skin::trackSpan, 0.5, "half a sweep later it is at the right edge");
+    const auto right = shot();
+    const auto later = shot();
+    check(!differs(right, later, skin::display) && !differs(right, later, skin::waveDisplay), "when the sound stops, it stays where it was");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("erraticflight-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        const auto fly = [&](int samples) { std::vector<float> l(static_cast<std::size_t>(samples), 0.5f), r = l; process(*e, l, r); };
+        set(1, 0.7, 180, 1, 0); fly(5000);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(1, 1, 180, 1, 1); fly(9000); save("triangle");
+        set(1, 1, 0, 1, 0); fly(9000); save("phase-0");
+        set(1, 1, 90, 0.8, 0); fly(9000); save("phase-90");
+        set(1, 0, 180, 1, 0); fly(9000); save("depth-0");
+        panel->setSize(720, 432); set(1, 0.7, 180, 1, 1); fly(7000); save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void goldenRecordTests() {
     namespace skin = stock::goldenrecord;
     const auto vinyl = [](const skin::Settings& s, double sampleRate = rate) {
@@ -2531,6 +2763,8 @@ int main() {
     hollowMoonWindowTests();
     blurryEvidenceTests();
     blurryEvidenceWindowTests();
+    erraticFlightTests();
+    erraticFlightWindowTests();
     goldenRecordTests();
     goldenRecordWindowTests();
     pitchCorrectTests();
