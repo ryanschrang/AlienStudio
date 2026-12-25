@@ -1,4 +1,5 @@
 #pragma once
+#include "AccessibleCanvas.h"
 #include "PatternSuggest.h"
 
 #include "Articulations.h"
@@ -41,11 +42,11 @@ namespace alien {
 
 // Message-thread editor. Publishing snapshots and playing notes belong to the
 // owner; drawing and pointer gestures never access the audio engine directly.
-class PianoRollEditor final : public juce::Component, public juce::TooltipClient, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener {
+class PianoRollEditor final : public juce::Component, public juce::TooltipClient, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public ui::AccessibleCanvas, private juce::ScrollBar::Listener {
 public:
     PianoRollEditor() {
         setName("Piano roll note editor");
-        setTitle("Piano roll");
+        describeCanvas(*this, "Piano roll");
         setDescription("Four bar MIDI note grid with a piano keyboard and a lane for velocity or MPE pressure, bend and slide");
         setHelpText("Left-click empty space to draw a note; right-click or right-drag over notes to erase them. "
                     "New notes reuse the last edited note length and velocity. Drag to move; drag its right edge to resize. "
@@ -942,6 +943,7 @@ public:
         }
         statusMessage.clear();
         repaint();
+        summaryMayHaveChanged(*this);
     }
     void undo() {
         endEdit();
@@ -1563,6 +1565,7 @@ public:
         endEdit();
         releaseRows();
         repaint();
+        summaryMayHaveChanged(*this);
     }
 
     void mouseExit(const juce::MouseEvent&) override { releaseAudition(); }
@@ -1618,6 +1621,22 @@ public:
             resized();
             repaint();
         } else setFirstRow(firstRow + (wheel.deltaY > 0 ? 3 : -3));
+    }
+
+    // ---- screen readers (UISCALE-03) ----
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return makeCanvasHandler(*this); }
+    // "2 of 12 notes selected, active note E4 at step 5, edit cursor at step 1".
+    juce::String accessibleSummary() const override {
+        const auto total = static_cast<int>(pattern.notes.size());
+        auto text = total == 0 ? juce::String("No notes")
+                               : juce::String(static_cast<int>(selection.count)) + " of " + ui::spokenCount(total, "note", "notes") + " selected";
+        if (const auto* note = selection.count != 0 ? pattern.find(activeId) : nullptr)
+            text += ", active note " + noteName(note->pitch) + " at step " + ui::spokenNumber(note->startStep + 1.0);
+        return text + ", edit cursor at step " + ui::spokenNumber(insertionStep + 1.0);
+    }
+    juce::String accessibleTransientDetail() const override {
+        return std::isfinite(playhead) && playhead >= 0 && playhead < pattern.loopSteps
+            ? "Playing step " + juce::String(static_cast<int>(playhead) + 1) : juce::String();
     }
 
     bool keyPressed(const juce::KeyPress& key) override {
@@ -2096,6 +2115,7 @@ private:
                                  + juce::String(static_cast<int>(selection.count)) + " selected",
                                juce::dontSendNotification);
         repaint();
+        summaryMayHaveChanged(*this);
     }
     void changed() {
         if (const auto* note = pattern.find(activeId)) {
