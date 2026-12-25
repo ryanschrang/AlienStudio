@@ -1,6 +1,7 @@
 #pragma once
 // The Steps page's note grid: one note per sixteenth step, drawn on pitch rows beside a keyboard, with a velocity
 // lane below. Every edit is a SetStepOn, SetStepPitch or SetStepVelocity command, and a drag is one Undo step.
+#include "AccessibleCanvas.h"
 #include "CommandEngine.h"
 #include "NoteLabel.h"
 #include "PianoRollScale.h"
@@ -11,7 +12,7 @@
 
 namespace alien {
 
-class StepNoteGrid final : public juce::Component, public juce::TooltipClient, private juce::Timer {
+class StepNoteGrid final : public juce::Component, public juce::TooltipClient, public ui::AccessibleCanvas, private juce::Timer {
 public:
     static constexpr int stepCount = 16, keyWidth = 56, rulerHeight = 20, laneHeight = 84, laneGap = 8;
     static constexpr int minRow = 14, maxRow = 22, defaultVelocity = 102;
@@ -21,7 +22,7 @@ public:
 
     explicit StepNoteGrid(ProjectController& projectController) : controller(projectController) {
         setName("Step note grid");
-        setTitle("Step note grid");
+        describeCanvas(*this, "Step note grid", "Arrows move the cursor, Enter adds or removes a note, Shift with Up or Down changes its pitch.");
         setWantsKeyboardFocus(true);
     }
 
@@ -266,6 +267,20 @@ public:
         int rows = juce::roundToInt(wheel.deltaY * 8.0f);
         if (rows == 0) rows = wheel.deltaY > 0.0f ? 1 : -1;
         setLowestPitch(lowest + rows);
+        summaryMayHaveChanged(*this);
+    }
+
+    // ---- screen readers (UISCALE-03) -----------------------------------------------
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return makeCanvasHandler(*this); }
+    // "Step 3, C4, plays E4 at velocity 102" or "Step 3, C4, off": the cursor and what its step plays.
+    juce::String accessibleSummary() const override {
+        const auto i = static_cast<std::size_t>(cursor);
+        const auto& steps = controller.document().steps;
+        return "Step " + juce::String(cursor + 1) + ", " + noteName(cursorRow) + ", "
+             + (steps.on[i] ? "plays " + noteName(steps.pitch[i]) + " at velocity " + juce::String(steps.velocity[i]) : juce::String("off"));
+    }
+    juce::String accessibleTransientDetail() const override {
+        return playhead >= 0 && playhead < stepCount ? "Playing step " + juce::String(playhead + 1) : juce::String();
     }
 
     // ---- keyboard ----------------------------------------------------------------
@@ -434,6 +449,7 @@ private:
         setDescription("Step " + juce::String(cursor + 1) + ", " + noteName(cursorRow) + ". "
                        + (steps.on[i] ? "Plays " + noteName(steps.pitch[i]) + " at velocity " + juce::String(steps.velocity[i]) : juce::String("Off"))
                        + ". Arrows move, Enter adds or removes, Shift with Up or Down changes pitch.");
+        summaryMayHaveChanged(*this);
     }
 
     ProjectController& controller;
