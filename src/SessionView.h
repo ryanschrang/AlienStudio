@@ -1318,6 +1318,13 @@ public:
         refreshClips();
         if (isShowing()) trackStrip.repaint();
         refreshControllerTargets();
+        pollControllerLearn();
+    }
+
+    // The part of tick() that must run even while the view is hidden: a MIDI Learn armed here still completes.
+    // The owner calls this instead of tick() while the view is not on screen; tick() catches up when it shows again.
+    void pollControllerLearn() {
+        if (learningTarget >= 0 && !isShowing()) refreshControllerTargets();   // tick() did not run it
         if (learningTarget >= 0 && learningScope != controller.document().identityScope) cancelControllerLearn();
         // Only while this view is learning: a learn armed from a plug-in window is that window's to take.
         const int learned = learningTarget >= 0 ? engine.controllerMappings.takeLearned() : -1;

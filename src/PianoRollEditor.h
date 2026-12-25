@@ -995,8 +995,24 @@ public:
 
     void setPlayheadStep(double step) {
         if (playhead == step) return;
+        const auto before = soundingPitches();
+        const double previous = playhead;
         playhead = step;
-        repaint();
+        // Only the strip the line left and the one it entered change, plus the keyboard when another note sounds.
+        const auto a = areas();
+        for (const double at : {previous, playhead})
+            if (std::isfinite(at) && at >= 0 && at < pattern.loopSteps)
+                repaint(static_cast<int>(std::floor(stepX(at, a))) - 3, 0, 8, getHeight());
+        if (soundingPitches() != before) repaint(a.piano);
+    }
+    // The pitches with a note under the playhead; the keyboard lights their keys.
+    std::bitset<128> soundingPitches() const {
+        std::bitset<128> pitches;
+        if (!(std::isfinite(playhead) && playhead >= 0 && playhead < pattern.loopSteps)) return pitches;
+        for (const auto& note : pattern.notes)
+            if (note.pitch >= 0 && note.pitch < 128 && playhead >= note.startStep && playhead < note.startStep + note.lengthSteps)
+                pitches.set(static_cast<std::size_t>(note.pitch));
+        return pitches;
     }
 
     // Read-only while a take is being recorded into the clip that is open, so an

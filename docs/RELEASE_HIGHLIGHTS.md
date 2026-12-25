@@ -1,15 +1,66 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit ba541a32 on December 23, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 9947a6f7 on December 25, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
-Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
+Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 128 scenes.
 
 Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
 
-The next section, Newest additions, covers what was merged after the previous edition of December 19, 2026. The later sections cover the rest of the comparison range.
+The next section, Newest additions, covers what was merged after the previous edition of December 23, 2026. The section after it covers December 19 to 23. The later sections cover the rest of the comparison range.
 
-## Newest additions (December 19 to 23, 2026)
+## Newest additions (December 23 to 25, 2026)
+### Highlights
+- Get three chord progressions the moment the chord assistant opens, with no account and nothing sent anywhere (#1107, #1111).
+- Add a drummer, a bassist and a keyboard player that follow your sections and chords (#1094, #1100).
+- Take a steady noise out of a track while it plays with Alien Denoise (#1091).
+- Copy every save to a backup folder on another drive, a network share or a synced folder (#1092).
+- Merge your project with a copy somebody else changed (#1082, #1096).
+- Write JavaScript programs in the Script Console (#1093).
+- See the name of every note, and give each note name its own colour (#1088).
+- Open stock effects in the optional Field Station look (#1104, #1109, #1110, #1113).
+- Work with 128 Session scenes and 4,096 notes in a clip (#1103).
+
+### Chords, notes and players
+| Addition | Interaction |
+| --- | --- |
+| #1107, #1111 chord assistant | Tools > Chord assistant... shows Safe, Colour and Bold rows made on your computer. Pick a Part, a Mood and a Length, hear a row on a track, Lock or Swap single chords, then click Add to song. An online AI can add a fourth row. It is off by default and set up under Settings. |
+| #1094 session players | Tools > Session players...: drums, bass or keys in six styles, with Busyness, Loudness, Swing, Drum fills and Another take. The parts are ordinary MIDI clips. |
+| #1100 players that follow | Follow makes a part strike where another track's notes start. With Keep following the chords on, a bass or keys part is rewritten when you edit a chord, until you edit its clips by hand. |
+| #1106 walking bass | Piano Roll tools > Bass line: the Walking style, and Fill before chord changes |
+| #1088 note names and colours | Every Piano Roll and Steps note block shows its note name. Options > Theme, shortcuts and scaling > Note colours sets a colour for each note name. Default note colours puts them back. |
+| #1086 formants | Edit note pitch... has a third slider for each note. It moves the formants (the colour of the vowel) by up to 12 semitones without changing the pitch. |
+
+### Mixer, effects and modulation
+| Addition | Interaction |
+| --- | --- |
+| #1091 Alien Denoise | Add it before effects that change the level, play a stretch that holds only the noise and learn it. The learned noise is saved with the project. The effect delays the sound by 2,048 samples and the other tracks are lined up with it. |
+| #1090 speaker sets | With a second pair of outputs switched on in Audio settings, the Master strip shows an Alt key and a list of pairs. Mono, Dim and Mute act on the pair that is playing. Meters and exports do not change. |
+| #1101 audio-rate LFO | Macro menu > LFO > Audio rate: a free-running LFO up to 1000 Hz. It uses more processing power. |
+| #1104 Field Station look | Options > Theme, shortcuts and scaling > Field Station look for stock effects that have one. It is off by default and changes neither the controls nor the sound. The High contrast theme keeps the standard windows. |
+| #1104, #1109, #1110, #1113 the four looks | Alien Compressor: The Silencers. Alien Echo: Missing Time. Alien EQ: 6EQUJ5. Alien Reverb: Hollow Moon. Each picture shows what the effect is doing, in the colours of the theme. |
+| #1109 knob values | Stock effect knobs show times and frequencies from 100 up as whole numbers, such as 552 ms |
+| #1108 Alien Echo | A new or reset Echo starts on its settings, so the start of a sound no longer comes back before the first repeat |
+| #1085 Patcher view | The view grows when a cable adds a column, scrolls when it is larger than the screen allows, and writes a cable's level clear of the boxes |
+
+### Projects, files and scripts
+| Addition | Interaction |
+| --- | --- |
+| #1092 backup folder | File > Backup folder > Choose backup folder... Every later save is also copied there. Each project keeps its newest 20 dated files and stores each sound once. A backup opens like any project, on another computer too. |
+| #1082, #1096 merge | Tools > Script Console... > Merge...: choose the version you both started from and the other copy, pick Mine or Theirs where both changed the same thing, then save a new project file. The window lists files that cannot be found. |
+| #1093 JavaScript | The Script Console runs JavaScript programs as well as JSON. A program can use loops and read the open project. It cannot reach your files or the internet, and it is stopped after one second. Changes are previewed and are one Undo step. |
+| #1089 plugin versions | Every save records the version of each plugin. When you open a project, the status line and Plugins > Library say which plugins differ on this computer, and when the installed one is older. |
+| #1103 capacity | 32 tracks, 128 Session scenes (was 64) and 4,096 MIDI notes in a clip (was 2,048). Older versions of Alien Studio refuse projects that go past their limits. |
+| #1098 Export song window | The fields are laid out in two columns, so the buttons no longer cover the Title field |
+
+### ARA plugins
+- #1095: clips that an ARA plugin renders keep their clip gain, fades and volume and pan envelopes. They also play at the same level as other audio clips, where they used to play 6 dB louder.
+- #1099, #1105: where two clips crossfade and an ARA plugin renders one or both, the outgoing clip's tail now plays through the crossfade, in playback, export and freeze.
+
+### Not yet checked by hand
+Everything in this section has passed automated tests. The chord ideas, the players' parts, Alien Denoise, formant moves, the audio-rate LFO and the walking bass have not been judged by ear. The backup folder, the Merge window, plugin version warnings and speaker sets have not been tried with real drives, shared projects, plugins or a four-output interface. No live request has been made to an online AI service. The specifications appendix of the manual lists the full feature status.
+
+## Additions of December 19 to 23, 2026
 ### Highlights
 - Open projects from Ableton Live (.als), FL Studio (.flp) and DAWproject files, and export to DAWproject (#1054, #1060, #1062).
 - Mix complete tracks on two decks with the optional DJ module, which has its own installer (from #958).
@@ -211,7 +262,7 @@ The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-
 
 ## Help, documentation and capacity
 - #910 adds Help > User manual and Help > What's New, which open the PDFs shipped beside the program.
-- #933 adds a CI-only 64-track, 128-scene candidate profile. The release profile stays at 32 tracks and 64 scenes.
+- #933 adds a CI-only 64-track, 128-scene candidate profile. The release profile stays at 32 tracks. #1103 raises its scenes from 64 to 128.
 
 ## Release status and resources
 | Status | Meaning |

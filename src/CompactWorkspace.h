@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "StudioTheme.h"
 #include <algorithm>
 #include <functional>
 
@@ -88,19 +89,20 @@ public:
 
     void paint(juce::Graphics& g) override {
         auto header = juce::Rectangle<int>(0, 0, getWidth(), headerHeight);
-        g.setColour(juce::Colour(0xff1d1f24));
+        // Theme colours, so the header follows the chosen theme instead of staying dark.
+        g.setColour(ui::colours::surface);
         g.fillRect(header);
-        g.setColour(juce::Colour(0xff26282d));
+        g.setColour(ui::colours::line);
         g.fillRect(header.removeFromBottom(1));
         const auto title = isDeviceView() ? juce::String("Devices") : editorTitle;
         const auto subtitle = isDeviceView() ? juce::String("Live synth and MIDI input") : editorSubtitle;
-        auto f = juce::Font(juce::FontOptions(13.0f, juce::Font::bold));
+        auto f = ui::font(ui::type::body, true);
         g.setFont(f);
-        g.setColour(juce::Colour(0xffe8eaed));
+        g.setColour(ui::colours::text);
         const int titleWidth = static_cast<int>(juce::GlyphArrangement::getStringWidth(f, title)) + 2;
         g.drawText(title, 14, 0, titleWidth, headerHeight, juce::Justification::centredLeft);
-        g.setFont(juce::FontOptions(12.5f));
-        g.setColour(juce::Colour(0xff686d75));
+        g.setFont(ui::font(ui::type::label));
+        g.setColour(ui::colours::textDim);
         g.drawText(subtitle, 14 + titleWidth + 12, 0, juce::jmax(0, getWidth() - titleWidth - (fxDock != nullptr ? 274 : 180)), headerHeight,
                    juce::Justification::centredLeft, true);
     }

@@ -14,6 +14,7 @@
 #include "MusicXmlClip.h"
 #include "MidiCapture.h"
 #include "CompactWorkspace.h"
+#include "UiDialogs.h"
 #include "FxDock.h"
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
@@ -1822,8 +1823,7 @@ private:
             "One per entry as name=key, separated by commas; the key is the instrument's key switch, 0 to 127 (middle C is 60).",
             juce::MessageBoxIconType::NoIcon);
         window->addTextEditor("list", alien::articulations::text(controller.document().tracks[static_cast<std::size_t>(track)].articulations));
-        window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        alien::ui::addAcceptCancel(*window);
         juce::Component::SafePointer<MainComponent> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, track](int result) {
             if (safe == nullptr || result != 1) return;
@@ -2639,7 +2639,9 @@ private:
         for (std::size_t p = 0; p < channels.size(); ++p) engine.channelWriting[p].store(channels[p], std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
-        sessionView.tick();
+        // Hidden, the Session view only finishes a MIDI Learn; its clip buttons catch up on the first tick it shows.
+        if (sessionView.isShowing()) sessionView.tick();
+        else sessionView.pollControllerLearn();
         tickPluginMidiLearn();
         tickHoverMap();
         const auto stoppedTimecode = syncSource == alien::SyncSource::mtc ? engine.timecodePosition.load() : -1;
@@ -5055,13 +5057,10 @@ private:
                 return;
             }
             if (id == 1) {
-                auto* window = new juce::AlertWindow("Keep macro variation", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-                window->addTextEditor("name", "Variation " + juce::String(static_cast<int>(variations.size()) + 1));
-                window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, stage, rack](int ok) {
-                    if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::StoreMacroVariation{stage, rack, window->getTextEditorContents("name")}}, "Store macro variation");
-                }), true);
+                alien::ui::promptText("Keep macro variation", "", "Variation " + juce::String(static_cast<int>(variations.size()) + 1), safe.getComponent(),
+                    [safe, stage, rack](const juce::String& name) {
+                        if (safe != nullptr) safe->runMacroCommands({cmd::StoreMacroVariation{stage, rack, name}}, "Store macro variation");
+                    });
                 return;
             }
             const auto* state = alien::sidechain_edit::rackOf(safe->controller.document(), stage, rack);
@@ -5075,18 +5074,15 @@ private:
                 const int slot = id - 400;
                 if (safe->controller.document().identityScope != scope || safe->controller.document().trackId(role, rack) != owner
                     || static_cast<std::size_t>(slot) >= variations.size() || state->macroVariations != variations) return;
-                auto* window = new juce::AlertWindow("Rename macro variation", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-                window->addTextEditor("name", variations[static_cast<std::size_t>(slot)].name);
-                window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, stage, rack, where, role, owner, scope, variations, slot](int ok) {
-                    if (safe == nullptr || ok != 1 || safe->pluginTarget() != where) return;
+                alien::ui::promptText("Rename macro variation", "", variations[static_cast<std::size_t>(slot)].name, safe.getComponent(),
+                    [safe, stage, rack, where, role, owner, scope, variations, slot](const juce::String& name) {
+                    if (safe == nullptr || safe->pluginTarget() != where) return;
                     const auto& doc = safe->controller.document();
                     const auto* current = alien::sidechain_edit::rackOf(doc, stage, rack);
                     if (doc.identityScope != scope || doc.trackId(role, rack) != owner || current == nullptr
                         || current->macroVariations != variations) return;
-                    safe->runMacroCommands({cmd::RenameMacroVariation{stage, rack, slot, window->getTextEditorContents("name")}}, "Rename macro variation");
-                }), true);
+                    safe->runMacroCommands({cmd::RenameMacroVariation{stage, rack, slot, name}}, "Rename macro variation");
+                });
             }
             else if (id >= 300) {
                 const auto slot = static_cast<std::size_t>(id - 300);
@@ -5332,13 +5328,9 @@ private:
                 return;
             }
             if (id == 1) {
-                auto* window = new juce::AlertWindow("Rename macro", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-                window->addTextEditor("name", current.name);
-                window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
-                    if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::RenameRackMacro{stage, rack, macro, window->getTextEditorContents("name")}}, "Rename macro");
-                }), true);
+                alien::ui::promptText("Rename macro", "", current.name, safe.getComponent(), [safe, macro, stage, rack](const juce::String& name) {
+                    if (safe != nullptr) safe->runMacroCommands({cmd::RenameRackMacro{stage, rack, macro, name}}, "Rename macro");
+                });
                 return;
             }
             if (id >= 9300 && id < 9400) {   // PARITY-34 (format 155): the Shaper
@@ -5356,13 +5348,10 @@ private:
             if (id >= 9400 && id < 9500) {   // PARITY-34 (format 155): the formula remapper
                 auto fm = current.formula;
                 if (id == 9490) {
-                    auto* window = new juce::AlertWindow("Macro formula", "Use x (the macro's value), t (beats), s (seconds), pi, e, + - * / ^, sin cos abs sqrt floor fract exp log min max pow clamp. Example: abs(sin(t*pi/2))*x", juce::MessageBoxIconType::NoIcon, safe.getComponent());
-                    window->addTextEditor("text", juce::String(fm.text));
-                    window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
-                    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-                    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, macro, stage, rack](int ok) {
-                        if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::SetMacroFormula{stage, rack, macro, true, window->getTextEditorContents("text")}}, "Change macro formula");
-                    }), true);
+                    alien::ui::promptText("Macro formula", "Use x (the macro's value), t (beats), s (seconds), pi, e, + - * / ^, sin cos abs sqrt floor fract exp log min max pow clamp. Example: abs(sin(t*pi/2))*x",
+                        juce::String(fm.text), safe.getComponent(), [safe, macro, stage, rack](const juce::String& text) {
+                            if (safe != nullptr) safe->runMacroCommands({cmd::SetMacroFormula{stage, rack, macro, true, text}}, "Change macro formula");
+                        });
                     return;
                 }
                 if (id == 9400) fm.on = !fm.on;
@@ -5896,15 +5885,11 @@ private:
             :slot==alien::device_edit::instrumentSlot?&found->instrument
             :slot>=0&&slot<static_cast<int>(found->effects.size())?&found->effects[static_cast<std::size_t>(slot)]:nullptr;
         if(device==nullptr||device->descriptionXml.isEmpty()){pluginPanel.setStatus("Choose a plugin to rename first.");return;}
-        auto* window=new juce::AlertWindow("Rename plugin","Leave it empty to use the plugin's own name.",juce::MessageBoxIconType::NoIcon,this);
-        window->addTextEditor("name",device->label);
-        window->getTextEditor("name")->setInputRestrictions(alien::maxPluginLabelChars);
-        window->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-        window->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safe(this);
-        window->enterModalState(true,juce::ModalCallbackFunction::create([safe,window,stage,rack,slot](int result){
-            if(safe!=nullptr&&result==1)safe->runPluginCommand(alien::command::SetDeviceLabel{stage,rack,slot,window->getTextEditorContents("name").trim()});
-        }),true);
+        alien::ui::promptText("Rename plugin", "Leave it empty to use the plugin's own name.", device->label, this,
+            [safe, stage, rack, slot](const juce::String& name) {
+                if (safe != nullptr) safe->runPluginCommand(alien::command::SetDeviceLabel{stage, rack, slot, name.trim()});
+            }, alien::maxPluginLabelChars);
     }
 
     void chooseConvolutionResponse(int slot, std::uint64_t instance, bool chamber) {

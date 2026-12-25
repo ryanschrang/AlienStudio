@@ -59,7 +59,9 @@ static void labelsAndLights() {
     require(editor.keyLight(67).state == PianoRollEditor::KeyState::sounding && editor.keyLight(60).state == PianoRollEditor::KeyState::none,
             "a note under the playhead lights its key");
     require(editor.keyLight(67).colour.getBrightness() > juce::Colour(0xff3fc9a2).getBrightness(), "brighter than a selected key");
+    require(editor.soundingPitches().count() == 1 && editor.soundingPitches().test(67), "the sounding pitches are the notes under the playhead");
     editor.setPlayheadStep(-1.0);
+    require(editor.soundingPitches().none(), "and none sound with the transport stopped");
     require(editor.keyLight(67).state == PianoRollEditor::KeyState::none && editor.keyLight(64).state == PianoRollEditor::KeyState::selected,
             "with the transport stopped only the selection is lit");
     (void)c; (void)g;

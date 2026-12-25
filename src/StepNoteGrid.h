@@ -48,8 +48,11 @@ public:
 
     void setPlayhead(int step) {
         if (step == playhead) return;
+        const int previous = playhead;
         playhead = step;
-        repaint();
+        // Only the column the playhead left and the one it entered change.
+        for (const int s : {previous, playhead})
+            if (s >= 0 && s < stepCount) repaint(stepLeft(s), 0, stepWidth() + 1, getHeight());
     }
 
     // Re-reads the document. Scrolls to the notes when none of them is in view.
