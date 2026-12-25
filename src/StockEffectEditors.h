@@ -3,6 +3,7 @@
 // effects' host parameters, so dragging, typing a value, double-clicking to reset
 // and (soon) automation all go through the same parameters the audio thread reads.
 #include "StockEffects.h"
+#include "BlurryEvidenceSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SilencersSkin.h"
@@ -1219,6 +1220,65 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 3, area.getWidth() / 3); }
 };
 
+// The Bit Crusher's Field Station face (BlurryEvidenceSkin.h): a photo and a test tone, crushed as the effect crushes the sound.
+class BlurryEvidenceEditor final : public StationEditor {
+public:
+    explicit BlurryEvidenceEditor(BitCrusherEffect& e) : StationEditor(e, blurryevidence::lamp) {
+        addStationKnob(crusher::bits, "Bits"); addStationKnob(crusher::reduction, "Reduction"); addStationKnob(crusher::mix, "Mix");
+        followSettings();
+        finishSetup();
+    }
+    void paint(juce::Graphics& g) override {
+        namespace skin = blurryevidence;
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { skin::paintStill(still, effect.getName()); });
+        const auto area = board.place(skin::display.getX(), skin::display.getY(), skin::display.getWidth(), skin::display.getHeight());
+        const float sharpness = board.scale * juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            auto glass = station::cut(skin::photo.expanded(1.0f), 22.0f);
+            glass.applyTransform(board.transform());
+            g.reduceClipRegion(glass);
+            print.draw(g, area, board, [&](juce::Graphics& into) {
+                into.addTransform(juce::AffineTransform::translation(-area.getPosition().toFloat() / board.scale));
+                const int w = juce::roundToInt(skin::photo.getWidth() * sharpness), h = juce::roundToInt(skin::photo.getHeight() * sharpness);
+                if (clear.width != w || clear.height != h) clear = skin::takePhoto(w, h);
+                skin::paintPrint(into, skin::develop(skin::crush(clear, shown)));
+                ++printsMade;
+            });
+        }
+        skin::paintLive(g, board, shown, wave, kept);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 792.0f, 336.0f, 180.0f, 160.0f, 24.0f);
+        placeKnob(1, 976.0f, 336.0f, 180.0f, 160.0f, 24.0f);
+        placeKnob(2, 816.0f, 512.0f, 116.0f, 120.0f, 20.0f);
+    }
+    void tick() override { followSettings(); followTheme(); }
+    int photosDrawn() const noexcept { return printsMade; }
+private:
+    void followSettings() {
+        namespace skin = blurryevidence;
+        const auto now = [this](const char* id) { return static_cast<double>(plainValue(*effect.parameters.getParameter(id))); };
+        const auto settings = skin::whole({now(crusher::bits), now(crusher::reduction), now(crusher::mix)});
+        if (const auto text = skin::keptText(effect.getSampleRate(), settings.reduction); text != kept) {
+            kept = text;
+            redraw({40.0f, 660.0f, 520.0f, 36.0f});
+        }
+        if (skin::same(settings, shown)) return;
+        shown = settings;
+        wave = skin::Wave(settings);
+        print.redrawNext();
+        for (const auto& part : {skin::display, skin::waveDisplay, skin::readout}) redraw(part);
+    }
+    station::Picture print;   // kept apart from the frame, because the settings change it
+    blurryevidence::Photo clear;
+    blurryevidence::Settings shown;
+    blurryevidence::Wave wave{shown};
+    juce::String kept;
+    int printsMade{};
+};
+
 class StereoImagerEditor final : public EffectEditor {
 public:
     explicit StereoImagerEditor(StereoImagerEffect& e) : EffectEditor(e, ui::colours::accent, 420, 220) {
@@ -1875,7 +1935,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[8].id) return new ChorusEditor(static_cast<ChorusEffect&>(effect));
     if (id == catalog[9].id) return new PhaserEditor(static_cast<PhaserEffect&>(effect));
     if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
-    if (id == catalog[11].id) return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
+    if (id == catalog[11].id) {
+        if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
+        return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
+    }
     if (id == catalog[12].id) return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
     if (id == catalog[13].id) return new FlangerEditor(static_cast<FlangerEffect&>(effect));
     if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));

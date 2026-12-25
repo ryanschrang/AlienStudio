@@ -2052,6 +2052,218 @@ static void hollowMoonWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// Blurry Evidence is crushed the way the Bit Crusher crushes sound: the same steps, the same holds and the same Mix.
+static void blurryEvidenceTests() {
+    namespace skin = stock::blurryevidence;
+    const auto crusher = [](const skin::Settings& s, double sampleRate = rate) {
+        auto e = make("bitcrusher", sampleRate);
+        setParam(*e, stock::crusher::bits, s.bits); setParam(*e, stock::crusher::reduction, s.reduction); setParam(*e, stock::crusher::mix, s.mix);
+        return e;
+    };
+    const std::vector<skin::Settings> cases{{12, 1, 0}, {4, 1, 1}, {4, 12, 0.9}, {6, 7, 0.35}, {5, 32, 1}, {24, 1, 1}, {24, 3, 0.5}, {4.4, 11.6, 1}};
+    const auto named = [](const skin::Settings& s) { return " (" + std::to_string(s.bits) + " bits, reduction " + std::to_string(s.reduction) + ", mix " + std::to_string(s.mix) + ")"; };
+
+    // The wave on the small screen is the effect's own sound.
+    for (const auto& s : cases) {
+        const skin::Wave wave(s);
+        std::vector<float> l(wave.in.begin(), wave.in.end()), r = l;
+        process(*crusher(s), l, r);
+        double worst = 0;
+        for (std::size_t i = 0; i < l.size(); ++i) worst = std::max(worst, static_cast<double>(std::abs(l[i] - wave.out[i])));
+        checkNear(worst, 0.0, 1e-6, "the wave drawn is what the Bit Crusher makes of the test tone" + named(s));
+        checkNear(peak({wave.in.begin(), wave.in.end()}, 0, skin::Wave::samples), 0.9, 0.01, "the test tone is a loud one");
+    }
+    { const skin::Wave wave({12, 1, 0}); check(wave.in == wave.out, "a new Bit Crusher leaves the test tone as it is"); }
+
+    // The photo: a row of its dots played through the effect comes out as the row that is shown.
+    const auto clear = skin::takePhoto(704, 518);
+    check(clear.width == 704 && clear.height == 518 && clear.dots.size() == 704u * 518u, "the photo has the size asked for");
+    check(std::all_of(clear.dots.begin(), clear.dots.end(), [](float v) { return v >= 0.0f && v <= 1.0f; }), "every dot is between black and white");
+    for (const auto& s : cases) {
+        const auto shown = skin::crush(clear, s);
+        const int hold = juce::roundToInt(s.reduction);
+        double worst = 0;
+        for (const int from : {0, 160, 352}) {
+            const int y = from - from % hold;   // the first row of a block; the rows under it repeat it
+            std::vector<float> l(704);
+            for (int x = 0; x < 704; ++x) l[static_cast<std::size_t>(x)] = 2.0f * clear.at(x, y) - 1.0f;
+            auto r = l;
+            process(*crusher(s), l, r);
+            for (int x = 0; x < 704; ++x) worst = std::max(worst, std::abs(0.5 * (l[static_cast<std::size_t>(x)] + 1.0) - shown.at(x, y)));
+        }
+        checkNear(worst, 0.0, 1e-5, "the photo is crushed as the sound is" + named(s));
+    }
+    check(skin::crush(clear, {4, 32, 0}).dots == clear.dots, "at Mix 0 the photo is the clear one, whatever the other two say");
+    const auto shades = [&](double bits) { const auto shown = skin::crush(clear, {bits, 1, 1}); return std::set<float>(shown.dots.begin(), shown.dots.end()).size(); };
+    check(shades(4) <= 16 && shades(4) >= 12 && shades(5) <= 32 && shades(5) > shades(4) && shades(6) > shades(5), "fewer bits, fewer shades");
+    {
+        const auto shown = skin::crush(clear, {4, 1, 1});
+        int flat = 0;
+        for (int y = 0; y < 518; ++y) for (int x = 1; x < 704; ++x) flat += shown.at(x, y) == shown.at(x - 1, y);
+        check(flat > 518 * 703 * 3 / 4, "the film's grain does not hide the missing shades (" + std::to_string(flat * 100 / (518 * 703)) + " % flat)");
+    }
+    {
+        const auto shown = skin::crush(clear, {8, 32, 1});
+        bool whole = true;
+        for (int y = 0; y < 518; ++y) for (int x = 0; x < 704; ++x) whole = whole && shown.at(x, y) == shown.at(x - x % 32, y - y % 32);
+        check(whole, "a block is one shade, as many dots wide and high as Reduction");
+    }
+    // Other window sizes and sharper displays show the same picture: the blocks stay the same part of it.
+    for (const auto& [w, h] : std::initializer_list<std::pair<int, int>>{{422, 311}, {1056, 777}, {1408, 1036}}) {
+        const auto photo = skin::takePhoto(w, h);
+        check(skin::crush(photo, {24, 1, 1}).width == w && skin::crush(photo, {4, 9, 0}).dots == photo.dots, "a photo of any size can be clear");
+        const auto shown = skin::crush(photo, {24, 32, 1});
+        std::set<float> across;
+        int changes = 0;
+        for (int x = 1; x < w; ++x) changes += shown.at(x, h / 2) != shown.at(x - 1, h / 2);
+        check(changes <= 21 && changes >= 15, "22 blocks across at the longest hold, at any size");
+        double sum = 0, reference = 0;
+        for (const float v : photo.dots) sum += v;
+        for (const float v : clear.dots) reference += v;
+        checkNear(sum / static_cast<double>(photo.dots.size()), reference / static_cast<double>(clear.dots.size()), 0.01, "the picture is the same at any size");
+    }
+
+    // The figures: how many levels there are, and how many samples a second are kept.
+    for (const int bits : {4, 8, 12}) {
+        std::vector<float> l(1u << 18), r;
+        for (std::size_t i = 0; i < l.size(); ++i) l[i] = static_cast<float>(2.0 * static_cast<double>(i) / static_cast<double>(l.size() - 1) - 1.0);
+        r = l;
+        process(*crusher({static_cast<double>(bits), 1, 1}), l, r);
+        check(static_cast<int>(std::set<float>(l.begin(), l.end()).size()) == skin::levels(bits), "the levels shown are the levels the sound can have");
+    }
+    check(skin::levelText(4) == "16" && skin::levelText(12) == "4,096" && skin::levelText(16) == "65,536" && skin::levelText(17) == "131,072" && skin::levelText(20) == "1.05 M" && skin::levelText(24) == "16.8 M",
+          "a big number is short to read");
+    for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+        for (const int hold : {1, 7, 32}) {
+            auto l = noise(static_cast<int>(sampleRate), 0.9), r = l;
+            process(*crusher({24, static_cast<double>(hold), 1}, sampleRate), l, r);
+            int kept = 1;
+            for (std::size_t i = 1; i < l.size(); ++i) kept += l[i] != l[i - 1];
+            checkNear(skin::keptPerSecond(sampleRate, hold), kept, 2.0, "the samples kept a second are counted right");
+        }
+    check(skin::keptText(48000, 12) == "4,000 samples/s" && skin::keptText(44100, 32) == "1,378 samples/s" && skin::keptText(0, 12) == "1 in 12 samples", "before the sound is running there is no rate to work it out from");
+
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+        for (int bits = 4; bits <= 24; ++bits)
+            check(width(skin::levelText(bits), skin::levelSize, true, 0.0f) <= skin::levelArea.getWidth() * scale, "the number of levels is shown whole");
+        check(width("LEVELS", skin::wordSize) <= skin::levelWordArea.getWidth() * scale, "...and its name");
+        for (const auto* line : skin::hint) check(width(line, skin::hintSize, false, 0.02f) <= skin::hintArea.getWidth() * scale, std::string("the hint is shown whole: ") + line);
+        check(width(skin::exhibit, skin::wordSize) <= (skin::exhibitTag.getWidth() - 16.0f) * scale, "the exhibit's number is shown whole");
+        check(width(skin::witness[0], skin::captionSize, false, 0.02f) + skin::nameWidth * scale + width(skin::witness[1], skin::captionSize, false, 0.02f) <= (skin::captionTag.getWidth() - 28.0f) * scale, "the witness is quoted in full");
+        check(width(skin::note.toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width("192,000 samples/s", 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole");
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        check(ui::contrastRatio(skin::light(), stock::station::screen()) >= 4.5, std::string("the wave is clear on its screen: ") + name);
+        check(ui::contrastRatio(skin::ink(), stock::station::screen()) >= 10.0, std::string("the tags are easy to read: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("...and the lamp's colour on the metal: ") + name);
+        bool brighter = true;
+        for (int i = 1; i <= 16; ++i) brighter = brighter && ui::relativeLuminance(skin::tint(static_cast<float>(i) / 16.0f)) > ui::relativeLuminance(skin::tint(static_cast<float>(i - 1) / 16.0f)) + 0.001;
+        check(brighter, std::string("sixteen shades can be told apart: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void blurryEvidenceWindowTests() {
+    namespace skin = stock::blurryevidence;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("bitcrusher");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::BitCrusherEditor*>(standard.get()) != nullptr, "the Bit Crusher's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::BlurryEvidenceEditor*>(editor.get());
+    check(panel != nullptr, "Blurry Evidence opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()) && panel->knobCount() == 3, "every Bit Crusher setting has a knob");
+    const auto set = [&](double bits, double reduction, double mix) {
+        setParam(*e, stock::crusher::bits, bits); setParam(*e, stock::crusher::reduction, reduction); setParam(*e, stock::crusher::mix, mix);
+    };
+    set(4, 12, 0.9);
+    panel->refreshFromParameters();
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "4 bits" && shownText(1) == "12 samples" && shownText(2) == "90 %", "the values read as in the standard window: " + (shownText(0) + ", " + shownText(1) + ", " + shownText(2)).toStdString());
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k)
+            for (const auto& screen : {skin::display, skin::waveDisplay, skin::hintArea})
+                check(!panel->knob(k).getBounds().toFloat().intersects(screen * scale), "no knob covers a screen or the hint");
+    }
+    panel->setSize(1200, 720);
+
+    // The picture follows every control, also when automation moves it, and shows the clear photo at Mix 0.
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    for (auto [id, value, name] : std::initializer_list<std::tuple<const char*, float, const char*>>{{stock::crusher::bits, 6.0f, "Bits"}, {stock::crusher::reduction, 20.0f, "Reduction"}, {stock::crusher::mix, 0.4f, "Mix"}}) {
+        const auto before = shot();
+        setParam(*e, id, value);
+        const auto after = shot();
+        check(differs(before, after, skin::photo.reduced(40.0f)), std::string("the photo follows ") + name);
+        check(differs(before, after, skin::waveDisplay), std::string("and so does the wave: ") + name);
+    }
+    set(12, 1, 0);
+    const auto clear = shot();
+    set(4, 32, 0);
+    check(!differs(clear, shot(), skin::photo) && !differs(clear, shot(), skin::waveDisplay), "with Mix at 0 the photo and the wave stay clear");
+
+    // A photo is costly to draw, so it is only drawn again when it would look different.
+    set(5, 9, 0.8); shot();
+    const int drawn = panel->photosDrawn();
+    shot(); shot();
+    check(panel->photosDrawn() == drawn, "nothing changed, so the photo is not drawn again");
+    set(5.2, 8.9, 0.8); shot();
+    check(panel->photosDrawn() == drawn, "nor for a change too small for the effect");
+    set(6, 9, 0.8); shot();
+    check(panel->photosDrawn() == drawn + 1, "a new setting draws it once");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->photosDrawn() == drawn + 2, "and so does the photo");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("blurryevidence-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        set(4, 12, 0.9);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(12, 1, 0); save("new");
+        set(4, 1, 1); save("fewest-bits");
+        set(24, 32, 1); save("biggest-blocks");
+        set(4, 32, 1); save("most-crushed");
+        set(4, 12, 0.4); save("half-mixed");
+        panel->setSize(720, 432); set(6, 6, 0.8); save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -2085,6 +2297,8 @@ int main() {
     sixEquj5WindowTests();
     hollowMoonTests();
     hollowMoonWindowTests();
+    blurryEvidenceTests();
+    blurryEvidenceWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();
