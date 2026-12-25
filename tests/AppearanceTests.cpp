@@ -3,6 +3,7 @@
 #include "AppearancePanel.h"
 #include "Branding.h"
 #include "Keymap.h"
+#include "UiDialogs.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -41,9 +42,44 @@ static void longAlertFitsTheScreen() {
     window.exitModalState(0);
 }
 
+// The shared prompt: accepting hands back what was typed, Cancel hands back nothing, and both close the window.
+static void promptTextReportsOnlyAcceptedText() {
+    const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(30); };
+    const auto open = [&](juce::String& got, int& calls, int maxChars) {
+        alien::ui::promptText("Rename", "A name", "Lead", nullptr, [&got, &calls](const juce::String& text) { got = text; ++calls; }, maxChars);
+        auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
+        require(dialog != nullptr && dialog->getTextEditor(alien::ui::promptField) != nullptr, "the prompt shows one text field");
+        require(dialog->getTextEditorContents(alien::ui::promptField) == "Lead", "the prompt starts with the given text");
+        require(dialog->getNumButtons() == 2 && dialog->getButton(0)->getButtonText() == "OK"
+                && dialog->getButton(1)->getButtonText() == "Cancel", "the prompt has OK then Cancel");
+        require(dialog->getButton(0)->isRegisteredForShortcut(juce::KeyPress(juce::KeyPress::returnKey))
+                && dialog->getButton(1)->isRegisteredForShortcut(juce::KeyPress(juce::KeyPress::escapeKey)), "Return accepts and Escape cancels");
+        return dialog;
+    };
+    juce::String got; int calls = 0;
+    auto* dialog = open(got, calls, 0);
+    dialog->getTextEditor(alien::ui::promptField)->setText("Bass"); pump();
+    dialog->exitModalState(alien::ui::dialogAccepted); pump();
+    require(calls == 1 && got == "Bass", "accepting reports the typed text once");
+    require(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "the accepted prompt closes");
+
+    dialog = open(got, calls, 0);
+    dialog->getTextEditor(alien::ui::promptField)->setText("Ignored"); pump();
+    dialog->exitModalState(alien::ui::dialogCancelled); pump();
+    require(calls == 1 && got == "Bass", "cancelling reports nothing");
+    require(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "the cancelled prompt closes");
+
+    dialog = open(got, calls, 6);
+    dialog->getTextEditor(alien::ui::promptField)->setText({}); pump();
+    dialog->getTextEditor(alien::ui::promptField)->insertTextAtCaret("123456789"); pump();
+    dialog->exitModalState(alien::ui::dialogAccepted); pump();
+    require(calls == 2 && got == "123456", "a length limit trims what is typed");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     longAlertFitsTheScreen();
+    promptTextReportsOnlyAcceptedText();
     const auto stock = alien::keys::Keymap::stock();
     require(stock.shortcutFor(alien::keys::Action::commandPalette) == "Ctrl+K", "the command palette default is Ctrl+K");
     require(stock.shortcutFor(alien::keys::Action::save) == "Ctrl+S", "save default is Ctrl+S");
