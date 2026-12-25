@@ -1963,6 +1963,15 @@ static void controllerMappingChecks() {
     require(rig.controller.undo() && rig.controller.document().controllerMappings.size() == 1, "and Undo puts it back");
     v.tick();
     require(shown->getText() == "CC 10  |  Ch 3", "the label follows Undo");
+    // While the view is hidden its owner only polls the learn; that alone must still bind the control.
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.processCC(3, 20, 64), "a CC that arrives while hidden is learned too");
+    v.pollControllerLearn();
+    require(table.size() == 1 && table[0].channel == 3 && table[0].controller == 20 && rig.controller.undoLabel() == "Map MIDI control"
+            && !rig.engine.controllerMappings.isLearning(), "polling the learn without a full tick binds it");
+    require(rig.controller.undo() && table.size() == 1 && table[0].controller == 10, "and Undo returns the earlier mapping");
+    v.tick();
+    require(shown->getText() == "CC 10  |  Ch 3", "the label shows the earlier mapping again");
     clickButton(*learn); clickButton(*learn);
     require(!rig.engine.controllerMappings.isLearning(), "pressing Learn again cancels it");
     // Track 1's macro 3, from the same submenu (P0 WS-3 part 2).
