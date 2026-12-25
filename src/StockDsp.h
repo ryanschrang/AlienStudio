@@ -2103,14 +2103,14 @@ public:
         sprd.setTarget(std::clamp(s.spread, 0.0, 1.0));
         wet.setTarget(std::clamp(s.mix, 0.0, 1.0));
         if (snapNext) {
-            time.reset(time.value()); time.setTarget(std::clamp(s.timeMs, 1.0, maxDelayMs)); time.advance(1);
-            fb.reset(fb.value()); fb.setTarget(std::clamp(s.feedback, 0.0, 0.95)); fb.advance(1);
-            hpFreq.reset(hpFreq.value()); hpFreq.setTarget(std::clamp(s.hpHz, 20.0, 2000.0)); hpFreq.advance(1);
-            lpFreq.reset(lpFreq.value()); lpFreq.setTarget(std::clamp(s.lpHz, 200.0, 20000.0)); lpFreq.advance(1);
-            modRate.reset(modRate.value()); modRate.setTarget(std::clamp(s.modRateHz, 0.01, 20.0)); modRate.advance(1);
-            modDep.reset(modDep.value()); modDep.setTarget(std::clamp(s.modDepth, 0.0, 1.0)); modDep.advance(1);
-            sprd.reset(sprd.value()); sprd.setTarget(std::clamp(s.spread, 0.0, 1.0)); sprd.advance(1);
-            wet.reset(wet.value()); wet.setTarget(std::clamp(s.mix, 0.0, 1.0)); wet.advance(1);
+            time.reset(std::clamp(s.timeMs, 1.0, maxDelayMs));
+            fb.reset(std::clamp(s.feedback, 0.0, 0.95));
+            hpFreq.reset(std::clamp(s.hpHz, 20.0, 2000.0));
+            lpFreq.reset(std::clamp(s.lpHz, 200.0, 20000.0));
+            modRate.reset(std::clamp(s.modRateHz, 0.01, 20.0));
+            modDep.reset(std::clamp(s.modDepth, 0.0, 1.0));
+            sprd.reset(std::clamp(s.spread, 0.0, 1.0));
+            wet.reset(std::clamp(s.mix, 0.0, 1.0));
             snapNext = false;
         }
 

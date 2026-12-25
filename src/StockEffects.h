@@ -216,11 +216,12 @@ inline constexpr const char *amount = "amount", *reduction = "reduction", *mix =
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
 
+// Rounded by hand from 100 up: juce::String(x, 0) means "every digit", not "no decimals".
 inline juce::String formatFrequency(float hz) {
-    return hz >= 1000.0f ? juce::String(hz / 1000.0f, hz >= 10000.0f ? 1 : 2) + " kHz" : juce::String(hz, hz >= 100.0f ? 0 : 1) + " Hz";
+    return hz >= 1000.0f ? juce::String(hz / 1000.0f, hz >= 10000.0f ? 1 : 2) + " kHz" : (hz >= 100.0f ? juce::String(juce::roundToInt(hz)) : juce::String(hz, 1)) + " Hz";
 }
 inline juce::String formatMilliseconds(float ms) {
-    return ms >= 1000.0f ? juce::String(ms / 1000.0f, 2) + " s" : juce::String(ms, ms >= 100.0f ? 0 : 1) + " ms";
+    return ms >= 1000.0f ? juce::String(ms / 1000.0f, 2) + " s" : (ms >= 100.0f ? juce::String(juce::roundToInt(ms)) : juce::String(ms, 1)) + " ms";
 }
 // Typed values: "1.5k", "1500", "250 ms", "1.2 s", "-6", "40%".
 inline float parseNumber(const juce::String& text) { return text.retainCharacters("0123456789.-").getFloatValue(); }
@@ -323,6 +324,15 @@ protected:
         : juce::AudioProcessor(buses(sidechainInput)),
           parameters(*this, nullptr, juce::String("ALIEN_") + juce::String(effectInformation.id).toUpperCase(), std::move(layout)),
           info(effectInformation) {}
+    static float blockPeak(const float* left, const float* right, int count) noexcept {
+        const auto l = juce::FloatVectorOperations::findMinAndMax(left, count), r = juce::FloatVectorOperations::findMinAndMax(right, count);
+        return std::max({-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd(), 0.0f});
+    }
+    // Audio thread, lock-free: keeps the higher value while the editor may be taking it.
+    static void raise(std::atomic<float>& held, float peak) noexcept {
+        float was = held.load(std::memory_order_relaxed);
+        while (peak > was && !held.compare_exchange_weak(was, peak, std::memory_order_relaxed)) {}
+    }
     // Audio thread: one parameter's plain value, read from the parameter itself (see plainValue),
     // with the type check done once when the effect is built.
     class Source {
@@ -447,15 +457,6 @@ public:
     }
 
 private:
-    static float blockPeak(const float* left, const float* right, int count) noexcept {
-        const auto l = juce::FloatVectorOperations::findMinAndMax(left, count), r = juce::FloatVectorOperations::findMinAndMax(right, count);
-        return std::max({-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd(), 0.0f});
-    }
-    // Audio thread, lock-free: keeps the higher value while the editor may be taking it.
-    static void raise(std::atomic<float>& held, float peak) noexcept {
-        float was = held.load(std::memory_order_relaxed);
-        while (peak > was && !held.compare_exchange_weak(was, peak, std::memory_order_relaxed)) {}
-    }
     static Layout layout() {
         Layout l;
         l.add(floatParameter(comp::threshold, "Threshold", {-60, 0, -24}, -18, dbFormat()));
@@ -1556,10 +1557,17 @@ public:
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
         const auto s = settings();
         lastTimeMs.store(s.timeMs, std::memory_order_relaxed);
+        raise(inputPeak, blockPeak(buffer.getReadPointer(0), buffer.getReadPointer(1), buffer.getNumSamples()));
+        heardSamples.fetch_add(buffer.getNumSamples(), std::memory_order_relaxed);
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s);
     }
     double getTailLengthSeconds() const override {
         return dsp::delayTailSeconds(lastTimeMs.load(std::memory_order_relaxed), value(feedback));
+    }
+    // What went in since the last call, for the editor: its highest peak (linear, louder side) and how much time it took.
+    struct Heard { float peak{}; double seconds{}; };
+    Heard takeHeard() noexcept {
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), static_cast<double>(heardSamples.exchange(0, std::memory_order_relaxed)) / rate.load()};
     }
     dsp::Echo::Settings settings() const noexcept {
         return {value(time), value(feedback), value(hp), value(lp),
@@ -1583,6 +1591,8 @@ private:
     }
     Source time, feedback, hp, lp, modR, modD, spread, mix;
     std::atomic<double> lastTimeMs{350.0};
+    std::atomic<float> inputPeak{0.0f};
+    std::atomic<std::int64_t> heardSamples{0};
     dsp::Echo engine;
 };
 

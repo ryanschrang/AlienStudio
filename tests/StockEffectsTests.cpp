@@ -128,6 +128,8 @@ static void parameterTests() {
     auto* release = comp->parameters.getParameter(stock::comp::release);
     checkNear(release->convertFrom0to1(release->getValueForText("1.5 s")), 1500, 1, "typed seconds");
     checkNear(release->convertFrom0to1(release->getValueForText("250 ms")), 250, 0.5, "typed milliseconds");
+    check(stock::formatMilliseconds(552.238f) == "552 ms" && stock::formatMilliseconds(99.94f) == "99.9 ms" && stock::formatMilliseconds(1250.0f) == "1.25 s", "times are shown to about three figures");
+    check(stock::formatFrequency(552.238f) == "552 Hz" && stock::formatFrequency(80.0f) == "80.0 Hz" && stock::formatFrequency(12000.0f) == "12.0 kHz", "so are frequencies");
     auto* mix = comp->parameters.getParameter(stock::comp::mix);
     checkNear(mix->convertFrom0to1(mix->getValueForText("40%")), 0.4, 0.001, "typed percent");
     check(mix->getText(mix->convertTo0to1(0.4f), 32) == "40 %", "percent text");
@@ -434,6 +436,89 @@ static void saturatorEffectTests() {
     l[100] = r[100] = 1.0f;
     process(*e, l, r);
     check(l[static_cast<std::size_t>(100 + dsp::Saturator::latency)] == 1.0f, "a click comes out exactly the reported latency later");
+}
+
+// The Echo starts on its settings: new, or after a reset, nothing glides from an older value.
+using EchoSettings = std::vector<std::pair<const char*, double>>;
+static void setEcho(stock::Effect& e, const EchoSettings& settings) { for (const auto& [id, value] : settings) setParam(e, id, value); }
+
+static void echoStartTests() {
+    namespace echo = stock::echo;
+    const EchoSettings plain{{echo::time, 200}, {echo::feedback, 0.5}, {echo::modDepth, 0}, {echo::spread, 0}, {echo::mix, 1}};
+    const auto runTone = [](stock::Effect& e) {   // 20 ms of sound at the very start, then silence
+        auto l = sine(1000, 0.5, 960); l.resize(48000, 0.0f);
+        auto r = l; process(e, l, r);
+        return std::pair{l, r};
+    };
+    const auto checkStart = [&](stock::Effect& e, const std::string& when) {
+        const auto [l, r] = runTone(e);
+        for (const auto* side : {&l, &r}) {
+            check(peak(*side, 0, 960) < 1e-6, when + ": at full Mix the dry sound is not heard");
+            check(peak(*side, 960, 9600) < 1e-6, when + ": silence until the first repeat is due");
+            checkNear(peak(*side, 9600, 10560), 0.5, 0.001, when + ": the first repeat comes on time, at full level");
+        }
+    };
+    auto fresh = make("echo");
+    setEcho(*fresh, plain);
+    checkStart(*fresh, "new Echo");
+
+    auto used = make("echo");
+    setEcho(*used, {{echo::time, 20}, {echo::feedback, 0}, {echo::mix, 0}});
+    { auto l = noise(48000, 0.5, 1), r = l; process(*used, l, r); }
+    used->reset();
+    setEcho(*used, plain);
+    checkStart(*used, "Echo after a reset");
+
+    // Every setting, not only Time and Mix: what is heard does not depend on what was set before the reset.
+    const EchoSettings all{{echo::time, 10}, {echo::feedback, 0.8}, {echo::hpHz, 700}, {echo::lpHz, 2500},
+                           {echo::modRate, 7}, {echo::modDepth, 0.9}, {echo::spread, 0.8}, {echo::mix, 0.6}};
+    auto settled = make("echo");                    // already on these settings before the reset
+    setEcho(*settled, all);
+    { std::vector<float> l(96000, 0.0f), r = l; process(*settled, l, r); }
+    settled->reset();
+    const auto expected = runTone(*settled);
+    auto first = make("echo");
+    setEcho(*first, all);
+    check(runTone(*first) == expected, "a new Echo starts on every one of its settings");
+    for (const auto& [id, value] : all) {           // one at a time, so each setting is proven on its own
+        auto e = make("echo");
+        setEcho(*e, all);
+        auto* p = e->parameters.getParameter(id);
+        p->setValueNotifyingHost(p->getValue() < 0.5f ? 1.0f : 0.0f);
+        { std::vector<float> l(96000, 0.0f), r = l; process(*e, l, r); }
+        e->reset();
+        setParam(*e, id, value);
+        check(runTone(*e) == expected, std::string("after a reset the Echo starts on its new setting: ") + id);
+    }
+}
+
+// Only a start jumps: a setting changed while sound is playing still glides.
+static void echoGlideTests() {
+    namespace echo = stock::echo;
+    const auto biggestStep = [](const std::vector<float>& x) {
+        double step = 0; for (std::size_t i = 1; i < x.size(); ++i) step = std::max(step, static_cast<double>(std::abs(x[i] - x[i - 1])));
+        return step;
+    };
+    {   // Mix from dry to wet under a steady level, before any repeat arrives: a fade, not a cut.
+        auto e = make("echo");
+        setEcho(*e, {{echo::time, 2000}, {echo::modDepth, 0}, {echo::mix, 0}});
+        std::vector<float> l(4800, 0.5f), r = l; process(*e, l, r);
+        check(peak(l, 0, 4800) == 0.5 && biggestStep(l) == 0.0, "at no Mix the Echo passes the sound untouched");
+        setParam(*e, echo::mix, 1);
+        std::vector<float> after(24000, 0.5f), other = after; process(*e, after, other);
+        check(after.front() > 0.49f && biggestStep(after) < 0.005 && std::abs(after.back()) < 1e-6f, "Mix glides while sound is playing");
+    }
+    {   // Time under a rising line: the repeat slides to its new place, so the line never jumps.
+        auto e = make("echo");
+        setEcho(*e, {{echo::time, 100}, {echo::feedback, 0}, {echo::modDepth, 0}, {echo::mix, 1}});
+        const auto rising = [](int from) { std::vector<float> x(48000); for (int i = 0; i < 48000; ++i) x[static_cast<std::size_t>(i)] = static_cast<float>((from + i) * 1.0e-5); return x; };
+        auto l = rising(0), r = l; process(*e, l, r);
+        const float last = l.back();
+        setParam(*e, echo::time, 200);
+        auto after = rising(48000), other = after; process(*e, after, other);
+        check(std::abs(after.front() - last) < 1e-4 && biggestStep(after) < 1e-4, "Time glides while sound is playing");
+        checkNear(after.back(), (95999 - 9600) * 1.0e-5, 1e-4, "and arrives at the new Time");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,6 +1494,26 @@ static void compressorLevelTests() {
     check(!after.fresh && after.input == 0.0f && after.output == 0.0f, "reading the levels starts the next reading from nothing");
 }
 
+// Every theme a Field Station face can appear in; High contrast never shows one.
+static const std::vector<std::pair<const char*, ui::Palette>>& stationThemes() {
+    static const std::vector<std::pair<const char*, ui::Palette>> themes{{"graphite", ui::graphitePalette()}, {"midnight", ui::midnightPalette()},
+        {"nebula", ui::nebulaPalette()}, {"roswell", ui::roswellPalette()}, {"oled", ui::deepSpaceOledPalette()}, {"analog", ui::analog1984Palette()},
+        {"outrun", ui::outrunSynthwavePalette()}, {"frost", ui::frostStudioPalette()}, {"light", ui::lightPalette()}};
+    return themes;
+}
+static void checkStationKnobs(stock::EffectEditor& window) {
+    auto* panel = &window;
+    for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+        const auto r = panel->knob(k).getBounds();
+        check(panel->getLocalBounds().contains(r) && r.getWidth() >= 40 && r.getHeight() >= 60, "a knob is inside the window and large enough");
+        for (std::size_t other = 0; other < k; ++other) check(!r.intersects(panel->knob(other).getBounds()), "knobs do not overlap");
+        const auto& slider = panel->knob(k).slider;
+        const auto lettering = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+        check(juce::GlyphArrangement::getStringWidth(lettering, slider.getName().toUpperCase()) <= static_cast<float>(r.getWidth()),
+              "a knob's whole name is shown: " + slider.getName().toStdString());
+    }
+}
+
 static void compressorSkinTests() {
     namespace skin = stock::silencers;
     ui::StudioLookAndFeel look;
@@ -1431,13 +1536,11 @@ static void compressorSkinTests() {
     check(skin::needleFor(0.0) == 0.0f && skin::needleFor(100.0) == 1.0f, "needles stay on the dial");
     check(skin::needleFor(0.1) < skin::needleFor(0.2) && skin::needleFor(0.2) < skin::needleFor(0.9), "a louder sound moves the needle further");
 
-    const std::pair<const char*, ui::Palette> themes[]{{"graphite", ui::graphitePalette()}, {"midnight", ui::midnightPalette()},
-        {"nebula", ui::nebulaPalette()}, {"roswell", ui::roswellPalette()}, {"oled", ui::deepSpaceOledPalette()}, {"analog", ui::analog1984Palette()},
-        {"outrun", ui::outrunSynthwavePalette()}, {"frost", ui::frostStudioPalette()}, {"light", ui::lightPalette()}};
+    const auto& themes = stationThemes();
     for (const auto& [name, palette] : themes) {   // High contrast never shows this face
         namespace station = stock::station;
         ui::applyPalette(palette);
-        for (const auto colour : {ui::colours::warning, ui::colours::accent, ui::colours::text})
+        for (const auto colour : {ui::colours::warning, ui::colours::solo, ui::colours::accent, ui::colours::text})
             for (const auto behind : {station::plate(), station::screen()})
                 check(ui::contrastRatio(station::readable(colour, behind), behind) >= 4.5, std::string("lettering on the panels and screens is readable: ") + name);
         check(ui::relativeLuminance(station::screen()) < 0.05, std::string("the screens stay dark: ") + name);
@@ -1456,15 +1559,7 @@ static void compressorSkinTests() {
     check(panel != nullptr, "The Silencers opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
     check(panel->knobCount() == 7, "every compressor setting has a knob");
-    for (std::size_t k = 0; k < panel->knobCount(); ++k) {
-        const auto r = panel->knob(k).getBounds();
-        check(panel->getLocalBounds().contains(r) && r.getWidth() >= 40 && r.getHeight() >= 60, "a knob is inside the window and large enough");
-        for (std::size_t other = 0; other < k; ++other) check(!r.intersects(panel->knob(other).getBounds()), "knobs do not overlap");
-        const auto& slider = panel->knob(k).slider;
-        const auto lettering = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
-        check(juce::GlyphArrangement::getStringWidth(lettering, slider.getName().toUpperCase()) <= static_cast<float>(r.getWidth()),
-              "a knob's whole name is shown: " + slider.getName().toStdString());
-    }
+    checkStationKnobs(*panel);
     check(panel->needle(0) == 0.0f && panel->needle(1) == 0.0f && panel->litStripes() == 0, "the skin is at rest before any sound");
     for (int tick = 0; tick < 60; ++tick) {
         auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters();
@@ -1506,6 +1601,118 @@ static void compressorSkinTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// What Missing Time draws is what the Echo does: when each repeat comes, how loud it is, and when it is gone.
+static void missingTimeTests() {
+    namespace skin = stock::missingtime;
+    const auto hands = skin::handsFor(350.0, 0.4);
+    check(hands.count == 6, "a hand for every repeat within one turn of the clock");
+    checkNear(hands.hand[0].turn, 350.0 / 2400.0, 1e-6, "an hour on the clock is a fifth of a second");
+    checkNear(hands.hand[2].turn, 3 * 350.0 / 2400.0, 1e-6, "repeats are evenly spaced");
+    checkNear(hands.hand[0].level, 1.0, 1e-6, "the first repeat is at full level");
+    checkNear(hands.hand[2].level, 0.16, 1e-6, "each later one is turned down by the feedback");
+    check(skin::handsFor(350.0, 0.0).count == 1, "without feedback there is one repeat");
+    check(skin::handsFor(2000.0, 0.95).count == 1, "the longest echo still has its hand on the clock");
+    check(skin::handsFor(1.0, 0.95).count == skin::mostHands, "a very short echo does not crowd the clock");
+    check(skin::handsFor(100.0, 0.1).count == 4, "a repeat too quiet to hear has no hand");
+    check(skin::repeatsUntilGone(0.0) == 1 && skin::repeatsUntilGone(0.4) == 9, "repeats are counted until they are 60 dB down");
+    for (const double feedback : {0.0, 0.4, 0.8})
+        checkNear(skin::lostSeconds(350.0, feedback), dsp::delayTailSeconds(350.0, feedback), 1e-9, "the counter agrees with how long the effect rings on");
+    check(skin::lostSeconds(2000.0, 0.95) > 100.0, "a very long echo is counted in full");
+    check(skin::counter(3.15) == "03.15" && skin::counter(0.35) == "00.35" && skin::counter(99.996) == "100.0" && skin::counter(272.0) == "272.0", "the counter always has four figures");
+
+    skin::Past past;
+    past.add(0.1, 0.0f); past.add(0.1, 0.8f); past.add(0.1, 0.0f);
+    check(past.heard(0.0) == 0.0f && past.heard(0.1) == 0.8f && past.heard(0.2) == 0.0f && past.heard(9.0) == 0.0f, "a sound is found again after exactly its delay");
+
+    // The Echo itself, one short tone in: the first repeat after Time, the second quieter by Feedback.
+    auto e = make("echo");
+    auto& echoEffect = static_cast<stock::EchoEffect&>(*e);
+    check(echoEffect.takeHeard().seconds == 0.0, "nothing heard before any sound");
+    for (auto [id, value] : std::initializer_list<std::pair<const char*, float>>{{stock::echo::time, 200.0f}, {stock::echo::feedback, 0.5f}, {stock::echo::hpHz, 20.0f},
+             {stock::echo::lpHz, 20000.0f}, {stock::echo::modDepth, 0.0f}, {stock::echo::spread, 0.0f}, {stock::echo::mix, 1.0f}})
+        setParam(*e, id, value);
+    auto l = std::vector<float>(48000, 0.0f), r = l;
+    process(*e, l, r); echoEffect.takeHeard();   // the Echo's settings glide to their values when it starts
+    const auto tone = sine(1000, 0.5, 960);
+    std::copy(tone.begin(), tone.end(), r.begin());                                         // the louder side counts
+    std::copy(tone.begin(), tone.end(), l.begin());
+    process(*e, l, r);
+    const auto heard = echoEffect.takeHeard();
+    checkNear(heard.seconds, 1.0, 1e-6, "the editor learns how much time went by");
+    checkNear(heard.peak, 0.5, 0.001, "and the level that went in, not the echo that came out");
+    check(echoEffect.takeHeard().seconds == 0.0, "reading starts the next reading from nothing");
+    check(peak(l, 0, 9500) < 0.001f, "no repeat before its hand");
+    checkNear(peak(l, 9600, 9600 + 960), 0.5, 0.01, "the first repeat comes at the first hand, at full level");
+    checkNear(peak(l, 19200, 19200 + 960), 0.25, 0.02, "the second at the second hand, turned down by the feedback");
+}
+
+static void missingTimeWindowTests() {
+    namespace skin = stock::missingtime;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("echo");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::EchoEditor*>(standard.get()) != nullptr, "the Echo's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    { auto l = sine(1000, 0.5, 96000), r = l; process(*e, l, r); }                           // music was playing before the window opened
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::MissingTimeEditor*>(editor.get());
+    check(panel != nullptr, "Missing Time opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    panel->refreshFromParameters();
+    check(panel->handGlow(0) == 0.0f && panel->handGlow(1) == 0.0f && panel->handGlow(2) == 0.0f, "what played before the window opened does not light every hand at once");
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()), "every Echo setting has a knob");
+    checkStationKnobs(*panel);
+
+    setParam(*e, stock::echo::time, 400); setParam(*e, stock::echo::feedback, 0.5f); setParam(*e, stock::echo::modDepth, 0);
+    panel->refreshFromParameters();
+    check(panel->hands() == 5, "the hands follow Time and Feedback");
+    const auto tick = [&](double level) { auto l = sine(1000, level, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); };   // 1/30 s
+    for (int i = 0; i < 90; ++i) tick(0.0);
+    check(panel->handGlow(0) == 0.0f && panel->handGlow(1) == 0.0f, "the clock is dark in silence");
+    tick(0.5); tick(0.5);
+    check(panel->handGlow(0) > 0.4f && panel->handGlow(1) == 0.0f, "a sound lights the hand at twelve first");
+    for (int i = 0; i < 9; ++i) tick(0.0);
+    check(panel->handGlow(1) == 0.0f, "the first repeat's hand waits for its repeat");
+    for (int i = 0; i < 3; ++i) tick(0.0);
+    const float first = panel->handGlow(1);
+    check(first > 0.4f && panel->handGlow(2) == 0.0f, "then lights as the repeat sounds");
+    for (int i = 0; i < 12; ++i) tick(0.0);
+    check(panel->handGlow(2) > 0.2f && panel->handGlow(2) < first, "the next lights later and less");
+    for (int i = 0; i < 150; ++i) panel->refreshFromParameters();                            // audio stopped, or the effect was bypassed
+    for (int hand = 0; hand <= panel->hands(); ++hand) check(panel->handGlow(hand) == 0.0f, "every hand goes dark when audio stops");
+
+    const auto frame = [&] { return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f).getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    panel->refreshFromParameters();
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == ui::colours::solo, "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        setParam(*e, stock::echo::time, 350); setParam(*e, stock::echo::feedback, 0.62f);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            for (int i = 0; i < 90; ++i) tick(i % 21 < 3 ? 0.5 : 0.0);
+            const auto picture = panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f);
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("missingtime-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(picture, out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1523,6 +1730,8 @@ int main() {
     allocationTests();
     filterEffectTests();
     saturatorEffectTests();
+    echoStartTests();
+    echoGlideTests();
     stateTests();
     phaserHostTests();
     chorusHostTests();
@@ -1531,6 +1740,8 @@ int main() {
     editorTests();
     compressorLevelTests();
     compressorSkinTests();
+    missingTimeTests();
+    missingTimeWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();

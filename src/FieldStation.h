@@ -40,6 +40,8 @@ inline juce::Colour readable(juce::Colour colour, juce::Colour behind) {
     for (int i = 0; i < 24 && ui::contrastRatio(colour, behind) < 4.5; ++i) colour = mixed(colour, away, 0.12f);
     return colour;
 }
+// A colour as lamp light or lettering on a screen. Light themes use deep colours, which need lifting to look lit.
+inline juce::Colour lit(juce::Colour colour) { return readable(darkTheme() ? colour : colour.withMultipliedBrightness(1.6f), screen()); }
 inline juce::Colour groove() { return juce::Colours::black.withAlpha(darkTheme() ? 0.6f : 0.35f); }
 inline juce::Colour sheen(float alpha) { return juce::Colours::white.withAlpha(darkTheme() ? alpha : juce::jmin(1.0f, alpha * 3.0f)); }
 
@@ -187,12 +189,29 @@ inline void paintBody(juce::Graphics& g, const juce::String& effectName, const j
     paintHead(g, 600.0f, 676.0f, 0.36f, textDim, inset);
     paintScrew(g, 1160.0f, 690.0f);
 }
+// Words with a value straight after them in the lamp's colour.
+inline void paintHeadline(juce::Graphics& g, juce::Rectangle<float> area, float s, juce::Colour lamp, const juce::String& words, const juce::String& value) {
+    write(g, words, area, 18.0f * s, ui::colours::text, juce::Justification::centredLeft, false, 0.1f);
+    const float used = juce::GlyphArrangement::getStringWidth(lettering(18.0f * s, false, 0.1f), words) + 12.0f * s;
+    write(g, value, area.withTrimmedLeft(used), 19.0f * s, readable(lamp, plate()), juce::Justification::centredLeft, true, 0.02f);
+}
 inline void paintHeading(juce::Graphics& g, const juce::String& text, float x, float y, float ruleRight, juce::Colour lamp) {
     const auto colour = readable(lamp, plate());
     write(g, text.toUpperCase(), {x, y - 10.0f, 200.0f, 20.0f}, 17.0f, colour, juce::Justification::centredLeft, false, 0.1f);
     const float from = x + juce::GlyphArrangement::getStringWidth(lettering(17.0f, false, 0.1f), text.toUpperCase()) + 14.0f;
     g.setColour(colour.withAlpha(0.35f));
     if (ruleRight > from) g.fillRect(from, y - 0.75f, ruleRight - from, 1.5f);
+}
+
+// The words every face has, in window coordinates: the maker, the face's name, and a line at the foot that ends in a live value.
+inline void paintWords(juce::Graphics& g, const Board& board, const juce::String& faceName, juce::Colour lamp, const juce::String& note, const juce::String& value) {
+    const float s = board.scale;
+    const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
+    const auto left = juce::Justification::centredLeft;
+    write(g, "ALIEN STUDIO", at(116.0f, 30.0f, 220.0f, 22.0f), 19.0f * s, ui::colours::text, left, false, 0.12f);
+    write(g, "STOCK EFFECT", at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, ui::colours::textDim, left, false, 0.12f);
+    write(g, faceName.toUpperCase(), at(450.0f, 63.0f, 300.0f, 20.0f), 17.0f * s, readable(lamp, plate()), juce::Justification::centred, false, 0.24f);
+    paintHeadline(g, at(82.0f, 666.0f, 410.0f, 24.0f), s, lamp, note.toUpperCase(), value);
 }
 
 // ---- Screens -----------------------------------------------------------------------------
