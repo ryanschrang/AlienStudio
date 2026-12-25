@@ -66,7 +66,7 @@ public:
                 for (std::size_t i = 0; i < 4; ++i)
                     made.push_back({knobs[i].first, Kind::knob, knobs[i].second, {x + (i % 2 ? 124.0f : 0.0f), y + (i / 2 ? h + 8.0f : 0.0f), 116.0f, h}, mainLamp});
             };
-            made.push_back({"layerWave", Kind::list, {}, {180.0f, 107.0f, 98.0f, 30.0f}, mainLamp});
+            made.push_back({"layerWave", Kind::list, {}, {186.0f, 107.0f, 92.0f, 30.0f}, mainLamp});
             four(36.0f, 146.0f, 126.0f, {{{"layerSemitones", "Pitch"}, {"layerDetune", "Detune"}, {"layerMix", "Mix"}, {"layerPressure", "Pressure"}}});
             four(1084.0f, 466.0f, 138.0f, {{{"fxDrive", "Drive"}, {"fxCrush", "Bit crush"}, {"fxChorus", "Chorus"}, {"fxChorusRate", "Rate"}}});
             for (int i = 0; i < 2; ++i) {

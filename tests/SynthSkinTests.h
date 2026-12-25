@@ -80,7 +80,7 @@ static void soundChecks() {
         require(line.level(0.0) == 0.0 && line.level(line.span()) < 1.0e-9 && line.noteOff() > a + d, "which begins and ends in silence and is held for a while");
     }
     require(ship::Envelope{0, 0, 1, 0}.span() > 0.0, "an envelope without times still has something to draw");
-    // The violet arc: where the filter envelope takes the cutoff.
+    // The line round Cutoff: where the filter envelope takes the cutoff.
     for (const double octaves : {2.0, -1.5}) {
         auto swept = factory(0).patch;
         swept.attack = swept.decay = 0.0; swept.sustain = 1.0; swept.cutoff = 900.0;
@@ -90,7 +90,7 @@ static void soundChecks() {
         const auto one = play(swept, 9600), two = play(moved, 9600);
         double apart = 0;
         for (std::size_t i = 4800; i < one.size(); ++i) apart = std::max(apart, std::abs(one[i] - two[i]));
-        require(apart < 1.0e-5, "the filter envelope opens the filter as far as its arc says");
+        require(apart < 1.0e-5, "the filter envelope opens the filter as far as its line says");
         require(!sameSound(swept, [&] { auto off = swept; off.filterEnv = 0.0; return off; }()), "which can be heard");
     }
     // What the window shows as doing nothing does nothing, and what it shows as working can be heard.
