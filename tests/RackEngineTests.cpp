@@ -1334,9 +1334,9 @@ static void drumSettingsPlayback() {
     check(after == before, "drum settings allocate nothing on the audio thread");
 }
 
-// T1-04 D8: the pending-hit queue is reserved a channel at a time. Two plugin channels with 1,536 notes
+// T1-04 D8: the pending-hit queue is reserved a channel at a time. Two plugin channels with 3,072 notes
 // each (three quarters of the piano roll's capacity) inside one step (on its 240-tick grid, 25 samples a
-// tick here) put 3,072 hits in the queue at once, more than one channel's room, so the heap spans two chunks; every note must still
+// tick here) put 6,144 hits in the queue at once, more than one channel's room, so the heap spans two chunks; every note must still
 // start on its own sample, in order.
 static void pendingQueueTests() {
     // Three quarters of a channel's note capacity: two channels together exceed one channel's pending room.
@@ -1360,7 +1360,7 @@ static void pendingQueueTests() {
         std::vector<long long> ons; int most = 0;
         long long at = 0;
         for (int block = 0; block < blocks; ++block) {
-            const int n = block == 0 ? 1 : 512;   // the step starts at sample 0; its first hit is due at 25
+            const int n = block == 0 ? 1 : 256;   // the step starts at sample 0; its first hit is due at 25. Short blocks: a block lists at most 1,024 MIDI events
             rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, n, pl.data(), pr.data());
             most = std::max(most, rig.player.pendingHits());
             for (int i = 0; i < rig.player.midiNoteCount(); ++i)
@@ -1376,7 +1376,7 @@ static void pendingQueueTests() {
     std::sort(expected.begin(), expected.end());
     {
         Rig rig; setup(rig);
-        const auto [ons, most] = play(rig, 14);
+        const auto [ons, most] = play(rig, 28);
         check(most == 2 * perChannel && most > RackPlayer::pendingPerChannel, "the queue holds two channels' hits, past one channel's room");
         check(ons == expected, 
 "every queued note starts on its own sample, in order, across the chunks");
@@ -1385,13 +1385,13 @@ static void pendingQueueTests() {
     {
         Rig rig(1); setup(rig);
         check(rig.player.reservedChannels() == 1, "a player reserves only the channels asked for");
-        const auto [ons, most] = play(rig, 14);
+        const auto [ons, most] = play(rig, 28);
         check(most == RackPlayer::pendingPerChannel && ons.size() == static_cast<std::size_t>(RackPlayer::pendingPerChannel)
                   && rig.player.droppedHits() == static_cast<std::uint64_t>(2 * perChannel - RackPlayer::pendingPerChannel),
               "hits past the reserved room are counted, not kept (" + std::to_string(rig.player.droppedHits()) + ")");
         check(rig.player.reserveChannels(2) && rig.player.reservedChannels() == 2, "reserving more channels later");
         rig.player.stop();
-        const auto [again, all] = play(rig, 14);
+        const auto [again, all] = play(rig, 28);
         check(all == 2 * perChannel && again == expected
                   && rig.player.droppedHits() == static_cast<std::uint64_t>(2 * perChannel - RackPlayer::pendingPerChannel),
               "after reserving, the next block has room for every hit");

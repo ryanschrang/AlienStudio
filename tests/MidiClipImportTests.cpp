@@ -155,10 +155,10 @@ static void denseClipImport() {
     constexpr auto count = PianoRollPattern::maxNotes;
     events.reserve(2 * count);
     for (std::size_t i = 0; i < count; ++i) {
-        const auto tick = static_cast<double>(i * 8);
+        const auto tick = static_cast<double>(i * 4);   // 4,096 notes fit inside the longest loop
         const int pitch = 48 + static_cast<int>(i % 48);
         events.push_back({0, tick, on(pitch)});
-        events.push_back({0, tick + 4, off(pitch)});
+        events.push_back({0, tick + 2, off(pitch)});
     }
     const auto source = roundTrip(480, events);
     require(source.ok() && source.notes.size() == count, "a dense MIDI file parses without dropping notes");

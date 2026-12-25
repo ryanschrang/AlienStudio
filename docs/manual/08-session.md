@@ -8,7 +8,7 @@ The Session workspace is a grid for launching clips and scenes during a live per
 
 - A **track** owns an instrument or audio source and its mixer routing.
 - A **scene** is a row of cells across all tracks. Launching a scene launches every clip in that row.
-- A project supports up to 32 tracks and 64 scenes (see Appendix C). A new project starts with a smaller grid. Add tracks and scenes when you need them.
+- A project supports up to 32 tracks and 128 scenes (see Appendix C). A new project starts with a smaller grid. Add tracks and scenes when you need them.
 
 Right-click a clip, a track name or a scene name to open its context menu.
 

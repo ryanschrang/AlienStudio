@@ -1,19 +1,19 @@
 #pragma once
 #include <cstddef>
-// The supported Session profile is 32 tracks and 64 scenes. Alternate profiles
+// The supported Session profile is 32 tracks and 128 scenes. Alternate profiles
 // can be compiled with the CMake ALIEN_SESSION_TRACKS and ALIEN_SESSION_SCENES settings.
 #ifndef ALIEN_MAX_SESSION_TRACKS
 #define ALIEN_MAX_SESSION_TRACKS 32
 #endif
 #ifndef ALIEN_MAX_SESSION_SCENES
-#define ALIEN_MAX_SESSION_SCENES 64
+#define ALIEN_MAX_SESSION_SCENES 128
 #endif
 namespace alien {
 inline constexpr int maxSessionTracks = ALIEN_MAX_SESSION_TRACKS;
 inline constexpr int maxSessionScenes = ALIEN_MAX_SESSION_SCENES;
 // The supported release profile, which saved projects and the documentation assume today.
 inline constexpr int supportedSessionTracks = 32;
-inline constexpr int supportedSessionScenes = 64;
+inline constexpr int supportedSessionScenes = 128;
 inline constexpr bool isSupportedCapacityProfile = maxSessionTracks == supportedSessionTracks
                                                 && maxSessionScenes == supportedSessionScenes;
 // Scene launches wait on a 64-bit mask of tracks; formats 8-31 numbered rack lanes after 16 rows.

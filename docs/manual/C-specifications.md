@@ -7,7 +7,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | Item | Limit |
 | --- | --- |
 | Session tracks | 32 |
-| Session scenes | 64 |
+| Session scenes | 128 |
 | Return tracks | 8 (a new project starts with 4) |
 | Group buses | 8 |
 | VCAs | 8 |
@@ -66,7 +66,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The chord assistant has not yet been used with a live request to either provider.
 - The parts that session players write have passed automated tests but have not been judged by ear.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
-- A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 64 scenes.
+- A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.
 - Stem separation needs a separate model and runtime and is not part of the standard installation.
 
