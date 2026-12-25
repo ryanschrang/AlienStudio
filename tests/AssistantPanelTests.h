@@ -46,6 +46,8 @@ static void assistantPanelTests() {
     // It opens with three rows, no key and nothing sent.
     for (int i = 0; i < 3; ++i) require(panel.row(i).size() == 8, "three rows of eight bars at once");
     require(panel.row(3).empty() && !child("Assistant API key")->isVisible() && child("Safe chord 1")->isVisible(), "no setup in the way");
+    const int eightBars = panel.getHeight();
+    require(child("Lock chord")->getY() - child("Bold")->getBottom() < 40, "no empty space under the rows");
     require(!button("Assistant enabled")->getToggleState() && sends == 0 && stored.isEmpty(), "the online assistant is off");
     require(text("Assistant key") == "Key: C major (no key set)", "the key is named");
     click(button("Send to assistant"));
@@ -82,6 +84,7 @@ static void assistantPanelTests() {
     require(panel.row(0)[2].root == swaps[1].root && panel.row(0)[2].quality == swaps[1].quality && panel.row(0)[2].locked, "a swapped chord is kept");
     box("Assistant length")->setSelectedId(16, juce::sendNotificationSync);
     require(panel.row(1).size() == 16 && panel.row(0)[2].locked, "the length changes and locks stay");
+    require(panel.getHeight() > eightBars && child("Bold chord 16")->getHeight() >= 30 && child("Bold")->getBottom() <= child("Lock chord")->getY(), "the window grows for rows of two lines");
     box("Assistant length")->setSelectedId(4, juce::sendNotificationSync);
     require(c.timeline().chords.empty() && refreshed == 0, "the song is still unchanged");
 
@@ -118,6 +121,7 @@ static void assistantPanelTests() {
     const juce::String reply = R"({"stop_reason":"end_turn","content":[{"type":"text","text":"{\"explanation\":\"Up a step.\",\"chords\":[{\"bar\":1,\"bars\":1,\"root\":\"D\",\"quality\":\"Minor\"},{\"bar\":2,\"bars\":2,\"root\":\"G\",\"quality\":\"Major\"}]}"}]})";
     answer(200, reply);
     require(panel.row(3).size() == 2 && child("Online chord 1")->isVisible() && text("Assistant status") == "Up a step." && c.timeline().chords.empty(), "the answer is a fourth row and changes nothing");
+    require(child("Online")->getBottom() <= child("Lock chord")->getY(), "and there is room for it");
     click(button("Online chord 1")); click(button("Lock chord")); click(button("Send to assistant"));
     require(sentBody.contains("Keep these chords: D Minor in bar 1"), "asking again names the locked chord");
     answer(200, reply.replace(R"(\"D\")", R"(\"E\")"));

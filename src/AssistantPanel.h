@@ -186,8 +186,7 @@ public:
         swapButton.onClick = [this] { showSwaps(); };
         showProvider();
         projectShown = host.project();
-        setSize(760, 640);
-        refresh();
+        refresh();   // also sets the size
         startTimer(idleMs);   // the song can change while the window is open
     }
     ~Panel() override { stopAsking(); stopPlaying(); }
@@ -234,9 +233,8 @@ public:
         }
         for (auto& board : boards) {
             if (board.chords.empty()) continue;
-            const int lines = IdeaRow::linesFor(board.chords.size());
-            board.view.setBounds(area.removeFromTop(lines == 1 ? 58 : 10 + lines * 38));
-            area.removeFromTop(6);
+            board.view.setBounds(area.removeFromTop(rowHeight(board)));
+            area.removeFromTop(rowGap);
         }
     }
 
@@ -265,6 +263,18 @@ private:
         std::vector<music::IdeaChord> chords;
         explicit Board(const char* name) : view(name) {}
     };
+
+    static constexpr int rowGap = 6;
+    static int rowHeight(const Board& board) {
+        const int lines = IdeaRow::linesFor(board.chords.size());
+        return lines == 1 ? 58 : 10 + lines * 38;
+    }
+    // Just tall enough for the rows. Settings and What gets shared use the same space.
+    int fittedHeight() const {
+        int height = 242;   // everything above and below the rows, see resized()
+        for (const auto& board : boards) if (!board.chords.empty()) height += rowHeight(board) + rowGap;
+        return height;
+    }
 
     void timerCallback() override {
         const auto send = [this](int row, int pitch, float velocity) { host.play(row, pitch, velocity); };
@@ -534,7 +544,8 @@ private:
         for (auto* c : std::initializer_list<juce::Component*>{&sent, &sharedNote}) c->setVisible(sharing);
         for (auto& board : boards) board.view.setVisible(!settingsOpen && !sharing && !board.chords.empty());
         showState();
-        resized();
+        if (const int height = fittedHeight(); getWidth() != 760 || getHeight() != height) setSize(760, height);
+        else resized();
     }
 
     Host host;
