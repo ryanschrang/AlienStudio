@@ -4,6 +4,7 @@
 // and (soon) automation all go through the same parameters the audio thread reads.
 #include "StockEffects.h"
 #include "BlurryEvidenceSkin.h"
+#include "GoldenRecordSkin.h"
 #include "FirstContactSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
@@ -1424,6 +1425,55 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
 };
 
+// Vinyl's Field Station face (GoldenRecordSkin.h): the clean and the worn sound as two grooves of one record.
+class GoldenRecordEditor final : public StationEditor {
+public:
+    explicit GoldenRecordEditor(VinylEffect& e) : StationEditor(e, goldenrecord::lamp) {
+        addStationKnob(vinyl::wow, "Wow"); addStationKnob(vinyl::flutter, "Flutter");
+        addStationKnob(vinyl::noise, "Noise"); addStationKnob(vinyl::mix, "Mix");
+        followSettings();
+        finishSetup();
+    }
+    void paint(juce::Graphics& g) override {
+        namespace skin = goldenrecord;
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { skin::paintStill(still, effect.getName()); ++frames; });
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            if (g.clipRegionIntersects(skin::display.toNearestInt())) skin::paintPlaying(g, shown, lines);   // a knob that lights up leaves the record alone
+            skin::paintScreens(g, shown, lines);
+        }
+        skin::paintLettering(g, board, shown, heardRate);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t i = 0; i < knobCount(); ++i) {
+            const auto r = goldenrecord::plateFor(i);
+            placeKnob(i, r.getRight() - 136.0f, r.getY() + 4.0f, 124.0f, 122.0f, 20.0f);
+        }
+    }
+    void tick() override { followSettings(); followTheme(); }
+    int timesTraced() const noexcept { return traced; }
+    int framesDrawn() const noexcept { return frames; }
+private:
+    void followSettings() {
+        namespace skin = goldenrecord;
+        const auto now = [this](const char* id) { return static_cast<double>(plainValue(*effect.parameters.getParameter(id))); };
+        const skin::Settings settings{now(vinyl::wow), now(vinyl::flutter), now(vinyl::noise), now(vinyl::mix)};
+        if (const double rate = effect.getSampleRate(); rate != heardRate) { heardRate = rate; redraw(skin::glass(2)); }   // the hiss is a little quieter at higher rates
+        if (traced > 0 && skin::same(settings, shown)) return;
+        shown = settings;
+        lines = skin::Traces(settings);
+        ++traced;
+        redraw(skin::display); redraw(skin::readout); redraw({40.0f, 660.0f, 520.0f, 36.0f});
+        for (std::size_t row = 0; row < 4; ++row) redraw(skin::glass(row));
+    }
+    goldenrecord::Settings shown;
+    goldenrecord::Traces lines;
+    double heardRate{};
+    int traced{}, frames{};
+};
+
 class AutoFilterEditor final : public EffectEditor {
 public:
     explicit AutoFilterEditor(AutoFilterEffect& e) : EffectEditor(e, juce::Colour(0xff4fe0b6), 720, 280) {
@@ -1999,7 +2049,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
     if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
     if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
-    if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
+    if (id == catalog[24].id) {
+        if (ui::stationFaces) return new GoldenRecordEditor(static_cast<VinylEffect&>(effect));
+        return new VinylEditor(static_cast<VinylEffect&>(effect));
+    }
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));

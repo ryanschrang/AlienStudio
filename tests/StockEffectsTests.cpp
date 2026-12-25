@@ -2264,6 +2264,238 @@ static void blurryEvidenceWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void goldenRecordTests() {
+    namespace skin = stock::goldenrecord;
+    const auto vinyl = [](const skin::Settings& s, double sampleRate = rate) {
+        auto e = make("vinyl", sampleRate);
+        setParam(*e, stock::vinyl::wow, s.wow); setParam(*e, stock::vinyl::flutter, s.flutter); setParam(*e, stock::vinyl::noise, s.noise); setParam(*e, stock::vinyl::mix, s.mix);
+        return e;
+    };
+    const auto named = [](const skin::Settings& s) { return " (wow " + std::to_string(s.wow) + ", flutter " + std::to_string(s.flutter) + ", noise " + std::to_string(s.noise) + ", mix " + std::to_string(s.mix) + ")"; };
+
+    // A steadily rising input shows how late the effect plays each moment, and so how far it bends the pitch.
+    for (const double sampleRate : {44100.0, 96000.0})
+        for (const auto& s : std::vector<skin::Settings>{{0.35, 0.2, 0, 1}, {1, 0, 0, 1}, {0, 1, 0, 1}, {1, 1, 0, 1}, {0, 0, 0, 1}}) {
+            const int count = static_cast<int>(sampleRate * skin::turnSeconds) + 200;
+            const double step = 2.0 / count;
+            std::vector<float> l(static_cast<std::size_t>(count)), r;
+            for (int i = 0; i < count; ++i) l[static_cast<std::size_t>(i)] = static_cast<float>(step * i - 1.0);
+            r = l;
+            process(*vinyl(s, sampleRate), l, r);
+            const int apart = static_cast<int>(sampleRate * 0.0015);
+            double worstDelay = 0, worstPitch = 0, greatest = 0, least = 1.0e9, most = 0;
+            for (int i = static_cast<int>(sampleRate * 0.02); i < count - apart; i += 7) {
+                const auto playedAt = [&](int n) { return (l[static_cast<std::size_t>(n)] + 1.0) / step; };   // the moment of the input that is heard at n
+                const double time = i / sampleRate, late = (i - playedAt(i)) / sampleRate * 1000.0;
+                const double cents = 1200.0 * std::log2((playedAt(i + apart) - playedAt(i - apart)) / (2.0 * apart));
+                worstDelay = std::max(worstDelay, std::abs(late - skin::lateMsAt(time, s)));
+                worstPitch = std::max(worstPitch, std::abs(cents - skin::centsAt(time, s)));
+                greatest = std::max(greatest, std::abs(cents)); least = std::min(least, late); most = std::max(most, late);
+            }
+            const double sample = 1000.0 / sampleRate + 0.001;   // the effect hears a sample as it stores it, so it is one sample earlier than its delay says
+            checkNear(worstDelay, 0.0, sample, "the record is as late as the sound is, to a sample" + named(s));
+            checkNear(worstPitch, 0.0, 0.5, "the pitch drawn is the pitch heard" + named(s));
+            check(greatest <= skin::swing(s) + 0.2 && greatest >= skin::swing(s) * 0.95 - 0.2, "the greatest bend shown is the greatest heard" + named(s));
+            check(least >= skin::earliestMs(s) - sample && most <= skin::latestMs(s) + 0.002 && most - least >= 0.9 * (skin::latestMs(s) - skin::earliestMs(s)) - 0.002, "it is late by between the two times shown" + named(s));
+        }
+    checkNear(skin::swing({1, 0, 0, 1}), 21.3, 0.1, "full Wow bends the pitch about a fifth of a semitone");
+    checkNear(skin::swing({0, 1, 0, 1}), 59.8, 0.1, "full Flutter bends it more, though it moves the sound less");
+    check(skin::centsText(skin::swing({0.35, 0, 0, 1})) == ui::utf8("\xc2\xb1") + "7.4 cents" && skin::centsText(skin::swing({0, 1, 0, 1})) == ui::utf8("\xc2\xb1") + "60 cents" && skin::centsText(0) == "steady", "a bend is short to read: " + skin::centsText(skin::swing({0.35, 0, 0, 1})).toStdString());
+
+    // The hiss: its level, the right side's, and the trace of it.
+    for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+        for (const double amount : {0.15, 1.0}) {
+            const skin::Settings s{0.35, 0.2, amount, 1};
+            std::vector<float> l(static_cast<std::size_t>(sampleRate * 6.0)), r(l.size());
+            process(*vinyl(s, sampleRate), l, r);
+            const auto level = [](const std::vector<float>& x) { double sum = 0; for (const float v : x) sum += static_cast<double>(v) * v; return 10.0 * std::log10(sum / static_cast<double>(x.size())); };
+            checkNear(level(l), skin::hissDb(sampleRate, amount), 0.25, "the hiss level shown is the level heard" + named(s));
+            checkNear(level(l) - level(r), 1.41, 0.02, "the right side's hiss is 1.4 dB quieter, as the manual says");
+        }
+    check(skin::hissText(48000, 0) == "silent" && skin::hissText(48000, 1) == ui::utf8("\xe2\x80\x93") + "36 dB", "no noise is silent: " + skin::hissText(48000, 1).toStdString());
+    for (const double amount : {0.15, 0.6, 1.0}) {
+        std::vector<float> l(static_cast<std::size_t>(48000.0 * skin::turnSeconds)), r(l.size());
+        process(*vinyl({0, 0, amount, 1}, 48000.0), l, r);
+        const auto& hiss = skin::hiss();
+        const std::size_t each = l.size() / hiss.high.size();
+        double worst = 0, top = 0;
+        for (std::size_t c = 0; c < hiss.high.size(); ++c) {
+            const auto [low, high] = std::minmax_element(l.begin() + static_cast<std::ptrdiff_t>(c * each), l.begin() + static_cast<std::ptrdiff_t>((c + 1) * each));
+            worst = std::max({worst, std::abs(*low - hiss.low[c] * amount), std::abs(*high - hiss.high[c] * amount)});
+            top = std::max({top, static_cast<double>(hiss.high[c]), -static_cast<double>(hiss.low[c])});
+        }
+        checkNear(worst, 0.0, 1e-6, "the hiss drawn is the hiss Vinyl makes");
+        check(top <= skin::hissTop && top > 0.7 * skin::hissTop, "and at full Noise it fills its screen: " + std::to_string(top));
+    }
+
+    // Mix: what comes out is the clean sound and the worn one, each as strong as it is drawn.
+    for (const double mix : {0.0, 0.3, 0.5, 1.0}) {
+        const auto in = sine(330.0, 0.5, 24000);
+        auto worn = in, wornRight = in, out = in, outRight = in;
+        process(*vinyl({0.6, 0.4, 0.5, 1}), worn, wornRight);
+        process(*vinyl({0.6, 0.4, 0.5, mix}), out, outRight);
+        double worst = 0;
+        for (std::size_t i = 0; i < in.size(); ++i) worst = std::max(worst, std::abs(skin::cleanStrength(mix) * in[i] + skin::wornStrength(mix) * worn[i] - static_cast<double>(out[i])));
+        checkNear(worst, 0.0, 1e-6, "the clean and the worn sound are heard together, at Mix " + std::to_string(mix));
+    }
+    check(skin::drawn(0) == 0.0f && skin::drawn(1) == 1.0f && skin::drawn(0.3) < skin::drawn(0.5), "a sound that is not heard is not drawn");
+    check(skin::dustCount({0.5, 0.5, 1, 0}) == 0 && skin::dustCount({0.5, 0.5, 0, 1}) == 0 && skin::dustCount({0, 0, 1, 1}) == skin::mostDust && skin::dustCount({0, 0, 1, 0.5}) == skin::mostDust / 2, "there is as much dust as hiss in the output");
+
+    // The groove: once round the record, further out for a higher pitch, and always on the vinyl.
+    for (const auto& s : std::vector<skin::Settings>{{0.35, 0.2, 0, 1}, {1, 1, 0, 1}, {0, 0, 0, 1}}) {
+        double worst = 0, inner = 1.0e9, outer = 0;
+        for (int i = 0; i <= 900; ++i) {
+            const double time = skin::turnSeconds * i / 900.0;
+            const float out = skin::grooveAt(time, s).getDistanceFrom(skin::middle);
+            worst = std::max(worst, std::abs(out - (skin::grooveRadius + skin::perCent * skin::centsAt(time, s))));
+            inner = std::min<double>(inner, out); outer = std::max<double>(outer, out);
+        }
+        checkNear(worst, 0.0, 0.001, "the groove wobbles as the pitch does" + named(s));
+        check(inner > skin::labelRadius + 8.0f && outer < skin::recordRadius - 8.0f, "and stays on the record" + named(s));
+    }
+    check(skin::grooveAt(0, {0, 0, 0, 1}).getDistanceFrom(skin::grooveAt(skin::turnSeconds, {0, 0, 0, 1})) < 0.01f, "a steady sound's groove is a closed ring");
+    check(skin::swing({0, 1, 0, 1}) < skin::centsTop && skin::swing({1, 0, 0, 1}) < skin::centsTop, "both small screens hold the greatest bend, on one scale");
+    {   // the map is our own: its marks spell the maker's name
+        juce::String spelled;
+        for (std::size_t ray = 0; ray < skin::mapRays; ++ray) {
+            int letter = 0;
+            for (int mark = 0; mark < 5; ++mark) letter = 2 * letter + (skin::longMark(ray, mark) ? 1 : 0);
+            spelled << juce::String::charToString(static_cast<juce::juce_wchar>('A' + letter - 1));
+        }
+        check(spelled == "ALIENSTUDIO", "the map spells the maker's name");
+    }
+
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+        for (double wow = 0; wow <= 1.0; wow += 0.05) for (double flutter = 0; flutter <= 1.0; flutter += 0.05) {
+            const skin::Settings s{wow, flutter, 0.5, 0.5};
+            check(width(skin::bendText(s), skin::bendSize, true, 0.0f) <= skin::bendArea.getWidth() * scale, "the bend is shown whole: " + skin::bendText(s).toStdString());
+            check(width(skin::note.toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::lateText(s), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole: " + skin::lateText(s).toStdString());
+        }
+        check(width("BEND", skin::wordSize) <= skin::bendWordArea.getWidth() * scale, "...and its name");
+        for (const auto* word : {"CLEAN", "WORN", "100 %"}) check(width(word, skin::wordSize) <= skin::circleWord * scale, std::string("the circles' words are shown whole: ") + word);
+        for (const auto* line : skin::keyLines) check(width(line, skin::keySize, false, 0.02f) <= skin::keyWidth * scale, std::string("the key is shown whole: ") + line);
+        const float figures = std::max({width(ui::utf8("\xc2\xb1") + "9.9 cents", skin::figureSize, true, 0.02f), width(ui::utf8("\xe2\x80\x93") + "100 dB", skin::figureSize, true, 0.02f), width("not heard", skin::figureSize, true, 0.02f)});
+        for (const auto* word : {"PITCH", "HISS"}) check(figures + width(word, skin::wordSize) + 8.0f * scale <= skin::plot(0).getWidth() * scale, "a small screen's figure and its word fit side by side");
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        check(ui::contrastRatio(skin::gold(), stock::station::screen()) >= 4.5, std::string("the gold is clear on a screen: ") + name);
+        check(ui::contrastRatio(skin::gold(), skin::vinyl(1.0f)) >= 4.5, std::string("...and on the record: ") + name);
+        check(ui::contrastRatio(skin::clean(), stock::station::screen()) >= 10.0, std::string("the clean line is easy to see: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("...and the lamp's colour on the metal: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void goldenRecordWindowTests() {
+    namespace skin = stock::goldenrecord;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("vinyl");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::VinylEditor*>(standard.get()) != nullptr, "Vinyl's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::GoldenRecordEditor*>(editor.get());
+    check(panel != nullptr, "Golden Record opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()) && panel->knobCount() == 4, "every Vinyl setting has a knob");
+    const auto set = [&](double wow, double flutter, double noise, double mix) {
+        setParam(*e, stock::vinyl::wow, wow); setParam(*e, stock::vinyl::flutter, flutter); setParam(*e, stock::vinyl::noise, noise); setParam(*e, stock::vinyl::mix, mix);
+    };
+    panel->refreshFromParameters();
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "35 %" && shownText(1) == "20 %" && shownText(2) == "15 %" && shownText(3) == "50 %", "the values read as in the standard window");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            check(!panel->knob(k).getBounds().toFloat().intersects(skin::display * scale), "no knob covers the record");
+            for (std::size_t row = 0; row < 4; ++row) check(!panel->knob(k).getBounds().toFloat().intersects(skin::glass(row) * scale), "no knob covers a small screen");
+        }
+    }
+    panel->setSize(1200, 720);
+
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    // Each control changes the record and its own screen, also when automation moves it, and leaves the other screens alone.
+    const std::array<const char*, 4> ids{stock::vinyl::wow, stock::vinyl::flutter, stock::vinyl::noise, stock::vinyl::mix};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const auto before = shot();
+        setParam(*e, ids[k], 0.9);
+        const auto after = shot();
+        check(differs(before, after, skin::display), std::string("the record follows ") + ids[k]);
+        for (std::size_t row = 0; row < 4; ++row) check(differs(before, after, skin::glass(row)) == (row == k), std::string("only its own small screen follows ") + ids[k]);
+    }
+    {
+        const auto before = shot();
+        set(0.9, 0.9, 0.9, 0.2);
+        const auto after = shot();
+        check(differs(before, after, skin::display), "the record follows mix");
+        for (std::size_t row = 0; row < 4; ++row) check(differs(before, after, skin::glass(row)), "Mix fades the worn sound on every screen");
+    }
+    set(0, 0, 0, 0);
+    const auto still = shot();
+    set(1, 1, 1, 0);
+    const auto unheard = shot();
+    for (const auto& part : {skin::display, skin::glass(0), skin::glass(1), skin::glass(2), skin::glass(3), skin::readout}) check(!differs(still, unheard, part), "with Mix at 0 nothing happens, whatever the other three say");
+
+    // The traces are only worked out again when a setting changes, and the frame only when the theme or size does.
+    set(0.4, 0.3, 0.2, 0.6); shot();
+    const int traced = panel->timesTraced(), framed = panel->framesDrawn();
+    shot(); shot();
+    check(panel->timesTraced() == traced, "nothing changed, so the traces are not worked out again");
+    setParam(*e, stock::vinyl::wow, 0.5); shot();
+    check(panel->timesTraced() == traced + 1 && panel->framesDrawn() == framed, "a new setting works them out once and leaves the frame alone");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->framesDrawn() == framed + 1, "the frame is drawn once for a new theme");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("goldenrecord-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        set(0.6, 0.35, 0.45, 0.7);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(0.35, 0.2, 0.15, 0.5); save("new");
+        set(1, 1, 1, 0); save("unmixed");
+        set(1, 1, 1, 1); save("everything");
+        set(1, 0, 0, 1); save("wow");
+        set(0, 1, 0, 1); save("flutter");
+        set(0, 0, 0, 0.5); save("nothing");
+        panel->setSize(720, 432); set(0.35, 0.2, 0.15, 0.5); save("small");
+        set(1, 1, 1, 1); save("small-everything");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 // First Contact shows the Vocoder's own bands: where it listens, where it answers, how much of the sound is vocoded
 // and how one band's level follows a note.
 static std::unique_ptr<stock::Effect> vocoderWith(const stock::firstcontact::Settings& s, double bands = -1.0) {
@@ -2566,6 +2798,8 @@ int main() {
     hollowMoonWindowTests();
     blurryEvidenceTests();
     blurryEvidenceWindowTests();
+    goldenRecordTests();
+    goldenRecordWindowTests();
     firstContactTests();
     firstContactWindowTests();
     pitchCorrectTests();
