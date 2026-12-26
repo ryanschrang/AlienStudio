@@ -24,9 +24,23 @@
 #               without it CMake downloads them into the build folder)
 #   ALIEN_BUILD_QUEUE   queue folder (default: agent-build-queue in the shared
 #               .git folder, so every worktree of this repository uses the same one)
+#   ALIEN_BUILD_QUEUE_IDLE_COMPILER   seconds a compiler that the turn did not
+#               start may show no change in CPU time before the queue stops
+#               waiting for it (default 300; 0 = wait for it however long)
+#   ALIEN_BUILD_QUEUE_COMPILER_SAMPLE   seconds between two readings of the
+#               compilers' CPU time while a turn waits for them (default 30)
+#   ALIEN_BUILD_QUEUE_NO_COMPILER_CHECK=1   do not wait for other compilers at all
 #
 # Start it in the background and read the log files it names; a turn can take
 # a long time to arrive when other sessions are building.
+#
+# A turn also waits for a compiler it did not start (an IDE, an older helper
+# script). A compiler whose CPU time stands still is not compiling: it is a
+# leftover of a build that ended, and waiting for it would hold every session
+# up for good. After the time above the queue goes on and prints one line with
+# the process id and start time. It never stops a process; ending the leftover
+# is for a person. `status` lists every compiler with its start time and
+# whether its CPU time moves.
 
 set -u
 
@@ -34,6 +48,9 @@ BUILD_DIR="${BUILD_DIR:-build-rel}"
 CONFIG="${CONFIG:-Release}"
 STALE="${ALIEN_BUILD_QUEUE_STALE:-45}"   # seconds without a sign of life before a turn or a place in line is dropped
 POLL="${ALIEN_BUILD_QUEUE_POLL:-2}"
+IDLE="${ALIEN_BUILD_QUEUE_IDLE_COMPILER:-300}"
+SAMPLE="${ALIEN_BUILD_QUEUE_COMPILER_SAMPLE:-30}"   # one reading starts PowerShell, about 2 s on this PC
+COMPILERS="${ALIEN_BUILD_QUEUE_COMPILERS:-cl|link|MSBuild}"   # program names that count as a compiler; the self-test uses its own
 
 common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd) || { echo "agent_build: run this inside the repository"; exit 2; }
 Q="${ALIEN_BUILD_QUEUE:-$common/agent-build-queue}"
@@ -56,12 +73,109 @@ release() {
 trap 'release' EXIT
 trap 'release; exit 130' INT TERM
 
-compiler_running() {
-  tasklist 2>/dev/null | grep -qiE "^(cl|link|MSBuild)\.exe"
+compiler_pids() {   # the process id of every compiler on this PC, on one line
+  tasklist //fo csv //nh 2>/dev/null | tr -d '\r"' |
+    awk -F, -v re="^($(printf '%s' "$COMPILERS" | tr 'A-Z' 'a-z'))[.]exe$" 'tolower($1) ~ re { printf "%s ", $2 }'
+}
+
+compiler_readings() {   # per compiler: pid name cpu_milliseconds start_date start_time ("?" where Windows will not say)
+  powershell -NoProfile -NonInteractive -Command "
+    Get-Process -Name ${COMPILERS//|/,} -ErrorAction SilentlyContinue | ForEach-Object {
+      \$cpu = '?'; \$start = '? ?'
+      try { \$x = \$_.TotalProcessorTime; if (\$null -ne \$x) { \$cpu = [int64]\$x.TotalMilliseconds } } catch {}
+      try { \$x = \$_.StartTime; if (\$null -ne \$x) { \$start = \$x.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+      '{0} {1}.exe {2} {3}' -f \$_.Id, \$_.ProcessName, \$cpu, \$start }
+    exit 0" 2>/dev/null </dev/null   # exit 0: a name with no process is not a failure
+}
+
+# Reads every compiler's CPU time and compares it with the last reading kept in the queue folder.
+# CPU time only ever grows, so an equal value means the process did no work in between, however
+# long ago the last reading was. Prints per compiler: pid name start_date start_time how seconds
+#   how = still (CPU time unchanged for that many seconds), moved, new (no earlier reading) or unknown
+sample_compilers() {
+  local out now pid name cpu d t rd rt rcpu rsince how since seen=" " f
+  out=$(compiler_readings) || return 1
+  now=$(date +%s)
+  mkdir -p "$Q/compilers"
+  while read -r pid name cpu d t; do
+    [ -n "$pid" ] || continue
+    seen="$seen$pid "
+    rd=""; rt=""; rcpu=""; rsince=""
+    [ -f "$Q/compilers/$pid" ] && read -r rd rt rcpu rsince < "$Q/compilers/$pid"
+    if [ "$cpu" = "?" ]; then how=unknown; since=$now
+    elif [ "$rd $rt" != "$d $t" ] || ! [ "$rsince" -gt 0 ] 2>/dev/null; then how=new; since=$now   # no reading yet, or the id now belongs to another process
+    elif [ "$rcpu" != "$cpu" ]; then how=moved; since=$now
+    else how=still; since=$rsince
+    fi
+    # Written under another name first, so a reader never finds half a reading.
+    [ "$how" != still ] && printf '%s %s %s %s\n' "$d" "$t" "$cpu" "$since" > "$Q/compilers/.$pid.$$" && mv -f "$Q/compilers/.$pid.$$" "$Q/compilers/$pid"
+    echo "$pid $name $d $t $how $((now - since))"
+  done <<< "${out//$'\r'/}"
+  for f in "$Q/compilers"/*; do   # readings of processes that have ended
+    [ -e "$f" ] || continue
+    case "$seen" in *" ${f##*/} "*) ;; *) rm -f "$f" ;; esac
+  done
+}
+
+span() {   # seconds in words
+  if [ "$1" -lt 120 ]; then echo "$1 s"
+  elif [ "$1" -lt 7200 ]; then echo "$(($1 / 60)) min"
+  else echo "$(($1 / 3600)) h $(($1 % 3600 / 60)) min"
+  fi
+}
+
+describe() {   # one line of sample_compilers in words
+  local cpu
+  case "$5" in
+    still) cpu="CPU time unchanged for $(span "$6")" ;;
+    moved) cpu="CPU time moving" ;;
+    new)   cpu="no earlier CPU time reading to compare with" ;;
+    *)     cpu="CPU time cannot be read" ;;
+  esac
+  echo "$2 (process $1, started $3 $4): $cpu"
+}
+
+# A build started outside the queue (an older helper script, an IDE) still counts: wait for it.
+# A compiler whose CPU time has stood still for $IDLE seconds is not one: say so and go on.
+wait_for_compilers() {
+  local quiet=0 began now=0 last=0 said=0 pids="" pid busy idle=" " sample="" words="" p name d t how secs
+  began=$(date +%s)
+  while [ $quiet -lt 3 ]; do
+    pids=$(compiler_pids); busy=""
+    if [ -n "$pids" ]; then
+      now=$(date +%s)
+      if [ $((now - last)) -ge "$SAMPLE" ]; then
+        last=$now; idle=" "; words=""
+        sample=$(sample_compilers)
+        while read -r p name d t how secs; do
+          [ -n "$p" ] || continue
+          words="$words${words:+; }$(describe "$p" "$name" "$d" "$t" "$how" "$secs")"
+          [ "$how" = still ] && [ "$IDLE" -gt 0 ] && [ "$secs" -ge "$IDLE" ] && idle="$idle$p "
+        done <<< "$sample"
+      fi
+      for pid in $pids; do case "$idle" in *" $pid "*) ;; *) busy="$busy$pid " ;; esac; done
+    fi
+    if [ -n "$busy" ]; then
+      quiet=0
+      [ -f "$Q/lock/compiler-wait" ] || echo "since $(date -d "@$began" +%T)" > "$Q/lock/compiler-wait"   # for `status` and for the sessions in line
+      if [ $((now - said)) -ge 60 ]; then
+        said=$now
+        echo "waiting for a compiler this turn did not start ($(span $((now - began)))): ${words:-process $busy(start time and CPU time could not be read)}"
+      fi
+    else
+      quiet=$((quiet + 1))
+    fi
+    sleep 1
+  done
+  rm -f "$Q/lock/compiler-wait"
+  while read -r p name d t how secs; do
+    case " $pids" in *" $p "*) ;; *) continue ;; esac
+    case "$idle" in *" $p "*) echo "not waiting for $(describe "$p" "$name" "$d" "$t" "$how" "$secs"), so it is not compiling. It looks like a leftover of an earlier build. Nothing was stopped: a person can end process $p in Task Manager." ;; esac
+  done <<< "$sample"
 }
 
 take_turn() {   # $1 = what the turn is for
-  local what=$1 first waited=0
+  local what=$1 first waited=0 held
   ticket="$Q/tickets/$(date +%s%N)-$$-$RANDOM"
   printf '%s\n%s\n' "$here" "$what" > "$ticket"
   while :; do
@@ -84,17 +198,14 @@ take_turn() {   # $1 = what the turn is for
       fi
     fi
     waited=$((waited + POLL))
-    [ $((waited % 60)) -lt "$POLL" ] && [ "$waited" -ge 60 ] && echo "waiting for a turn ($((waited / 60)) min): $(head -2 "$Q/lock/owner" 2>/dev/null | tr '\n' ' ')"
+    if [ $((waited % 60)) -lt "$POLL" ] && [ "$waited" -ge 60 ]; then
+      held=""
+      [ -f "$Q/lock/compiler-wait" ] && held="- it is waiting for a compiler it did not start, $(cat "$Q/lock/compiler-wait" 2>/dev/null) (tools/agent_build.sh status says which)"
+      echo "waiting for a turn ($((waited / 60)) min): $(head -2 "$Q/lock/owner" 2>/dev/null | tr '\n' ' ')$held"
+    fi
     sleep "$POLL"
   done
-  # A build started outside the queue (an older helper script, an IDE) still counts: wait for it.
-  if [ -z "${ALIEN_BUILD_QUEUE_NO_COMPILER_CHECK:-}" ]; then
-    local quiet=0
-    while [ $quiet -lt 3 ]; do
-      if compiler_running; then quiet=0; else quiet=$((quiet + 1)); fi
-      sleep 1
-    done
-  fi
+  [ -z "${ALIEN_BUILD_QUEUE_NO_COMPILER_CHECK:-}" ] && wait_for_compilers
   echo "turn: $what at $(date +%T)"
 }
 
@@ -194,6 +305,7 @@ case "$cmd" in
     if [ -d "$Q/lock" ]; then
       if fresh "$Q/lock/heartbeat"; then echo "has the turn:"; else echo "has the turn (no sign of life for over $STALE s; the next in line will clear it):"; fi
       sed 's/^/  /' "$Q/lock/owner" 2>/dev/null
+      [ -f "$Q/lock/compiler-wait" ] && echo "  waiting for a compiler it did not start, $(cat "$Q/lock/compiler-wait" 2>/dev/null)"
     else
       echo "nobody has the turn"
     fi
@@ -202,12 +314,34 @@ case "$cmd" in
       n=$((n + 1)); echo "waiting $n: $(tr '\n' ' ' < "$Q/tickets/$t")"
     done
     [ $n -eq 0 ] && echo "nobody is waiting"
-    compiler_running && echo "a compiler is running on this PC"
+    pids=$(compiler_pids)
+    if [ -n "$pids" ]; then
+      echo "compilers on this PC:"
+      sample=$(sample_compilers)
+      # With no earlier reading there is nothing to compare with yet: read once more.
+      case "$sample" in *" new "*) sleep 3; sample=$(sample_compilers) ;; esac
+      [ -n "$sample" ] || echo "  process $pids(start time and CPU time could not be read)"
+      working=0   # 1 when some compiler is not past the limit: its idle parent (MSBuild) is then no leftover
+      while read -r p name d t how secs; do
+        [ -n "$p" ] || continue
+        [ "$how" = still ] && [ "$secs" -ge "$IDLE" ] || working=1
+      done <<< "$sample"
+      while read -r p name d t how secs; do
+        [ -n "$p" ] || continue
+        note=""
+        if [ "$how" = still ] && [ "$IDLE" -gt 0 ]; then
+          if [ "$secs" -lt "$IDLE" ]; then note=" (the queue stops waiting for it at $(span "$IDLE"))"
+          elif [ $working -eq 1 ]; then note=" - idle, but the queue still waits for the other compiler"
+          else note=" - not compiling, a leftover: the queue does not wait for it"; fi
+        fi
+        echo "  $(describe "$p" "$name" "$d" "$t" "$how" "$secs")$note"
+      done <<< "$sample"
+    fi
     exit 0
     ;;
 
   *)
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
