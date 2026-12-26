@@ -111,7 +111,7 @@ static const std::vector<KnownIssue> knownIssues{
 
 // ---- the views ---------------------------------------------------------------------------------------------
 // One project, engine and set of views, built the way MainComponent builds them.
-struct Rig {
+struct ViewRig {
     std::unique_ptr<ToneEngine> engine{std::make_unique<ToneEngine>()};
     ProjectController controller{*engine};
     StepSequencerView steps{controller};
@@ -124,7 +124,7 @@ struct Rig {
     PluginPanel plugins;
     ChannelRackView rack{controller};
 
-    Rig() {
+    ViewRig() {
         engine->prepare(48000);
         controller.pushDocumentToEngine();
     }
@@ -150,7 +150,7 @@ struct Rig {
 };
 
 static void checkViews() {
-    Rig rig;
+    ViewRig rig;
     std::set<std::size_t> used;
     std::vector<int> hits(knownIssues.size(), 0);
     for (const auto id : views::legacyTabOrder) {   // every registered view id
