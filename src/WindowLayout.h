@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "LayoutBreakpoints.h"
 #include "ViewRegistry.h"
 #include <algorithm>
 #include <array>
@@ -35,7 +36,8 @@ struct State {
     bool operator==(const State&) const = default;
 };
 struct Limits { int minWidth, minHeight, maxWidth, maxHeight; };
-inline constexpr Limits mainLimits{960, 650, 3840, 2160}, panelLimits{960, 360, 3840, 2160};
+inline constexpr Limits mainLimits{ui::breakpoint::minWindowWidth, ui::breakpoint::minWindowHeight, ui::breakpoint::maxWindowWidth, ui::breakpoint::maxWindowHeight},
+                        panelLimits{ui::breakpoint::minWindowWidth, ui::breakpoint::minPanelHeight, ui::breakpoint::maxWindowWidth, ui::breakpoint::maxWindowHeight};
 inline bool validRect(juce::Rectangle<int> r) {
     return r.getWidth() > 0 && r.getHeight() > 0 && r.getWidth() <= 100000 && r.getHeight() <= 100000
         && std::abs(static_cast<double>(r.getX())) <= 1000000 && std::abs(static_cast<double>(r.getY())) <= 1000000;

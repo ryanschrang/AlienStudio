@@ -77,11 +77,11 @@ public:
     void resized() override {
         auto area = getLocalBounds();
         auto header = area.removeFromTop(headerHeight);
-        toggle.setBounds(header.removeFromRight(132).reduced(4, 5));
+        toggle.setBounds(header.removeFromRight(toggleWidth).reduced(4, 5));
         if (fxDock != nullptr) {
-            fxToggle.setBounds(header.removeFromRight(94).reduced(3, 5));
+            fxToggle.setBounds(header.removeFromRight(fxToggleWidth).reduced(3, 5));
             if (isFxDockVisible())
-                fxDock->setBounds(area.removeFromBottom(std::clamp(area.getHeight() - 140, 0, 208)));
+                fxDock->setBounds(area.removeFromBottom(std::clamp(area.getHeight() - ui::breakpoint::editorMinHeightAboveFxDock, 0, ui::breakpoint::fxDockMaxHeight)));
         }
         editor.setBounds(area);
         devices.setBounds(area);
@@ -103,11 +103,14 @@ public:
         g.drawText(title, 14, 0, titleWidth, headerHeight, juce::Justification::centredLeft);
         g.setFont(ui::font(ui::type::label));
         g.setColour(ui::colours::textDim);
-        g.drawText(subtitle, 14 + titleWidth + 12, 0, juce::jmax(0, getWidth() - titleWidth - (fxDock != nullptr ? 274 : 180)), headerHeight,
+        g.drawText(subtitle, 14 + titleWidth + 12, 0, juce::jmax(0, getWidth() - titleWidth - (titleReserve + toggleWidth + (fxDock != nullptr ? fxToggleWidth : 0))), headerHeight,
                    juce::Justification::centredLeft, true);
     }
 
     std::function<void(bool)> onViewChanged, onFxDockChanged;
+
+    // The header strip above the editor; the view below it gets the rest of the workspace.
+    static constexpr int headerHeight = 36;
 
 private:
     void componentParentHierarchyChanged(juce::Component&) override { attachToWindow(); }
@@ -136,7 +139,8 @@ private:
         repaint();
     }
 
-    static constexpr int headerHeight = 36;
+    // Header buttons, and the header width kept clear of the subtitle besides them (margins and gaps).
+    static constexpr int toggleWidth = 132, fxToggleWidth = 94, titleReserve = 48;
     juce::String editorTitle{"Pattern editor"}, editorSubtitle;
     juce::Component& editor;
     juce::Component& devices;

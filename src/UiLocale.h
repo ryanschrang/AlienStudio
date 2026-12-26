@@ -235,6 +235,32 @@ enum class Id {
     actionCommandPalette,
     actionOpenMenus,
 
+    // Piano Roll: one id per wording (these were a table matched by English text until UISCALE-04)
+    rollSnap, rollOff, rollVelocity, rollChance, rollClear, rollLoadExample, rollHighToLow, rollChord,
+    rollUseSongChord, rollPreview, rollRoot, rollScale, rollHighlightScale, rollSnapNotePitches, rollSnapToSongChords,
+    rollFollowProjectScale, rollUseAsProjectScale, rollApply, rollCancel, rollDone, rollSongChords, rollScaleSteps,
+    rollProjectScale, rollAll, rollUsed, rollRandomSeed, rollInversion, rollTonicOctave, rollPitchMidi, rollStrum,
+    rollChop, rollRandomize, rollQuantize, rollChordStamp, rollInvertUp, rollInvertDown, rollReverse, rollArpeggiate,
+    rollChordProgression, rollEuclideanRhythm, rollSeedMelody, rollLegato, rollFlam, rollRecombine, rollShapeMelody,
+    rollConnect, rollTimeWarp, rollVelocityRamp, rollPitchMirror, rollDouble, rollStretch, rollMajor, rollMinor,
+    rollDiminished, rollAugmented, rollSuspended2, rollSuspended4, rollDominant7, rollMajor7, rollMinor7,
+    rollNaturalMinor, rollHarmonicMinor, rollMelodicMinor, rollDorian, rollMixolydian, rollMajorPentatonic,
+    rollMinorPentatonic, rollChromatic, rollShufflePitches, rollRotatePitches, rollShuffleVelocities, rollRise,
+    rollFall, rollArch, rollValley, rollWave, rollAnyPitch, rollSongChordTones, rollMidiPitch, rollSnapToProjectScale,
+    rollScaleDegree, rollStepRecording, rollSelectAll, rollCopy, rollPaste, rollDuplicate, rollTransposeUpASemitone,
+    rollTransposeDownASemitone, rollTransposeUpAnOctave, rollTransposeDownAnOctave, rollTransposeUpAScaleStep,
+    rollTransposeDownAScaleStep, rollSplitSelectedNotesAtCursor, rollToggleSlideNotes, rollTrackDefault,
+    rollMidiChannel, rollNoteColourAndMidiChannel, rollResetVelocityDeviation, rollExtractGrooveFromClip,
+    rollExtractGrooveFromAudioToGroovePool, rollEditLiveGroove, rollBakeTheLiveGrooveIntoTheNotes,
+    rollRemoveTheLiveGroove, rollClearGroovePool, rollGroovePool, rollClearMpeExpression, rollMpeExpression,
+    rollLaneBelowTheNotes, rollAddLane, rollDrawControllers, rollFreehand, rollStepsOnTheGrid, rollLineClickToClick,
+    rollRemoveThisLane, rollCaptureMidi, rollImportMidiClip, rollImportFromStarterPack, rollImportMusicxmlClip,
+    rollExportMidiClip, rollExportMusicxmlClip, rollCNotesOnly, rollAllNotes, rollKeyboardLabels, rollUsedNotes,
+    rollScaleNotes, rollShowRows, rollOtherClipsInThisScene, rollThisTracksClipsInOtherScenes,
+    rollEditThemWithThisClip, rollGhostNotes, rollCc1Modulation, rollCc7Volume, rollCc11Expression, rollCc64Sustain,
+    rollPitchBend, rollChannelPressure, rollKeyPressure, rollProgramChange, rollMpePressure, rollMpePitchBend,
+    rollMpeSlide,
+
     count
 };
 
@@ -245,6 +271,174 @@ inline Language& activeLanguage() {
 
 inline void setLanguage(Language language) { activeLanguage() = language; }
 inline Language language() { return activeLanguage(); }
+
+// Panel wording that is too plentiful for a switch case each (the Piano Roll first): one row per id, in id order.
+// english() and spanish() read it, so tr() is the only way to a wording and nothing is found by its displayed text.
+struct Wording { Id id; const char* en; const char* es; };
+
+inline constexpr Wording wordings[] = {
+    // Toolbar and processing panel
+    {Id::rollSnap, "Snap", "Ajuste"},
+    {Id::rollOff, "Off", "Desactivado"},
+    {Id::rollVelocity, "Velocity", "Velocidad"},
+    {Id::rollChance, "Chance", "Probabilidad"},
+    {Id::rollClear, "Clear", "Borrar"},
+    {Id::rollLoadExample, "Load example", "Cargar ejemplo"},
+    {Id::rollHighToLow, "High to low", "De agudo a grave"},
+    {Id::rollChord, "Chord", "Acorde"},
+    {Id::rollUseSongChord, "Use Song chord", "Usar acorde de la canción"},
+    {Id::rollPreview, "Preview", "Escuchar"},
+    {Id::rollRoot, "Root", "Tónica"},
+    {Id::rollScale, "Scale", "Escala"},
+    {Id::rollHighlightScale, "Highlight scale", "Resaltar escala"},
+    {Id::rollSnapNotePitches, "Snap note pitches", "Ajustar alturas"},
+    {Id::rollSnapToSongChords, "Snap to Song chords", "Ajustar a los acordes"},
+    {Id::rollFollowProjectScale, "Follow project scale", "Seguir la escala del proyecto"},
+    {Id::rollUseAsProjectScale, "Use as project scale", "Usar como escala del proyecto"},
+    {Id::rollApply, "Apply", "Aplicar"},
+    {Id::rollCancel, "Cancel", "Cancelar"},
+    {Id::rollDone, "Done", "Listo"},
+    {Id::rollSongChords, "Song chords", "Acordes de la canción"},
+    {Id::rollScaleSteps, "Scale steps", "Grados de la escala"},
+    {Id::rollProjectScale, "Project scale", "Escala del proyecto"},
+    {Id::rollAll, "All", "Todas"},
+    {Id::rollUsed, "Used", "Usadas"},
+    {Id::rollRandomSeed, "Random seed", "Semilla aleatoria"},
+    {Id::rollInversion, "Inversion", "Inversión"},
+    {Id::rollTonicOctave, "Tonic octave", "Octava de la tónica"},
+    {Id::rollPitchMidi, "Pitch (MIDI)", "Altura (MIDI)"},
+    // Tools
+    {Id::rollStrum, "Strum", "Rasgueo"},
+    {Id::rollChop, "Chop", "Trocear"},
+    {Id::rollRandomize, "Randomize", "Aleatorizar"},
+    {Id::rollQuantize, "Quantize", "Cuantizar"},
+    {Id::rollChordStamp, "Chord stamp", "Sello de acordes"},
+    {Id::rollInvertUp, "Invert up", "Invertir hacia arriba"},
+    {Id::rollInvertDown, "Invert down", "Invertir hacia abajo"},
+    {Id::rollReverse, "Reverse", "Invertir en el tiempo"},
+    {Id::rollArpeggiate, "Arpeggiate", "Arpegiar"},
+    {Id::rollChordProgression, "Chord progression", "Progresión de acordes"},
+    {Id::rollEuclideanRhythm, "Euclidean rhythm", "Ritmo euclídeo"},
+    {Id::rollSeedMelody, "Seed melody", "Melodía con semilla"},
+    {Id::rollLegato, "Legato", "Ligado"},
+    {Id::rollFlam, "Flam", "Redoble corto"},
+    {Id::rollRecombine, "Recombine", "Recombinar"},
+    {Id::rollShapeMelody, "Shape melody", "Dar forma a la melodía"},
+    {Id::rollConnect, "Connect", "Conectar"},
+    {Id::rollTimeWarp, "Time warp", "Deformar el tiempo"},
+    {Id::rollVelocityRamp, "Velocity ramp", "Rampa de velocidad"},
+    {Id::rollPitchMirror, "Pitch mirror", "Espejo de alturas"},
+    {Id::rollDouble, "Double", "Duplicar voces"},
+    {Id::rollStretch, "Stretch", "Estirar"},
+    // Choices
+    {Id::rollMajor, "Major", "Mayor"},
+    {Id::rollMinor, "Minor", "Menor"},
+    {Id::rollDiminished, "Diminished", "Disminuido"},
+    {Id::rollAugmented, "Augmented", "Aumentado"},
+    {Id::rollSuspended2, "Suspended 2", "Suspendido 2"},
+    {Id::rollSuspended4, "Suspended 4", "Suspendido 4"},
+    {Id::rollDominant7, "Dominant 7", "Dominante 7"},
+    {Id::rollMajor7, "Major 7", "Mayor 7"},
+    {Id::rollMinor7, "Minor 7", "Menor 7"},
+    {Id::rollNaturalMinor, "Natural minor", "Menor natural"},
+    {Id::rollHarmonicMinor, "Harmonic minor", "Menor armónica"},
+    {Id::rollMelodicMinor, "Melodic minor", "Menor melódica"},
+    {Id::rollDorian, "Dorian", "Dórico"},
+    {Id::rollMixolydian, "Mixolydian", "Mixolidio"},
+    {Id::rollMajorPentatonic, "Major pentatonic", "Pentatónica mayor"},
+    {Id::rollMinorPentatonic, "Minor pentatonic", "Pentatónica menor"},
+    {Id::rollChromatic, "Chromatic", "Cromática"},
+    {Id::rollShufflePitches, "Shuffle pitches", "Barajar alturas"},
+    {Id::rollRotatePitches, "Rotate pitches", "Rotar alturas"},
+    {Id::rollShuffleVelocities, "Shuffle velocities", "Barajar velocidades"},
+    {Id::rollRise, "Rise", "Subida"},
+    {Id::rollFall, "Fall", "Bajada"},
+    {Id::rollArch, "Arch", "Arco"},
+    {Id::rollValley, "Valley", "Valle"},
+    {Id::rollWave, "Wave", "Onda"},
+    {Id::rollAnyPitch, "Any pitch", "Cualquier altura"},
+    {Id::rollSongChordTones, "Song chord tones", "Notas del acorde"},
+    {Id::rollMidiPitch, "MIDI pitch", "Altura MIDI"},
+    {Id::rollSnapToProjectScale, "Snap to project scale", "Ajustar a la escala"},
+    {Id::rollScaleDegree, "Scale degree", "Grado de la escala"},
+    // Edit menu
+    {Id::rollStepRecording, "Step recording", "Grabación por pasos"},
+    {Id::rollSelectAll, "Select all", "Seleccionar todo"},
+    {Id::rollCopy, "Copy", "Copiar"},
+    {Id::rollPaste, "Paste", "Pegar"},
+    {Id::rollDuplicate, "Duplicate", "Duplicar"},
+    {Id::rollTransposeUpASemitone, "Transpose up a semitone", "Subir un semitono"},
+    {Id::rollTransposeDownASemitone, "Transpose down a semitone", "Bajar un semitono"},
+    {Id::rollTransposeUpAnOctave, "Transpose up an octave", "Subir una octava"},
+    {Id::rollTransposeDownAnOctave, "Transpose down an octave", "Bajar una octava"},
+    {Id::rollTransposeUpAScaleStep, "Transpose up a scale step", "Subir un grado"},
+    {Id::rollTransposeDownAScaleStep, "Transpose down a scale step", "Bajar un grado"},
+    {Id::rollSplitSelectedNotesAtCursor, "Split selected notes at cursor", "Dividir las notas en el cursor"},
+    {Id::rollToggleSlideNotes, "Toggle slide notes", "Alternar notas deslizantes"},
+    {Id::rollTrackDefault, "Track default", "El de la pista"},
+    {Id::rollMidiChannel, "MIDI Channel", "Canal MIDI"},
+    {Id::rollNoteColourAndMidiChannel, "Note colour and MIDI channel", "Color y canal MIDI"},
+    {Id::rollResetVelocityDeviation, "Reset velocity deviation", "Restablecer desviación de velocidad"},
+    {Id::rollExtractGrooveFromClip, "Extract groove from clip", "Extraer groove del clip"},
+    {Id::rollExtractGrooveFromAudioToGroovePool, "Extract groove from audio to Groove Pool", "Extraer groove del audio a la reserva"},
+    {Id::rollEditLiveGroove, "Edit live groove...", "Editar groove en directo..."},
+    {Id::rollBakeTheLiveGrooveIntoTheNotes, "Bake the live groove into the notes", "Fijar el groove en las notas"},
+    {Id::rollRemoveTheLiveGroove, "Remove the live groove", "Quitar el groove en directo"},
+    {Id::rollClearGroovePool, "Clear groove pool", "Vaciar la reserva de grooves"},
+    {Id::rollGroovePool, "Groove Pool", "Reserva de grooves"},
+    {Id::rollClearMpeExpression, "Clear MPE expression", "Borrar expresión MPE"},
+    {Id::rollMpeExpression, "MPE expression", "Expresión MPE"},
+    {Id::rollLaneBelowTheNotes, "Lane below the notes", "Carril bajo las notas"},
+    {Id::rollAddLane, "Add lane", "Añadir carril"},
+    {Id::rollDrawControllers, "Draw controllers", "Dibujar controladores"},
+    {Id::rollFreehand, "Freehand", "A mano alzada"},
+    {Id::rollStepsOnTheGrid, "Steps on the grid", "Pasos en la rejilla"},
+    {Id::rollLineClickToClick, "Line, click to click", "Línea, de clic a clic"},
+    {Id::rollRemoveThisLane, "Remove this lane", "Quitar este carril"},
+    {Id::rollCaptureMidi, "Capture MIDI (what you just played)", "Capturar MIDI (lo que acaba de tocar)"},
+    {Id::rollImportMidiClip, "Import MIDI clip...", "Importar clip MIDI..."},
+    {Id::rollImportFromStarterPack, "Import from Starter Pack", "Importar del paquete inicial"},
+    {Id::rollImportMusicxmlClip, "Import MusicXML clip...", "Importar clip MusicXML..."},
+    {Id::rollExportMidiClip, "Export MIDI clip...", "Exportar clip MIDI..."},
+    {Id::rollExportMusicxmlClip, "Export MusicXML clip...", "Exportar clip MusicXML..."},
+    {Id::rollCNotesOnly, "C notes only", "Solo las notas Do"},
+    {Id::rollAllNotes, "All notes", "Todas las notas"},
+    {Id::rollKeyboardLabels, "Keyboard labels", "Nombres del teclado"},
+    {Id::rollUsedNotes, "Used notes", "Notas usadas"},
+    {Id::rollScaleNotes, "Scale notes", "Notas de la escala"},
+    {Id::rollShowRows, "Show rows", "Mostrar filas"},
+    {Id::rollOtherClipsInThisScene, "Other clips in this scene", "Otros clips de esta escena"},
+    {Id::rollThisTracksClipsInOtherScenes, "This track's clips in other scenes", "Clips de esta pista en otras escenas"},
+    {Id::rollEditThemWithThisClip, "Edit them with this clip", "Editarlos con este clip"},
+    {Id::rollGhostNotes, "Ghost notes", "Notas fantasma"},
+    // Lanes
+    {Id::rollCc1Modulation, "CC 1 Modulation", "CC 1 Modulación"},
+    {Id::rollCc7Volume, "CC 7 Volume", "CC 7 Volumen"},
+    {Id::rollCc11Expression, "CC 11 Expression", "CC 11 Expresión"},
+    {Id::rollCc64Sustain, "CC 64 Sustain", "CC 64 Pedal de sustain"},
+    {Id::rollPitchBend, "Pitch Bend", "Rueda de tono"},
+    {Id::rollChannelPressure, "Channel Pressure", "Presión de canal"},
+    {Id::rollKeyPressure, "Key pressure", "Presión por tecla"},
+    {Id::rollProgramChange, "Program Change", "Cambio de programa"},
+    {Id::rollMpePressure, "MPE pressure", "Presión MPE"},
+    {Id::rollMpePitchBend, "MPE pitch bend", "Tono MPE"},
+    {Id::rollMpeSlide, "MPE slide", "Deslizamiento MPE"},
+};
+
+inline constexpr int firstWording = static_cast<int>(Id::rollSnap);
+inline constexpr int wordingCount = static_cast<int>(sizeof(wordings) / sizeof(wordings[0]));
+
+constexpr bool wordingsFollowTheirIds() {
+    for (int i = 0; i < wordingCount; ++i)
+        if (static_cast<int>(wordings[i].id) != firstWording + i) return false;
+    return firstWording + wordingCount == static_cast<int>(Id::count);
+}
+static_assert(wordingsFollowTheirIds(), "wordings[] must list every id from its first one to Id::count, in enum order");
+
+constexpr const Wording* wording(Id id) {
+    const int index = static_cast<int>(id) - firstWording;
+    return index >= 0 && index < wordingCount ? &wordings[index] : nullptr;
+}
 
 inline const char* english(Id id) {
     switch (id) {
@@ -417,7 +611,9 @@ inline const char* english(Id id) {
         case Id::actionCommandPalette: return "Command palette";
         case Id::actionOpenMenus: return "Open menus";
         case Id::count: break;
+        default: break;   // the rest are rows of wordings[]
     }
+    if (const auto* row = wording(id)) return row->en;
     return "";
 }
 
@@ -592,7 +788,9 @@ inline const char* spanish(Id id) {
         case Id::actionCommandPalette: return "Paleta de comandos";
         case Id::actionOpenMenus: return "Abrir menús";
         case Id::count: break;
+        default: break;   // the rest are rows of wordings[]
     }
+    if (const auto* row = wording(id)) return row->es;
     return nullptr;
 }
 
