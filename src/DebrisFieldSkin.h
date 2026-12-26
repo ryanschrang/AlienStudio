@@ -266,8 +266,8 @@ inline void paintPiece(juce::Graphics& g, int material, juce::Point<float> centr
         if (normal.z < 0.0f) normal = normal * -1.0f;
         juce::Path p;
         for (std::size_t i = 0; i < f.at.size(); ++i) {
-            const float near = 1.0f + f.at[i].z / 1100.0f;
-            const auto at = centre.translated(f.at[i].x * near, f.at[i].y * near);
+            const float nearness = 1.0f + f.at[i].z / 1100.0f;
+            const auto at = centre.translated(f.at[i].x * nearness, f.at[i].y * nearness);
             if (i == 0) p.startNewSubPath(at); else p.lineTo(at);
         }
         p.closeSubPath();
@@ -376,8 +376,8 @@ private:
                 g.fillRect(bay);
             }
             for (int i = 0; i < 9; ++i) {   // splinters round the piece
-                const float a = juce::MathConstants<float>::twoPi * (static_cast<float>(i) + random.nextFloat()) / 9.0f, far = 0.8f + 0.18f * random.nextFloat(), size = 2.5f + 5.0f * random.nextFloat();
-                const juce::Point<float> at{middle.x + 165.0f * far * std::cos(a), middle.y + 108.0f * far * std::sin(a)};
+                const float a = juce::MathConstants<float>::twoPi * (static_cast<float>(i) + random.nextFloat()) / 9.0f, reach = 0.8f + 0.18f * random.nextFloat(), size = 2.5f + 5.0f * random.nextFloat();
+                const juce::Point<float> at{middle.x + 165.0f * reach * std::cos(a), middle.y + 108.0f * reach * std::sin(a)};
                 juce::Path chip;
                 for (int k = 0; k < 3; ++k) {
                     const auto corner = at.getPointOnCircumference(size * (0.6f + 0.8f * random.nextFloat()), a + 2.1f * static_cast<float>(k));
