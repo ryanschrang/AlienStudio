@@ -444,6 +444,7 @@ public:
         controller.pushDocumentToEngine();
         controller.publishClip(0, 0);
         controller.markAsNewBaseline();
+        controller.publishChanges(alien::ChangeSet::everything());   // UISCALE-07: the views that listen build for the first project
         refreshAll();
         if(!alien::RecordingFile::unfinished().isEmpty()) audioTools.setStatus("Unfinished recording takes are available. Use Recover takes in Audio lab.");
         updateUndoState();
@@ -1310,7 +1311,7 @@ private:
         canvas.onRackSampleCreated = [this] { rackView.refresh(); };
         // A double-click on an empty lane made a new clip (and a Session scene for it when every cell of the track was taken).
         canvas.onClipCreated = [this](int, int, bool sceneAdded) {
-            if (sceneAdded) sessionView.rebuildGrid();
+            if (sceneAdded && !sessionView.gridBuiltForLatestChange()) sessionView.rebuildGrid();
             sessionView.refreshFromDocument();
             loadSelectedClip();
         };
@@ -1617,7 +1618,7 @@ private:
         sessionView.onRelinkAudio = [this] { chooseRelinkFolder(); };
         sessionView.onTitleChanged = [this] { updateEditorTitle(); };
         sessionView.onStructureChanged = [this] {
-            mixerPanel.rebuild();
+            if (!mixerPanel.builtForLatestChange()) mixerPanel.rebuild();   // the edit's own notification may have done it
             restorePlugins();
             refreshExtraViews();
             loadSelectedClip();
@@ -1791,6 +1792,10 @@ private:
     }
 
     // Views -----------------------------------------------------------------
+    // UISCALE-07: the fallback for what does not listen to the controller's change notifications yet (the top
+    // bar, the devices page, mastering, the piano roll, the drum panel, the plug-in panel, the Arrangement).
+    // The Session view, the Mixer, the step sequencer and the Channel Rack refresh themselves: the controller
+    // tells them what changed (ProjectChanges.h) before it calls onDocumentReplaced or onDocumentRestored.
     void refreshAll() {
         const auto& d = controller.document();
         topBar.setTempo(d.bpm);
@@ -1802,11 +1807,6 @@ private:
             devicesView.setPreset(d.livePreset);
         devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
         showMasteringSettings();
-        mixerPanel.rebuild();
-        stepsView.refresh();
-        rackView.refresh();
-        sessionView.rebuildGrid();
-        sessionView.refreshFromDocument();
         loadSelectedClip();
         updateEditorTitle();
         refreshExtraViews();
@@ -2620,7 +2620,7 @@ private:
         devicesView.controlSurface().tick(d.trackCount(), d.sceneCount());
         syncMidiOutputTargets();
         syncMidiFx();
-        mixerPanel.tick();
+        controller.publishSelectionIfMoved();   // UISCALE-07: a selection moved since the last tick is told to the views
         controllerDispatcher.sync(controller.document(), engine.controllerMappings);   // P0 WS-3
         controllerDispatcher.drain(engine.controllerEvents, controller);
         // P0 WS-5: armed lanes record the mixer's, macros' and plugins' moves while the Song plays; the engine plays the
@@ -2638,9 +2638,6 @@ private:
         for (std::size_t p = 0; p < channels.size(); ++p) engine.channelWriting[p].store(channels[p], std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
-        // Hidden, the Session view only finishes a MIDI Learn; its clip buttons catch up on the first tick it shows.
-        if (sessionView.isShowing()) sessionView.tick();
-        else sessionView.pollControllerLearn();
         tickPluginMidiLearn();
         tickHoverMap();
         const auto stoppedTimecode = syncSource == alien::SyncSource::mtc ? engine.timecodePosition.load() : -1;
