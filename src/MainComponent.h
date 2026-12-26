@@ -549,7 +549,7 @@ public:
         statusBar.setBounds(area.removeFromBottom(alien::StatusBar::height));
         hintBar.setBounds(area.removeFromBottom(alien::HintBar::height));
         keyboardDock.setVisible(keyboardVisible);
-        keyboardDock.setBounds(keyboardVisible ? area.removeFromBottom(getHeight() < 760 ? alien::KeyboardDock::compactHeight
+        keyboardDock.setBounds(keyboardVisible ? area.removeFromBottom(getHeight() < alien::ui::breakpoint::compactHeight ? alien::KeyboardDock::compactHeight
                                                                                        : alien::KeyboardDock::fullHeight)
                                                : juce::Rectangle<int>{});
         workspace.setBounds(area);
