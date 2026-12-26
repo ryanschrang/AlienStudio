@@ -157,7 +157,11 @@ public:
     // What changed, told to the views that show it; see ProjectChanges.h. Every finished edit (commit), undo,
     // redo and project load publishes the kinds it changed, so a view refreshes for those alone. Message
     // thread only: nothing here is touched by the audio thread.
-    void addChangeListener(ProjectChangeListener* listener) { changes.add(listener); }
+    // The first listener starts from the selection as it stands: nobody was told about an earlier one.
+    void addChangeListener(ProjectChangeListener* listener) {
+        if (changes.listenerCount() == 0) toldSelection = {doc.selectedTrack, doc.selectedScene, doc.channelRack.selectedPattern};
+        changes.add(listener);
+    }
     void removeChangeListener(ProjectChangeListener* listener) { changes.remove(listener); }
     // Tell the listeners now. For a change the controller cannot see for itself; edits that end in commit()
     // need no call. A selection that moved since the last notification is added.
