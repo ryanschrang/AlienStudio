@@ -160,6 +160,7 @@ static void windowChecks() {
             require(controls.count(name) == 1, "the page has its controls under the names they always had");
         for (const auto& [name, control] : controls) {
             const auto was = before.find(name);
+            if (name == "Sound" || name == "Voice") continue;   // the page switch
             require(was != before.end(), "and no control the standard window lacks");
             if (auto* slider = dynamic_cast<juce::Slider*>(control)) {
                 auto& other = dynamic_cast<juce::Slider&>(*was->second);
@@ -171,6 +172,21 @@ static void windowChecks() {
             }
         }
         synthskin::layoutChecks(editor);
+        // Between them the two pages have every control of the standard window, each the very same control on both.
+        editor.desk()->turnTo(1);
+        const auto voice = synthskin::controlsOf(editor);
+        for (const auto& [name, control] : before) {
+            const auto own = controls.find(name), other = voice.find(name);
+            if (own == controls.end() && other == voice.end()) std::cerr << name << '\n';
+            require(own != controls.end() || other != voice.end(), "every control of the standard window is on one of the two pages");
+            require(own == controls.end() || other == voice.end() || own->second == other->second, "a control on both is one control");
+        }
+        for (const char* name : {"Material", "Strike hardness", "Ring time (s)"}) require(voice.count(name) == 0, "what only a struck sound has is on its own page");
+        synthskin::layoutChecks(editor);
+        editor.mouseDown(mouse(editor, field::pieceArea(0).getCentre(), true));
+        require(auditions == 0, "the wreckage cannot be clicked from the other page");
+        editor.desk()->turnTo(0);
+        require(synthskin::controlsOf(editor) == controls, "and back again");
         const auto knob = [&](const char* name) -> juce::Slider& { return dynamic_cast<juce::Slider&>(*controls.at(name)); };
         auto& list = dynamic_cast<juce::ComboBox&>(*controls.at("Material"));
         const auto shot = [&] { return editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f); };
@@ -218,11 +234,10 @@ static void windowChecks() {
         require(list.getWantsKeyboardFocus() && list.isEnabled() && list.keyPressed(juce::KeyPress(juce::KeyPress::downKey)), "the list can be used from the keyboard");
         juce::MessageManager::getInstance()->runDispatchLoopUntil(20);   // a list tells of a key press a moment later
         require(heard.material == 1 && changes(field::pieceArea(1)), "whose arrow keys step through the materials");
-        last = shot();
         editor.mouseMove(mouse(editor, field::pieceArea(3).getCentre(), false));
-        require(changes(field::pieceArea(3)) && editor.getMouseCursor() == juce::MouseCursor(juce::MouseCursor::PointingHandCursor) && heard.material == 1, "a piece shows that it can be clicked");
-        editor.mouseExit(mouse(editor, {-5.0f, -5.0f}, false));
-        require(!changes({0.0f, 0.0f, 1360.0f, 860.0f}), "until the mouse leaves");
+        require(editor.getMouseCursor() == juce::MouseCursor(juce::MouseCursor::PointingHandCursor) && heard.material == 1, "a piece shows that it can be clicked");
+        editor.mouseMove(mouse(editor, field::ringScreen.getCentre(), false));
+        require(editor.getMouseCursor() == juce::MouseCursor(juce::MouseCursor::NormalCursor), "and the screen that it cannot");
         editor.setSize(952, 602);
         shot();
         editor.mouseDown(mouse(editor, field::pieceArea(3).getCentre() * 0.7f, true));
@@ -258,6 +273,7 @@ static void windowChecks() {
             require(station::KnobLook::lampOf(knob("Strike hardness")) == field::mainLamp() && station::KnobLook::lampOf(knob("Release (s)")) == field::volumeLamp(), "the knobs take the theme's colours");
             for (int i = 0; i < alien::modal::materialCount; ++i) require(ui::contrastRatio(field::pieceLight(i), station::screen()) >= 4.4, "each piece's light can be read on the dark screen");
             keep(name);
+            editor.desk()->turnTo(1); keep(juce::String(name) + "-voice"); editor.desk()->turnTo(0);
         }
         if (directory != nullptr) {
             for (const auto& [name, palette] : themes)
@@ -265,6 +281,7 @@ static void windowChecks() {
                     for (const int i : {0, 1, 3}) { wear(palette); choose(i, 0.6, 0.8, 16000.0, 0.0); keep(juce::String(name) + "-" + juce::String(i)); }
             wear(ui::graphitePalette());
             editor.setSize(952, 602); keep("small");
+            editor.desk()->turnTo(1); keep("small-voice"); editor.desk()->turnTo(0);
             wear(ui::frostStudioPalette()); keep("small-frost");
             wear(ui::graphitePalette()); editor.setSize(1360, 860);
             choose(3, 1.0, 10.0, 20000.0, 1.0); keep("highest");

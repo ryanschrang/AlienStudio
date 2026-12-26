@@ -306,17 +306,14 @@ public:
     }
     // A click on a piece chooses it in the Material list, which stays the control itself: the keyboard, a screen reader and
     // the sound all go through the list.
-    bool pointed(desk::Desk& on, juce::Point<float> at, bool pressed) override {
-        int over = -1;
-        for (int i = 0; i < modal::materialCount; ++i) if (pieceArea(i).contains(at)) over = i;
-        if (over != under) for (const int i : {over, under}) if (i >= 0) on.redraw(pieceArea(i));
-        under = over;
-        if (pressed && over >= 0) {
-            auto& list = on.part<juce::ComboBox>("material");
-            if (list.isShowing()) list.grabKeyboardFocus();   // so that the arrow keys go on from here
-            list.setSelectedItemIndex(over, juce::sendNotificationSync);
-        }
-        return over >= 0;
+    int targetAt(juce::Point<float> at) const override {
+        for (int i = 0; i < modal::materialCount; ++i) if (pieceArea(i).contains(at)) return i;
+        return -1;
+    }
+    void press(desk::Desk& on, int piece) override {
+        auto& list = on.part<juce::ComboBox>("material");
+        if (list.isShowing()) list.grabKeyboardFocus();   // so that the arrow keys go on from here
+        list.setSelectedItemIndex(piece, juce::sendNotificationSync);
     }
 
     void paintStill(juce::Graphics& g) const override {
@@ -342,15 +339,11 @@ public:
             paintBay(g, material, true);
             paintName(g, material, true);
         }
-        if (under >= 0 && under != material) {
-            g.setColour(pieceLight(under).withAlpha(0.6f));
-            g.strokePath(station::cut(bayArea(under), 14.0f), juce::PathStrokeType(2.0f));
-        }
         if (g.clipRegionIntersects(ringScreen.getSmallestIntegerContainer())) paintTones(g);
     }
 
 private:
-    int material{0}, under{-1};
+    int material{0};
     Tones tones;
 
     static void paintBay(juce::Graphics& g, int index, bool chosen) {
