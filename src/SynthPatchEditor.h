@@ -1,4 +1,5 @@
 #pragma once
+#include "CropCircleSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "UserSynthPatch.h"
@@ -184,6 +185,10 @@ public:
 
     void paint(juce::Graphics& g) override { if (face) face->paint(g); }
     void lookAndFeelChanged() override { if (face) face->followTheme(); }
+    void mouseMove(const juce::MouseEvent& e) override {
+        if (face) setMouseCursor(face->targetAt(e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseDown(const juce::MouseEvent& e) override { if (face) face->press(e.position); }
     // The Field Station case round this window's controls, or null in the standard window.
     synthstation::Desk* desk() noexcept { return face.get(); }
 
@@ -285,6 +290,14 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::operators: return std::make_unique<cropcircle::Page>();
+            default: return nullptr;
+        }
+    }
+    // The page with the controls every sound has, for a sound whose own page leaves them out.
+    static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
+        switch (patch.waveform) {
+            case Waveform::operators: return std::make_unique<mothership::Page>("OPERATOR FM");
             default: return nullptr;
         }
     }
@@ -294,10 +307,17 @@ private:
         for (std::size_t i = 0; i < sliders.size(); ++i) if (sliders[i].isVisible()) face->add(user_synth::controls[i], sliders[i]);
         for (std::size_t i = 0; i < choices.size(); ++i) if (choices[i].isVisible()) face->add(user_synth::intControls[i].key, choices[i]);
         face->add("name", name); face->add("audition", preview); face->add("save", saveButton); face->add("status", status);
+        if (preset.patch.waveform == Waveform::operators) {
+            static constexpr std::array<const char*, user_synth::operatorControls.size()> keys{"opRatio", "opDetune", "opLevel", "opAttack", "opDecay", "opSustain", "opRelease"};
+            face->add("operator", operatorBox);
+            for (std::size_t k = 0; k < keys.size(); ++k) face->add(keys[k], user_synth::operatorControls[k], operatorSliders[k]);
+            operatorLabel.setVisible(false);
+            for (auto& label : operatorLabels) label.setVisible(false);
+        }
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);
         setOpaque(true);
-        face->show(std::move(page));
+        face->show(std::move(page), voicePage(preset.patch));
         const auto size = synthstation::DeskBoard::sizeFor(synthstation::DeskBoard::scaleFor(stock::station::Board::screenArea()));
         setSize(size.x, size.y);
     }
@@ -399,6 +419,7 @@ private:
         for (std::size_t k = 0; k < operatorSliders.size(); ++k)
             operatorSliders[k].setValue(preset.patch.fmOps[static_cast<std::size_t>(shownOperator)].*user_synth::operatorControls[k].field,
                                         juce::dontSendNotification);
+        if (face) face->settingChanged();
     }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 

@@ -207,6 +207,23 @@ enum class Id {
     appearanceSaveSkinDialog,
     appearanceNone,
 
+    // The two pages of a synth sound's Field Station window
+    synthPageSound,
+    synthPageVoice,
+    synthPageSoundTip,
+    synthPageVoiceTip,
+
+    // Crop Circle, the operator FM page
+    fmHeard,
+    fmBends,
+    fmRange,
+    fmLevelHeard,
+    fmLevelBends,
+    fmCount,
+    fmKeyHeard,
+    fmKeyBends,
+    fmKeyRings,
+
     // Keymap action labels (window-level)
     actionNewProject,
     actionOpenProject,
@@ -377,6 +394,19 @@ inline const char* english(Id id) {
         case Id::appearanceOpenSkinDialog: return "Open a theme skin";
         case Id::appearanceSaveSkinDialog: return "Save current theme as JSON skin";
         case Id::appearanceNone: return "None";
+        case Id::synthPageSound: return "Sound";
+        case Id::synthPageVoice: return "Voice";
+        case Id::synthPageSoundTip: return "The controls that only this kind of sound has";
+        case Id::synthPageVoiceTip: return "The controls that every sound has: envelopes, second layer, LFOs, modulation and effects";
+        case Id::fmHeard: return "heard";
+        case Id::fmBends: return "bends";
+        case Id::fmRange: return "to";
+        case Id::fmLevelHeard: return "Heard: Level is how loud it is";
+        case Id::fmLevelBends: return "Bends %1: Level is how far";
+        case Id::fmCount: return "%1 operators, %2 heard";
+        case Id::fmKeyHeard: return "Heard: bigger is louder";
+        case Id::fmKeyBends: return "Bends another operator: bigger bends it further";
+        case Id::fmKeyRings: return "One ring for each doubling of the ratio above 0.25. Click a circle to choose it.";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -539,6 +569,19 @@ inline const char* spanish(Id id) {
         case Id::appearanceOpenSkinDialog: return "Abrir una piel de tema";
         case Id::appearanceSaveSkinDialog: return "Guardar el tema actual como piel JSON";
         case Id::appearanceNone: return "Ninguno";
+        case Id::synthPageSound: return "Sonido";
+        case Id::synthPageVoice: return "Voz";
+        case Id::synthPageSoundTip: return "Los controles que solo tiene este tipo de sonido";
+        case Id::synthPageVoiceTip: return "Los controles que tienen todos los sonidos: envolventes, segunda capa, LFO, modulación y efectos";
+        case Id::fmHeard: return "se oye";
+        case Id::fmBends: return "modula";
+        case Id::fmRange: return "a";
+        case Id::fmLevelHeard: return "Se oye: Level es su volumen";
+        case Id::fmLevelBends: return "Modula %1: Level es cuánto";
+        case Id::fmCount: return "%1 operadores, %2 se oyen";
+        case Id::fmKeyHeard: return "Se oye: más grande, más fuerte";
+        case Id::fmKeyBends: return "Modula a otro operador: más grande, más modulación";
+        case Id::fmKeyRings: return "Un anillo por cada duplicación del ratio desde 0,25. Pulsa un círculo para elegirlo.";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
