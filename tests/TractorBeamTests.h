@@ -130,6 +130,8 @@ static juce::MouseEvent mouse(juce::Component& c, juce::Point<float> at, juce::P
     return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, from, now, clicks, dragged);
 }
 
+static juce::Image shotOf(juce::Component& window) { return window.createComponentSnapshot(window.getLocalBounds(), true, 1.0f); }
+
 static void windowChecks() {
     namespace ui = alien::ui;
     ui::StudioLookAndFeel look;
@@ -148,13 +150,17 @@ static void windowChecks() {
                                        [&](alien::user_synth::Preset p) { saved = std::move(p); return true; }, {});
         require(editor.desk() != nullptr, "a wavetable opens as Tractor Beam when Field Station is on");
         auto controls = controlsOf(editor);
-        // This page and the one all sounds share have every control of the standard window between them.
+        // The Sound and Voice pages have every control of the standard window between them.
         {
             alien::SynthPatchEditor other(preset, {}, {}, {});
             auto all = controlsOf(other);
-            other.desk()->show(std::make_unique<ship::Page>());
+            require(other.desk()->pageShown() == 0, "the window opens on the wavetable's own page");
+            other.desk()->turnTo(1);
+            require(other.desk()->pageShown() == 1, "and has the page all sounds share behind it");
+            layoutChecks(other);
             for (const auto& [name, control] : controlsOf(other)) all[name] = control;
-            require(all.erase("Wavetable cow") == 1 && all.size() == before.size(), "no control of the standard window is left out, and only the cow is new");
+            require(all.erase("Wavetable cow") == 1 && all.erase("Sound") == 1 && all.erase("Voice") == 1 && all.size() == before.size(),
+                    "no control of the standard window is left out, and only the cow and the page switch are new");
             for (const auto& [name, control] : before) {
                 require(all.count(name) == 1, "each keeps its name");
                 if (auto* slider = dynamic_cast<juce::Slider*>(control)) {
@@ -165,11 +171,21 @@ static void windowChecks() {
                     require(dynamic_cast<juce::SettableTooltipClient*>(all.at(name))->getTooltip() == client->getTooltip(), "buttons and lists keep their tooltips");
                 }
             }
+            other.desk()->turnTo(0);
+            other.setSize(1360, 860);
+            dynamic_cast<juce::Slider&>(*all.at("Wavetable sweep")).setValue(0.0, juce::sendNotificationSync);   // so that one knob is unlit
+            const auto sound = shotOf(other);
+            other.desk()->turnTo(1);
+            other.desk()->turnTo(0);
+            const auto again = shotOf(other);
+            bool same = station::KnobLook::lampOf(dynamic_cast<juce::Slider&>(*all.at("Sweep time (s)"))) == ui::colours::textFaint;
+            for (int y = 0; y < sound.getHeight() && same; ++y) for (int x = 0; x < sound.getWidth() && same; ++x) same = sound.getPixelAt(x, y) == again.getPixelAt(x, y);
+            require(same, "turning to Voice and back gives the same picture, with the same knob unlit");
         }
         for (const char* name : {"Wavetable position", "Wavetable sweep", "Sweep time (s)", "Cutoff (Hz)", "Filter resonance", "Attack (s)", "Release (s)", "Wavetable cow", "Import WAV...", "Built-in",
-                                 "Add frame", "Remove", "Wavetable frame", "Wavetable harmonics", "Preset name", "Audition C4", "Save preset"})
+                                 "Add frame", "Remove", "Wavetable frame", "Wavetable harmonics", "Preset name", "Audition C4", "Save preset", "Sound", "Voice"})
             require(controls.count(name) == 1, "the page has its own controls");
-        require(controls.size() == 17, "and no others");
+        require(controls.size() == 19, "and no others");
 
         // Layout: the same rules as the other page's.
         layoutChecks(editor);
@@ -188,7 +204,7 @@ static void windowChecks() {
         const auto knob = [&](const char* name) -> juce::Slider& { return dynamic_cast<juce::Slider&>(*controls.at(name)); };
         const auto press = [&](const char* name) { clickButton(dynamic_cast<juce::Button&>(*controls.at(name))); };
         const auto ring = [&](const char* name) { return station::KnobLook::lampOf(knob(name)); };
-        const auto shot = [&] { return editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f); };
+        const auto shot = [&] { return shotOf(editor); };
         const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
             const auto r = part.toNearestInt();
             for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
@@ -305,10 +321,15 @@ static void windowChecks() {
             };
             const auto choose = [&](std::initializer_list<std::pair<const char*, double>> values) { for (const auto& [name, value] : values) knob(name).setValue(value, juce::sendNotificationSync); };
             choose({{"Wavetable position", 0.42}, {"Wavetable sweep", 0.4}, {"Sweep time (s)", 0.5}, {"Cutoff (Hz)", 3200}, {"Filter resonance", 0.3}, {"Attack (s)", 0.02}, {"Release (s)", 0.9}});
-            for (const auto& [name, palette] : themes) { wear(palette); keep(name); }
+            for (const auto& [name, palette] : themes) {
+                wear(palette); keep(name);
+                editor.desk()->turnTo(1); keep("voice-" + juce::String(name));
+                editor.desk()->turnTo(0);
+            }
             wear(ui::graphitePalette());
             const auto small = desk::DeskBoard::sizeFor(desk::DeskBoard::smallestScale);
             editor.setSize(small.x, small.y); keep("small");
+            editor.desk()->turnTo(1); keep("small-voice"); editor.desk()->turnTo(0);
             wear(ui::frostStudioPalette()); keep("small-frost");
             wear(ui::graphitePalette()); editor.setSize(1360, 860);
             choose({{"Wavetable position", 1.0}, {"Wavetable sweep", -1.0}}); keep("top");

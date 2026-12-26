@@ -294,6 +294,13 @@ private:
             default: return nullptr;
         }
     }
+    // The page with the controls every sound has, for a sound whose own page leaves them out.
+    static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
+        switch (patch.waveform) {
+            case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
+            default: return nullptr;
+        }
+    }
     // Puts the controls made above into the Field Station case, in place of the rows of the standard window.
     void wear(std::unique_ptr<synthstation::Page> page) {
         face = std::make_unique<synthstation::Desk>(*this, preset.patch);
@@ -310,7 +317,7 @@ private:
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);
         setOpaque(true);
-        face->show(std::move(page));
+        face->show(std::move(page), voicePage(preset.patch));
         const auto size = synthstation::DeskBoard::sizeFor(synthstation::DeskBoard::scaleFor(stock::station::Board::screenArea()));
         setSize(size.x, size.y);
     }
