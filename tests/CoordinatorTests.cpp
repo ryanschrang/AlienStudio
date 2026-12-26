@@ -4,6 +4,7 @@
 // Host of plain callbacks, with no main window, audio device or file dialog. The tests drive the part of the
 // main timer each one took over and the actions it answers, and check what it asks of its host.
 #include "coordinators/MacroCoordinator.h"
+#include "coordinators/MasteringCoordinator.h"
 #include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PadBankCoordinator.h"
 #include "coordinators/PluginLibraryCoordinator.h"
@@ -170,6 +171,48 @@ void pluginLibrary() {
     library.shutdown();
 }
 
+void mastering() {
+    Rig rig;
+    PluginPanel panel;
+    juce::ThreadPool pool{1};
+    MasteringCoordinator master(*rig.engine, rig.controller, panel, pool);
+    bool busy = false;
+    int exports = 0, captured = 0, restored = 0;
+    std::vector<juce::String> song;
+    master.host.projectBusy = [&] { return busy; };
+    master.host.exportForAnalysis = [&](const juce::File&) { ++exports; };
+    master.host.capturePlugins = [&] { ++captured; };
+    master.host.restorePlugins = [&] { ++restored; };
+    master.host.songStatus = [&](const juce::String& text) { song.push_back(text); };
+    master.host.deviceRate = [] { return 48000.0; };
+    master.wire();
+
+    master.showMasteringSettings();
+    require(!master.referenceLoaded(), "a new project has no reference track");
+    master.tickSpectrum();   // Master FX is not on screen: nothing is analysed
+
+    auto next = rig.controller.document().mastering;
+    next.level = reference::Match::asIs;
+    require(master.commitMasteringSettings(next), "the mastering settings change as a command");
+    require(rig.controller.document().mastering.level == reference::Match::asIs, "the project holds the new reference level");
+    require(rig.controller.undo(), "the change is one Undo step");
+    require(rig.controller.document().mastering.level == reference::Match::mix, "Undo puts the reference level back");
+    master.showMasteringSettings();
+
+    busy = true;
+    master.analyseAndMaster();
+    require(exports == 0, "the assistant does not start while the project is busy");
+    busy = false;
+    master.analyseAndMaster();
+    require(exports == 1, "the assistant asks its host for the render it listens to");
+
+    master.finishMasteringAnalysis(false, "disk full", std::nullopt, {});
+    require(song.size() == 1 && song.back().contains("disk full"), "a failed analysis is told on the Song view too");
+    master.finishMasteringAnalysis(true, {}, std::nullopt, {});
+    require(song.size() == 2 && captured == 0 && restored == 0, "a silent Song adds no chain");
+    require(!alien::mastering::hasAssistantChain(rig.controller.document()), "no mastering chain was added");
+}
+
 }  // namespace
 
 int main() {
@@ -178,6 +221,7 @@ int main() {
     macros();
     midiLearn();
     pluginLibrary();
+    mastering();
     std::cout << "CoordinatorTests: all passed\n";
     return 0;
 }
