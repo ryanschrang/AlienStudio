@@ -34,6 +34,7 @@ static void cropSoundChecks() {
             if (!crop::heard(routing, only)) continue;
             auto p = operatorsAt(a);
             for (int k = 0; k < routing.operators; ++k) if (k != only && crop::heard(routing, k)) p.fmOps[static_cast<std::size_t>(k)].level = 0.0;
+            require(crop::heardNow(p) == 1, "an operator turned down to nothing is not counted as heard");
             for (int k = 0; k < fm::operators; ++k) {
                 const auto i = static_cast<std::size_t>(k);
                 auto ratio = p, level = p;

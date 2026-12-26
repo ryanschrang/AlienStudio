@@ -25,6 +25,12 @@ inline bool reaches(const Patch& patch, int op, bool withLevel = true) {
     for (int target = 0; target < op; ++target) if (bends(routing, op, target) && reaches(patch, target)) return true;
     return false;
 }
+// How many operators can be heard as the levels are now.
+inline int heardNow(const Patch& patch) {
+    int count = 0;
+    for (int op = 0; op < routingOf(patch.fmAlgorithm).operators; ++op) if (heard(routingOf(patch.fmAlgorithm), op) && reaches(patch, op)) ++count;
+    return count;
+}
 // One ring for every doubling of the ratio above its lowest, 0.25: none there, two at 1, seven at 32.
 inline int ringsFor(double ratio) { return std::clamp(static_cast<int>(std::floor(std::log2(ratio / 0.25) + 1.0e-6)), 0, 7); }
 inline juce::String ratioText(double ratio) { return ui::utf8("\xc3\x97") + juce::String(ratio, 2); }
@@ -97,7 +103,7 @@ public:
         bool operator==(const Operator&) const = default;
     };
     struct State {
-        int algorithm{-1}, count{}, chosen{};
+        int algorithm{-1}, count{}, voices{}, chosen{};
         double feedback{};
         std::array<Operator, 6> operators;
         std::array<double, 4> envelope{};
@@ -133,6 +139,7 @@ public:
         State next;
         next.algorithm = patch.fmAlgorithm;
         next.count = routing.operators;
+        next.voices = heardNow(patch);
         next.chosen = std::clamp(on.part<juce::ComboBox>("operator").getSelectedId() - 1, 0, routing.operators - 1);
         next.feedback = patch.fmFeedback;
         for (int k = 0; k < routing.operators; ++k) {
@@ -151,7 +158,8 @@ public:
         const auto before = std::exchange(now, next);
         const bool changedRole = before.algorithm < 0 || before.operators[static_cast<std::size_t>(before.chosen)].heard != next.operators[static_cast<std::size_t>(next.chosen)].heard;
         if (changedRole) on.relight();
-        if (before.algorithm != next.algorithm) { on.redraw(field); on.redraw(soundScreen); on.redraw(roleLine); }
+        if (before.count != next.count || before.voices != next.voices) on.redraw(soundScreen);
+        if (before.algorithm != next.algorithm) { on.redraw(field); on.redraw(roleLine); }
         else for (int k = 0; k < next.count; ++k)
             if (before.operators[static_cast<std::size_t>(k)] != next.operators[static_cast<std::size_t>(k)] || (k == next.count - 1 && before.feedback != next.feedback)) on.redraw(reachOf(k));
         if (before.chosen != next.chosen) on.redraw(roleLine);
@@ -193,11 +201,9 @@ public:
 
     void paintLive(juce::Graphics& g) const override {
         const auto side = juce::Justification::centredLeft;
-        int voices = 0;
-        for (const auto& op : now.operators) if (op.heard) ++voices;
         const auto room = soundScreen.reduced(16.0f, 0.0f);
         station::write(g, "OPERATOR FM", room.withTrimmedTop(4.0f).withHeight(21.0f), 19.0f, station::lit(ui::colours::accent), side, true, 0.1f);
-        station::write(g, countText(now.count, voices), room.withTrimmedTop(25.0f).withHeight(17.0f), 15.0f, desk::PartLook::words(), side, false, 0.02f);
+        station::write(g, countText(now.count, now.voices), room.withTrimmedTop(25.0f).withHeight(17.0f), 15.0f, desk::PartLook::words(), side, false, 0.02f);
         const auto& chosen = now.operators[static_cast<std::size_t>(now.chosen)];
         station::write(g, levelText(routingOf(now.algorithm), now.chosen), roleLine, keySize, roleLamp(chosen.heard), side, false, 0.02f);
         if (g.clipRegionIntersects(envelopeScreen.getSmallestIntegerContainer())) paintEnvelope(g, chosen);
