@@ -614,6 +614,15 @@ if(BUILD_TESTING)
     target_link_options(ProjectChangesTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME ProjectChangesTests COMMAND ProjectChangesTests)
     set_tests_properties(ProjectChangesTests PROPERTIES TIMEOUT 120)
+    # UISCALE-08: the coordinators split out of MainComponent.h, each built and driven without the main window.
+    add_executable(CoordinatorTests tests/CoordinatorTests.cpp)
+    target_include_directories(CoordinatorTests PRIVATE src)
+    target_compile_definitions(CoordinatorTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(CoordinatorTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics juce::juce_osc)
+    target_link_options(CoordinatorTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME CoordinatorTests COMMAND CoordinatorTests)
+    set_tests_properties(CoordinatorTests PROPERTIES TIMEOUT 120)
 endif()
 
 if(BUILD_TESTING)
@@ -1324,7 +1333,7 @@ if(BUILD_TESTING)
         AccessibleCanvasTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests ProjectChangesTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
+        RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
@@ -1354,7 +1363,7 @@ if(BUILD_TESTING)
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests RackPluginInstrumentTests RackProjectTests
-        ProjectChangesTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
+        ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
         AbletonImportTests DawProjectExportTests DawProjectTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
@@ -1405,7 +1414,7 @@ if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
         AccessibleCanvasTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests ProjectChangesTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
+        RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     set(alien_lane 0)
     set(alien_chained 0)
