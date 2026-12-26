@@ -197,7 +197,7 @@ public:
         for (const auto& op : now.operators) if (op.heard) ++voices;
         const auto room = soundScreen.reduced(16.0f, 0.0f);
         station::write(g, "OPERATOR FM", room.withTrimmedTop(4.0f).withHeight(21.0f), 19.0f, station::lit(ui::colours::accent), side, true, 0.1f);
-        station::write(g, countText(now.count, voices), room.withTrimmedTop(24.0f).withHeight(18.0f), 15.0f, desk::PartLook::words(), side, false, 0.02f);
+        station::write(g, countText(now.count, voices), room.withTrimmedTop(25.0f).withHeight(17.0f), 15.0f, desk::PartLook::words(), side, false, 0.02f);
         const auto& chosen = now.operators[static_cast<std::size_t>(now.chosen)];
         station::write(g, levelText(routingOf(now.algorithm), now.chosen), roleLine, keySize, roleLamp(chosen.heard), side, false, 0.02f);
         if (g.clipRegionIntersects(envelopeScreen.getSmallestIntegerContainer())) paintEnvelope(g, chosen);
