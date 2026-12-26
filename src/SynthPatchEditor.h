@@ -1,6 +1,7 @@
 #pragma once
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
+#include "TractorBeamSkin.h"
 #include "UserSynthPatch.h"
 #include "WavetableImport.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -13,6 +14,10 @@ public:
     std::array<float, wavetable::userHarmonics> levels{};
     HarmonicBars() { setName("Wavetable harmonics"); }
     void paint(juce::Graphics& g) override {
+        if (dynamic_cast<synthstation::PartLook*>(&getLookAndFeel()) != nullptr) {   // in the Field Station case
+            tractorbeam::paintBars(g, getLocalBounds().toFloat(), getLocalBounds().toFloat().reduced(2.0f), levels, getProperties()["asleep"]);
+            return;
+        }
         g.fillAll(ui::colours::inset);
         const auto area = getLocalBounds().toFloat().reduced(2.0f);
         const float width = area.getWidth() / wavetable::userHarmonics;
@@ -294,6 +299,13 @@ private:
         for (std::size_t i = 0; i < sliders.size(); ++i) if (sliders[i].isVisible()) face->add(user_synth::controls[i], sliders[i]);
         for (std::size_t i = 0; i < choices.size(); ++i) if (choices[i].isVisible()) face->add(user_synth::intControls[i].key, choices[i]);
         face->add("name", name); face->add("audition", preview); face->add("save", saveButton); face->add("status", status);
+        if (preset.patch.waveform == Waveform::wavetable) {
+            cow = std::make_unique<tractorbeam::Cow>(sliderFor("wtPosition"));
+            addAndMakeVisible(*cow);
+            face->add("cow", *cow); face->add("tableBars", bars); face->add("tableFrame", frameSlider);
+            face->add("tableImport", importButton); face->add("tableBuiltIn", builtInButton); face->add("tableAdd", addFrameButton); face->add("tableRemove", removeFrameButton);
+            tableLabel.setVisible(false);
+        }
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);
         setOpaque(true);
@@ -324,6 +336,7 @@ private:
         frameSlider.setValue(shownFrame + 1, juce::dontSendNotification);
         frameSlider.setEnabled(workingFrames > 1);
         bars.repaint();
+        if (face) face->settingChanged();   // its picture marks the frame shown
     }
     void storeShownFrame() {
         for (int h = 0; h < wavetable::userHarmonics; ++h)
@@ -425,6 +438,7 @@ private:
     juce::TextButton importButton{"Import WAV..."}, builtInButton{"Built-in"}, addFrameButton{"Add frame"}, removeFrameButton{"Remove"};
     juce::Slider frameSlider;
     HarmonicBars bars;
+    std::unique_ptr<tractorbeam::Cow> cow;   // after the sliders: it moves one of them
     std::shared_ptr<juce::FileChooser> chooser;
     juce::TextEditor name;
     juce::Label status;

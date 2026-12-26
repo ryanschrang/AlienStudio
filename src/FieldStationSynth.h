@@ -4,6 +4,7 @@
 // sound (MothershipSkin.h). The desk moves the editor's own controls about, so a page never makes or connects one.
 #include "FieldStation.h"
 #include "UserSynthPatchControls.h"
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -75,11 +76,20 @@ inline double typedValue(Unit unit, const juce::String& typed, double shown, dou
 }
 
 // ---- What is at work in a sound --------------------------------------------------------------
+// Whether moving through a wavetable changes the sound: not when it has one frame, or frames that are all the same.
+inline bool wavetableScans(const Patch& patch) {
+    const auto* own = wavetable::userTables().get(patch.wtUser);
+    if (own == nullptr) return true;
+    const auto* first = own->data.get();
+    for (int frame = 1; frame < own->frames; ++frame)   // the copies for higher notes hold the same harmonics, so the first one tells
+        if (!std::equal(first, first + wavetable::size, first + static_cast<std::ptrdiff_t>(frame) * wavetable::levels * (wavetable::size + 1))) return true;
+    return false;
+}
 // Whether a modulation slot changes the sound: it needs a source, an amount, and a target that this kind of sound has.
 inline bool slotWorks(const Patch& patch, int index) {
     const auto slot = modSlots(patch)[static_cast<std::size_t>(index)];
     if (slot.source == modsource::off || slot.target == modtarget::off || slot.amount == 0.0) return false;
-    if (slot.target == modtarget::timbre) return patch.waveform == Waveform::wavetable || patch.waveform == Waveform::fm || patch.waveform == Waveform::operators;
+    if (slot.target == modtarget::timbre) return (patch.waveform == Waveform::wavetable && wavetableScans(patch)) || patch.waveform == Waveform::fm || patch.waveform == Waveform::operators;
     return slot.target != modtarget::pulseWidth || patch.waveform == Waveform::pulse;
 }
 inline bool sourceWorks(const Patch& patch, int source) {
