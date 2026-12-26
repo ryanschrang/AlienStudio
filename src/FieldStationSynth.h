@@ -211,6 +211,7 @@ public:
         label->setFont(station::lettering(30.0f * static_cast<float>(slider.getWidth()) / (2.0f * reach), true, 0.0f));
         label->setColour(juce::Label::textColourId, station::lit(lampOf(slider)));
         label->setBorderSize({});
+        label->addMouseListener(&slider, false);   // it lies on the knob: a drag that starts on it turns the knob, a click still opens it
         return label;
     }
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position, float from, float to, juce::Slider& slider) override {

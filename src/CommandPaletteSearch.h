@@ -2,7 +2,10 @@
 
 #include <juce_core/juce_core.h>
 
+#include "CommandRegistry.h"
+
 #include <algorithm>
+#include <functional>
 #include <vector>
 
 // Pure ranking for the command palette. Message thread only: it allocates freely.
@@ -13,6 +16,22 @@ struct Entry {
     juce::String label, group, shortcut;  // group e.g. "File" or "File > Open recent"
     bool enabled{true};
 };
+
+// UISCALE-05: the palette's rows for a command registry, in registration order: every command that has a
+// number, is listed in the palette and is shown now. The label, group and enabled state are the command's
+// own; shortcutFor gives the shortcut text for a command id (the keymap's, so a rebound key shows).
+inline std::vector<Entry> entriesFor(const commands::Registry& registry,
+                                     const std::function<juce::String(const juce::String&)>& shortcutFor = {}) {
+    std::vector<Entry> out;
+    out.reserve(static_cast<std::size_t>(registry.size()));
+    for (const auto& command : registry) {
+        if (command.number == 0 || !command.inPalette || !command.visible()) continue;
+        const auto label = command.text();
+        if (label.isEmpty()) continue;
+        out.push_back({command.number, label, command.group(), shortcutFor ? shortcutFor(command.id) : juce::String(), command.enabled()});
+    }
+    return out;
+}
 
 struct Match {
     int index{0};  // index into the entries given to rank()
