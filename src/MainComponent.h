@@ -982,6 +982,7 @@ private:
                 case Menu::recoverTakes:showView(alien::views::audioLab);chooseTakeRecovery();break;
                 case Menu::shortcuts: showAppearance(); break;
                 case Menu::commandPalette:openCommandPalette();break;
+                case Menu::openMenuBar:releaseNotes();applicationToolbar.openMenus();break;
                 case Menu::userManual:openHelpDocument(alien::help::Document::userManual);break;
                 case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
@@ -2390,19 +2391,14 @@ private:
         if (key.getKeyCode()==juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
         // PARITY-40: the keymap supplies these chords. Ctrl+K still toggles the palette, and while it is open
         // nothing else acts, so typing in the palette does not trigger the other bindings.
-        if (keymap.matches(alien::keys::Action::commandPalette, key)) {
+        const auto command = keymap.commandFor(key);
+        if (command == alien::keys::Action::commandPalette) {
             if (palette.isOpen()) palette.close(); else { releaseNotes(); openCommandPalette(); }
             return true;
         }
         if (palette.isOpen()) return false;
-        if (keymap.matches(alien::keys::Action::openMenus, key)) { releaseNotes(); applicationToolbar.openMenus(); return true; }
-        if (keymap.matches(alien::keys::Action::audioSettings, key)) { applicationToolbar.menuItemSelected(alien::ApplicationToolbar::audioSettings, 4); return true; }
-        if (keymap.matches(alien::keys::Action::undo, key)) { undo(); return true; }
-        if (keymap.matches(alien::keys::Action::redo, key)) { redo(); return true; }
-        if (keymap.matches(alien::keys::Action::saveAs, key)) { controller.chooseSavePath(false); return true; }
-        if (keymap.matches(alien::keys::Action::save, key)) { controller.save(); return true; }
-        if (keymap.matches(alien::keys::Action::openProject, key)) { openProject(); return true; }
-        if (keymap.matches(alien::keys::Action::newProject, key)) { newProject(); return true; }
+        // UISCALE-05: every other chord runs its command from the registry, the same one the menus run.
+        if (command.isNotEmpty()) { applicationToolbar.commandRegistry().runFromKey(command); return true; }
         const auto mods = key.getModifiers();
         if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown() && alien::keys::normalizeKey(key) == 'J'
             && timelineView.isShowing()

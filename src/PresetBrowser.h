@@ -201,7 +201,7 @@ private:
         } else {
             dialog.content.setOwned(editor.release());
         }
-        ui::launchThemedDialog(dialog);
+        if (auto* window = ui::launchThemedDialog(dialog)) ui::keepFrameOnScreen(*window);
     }
     bool saveUserPatch(user_synth::Preset preset) {
         if (patchFile == juce::File{} || !patchFileReadable) return false;
