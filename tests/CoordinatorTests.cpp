@@ -172,7 +172,7 @@ void pluginLibrary() {
     library.shutdown();
 }
 
-void mastering() {
+void masteringTools() {
     Rig rig;
     PluginPanel panel;
     juce::ThreadPool pool{1};
@@ -256,7 +256,7 @@ int main() {
     macros();
     midiLearn();
     pluginLibrary();
-    mastering();
+    masteringTools();
     rackPresets();
     std::cout << "CoordinatorTests: all passed\n";
     return 0;
