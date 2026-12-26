@@ -532,7 +532,7 @@ inline const char* spanish(Id id) {
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceStationFaces: return "Aspecto Field Station en los efectos y sonidos propios que lo tengan";
-        case Id::synthHowItRings: return "Cómo resuena";
+        case Id::synthHowItRings: return "Tonos que suenan";   // no accent: the heading is set in capitals, which JUCE makes of plain letters only
         case Id::synthStrike: return "Golpe";
         case Id::synthTones: return "tonos";
         case Id::synthAtMiddleC: return "En el do central";

@@ -260,7 +260,7 @@ inline juce::Colour shaded(int material, const Facet& f, Spot normal) {
 }
 inline void paintPiece(juce::Graphics& g, int material, juce::Point<float> centre, bool chosen) {
     const auto behind = station::screen();
-    const auto dimmed = [&](juce::Colour c) { return chosen ? c : station::mixed(c, behind.withAlpha(c.getFloatAlpha()), 0.42f); };
+    const auto dimmed = [&](juce::Colour c) { return chosen ? c : station::mixed(c, behind.withAlpha(c.getFloatAlpha()), 0.34f); };
     for (const auto& f : piece(material).facets) {
         auto normal = unit(cross(f.at[2] - f.at[0], f.at[3] - f.at[1]));
         if (normal.z < 0.0f) normal = normal * -1.0f;
@@ -493,7 +493,7 @@ private:
             station::write(g, secondsText(tone.seconds), box.translated(0.0f, 18.0f), 16.0f, shown ? words : faint, juce::Justification::centred, false, 0.0f);
         }
     }
-    static constexpr float wordGap = 66.0f;
+    static constexpr float wordGap = 58.0f;
     static std::array<float, modal::modes> spread(std::array<float, modal::modes> at, std::size_t count) {   // at least a gap apart, in order, inside the screen
         const float low = ringPlot.getX() + 8.0f, high = ringPlot.getRight() - 14.0f;
         for (std::size_t i = 0; i < count; ++i) at[i] = std::max(at[i], i == 0 ? low : at[i - 1] + wordGap);

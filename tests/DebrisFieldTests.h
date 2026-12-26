@@ -108,14 +108,19 @@ static void soundChecks() {
     require(field::strikeSamples(struck(0, 0.5), 1.0, rate) < field::strikeSamples(struck(0, 0.5), 0.3, rate), "and so does a harder hit on the key");
     const auto glass = field::tonesOf(struck(2, 0.8, 2.0));
     require(std::abs(glass.tone[0].seconds - 2.0) < 1.0e-12 && glass.tone[4].seconds < 0.4, "Ring time is the lowest tone's, and higher tones die sooner");
-    for (const auto rates : {44100.0, 96000.0})
-        for (std::size_t i = 0; i < 5; ++i) require(std::abs(decibels(field::tonesOf(struck(2), field::middleC, field::auditionVelocity, rates).tone[i].level, glass.tone[i].level)) < 1.0, "the picture holds at other sample rates");
+    // The push is a whole number of samples, so tones that are all but silent differ with the sample rate; no others do.
+    for (const double hardness : {0.0, 0.5, 0.8, 1.0})
+        for (const auto rates : {44100.0, 96000.0}) {
+            const auto here = field::tonesOf(struck(2, hardness)), there = field::tonesOf(struck(2, hardness), field::middleC, field::auditionVelocity, rates);
+            for (std::size_t i = 0; i < 5; ++i) require(decibels(here.tone[i].level, here.loudest()) < -45.0 || std::abs(decibels(there.tone[i].level, here.tone[i].level)) < 1.0, "the picture holds at other sample rates");
+        }
     // A tone too high for the sample rate is left out by the engine, not folded back.
     const double high = 440.0 * std::exp2((100 - 69) / 12.0);
     const auto cut = field::tonesOf(struck(2, 1.0), high);
     require(cut.tone[2].heard && !cut.tone[3].heard && !cut.tone[4].heard && cut.tone[4].level == 0.0, "a very high note loses its highest tones");
     const auto played = listen(strike(struck(2, 1.0), 9600, 100), cut, high, 200, 4800);
-    require(played.level[3] < 1.0e-3 && played.level[4] < 1.0e-3 && played.level[1] > 0.1, "in the sound as in the figures");
+    if (played.level[3] >= 1.0e-3 || played.level[4] >= 1.0e-3) std::cerr << "heard " << played.level[0] << ' ' << played.level[3] << ' ' << played.level[4] << '\n';
+    require(played.level[3] < 1.0e-3 && played.level[4] < 1.0e-3 && played.level[0] > 0.1, "in the sound as in the figures");
     for (int material = 0; material < alien::modal::materialCount; ++material)
         for (const auto& tone : field::tonesOf(struck(material)).tone) require(tone.ratio == 0.0 || tone.heard, "at middle C every tone plays");
     // Holding the key and letting go.
@@ -182,9 +187,11 @@ static void windowChecks() {
                  {"Cutoff (Hz)", &Patch::cutoff, false}, {"Filter resonance", &Patch::resonance, false}, {"Attack (s)", &Patch::attack, true}, {"Release (s)", &Patch::release, true}}) {
             last = shot();
             const double wanted = knob(name).getMinimum() + 0.0625 * (knob(name).getMaximum() - knob(name).getMinimum());
+            const double was = knob(name).getValue();
             knob(name).setValue(wanted, juce::sendNotificationSync);
             require(std::abs(heard.*field - wanted) <= knob(name).getInterval() && retriggered == again, "a knob auditions its own setting");
             const bool volume = juce::String(name).startsWith("Attack") || juce::String(name).startsWith("Release");
+            if (changes(field::ringScreen) == volume) std::cerr << name << ": was " << was << ", now " << wanted << '\n';
             require(changes(field::ringScreen) == !volume, "the screen follows what changes the tones, and only that");
             require(!changes(field::pieceArea(0)), "and the wreckage stays as it is");
         }
@@ -217,6 +224,7 @@ static void windowChecks() {
         editor.mouseExit(mouse(editor, {-5.0f, -5.0f}, false));
         require(!changes({0.0f, 0.0f, 1360.0f, 860.0f}), "until the mouse leaves");
         editor.setSize(952, 602);
+        shot();
         editor.mouseDown(mouse(editor, field::pieceArea(3).getCentre() * 0.7f, true));
         require(heard.material == 3, "also in the smallest window");
         editor.setSize(1360, 860);
@@ -224,7 +232,7 @@ static void windowChecks() {
         require(editor.desk()->stillsDrawn() == stills + 2, "the metal is drawn again for a new size only, not for a setting");
 
         clickButton(dynamic_cast<juce::Button&>(*controls.at("Save preset")));
-        require(saved.name == "Test" && saved.patch.material == 3 && saved.patch.ring == 0.35 && saved.patch.hardness == 0.74, "Save keeps every edit");
+        require(saved.name == "Test" && saved.patch.material == 3 && std::abs(saved.patch.ring - 0.35) < 1.0e-9 && std::abs(saved.patch.hardness - 0.74) < 1.0e-9, "Save keeps every edit");
 
         const std::vector<std::pair<const char*, ui::Palette>> themes{{"graphite", ui::graphitePalette()}, {"midnight", ui::midnightPalette()}, {"nebula", ui::nebulaPalette()},
             {"roswell", ui::roswellPalette()}, {"oled", ui::deepSpaceOledPalette()}, {"analog", ui::analog1984Palette()}, {"outrun", ui::outrunSynthwavePalette()},
@@ -276,9 +284,52 @@ static void windowChecks() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// The window under a real pointer: what lies on top at each place gets the mouse, as in the app.
+static void mouseChecks() {
+    alien::ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    alien::ui::stationFaces = true;
+    {
+        auto preset = synthskin::factory(synthskin::firstOf(Waveform::modal), "Test");
+        preset.patch.material = 2;
+        alien::SynthPatchEditor editor(preset, {}, {}, {});
+        editor.setTopLeftPosition(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getPosition());
+        editor.addToDesktop(0);
+        editor.setVisible(true);
+        editor.setAlwaysOnTop(true);   // as in synthskin::mouseChecks
+        const auto controls = synthskin::controlsOf(editor);
+        auto& list = dynamic_cast<juce::ComboBox&>(*controls.at("Material"));
+        auto time = juce::Time::currentTimeMillis();
+        const auto move = [&](juce::Point<float> at, bool down) {
+            editor.getPeer()->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, at, down ? juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys(), 0.0f, 0.0f, time += 100);
+        };
+        for (const int i : {0, 1, 3, 2}) {
+            const auto at = field::pieceArea(i).getCentre() * (static_cast<float>(editor.getWidth()) / 1360.0f);
+            time += 5000;
+            require(editor.contains(at), "no other program's window covers the test's");
+            move(at, false); move(at, true); move(at, false);
+            require(list.getSelectedItemIndex() == i, "a real click on a piece chooses it");
+        }
+        for (const char* name : {"Strike hardness", "Ring time (s)", "Cutoff (Hz)", "Filter resonance", "Attack (s)", "Release (s)"}) {
+            auto& knob = dynamic_cast<juce::Slider&>(*controls.at(name));
+            knob.setValue(knob.proportionOfLengthToValue(0.3), juce::dontSendNotification);
+            const double before = knob.getValue();
+            const auto centre = editor.getLocalPoint(&knob, knob.getLocalBounds().toFloat().getCentre());
+            time += 5000;
+            move(centre, false);
+            for (int up = 0; up <= 40; up += 10) move(centre.translated(0.0f, static_cast<float>(-up)), true);
+            move(centre.translated(0.0f, -40.0f), false);
+            require(knob.getValue() > before, "every knob turns from its very centre");
+        }
+    }
+    alien::ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void checks() {
     soundChecks();
     windowChecks();
+    mouseChecks();
     std::cout << "PASS: Debris Field shows the tones the synth plays, and its pieces choose the material\n";
 }
 } // namespace debristest

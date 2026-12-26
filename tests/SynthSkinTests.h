@@ -381,6 +381,7 @@ static void mouseChecks() {
         editor.setTopLeftPosition(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getPosition());
         editor.addToDesktop(0);
         editor.setVisible(true);
+        editor.setAlwaysOnTop(true);   // Windows gives the mouse to whichever window is in front, so another program's must not cover this one
         auto& knob = dynamic_cast<juce::Slider&>(*controlsOf(editor).at("Cutoff (Hz)"));
         juce::Label* number = nullptr;
         for (auto* child : knob.getChildren()) if (auto* label = dynamic_cast<juce::Label*>(child)) number = label;
@@ -400,6 +401,7 @@ static void mouseChecks() {
         };
         const auto centre = knob.getLocalBounds().getCentre(), digits = number->getBounds().getCentre(), metal = centre.translated(0, -knob.getHeight() * 28 / 100);
         require(knob.getComponentAt(metal) == &knob && knob.getComponentAt(digits) == number, "the number lies on the knob");
+        require(editor.contains(editor.getLocalPoint(&knob, metal).toFloat()), "no other program's window covers the test's");
         const double turned = drag(metal);
         require(turned > 1100.0, "a drag up the metal turns the big knob up");
         require(drag(centre) == turned, "and one from its very centre by as much");
