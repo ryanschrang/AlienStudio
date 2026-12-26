@@ -113,11 +113,11 @@ public:
     const std::vector<desk::Part>& parts() const override {
         using desk::Kind;
         static const std::vector<desk::Part> all{
-            {"fmAlgorithm", Kind::list, {}, {1076.0f, 111.0f, 246.0f, 30.0f}, heardLamp},
+            {"fmAlgorithm", Kind::list, {}, {1104.0f, 111.0f, 218.0f, 30.0f}, heardLamp},
             {"fmFeedback", Kind::knob, "Feedback", {982.0f, 152.0f, 112.0f, 134.0f}, bendLamp},
             {"cutoff", Kind::knob, "Cutoff", {1098.0f, 152.0f, 112.0f, 134.0f}, heardLamp},
             {"resonance", Kind::knob, "Resonance", {1214.0f, 152.0f, 112.0f, 134.0f}, heardLamp},
-            {"operator", Kind::list, {}, {1076.0f, 321.0f, 246.0f, 30.0f}, heardLamp},
+            {"operator", Kind::list, {}, {1104.0f, 315.0f, 218.0f, 30.0f}, heardLamp},
             {"opRatio", Kind::knob, "Ratio", {982.0f, 378.0f, 112.0f, 120.0f}, heardLamp},
             {"opDetune", Kind::knob, "Detune", {1098.0f, 378.0f, 112.0f, 120.0f}, heardLamp},
             {"opLevel", Kind::knob, "Level", {1214.0f, 378.0f, 112.0f, 120.0f}, heardLamp},
@@ -171,8 +171,8 @@ public:
     void paintStill(juce::Graphics& g) const override {
         const auto main = heardLamp(), bend = bendLamp();
         station::paintDisplay(g, field, station::lit(ui::colours::warning), station::lit(ui::colours::accent), [&] { paintCrop(g); });
-        desk::paintPanel(g, {970.0f, 102.0f, 368.0f, 194.0f}, "Routing", main, 0.0f);
-        desk::paintPanel(g, {970.0f, 306.0f, 368.0f, 454.0f}, "Operator", main, 0.0f);
+        desk::paintPanel(g, routingPanel, "Routing", main, 0.0f);
+        desk::paintPanel(g, operatorPanel, "Operator", main, 0.0f);
         station::paintReadout(g, soundScreen, 10.0f);
         station::paintReadout(g, envelopeScreen, 10.0f);
         // What the picture means, at the foot.
@@ -223,6 +223,7 @@ public:
     }
     static juce::String countText(int count, int voices) { return locale::tr(locale::Id::fmCount).replace("%1", juce::String(count)).replace("%2", juce::String(voices)); }
     static constexpr float keySize = 16.0f;
+    static inline const juce::Rectangle<float> routingPanel{970.0f, 102.0f, 368.0f, 194.0f}, operatorPanel{970.0f, 306.0f, 368.0f, 454.0f};
     static inline const juce::Rectangle<float> soundScreen{1078.0f, 28.0f, 236.0f, 46.0f}, roleLine{986.0f, 353.0f, 340.0f, 22.0f}, keyPlate{300.0f, 774.0f, 760.0f, 66.0f};
 
 private:

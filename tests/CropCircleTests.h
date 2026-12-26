@@ -155,6 +155,17 @@ static void cropLayoutChecks() {
             const auto& routing = crop::routingOf(a);
             for (int k = 0; k < routing.operators; ++k) require(width(crop::Page::levelText(routing, k), crop::Page::keySize) <= crop::Page::roleLine.getWidth(), "the line about Level fits");
         }
+        // A panel's heading (17 high, 16 in from its left) stops before the list on the same line.
+        const crop::Page page;
+        const auto besideList = [&](const char* title, juce::Rectangle<float> panel, const char* key) {
+            const auto& parts = page.parts();
+            const auto list = std::find_if(parts.begin(), parts.end(), [&](const auto& part) { return part.key == key; });
+            require(list != parts.end(), "the list is on the page");
+            const float end = panel.getX() + 16.0f + juce::GlyphArrangement::getStringWidth(station::lettering(17.0f, false, 0.1f), juce::String(title).toUpperCase());
+            require(end + 4.0f <= list->area.getX() && std::abs(list->area.getCentreY() - (panel.getY() + 24.0f)) < 0.5f, "a heading and its list stand side by side");
+        };
+        besideList("Routing", crop::Page::routingPanel, "fmAlgorithm");
+        besideList("Operator", crop::Page::operatorPanel, "operator");
         require(width(crop::Page::countText(6, 5), 15.0f) <= crop::Page::soundScreen.getWidth() - 32.0f, "the count of operators fits");
         const float room = crop::Page::keyPlate.getWidth() - 50.0f;
         require(width(locale::tr(locale::Id::fmKeyRings), crop::Page::keySize) <= room && width(locale::tr(locale::Id::fmKeyHeard), crop::Page::keySize) + 50.0f + width(locale::tr(locale::Id::fmKeyBends), crop::Page::keySize) <= room,
