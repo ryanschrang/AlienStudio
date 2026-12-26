@@ -1,4 +1,5 @@
 #pragma once
+#include "AppCommands.h"
 #include "UiLocale.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
@@ -7,54 +8,18 @@
 // Window-level shortcuts. Editors keep their own keys. Message thread only; the file is user-local.
 namespace alien::keys {
 
-enum class Action {
-    newProject, openProject, save, saveAs, undo, redo, audioSettings, commandPalette, openMenus
-};
+// The commands with a shortcut come from the command registry (AppCommands.h). A binding names its command
+// by the registry id, which is also what Keymap.json stores, so files saved before the registry still load.
+namespace Action = commands::id;
 
-inline juce::String actionId(Action action) {
-    switch (action) {
-        case Action::newProject: return "newProject";
-        case Action::openProject: return "openProject";
-        case Action::save: return "save";
-        case Action::saveAs: return "saveAs";
-        case Action::undo: return "undo";
-        case Action::redo: return "redo";
-        case Action::audioSettings: return "audioSettings";
-        case Action::commandPalette: return "commandPalette";
-        case Action::openMenus: return "openMenus";
-    }
-    return {};
-}
-
-inline locale::Id actionLocaleId(Action action) {
-    switch (action) {
-        case Action::newProject: return locale::Id::actionNewProject;
-        case Action::openProject: return locale::Id::actionOpenProject;
-        case Action::save: return locale::Id::actionSave;
-        case Action::saveAs: return locale::Id::actionSaveAs;
-        case Action::undo: return locale::Id::actionUndo;
-        case Action::redo: return locale::Id::actionRedo;
-        case Action::audioSettings: return locale::Id::actionAudioSettings;
-        case Action::commandPalette: return locale::Id::actionCommandPalette;
-        case Action::openMenus: return locale::Id::actionOpenMenus;
-    }
-    return locale::Id::actionSave;
-}
-
-inline juce::String actionLabel(Action action) {
-    return locale::tr(actionLocaleId(action));
-}
-
-inline std::optional<Action> actionFromId(const juce::String& id) {
-    for (int i = 0; i <= static_cast<int>(Action::openMenus); ++i) {
-        const auto action = static_cast<Action>(i);
-        if (actionId(action) == id) return action;
-    }
-    return std::nullopt;
+// The fixed name the shortcut list shows for a command.
+inline juce::String actionLabel(const juce::String& action, const commands::Registry& registry = commands::catalog()) {
+    if (const auto* command = registry.find(action)) return command->name();
+    return action;
 }
 
 struct Binding {
-    Action action{Action::save};
+    juce::String action;   // a command id
     int keyCode{0};
     bool command{false}, shift{false}, alt{false};
 
@@ -103,7 +68,7 @@ inline bool acceptableShortcut(const juce::KeyPress& key) {
     return keyLabel(normalizeKey(key)).isNotEmpty();
 }
 
-inline Binding bindingFrom(Action action, const juce::KeyPress& key) {
+inline Binding bindingFrom(const juce::String& action, const juce::KeyPress& key) {
     Binding binding;
     binding.action = action;
     binding.keyCode = normalizeKey(key);
@@ -119,31 +84,29 @@ class Keymap {
 public:
     std::vector<Binding> bindings;
 
-    static Keymap stock() {
+    // Every registered command's default shortcuts, in registration order.
+    static Keymap stock(const commands::Registry& registry = commands::catalog()) {
         Keymap map;
-        auto add = [&](Action action, int code, bool command, bool shift = false, bool alt = false) {
-            map.bindings.push_back({action, code, command, shift, alt});
-        };
-        add(Action::newProject, 'N', true);
-        add(Action::openProject, 'O', true);
-        add(Action::save, 'S', true);
-        add(Action::saveAs, 'S', true, true);
-        add(Action::undo, 'Z', true);
-        add(Action::redo, 'Z', true, true);
-        add(Action::redo, 'Y', true);
-        add(Action::audioSettings, ',', true);
-        add(Action::commandPalette, 'K', true);
-        add(Action::openMenus, juce::KeyPress::F10Key, false);
+        for (const auto& command : registry)
+            for (const auto& chord : command.shortcuts)
+                map.bindings.push_back({command.id, chord.keyCode, chord.command, chord.shift, chord.alt});
         return map;
     }
 
-    bool matches(Action action, const juce::KeyPress& key) const {
+    // The command a key chord is bound to, or an empty id.
+    juce::String commandFor(const juce::KeyPress& key) const {
+        for (const auto& binding : bindings)
+            if (keys::matches(binding, key)) return binding.action;
+        return {};
+    }
+
+    bool matches(const juce::String& action, const juce::KeyPress& key) const {
         for (const auto& binding : bindings)
             if (binding.action == action && keys::matches(binding, key)) return true;
         return false;
     }
 
-    juce::String shortcutFor(Action action) const {
+    juce::String shortcutFor(const juce::String& action) const {
         juce::StringArray parts;
         for (const auto& binding : bindings)
             if (binding.action == action) {
@@ -184,7 +147,7 @@ inline juce::var toVar(const Keymap& map) {
     juce::Array<juce::var> rows;
     for (const auto& binding : map.bindings) {
         auto* row = new juce::DynamicObject();
-        row->setProperty("action", actionId(binding.action));
+        row->setProperty("action", binding.action);
         row->setProperty("key", binding.keyCode);
         row->setProperty("command", binding.command);
         row->setProperty("shift", binding.shift);
@@ -201,14 +164,16 @@ inline bool saveKeymap(const Keymap& map, const juce::File& file) {
 }
 
 // Missing file loads the stock map and reports ok. A corrupt file also loads stock and reports not ok.
-inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr) {
+// A command the file has no row for (one added after the file was saved) gets its default shortcuts, except
+// a chord the file already gives to something else, which stays with that and leaves the new row empty.
+inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr, const commands::Registry& registry = commands::catalog()) {
     const auto fail = [&] {
         if (ok != nullptr) *ok = false;
-        return Keymap::stock();
+        return Keymap::stock(registry);
     };
     if (!file.existsAsFile()) {
         if (ok != nullptr) *ok = true;
-        return Keymap::stock();
+        return Keymap::stock(registry);
     }
     if (file.getSize() > 1024 * 1024) return fail();
     const auto parsed = juce::JSON::parse(file);
@@ -218,16 +183,28 @@ inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr) {
     if (rows == nullptr) return fail();
     Keymap map;
     for (const auto& row : *rows) {
-        const auto action = actionFromId(row["action"].toString());
-        if (!action || !row["key"].isInt() && !row["key"].isInt64() && !row["key"].isDouble()) return fail();
+        const auto* command = registry.find(row["action"].toString());
+        if (command == nullptr || !row["key"].isInt() && !row["key"].isInt64() && !row["key"].isDouble()) return fail();
         Binding binding;
-        binding.action = *action;
+        binding.action = command->id;
         binding.keyCode = static_cast<int>(row["key"]);
         binding.command = static_cast<bool>(row["command"]);
         binding.shift = static_cast<bool>(row["shift"]);
         binding.alt = static_cast<bool>(row["alt"]);
         if (binding.keyCode < 0) return fail();
         map.bindings.push_back(binding);
+    }
+    const auto saved = map.bindings.size();
+    for (const auto& command : registry) {
+        bool known = false;
+        for (std::size_t i = 0; i < saved; ++i) known = known || map.bindings[i].action == command.id;
+        if (known) continue;
+        for (const auto& chord : command.shortcuts) {
+            Binding binding{command.id, chord.keyCode, chord.command, chord.shift, chord.alt};
+            for (const auto& other : map.bindings)
+                if (sameChord(other, binding)) { binding = Binding{command.id}; break; }
+            map.bindings.push_back(binding);
+        }
     }
     if (ok != nullptr) *ok = true;
     return map;

@@ -1,0 +1,86 @@
+#pragma once
+#include <juce_core/juce_core.h>
+#include <deque>
+#include <functional>
+#include <utility>
+#include <vector>
+
+// UISCALE-05: one list of commands. The keymap, the command palette and the main window's menus all read it,
+// so an action's id, label, default shortcut and enabled test are written once. Message thread only.
+namespace alien::commands {
+
+// A key with its modifiers, as a default shortcut. The keymap holds what the user changed it to.
+struct Chord {
+    int keyCode{0};
+    bool command{false}, shift{false}, alt{false};
+};
+
+struct Command {
+    juce::String id;                          // stable; saved key bindings store it
+    int number{0};                            // what a JUCE menu item or a palette row carries; 0 for none
+    std::function<juce::String()> label;      // the text menus and the palette show now (may follow state)
+    std::function<juce::String()> title;      // a fixed name for the shortcut list; empty uses the label
+    std::function<juce::String()> category;   // "File", or "File > Open recent"; may be empty
+    std::vector<Chord> shortcuts;             // default shortcuts, in the order the keymap lists them
+    std::function<bool()> isEnabled;          // empty means always
+    std::function<bool()> isTicked;           // empty means never
+    std::function<bool()> isVisible;          // empty means always; a hidden command is in no menu or palette
+    std::function<void()> action;
+    bool inPalette{true};                     // false for a command that only makes sense from the keyboard
+    // The key chord runs the action even when the menu item is greyed out, because the action refuses by
+    // itself where it has to. Kept for the shortcuts that worked this way before the registry.
+    bool keyIgnoresEnabled{false};
+
+    juce::String text() const { return label ? label() : id; }
+    juce::String name() const { return title ? title() : text(); }
+    juce::String group() const { return category ? category() : juce::String(); }
+    bool enabled() const { return !isEnabled || isEnabled(); }
+    bool ticked() const { return isTicked && isTicked(); }
+    bool visible() const { return !isVisible || isVisible(); }
+};
+
+class Registry {
+public:
+    // Refuses an empty id, an id already used, and a number already used (0 may repeat). Order is kept.
+    bool add(Command command) {
+        if (command.id.isEmpty() || find(command.id) != nullptr) return false;
+        if (command.number != 0 && findNumber(command.number) != nullptr) return false;
+        list.push_back(std::move(command));
+        return true;
+    }
+
+    // A found command stays where it is when more are added.
+    const Command* find(const juce::String& id) const {
+        for (const auto& command : list) if (command.id == id) return &command;
+        return nullptr;
+    }
+    const Command* findNumber(int number) const {
+        if (number == 0) return nullptr;
+        for (const auto& command : list) if (command.number == number) return &command;
+        return nullptr;
+    }
+
+    int size() const noexcept { return static_cast<int>(list.size()); }
+    const Command& at(int index) const { return list[static_cast<std::size_t>(index)]; }
+    auto begin() const noexcept { return list.begin(); }   // registration order
+    auto end() const noexcept { return list.end(); }
+
+    // Runs a command if it exists, has an action and is enabled now. Returns whether it ran.
+    bool run(const juce::String& id) const { return invoke(find(id), false); }
+    bool runNumber(int number) const { return invoke(findNumber(number), false); }
+    // The same for a key chord, which a command may let through while its menu item is greyed out.
+    bool runFromKey(const juce::String& id) const { return invoke(find(id), true); }
+
+private:
+    static bool invoke(const Command* command, bool fromKey) {
+        if (command == nullptr || !command->action) return false;
+        if (!(fromKey && command->keyIgnoresEnabled) && !command->enabled()) return false;
+        const auto action = command->action;   // a copy: the action may change the registry
+        action();
+        return true;
+    }
+
+    std::deque<Command> list;
+};
+
+} // namespace alien::commands

@@ -371,10 +371,100 @@ static void windowChecks() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// The big knob, turned and typed into with the mouse itself: a real window finds what is under the pointer.
+static void mouseChecks() {
+    alien::ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    alien::ui::stationFaces = true;
+    {
+        alien::SynthPatchEditor editor(factory(0), {}, {}, {});
+        editor.setTopLeftPosition(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getPosition());
+        editor.addToDesktop(0);
+        editor.setVisible(true);
+        auto& knob = dynamic_cast<juce::Slider&>(*controlsOf(editor).at("Cutoff (Hz)"));
+        juce::Label* number = nullptr;
+        for (auto* child : knob.getChildren()) if (auto* label = dynamic_cast<juce::Label*>(child)) number = label;
+        require(number != nullptr, "the big knob has its number");
+        auto time = juce::Time::currentTimeMillis();
+        const auto mouse = [&](juce::Point<int> at, bool down) {
+            editor.getPeer()->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, editor.getLocalPoint(&knob, at).toFloat(),
+                                               down ? juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys(), 0.0f, 0.0f, time += 100);
+        };
+        const auto drag = [&](juce::Point<int> from) {
+            knob.setValue(1000.0, juce::dontSendNotification);
+            time += 5000;   // never a double click
+            mouse(from, false);
+            for (int up = 0; up <= 40; up += 10) mouse(from.translated(0, -up), true);
+            mouse(from.translated(0, -40), false);
+            return knob.getValue();
+        };
+        const auto centre = knob.getLocalBounds().getCentre(), digits = number->getBounds().getCentre(), metal = centre.translated(0, -knob.getHeight() * 28 / 100);
+        require(knob.getComponentAt(metal) == &knob && knob.getComponentAt(digits) == number, "the number lies on the knob");
+        const double turned = drag(metal);
+        require(turned > 1100.0, "a drag up the metal turns the big knob up");
+        require(drag(centre) == turned, "and one from its very centre by as much");
+        require(drag(digits) == turned && !number->isBeingEdited(), "and one that starts on its number");
+        time += 5000;
+        mouse(digits, false); mouse(digits, true); mouse(digits, false);
+        require(number->isBeingEdited() && knob.getValue() == turned, "a click on the number opens it for typing");
+        number->getCurrentTextEditor()->setText("500 Hz", false);
+        number->hideEditor(false);
+        require(knob.getValue() == 500.0, "and what is typed is used");
+    }
+    alien::ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+// The window as the preset browser opens it, frame and all, with the browser close to the top of the screen.
+static void dialogChecks() {
+    alien::ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    alien::ui::stationFaces = true;
+    {
+        juce::Component root;
+        alien::PresetBrowser browser;
+        root.setBounds(juce::Rectangle<int>(500, 260).withPosition(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getPosition().translated(10, 10)));
+        browser.setBounds(root.getLocalBounds());
+        root.addAndMakeVisible(browser);
+        root.addToDesktop(0);
+        root.setVisible(true);
+        juce::TextEditor* search = nullptr; juce::Button* edit = nullptr;
+        for (auto* child : browser.getChildren()) {
+            if (child->getName() == "Factory preset search") search = dynamic_cast<juce::TextEditor*>(child);
+            if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText() == "Edit synth...") edit = button;
+        }
+        require(search != nullptr && edit != nullptr, "the browser can search and edit");
+        for (const auto wave : {Waveform::saw, Waveform::fm}) {
+            search->setText(alien::presetNames[static_cast<std::size_t>(firstOf(wave))], false);
+            search->onTextChange();
+            clickButton(*edit);
+            juce::DialogWindow* window = nullptr;
+            for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+                if (auto* w = dynamic_cast<juce::DialogWindow*>(juce::TopLevelWindow::getTopLevelWindow(i)); w != nullptr && w->getName() == "Edit synth") window = w;
+            require(window != nullptr && window->getPeer() != nullptr, "Edit synth opens its window");
+            auto* content = window->getContentComponent();
+            if (auto* view = dynamic_cast<juce::Viewport*>(content)) content = view->getViewedComponent();
+            require((dynamic_cast<alien::SynthPatchEditor&>(*content).desk() != nullptr) == (wave == Waveform::saw), "one with a face and one without");
+            const auto frame = window->getPeer()->getFrameSizeIfPresent();
+            require(frame && frame->getTop() > 0, "with a title bar of its own");
+            const auto whole = frame->addedTo(window->getScreenBounds()), screen = window->getParentMonitorArea();
+            std::cout << "  Edit synth window " << whole.toString() << " on screen " << screen.toString() << '\n';
+            require(whole.getY() >= screen.getY() && whole.getX() >= screen.getX() && whole.getRight() <= screen.getRight(), "the whole title bar is on the screen");
+            require(whole.getHeight() > screen.getHeight() || whole.getBottom() <= screen.getBottom(), "and so is the foot, where it fits");
+            window->exitModalState(0);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+        }
+    }
+    alien::ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void checks() {
     soundChecks();
     unitChecks();
     windowChecks();
+    mouseChecks();
+    dialogChecks();
     std::cout << "PASS: Mothership shows what the synth does and keeps every control of the standard window\n";
 }
 } // namespace synthskin
