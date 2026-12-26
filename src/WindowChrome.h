@@ -45,4 +45,15 @@ inline juce::DialogWindow* launchThemedDialog(juce::DialogWindow::LaunchOptions&
     if (window != nullptr) applyBrandTitleBar(*window);
     return window;
 }
+
+// Moves a window so that its native frame, title bar included, is on the screen. JUCE places a dialog before
+// Windows adds the title bar above it. In a window too large for the screen the title bar comes first.
+inline void keepFrameOnScreen(juce::Component& window) {
+    const auto* peer = window.getPeer();
+    const auto frame = peer != nullptr ? peer->getFrameSizeIfPresent() : juce::ComponentPeer::OptionalBorderSize{};
+    if (!frame) return;
+    const auto room = frame->subtractedFrom(window.getParentMonitorArea());
+    window.setTopLeftPosition(juce::jmax(room.getX(), juce::jmin(window.getX(), room.getRight() - window.getWidth())),
+                              juce::jmax(room.getY(), juce::jmin(window.getY(), room.getBottom() - window.getHeight())));
+}
 } // namespace alien::ui
