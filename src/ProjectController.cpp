@@ -1,4 +1,5 @@
 #include "ProjectController.h"
+#include "ProjectChangeDiff.h"
 #include "ForeignImport.h"
 #include "AudioFileWrite.h"
 #include "AudioImportFormats.h"
@@ -48,9 +49,32 @@ void ProjectController::commit(const juce::String& label, int focusTrack, int fo
     for(int t=0;t<doc.trackCount();++t)engine.tracks[static_cast<std::size_t>(t)].freezeScene.store(doc.tracks[static_cast<std::size_t>(t)].settings.freezeScene);
     doc.synchronizeTrackRegistry();
     const auto previous = history.currentId();
+    // UISCALE-07: what this edit changed, against the state the history stands on (read before record() replaces it).
+    ChangeSet changed;
+    if (const auto* before = history.current()) changed = project_changes::between(*before, doc);
     history.record(doc, label, focusTrack, focusScene, coalesceKey, continuous, undoTrack, undoScene);
     if (history.currentId() != previous || (engine.arrangementPreparing.load() && !warpWorkActive)) publishArrangement();
     historyChanged();
+    publishChanges(changed);
+}
+
+void ProjectController::publishChanges(ChangeSet set) {
+    // Listeners are views: they are told on the message thread, never from the audio callback or a worker.
+    jassert(juce::MessageManager::getInstanceWithoutCreating() == nullptr
+            || juce::MessageManager::getInstanceWithoutCreating()->isThisTheMessageThread());
+    set |= takeMovedSelection();
+    if (set.empty()) return;
+    ++changeCount;
+    changes.publish(set);
+}
+
+ChangeSet ProjectController::takeMovedSelection() {
+    const ToldSelection now{doc.selectedTrack, doc.selectedScene, doc.channelRack.selectedPattern};
+    ChangeSet moved;
+    if (now.track != toldSelection.track || now.scene != toldSelection.scene) moved |= Change::selection;
+    if (now.pattern != toldSelection.pattern) moved |= Change::rack;
+    toldSelection = now;
+    return moved;
 }
 
 void ProjectController::markAsNewBaseline() {
@@ -133,6 +157,7 @@ void ProjectController::newProject() {
     awaitAudioRelease(setAsideRetainedAudio(forgetUnusedRackAudio()));
     savedId = history.currentId();
     discardRecovery();
+    publishChanges(ChangeSet::everything());   // UISCALE-07: a whole project
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
     setVersionChanges({});
@@ -2232,7 +2257,7 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     if(unfreezing){
         pushDocumentToEngine();
         status("Tracks unfrozen for tempo change.",{});
-        if(onDocumentRestored)onDocumentRestored();
+        notifyDocumentRestored();
     }
     return true;
 }
@@ -2708,7 +2733,7 @@ bool ProjectController::applyImportTracksCommand(const project_import::Request& 
     doc = std::move(next);
     for (int t = first; t < doc.trackCount(); ++t) publishStop(static_cast<std::size_t>(t));
     pushDocumentToEngine();
-    if (onDocumentRestored) onDocumentRestored();   // the host loads the imported plugins
+    notifyDocumentRestored();   // the host loads the imported plugins
     return true;
 }
 
@@ -2817,7 +2842,7 @@ juce::String ProjectController::commitStereoSplit(const stereo_split::Request& r
     publishStop(static_cast<std::size_t>(doc.trackCount() - 1));
     pushDocumentToEngine();
     commit("Split stereo into two mono tracks");
-    if (onDocumentRestored) onDocumentRestored();
+    notifyDocumentRestored();
     return {};
 }
 
@@ -2834,7 +2859,7 @@ bool ProjectController::applySongAudioImport(const song_audio_import::Request& r
 void ProjectController::songSampleImported(const juce::File& file, const juce::String& error) {
     if (error.isNotEmpty()) { importStatus(error, {}); return; }
     importStatus("Imported " + file.getFileName() + " to Song", file.getFullPathName());
-    if (onDocumentRestored) onDocumentRestored();
+    notifyDocumentRestored();
 }
 
 std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() const {
@@ -3035,7 +3060,7 @@ bool ProjectController::applyFreezeTrackCommand(const freeze_edit::Install& edit
 bool ProjectController::applyFlattenCommand(int track) {
     if (!canEditMidiClips() || freeze_edit::flatten(doc, track).isNotEmpty()) return false;
     pushDocumentToEngine();
-    if (onDocumentRestored) onDocumentRestored();
+    notifyDocumentRestored();
     return true;
 }
 
@@ -3045,7 +3070,7 @@ bool ProjectController::applyUnfreezeCommand(int track) {
     if(freeze_edit::unfreeze(candidate,track).isNotEmpty())return false;
     doc=std::move(candidate);
     pushDocumentToEngine();
-    if(onDocumentRestored)onDocumentRestored();
+    notifyDocumentRestored();
     return true;
 }
 
@@ -3098,7 +3123,7 @@ bool ProjectController::editDrumSlice(const DrumSliceTarget& target, DrumSlice r
     const auto slices = doc.tracks[track].drumSlices;
     drum_pad::Edit e; e.kind = drum_pad::Kind::range; e.track = track; e.pad = target.pad; e.range = range;
     if (commitDrumPad(e, whole ? "Restore whole drum sample" : "Edit drum slice").isNotEmpty()) return false;
-    if (doc.tracks[track].drumSlices != slices && onDocumentRestored) onDocumentRestored();
+    if (doc.tracks[track].drumSlices != slices) notifyDocumentRestored();
     return true;
 }
 
@@ -3136,7 +3161,7 @@ bool ProjectController::autoSliceDrum(const DrumSliceTarget& target) {
                 e.bounds.push_back(offset + detected.ranges[0].start);
                 for (int p = 0; p < detected.count; ++p) e.bounds.push_back(offset + detected.ranges[p].end);
                 if (const auto why = commitDrumPad(e, "Auto slice sample to pads"); why.isNotEmpty()) { importStatus(why, {}); return; }
-                if (onDocumentRestored) onDocumentRestored();
+                notifyDocumentRestored();
                 importStatus("Found " + juce::String(detected.count) + " slices. Unused pads cleared; Undo restores the kit.", {});
                 return;
             }
@@ -3160,7 +3185,7 @@ bool ProjectController::sliceDrum(int track, int pad) {
     drum_pad::Edit e; e.kind = drum_pad::Kind::slice; e.track = track; e.pad = pad;
     for (int p = 0; p <= drumSlicePadCount; ++p) e.bounds.push_back(static_cast<std::int64_t>(offset + selected->frames * static_cast<std::size_t>(p) / drumSlicePadCount));
     if (const auto why = commitDrumPad(e, "Slice sample to 8 pads"); why.isNotEmpty()) { importStatus(why, {}); return false; }
-    if (onDocumentRestored) onDocumentRestored();
+    notifyDocumentRestored();
     importStatus("Sample split into eight pads. Undo restores the previous kit.", {});
     return true;
 }
@@ -3172,7 +3197,7 @@ bool ProjectController::canSliceSessionAudio(int track, int scene) const {
 }
 
 void ProjectController::sessionAudioSliced() {
-    if (onDocumentRestored) onDocumentRestored();
+    notifyDocumentRestored();
     importStatus("Sample split into eight pads. Undo restores the previous kit.", {});
 }
 
@@ -3202,7 +3227,7 @@ void ProjectController::loadDrum(const juce::File& file, int track, int pad) {
             for (int t = 0; t < doc.trackCount(); ++t) if (doc.tracks[t].id == trackId) {
                 drum_pad::Edit e; e.kind = drum_pad::Kind::load; e.track = t; e.pad = pad; e.path = file.getFullPathName(); e.clip = result->clip;
                 if (!result->clip || commitDrumPad(e, "Load drum sample").isNotEmpty()) { importStatus("Could not load drum sample (format or memory limit)", {}); return; }
-                if (onDocumentRestored) onDocumentRestored();
+                notifyDocumentRestored();
                 return;
             }
         });
@@ -3442,7 +3467,7 @@ void ProjectController::decodeRackSamples(std::vector<juce::File> files, std::fu
 
 void ProjectController::rackSampleFinished(const juce::File& file, const juce::String& refused) {
     importStatus(refused.isNotEmpty() ? refused : "Loaded " + file.getFileName(), file.getFullPathName());
-    if (refused.isEmpty() && onDocumentRestored) onDocumentRestored();
+    if (refused.isEmpty()) notifyDocumentRestored();
 }
 
 const SessionAudioClip* ProjectController::rackChannelAudio(int channel) const {
@@ -4138,6 +4163,7 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     autosavedId = 0;
     if (!recovered) discardRecovery();
     if (!recovered && !asVersion && !asTemplate && !shared && !result.imported) recordRecentProject(file);
+    publishChanges(ChangeSet::everything());   // UISCALE-07: a whole project
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
     setVersionChanges(plugin_versions::changes(result.project, installedPluginVersion));   // the plugins are loaded by now
@@ -4205,6 +4231,7 @@ void ProjectController::restore(const ProjectDocument& state, const DocumentHist
             else if (!after.isAudioClip() && before.pattern != after.pattern) engine.pianoRollNotes[index].publish(after.notes());
         }
     }
+    publishChanges(project_changes::between(previous, doc) | Change::restored);   // UISCALE-07: only what the step changed
     if (onDocumentRestored) onDocumentRestored();
     historyChanged();
 }

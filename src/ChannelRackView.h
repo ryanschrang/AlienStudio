@@ -2248,7 +2248,8 @@ private:
 };
 
 // The whole screen: pattern and swing controls on top, the rack, then the graph.
-class ChannelRackView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener {
+class ChannelRackView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget,
+                              public ProjectChangeListener, private juce::ScrollBar::Listener {
 public:
     static constexpr int toolbarHeight = 52, scrollBarHeight = 12, verticalBarWidth = 12, resizerHeight = 6;
     // The graph editor's height: its range, what it takes on its own when there is room, and how far it can be dragged.
@@ -2326,8 +2327,17 @@ public:
         grid.onScrolled = [this](int x) { scrollBar.setCurrentRangeStart(x); graph.repaint(); };
         grid.onScrolledY = [this](int y) { verticalBar.setCurrentRangeStart(y); };
         refresh();
+        controller.addChangeListener(this);
     }
-    ~ChannelRackView() override { scrollBar.removeListener(this); verticalBar.removeListener(this); }
+    ~ChannelRackView() override { controller.removeChangeListener(this); scrollBar.removeListener(this); verticalBar.removeListener(this); }
+
+    // UISCALE-07: re-read after another project is loaded, or after undo or redo put back something the rack
+    // shows. An edit made in the rack is not answered here: the rack refreshes itself after its own edits.
+    void projectChanged(ChangeSet changes) override {
+        const bool put = changes.has(Change::restored)
+            && changes.any(Change::rack | Change::devices | Change::tracks | Change::mixer | Change::settings | Change::tempo);
+        if (put || changes.has(Change::projectLoaded)) refresh();
+    }
 
     std::function<void()> onTitleChanged;
     // Like ChannelRackGrid::menuLauncher: lets the tests answer for the user.

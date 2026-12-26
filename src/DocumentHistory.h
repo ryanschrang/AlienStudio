@@ -76,6 +76,10 @@ public:
         for (auto& entry : entries) relocate(entry.document);
     }
 
+    // The state the history stands on: what the document was after the last recorded edit, undo or redo.
+    // Invalid after the next record(), undo(), redo() or jumpTo().
+    const ProjectDocument* current() const noexcept { return entries.empty() ? nullptr : &entries[position].document; }
+
     bool canUndo() const noexcept { return !entries.empty() && indexOf(entries[position].parent) >= 0; }
     bool canRedo() const noexcept { return !entries.empty() && indexOf(entries[position].redoChild) >= 0; }
     juce::String undoLabel() const { return canUndo() ? entries[position].step.label : juce::String{}; }
