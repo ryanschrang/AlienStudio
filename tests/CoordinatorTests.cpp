@@ -3,9 +3,11 @@
 // Each coordinator is built here from the parts it names (the project controller, the engine, a panel) and a
 // Host of plain callbacks, with no main window, audio device or file dialog. The tests drive the part of the
 // main timer each one took over and the actions it answers, and check what it asks of its host.
+#include "coordinators/MacroCoordinator.h"
 #include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PadBankCoordinator.h"
 #include "coordinators/PluginLibraryCoordinator.h"
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -58,6 +60,44 @@ void padBank() {
     require(routed.size() == 1, "the drum route is set once per track, not on every timer tick");
     require(launched == 0 && told.empty(), "nothing is launched or reported while no pad is played");
     bank.closeWindows();
+}
+
+void macros() {
+    Rig rig;
+    PluginPanel panel;
+    PluginHost pluginHost(*rig.engine->plugins);
+    MacroCoordinator macro(rig.controller, pluginHost, panel);
+    bool busy = false;
+    std::vector<bool> applied;
+    int refreshed = 0;
+    macro.host.projectBusy = [&] { return busy; };
+    macro.host.pluginTarget = [] { return 0; };
+    macro.host.pluginRackAddress = [] { return std::pair<RackStage, int>{RackStage::track, 0}; };
+    macro.host.applyMacros = [&](bool all) { applied.push_back(all); };
+    macro.host.refreshPlugins = [&] { ++refreshed; };
+    macro.host.status = [](const juce::String&) {};
+    const auto value = [&](int index) {
+        return sidechain_edit::rackOf(rig.controller.document(), RackStage::track, 0)->macros[static_cast<std::size_t>(index)].value;
+    };
+
+    const float start = value(2);
+    busy = true;
+    macro.setMacro(2, 0.75, {});
+    require(value(2) == start && applied.empty(), "a macro knob does nothing while the project is busy");
+
+    busy = false;
+    macro.setMacro(2, 0.75, {});
+    require(std::abs(value(2) - 0.75f) < 1.0e-6f, "turning a macro knob sets the macro in the project");
+    require(applied.size() == 1 && !applied.front(), "the running plug-ins are sent the changed macro only");
+    require(refreshed == 0, "an accepted knob move does not rebuild the Plugins page");
+
+    macro.setMacro(2, 4.0, {});
+    require(std::abs(value(2) - 0.75f) < 1.0e-6f, "a value outside 0 to 1 is refused");
+    require(refreshed == 1, "a refused knob move puts the page back");
+
+    rig.controller.undo();
+    require(value(2) == start, "one Undo takes the knob move back");
+    require(!macro.channelMacrosOpen(), "no channel macro window was opened");
 }
 
 void midiLearn() {
@@ -135,6 +175,7 @@ void pluginLibrary() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     padBank();
+    macros();
     midiLearn();
     pluginLibrary();
     std::cout << "CoordinatorTests: all passed\n";
