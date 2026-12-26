@@ -55,7 +55,7 @@ public:
     SoundWords soundWords() const {
         const auto room = soundScreen.reduced(16.0f, 0.0f);
         if (soundName.isEmpty()) return {room, room, 22.0f, 16.0f, juce::Justification::centredRight};
-        return {room.withTrimmedTop(4.0f).withHeight(21.0f), room.withTrimmedTop(24.0f).withHeight(18.0f), 19.0f, 15.0f, juce::Justification::centredLeft};
+        return {room.withTrimmedTop(4.0f).withHeight(21.0f), room.withTrimmedTop(25.0f).withHeight(17.0f), 19.0f, 15.0f, juce::Justification::centredLeft};
     }
     juce::Colour lamp() const override { return mainLamp(); }
     const std::vector<desk::Part>& parts() const override {
