@@ -187,10 +187,15 @@ private:
             [safe](Patch patch, bool retrigger) { if (safe && safe->onPatchAudition) safe->onPatchAudition(patch, retrigger); },
             [safe](user_synth::Preset preset) { return safe && safe->saveUserPatch(std::move(preset)); },
             [safe] { if (safe) safe->stop(); });
-        if (const int tall = editor->getHeight(); tall > maxEditorHeight) {   // PARITY-15: a long editor scrolls
+        const bool faced = editor->desk() != nullptr;   // a Field Station face is as large as the screen allows, and scrolls only on one too small for it
+        const auto screen = stock::station::Board::screenArea();
+        if (editor->getHeight() > (faced ? screen.getHeight() - 60 : maxEditorHeight)) {   // PARITY-15: a long editor scrolls
             auto view = std::make_unique<juce::Viewport>();
-            view->setScrollBarsShown(true, false);
-            view->setSize(editor->getWidth() + view->getScrollBarThickness(), maxEditorHeight);
+            const int bar = view->getScrollBarThickness(), wide = editor->getWidth() + bar;
+            const bool sideways = faced && wide > screen.getWidth() - 16;
+            view->setScrollBarsShown(true, sideways);
+            if (faced) view->setSize(sideways ? screen.getWidth() - 16 : wide, std::min(screen.getHeight() - 60, editor->getHeight() + (sideways ? bar : 0)));
+            else view->setSize(wide, maxEditorHeight);
             view->setViewedComponent(editor.release(), true);
             dialog.content.setOwned(view.release());
         } else {

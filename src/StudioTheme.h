@@ -474,7 +474,7 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> r, 
     }
 }
 
-class StudioLookAndFeel final : public juce::LookAndFeel_V4 {
+class StudioLookAndFeel : public juce::LookAndFeel_V4 {
 public:
     StudioLookAndFeel() { applyCurrentColours(); }
 

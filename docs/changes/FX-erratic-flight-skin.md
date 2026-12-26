@@ -1,0 +1,3 @@
+# Erratic Flight: a Field Station look for the Auto Pan (no project format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, the Auto Pan opens as Erratic Flight: a saucer seen from above that flies to the side that is louder, on a trail that is wider where the sound is louder, beside the left and right levels over one sweep, the time one sweep takes, and how far to each side it goes (StockEffectsTests check the trail, the levels and both figures against sound the Auto Pan makes, that the saucer is where the effect is in its sweep, the Shape keys, the lettering at the largest and smallest window size, and the themes).

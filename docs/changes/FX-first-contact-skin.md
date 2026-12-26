@@ -1,0 +1,3 @@
+# First Contact: a Field Station look for the Vocoder (no project format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, the Vocoder opens as First Contact: a row of lights under a ship for the bands the effect listens in, a row on the ground for the bands it lets through, joined pair by pair so Formant slants the lines, both rows placed by frequency between Range Lo and Range Hi, as bright as Mix times Depth, beside a trace of how one band's level follows a short note with the current Attack and Release (StockEffectsTests check the bands, the pairing, the share and the trace against sound the Vocoder makes, the lettering at the largest and smallest window size, and the themes; not looked at on screen by a person).
