@@ -1293,7 +1293,7 @@ private:
 // Console-style mixer: one strip per Session track, scrolling horizontally
 // when there are more tracks than fit. Stored values are unchanged (gain
 // 0..200 %, pan -100..100); only the presentation is in dB / L-C-R.
-class TrackMixerPanel final : public juce::Component {
+class TrackMixerPanel final : public juce::Component, public ProjectChangeListener, private juce::Timer {
 public:
     TrackMixerPanel(ProjectController& projectController,
                     std::array<TrackControls, ToneEngine::sessionTracks>& engineControls,
@@ -1385,7 +1385,22 @@ public:
         viewport.setScrollBarsShown(false, true);
         viewport.setScrollBarThickness(10);
         rebuild();
+        controller.addChangeListener(this);
+        startTimerHz(20);   // UISCALE-07: the panel's own tick (meters, load, the hardware outputs)
     }
+    ~TrackMixerPanel() override { stopTimer(); controller.removeChangeListener(this); }
+
+    // UISCALE-07: the project changed. The strips are recreated when another project was loaded or when the
+    // tracks are no longer the ones the strips were made for (added, removed, reordered). A renamed or
+    // recoloured track, and anything undo or redo put back, is re-read in place, so a strip is never destroyed
+    // under the pointer. An edit made on a strip is not answered here: the strip already shows it.
+    void projectChanged(ChangeSet changes) override {
+        if (changes.has(Change::projectLoaded) || builtTracks != trackIds()) { rebuild(); return; }
+        const bool put = changes.has(Change::restored) && changes.any(Change::mixer | Change::devices | Change::settings);
+        if (put || changes.has(Change::tracks)) refreshSettings();
+    }
+    // True when the strips were recreated for the latest notification; a caller about to rebuild can skip it.
+    bool builtForLatestChange() const noexcept { return builtAt == controller.changeSerial(); }
 
     // Called whenever a strip control changes the engine. "committed" is true
     // for discrete changes and at the end of a fader/knob drag.
@@ -1418,6 +1433,8 @@ public:
 
     // Recreate strips after tracks are added, removed or reordered.
     void rebuild() {
+        builtAt = controller.changeSerial();
+        builtTracks = trackIds();
         strips.clear();
         const auto& d = controller.document();
         if (cueScope != d.identityScope) {
@@ -1755,6 +1772,7 @@ public:
         for (auto& [slot, strip] : busStrips) if (slot == b) return strip.get();
         return nullptr;
     }
+    int trackStripCount() const noexcept { return static_cast<int>(strips.size()); }
     int busStripCount() const noexcept { return static_cast<int>(busStrips.size()); }
     int vcaStripCount() const noexcept { return static_cast<int>(vcaStrips.size()); }
     VcaChannelStrip* vcaStrip(int v) { for (auto& [n, strip] : vcaStrips) if (n == v) return strip.get(); return nullptr; }
@@ -1762,6 +1780,14 @@ public:
 
 private:
     static constexpr int gap = 10, minStripWidth = 118, returnStripWidth = 84, minReturnStripWidth = 64;
+    void timerCallback() override { tick(); }   // tick() itself does the on-screen-only work only while showing
+    std::vector<std::uint32_t> trackIds() const {
+        std::vector<std::uint32_t> ids;
+        for (const auto& track : controller.document().tracks) ids.push_back(track.id);
+        return ids;
+    }
+    std::uint64_t builtAt{};   // controller.changeSerial() when the strips were last recreated
+    std::vector<std::uint32_t> builtTracks;   // the tracks the strips were made for, in order
 
     void publishTrackCue() {
         if (!outputControls) return;
