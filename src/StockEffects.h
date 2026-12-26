@@ -1132,12 +1132,16 @@ public:
         mix = parameter(autopan::mix); shape = parameters.getParameter(autopan::shape);
     }
     void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
-    void reset() override { engine.reset(); }
+    void reset() override { engine.reset(); swept.store(0.0, std::memory_order_relaxed); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
-        if (prepared && buffer.getNumChannels() >= 2)
+        if (prepared && buffer.getNumChannels() >= 2) {
             engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+            swept.store(engine.position(), std::memory_order_relaxed);
+        }
     }
+    // For the window: how far through its sweep the effect is, 0 to 1. It stays put while no sound runs.
+    double sweepPosition() const noexcept { return swept.load(std::memory_order_relaxed); }
     dsp::AutoPan::Settings settings() const noexcept {
         return {speed->get(), depth->get(), phase->get(), mix->get(),
                 shape->getValue() >= 0.5f ? dsp::AutoPan::Shape::triangle : dsp::AutoPan::Shape::sine};
@@ -1157,6 +1161,7 @@ private:
     juce::AudioParameterFloat *speed{}, *depth{}, *phase{}, *mix{};
     juce::RangedAudioParameter* shape{};
     dsp::AutoPan engine;
+    std::atomic<double> swept{0.0};
 };
 
 class OverdriveEffect final : public Effect {
