@@ -12,7 +12,7 @@ static void require(bool value, const char* message) {
     if (!value) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
 }
 
-// The Piano Roll's wording as the text-matching table (UiPhrases.h, removed by UISCALE-04) listed it: the English it
+// The Piano Roll's wording as the text-matching table that UISCALE-04 removed listed it: the English it
 // matched and the Spanish it gave. Each is now an id in the one catalogue and must read exactly as it did.
 using Id = alien::locale::Id;
 struct FormerPhrase { Id id; const char* en; const char* es; };

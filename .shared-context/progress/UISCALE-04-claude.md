@@ -3,7 +3,7 @@ title: One translation system, Spanish kept
 agent: claude
 branch: claude/uiscale-04-one-locale-55d295
 status: in-progress
-pr: 
+pr: pending
 cloud-agent: 
 files: src/UiLocale.h, src/PianoRollEditor.h (text calls only), src/UiPhrases.h (deleted), tests/LocalisationTests.cpp, tests/PianoRollPitchViewTests.cpp, CMakeLists.txt (LocalisationTests link line)
 format-bump: none
