@@ -51,7 +51,7 @@ static void pageSwitchChecks() {
         const double cutoff = knob("Cutoff (Hz)").getValue();
         require(station::KnobLook::nameOf(knob("Cutoff (Hz)")) == "Filter" && station::KnobLook::lampOf(knob("Attack (s)")) == alien::ui::colours::textFaint, "a page names and lights its controls");
         const auto words = tab("Sound").getBounds().getUnion(tab("Voice").getBounds());
-        require(!words.intersects({116, 14, 160, 74}) && !words.intersects(title), "the switch is clear of the names beside it");
+        require(!words.intersects(juce::Rectangle<int>(116, 14, 160, 74)) && !words.intersects(title), "the switch is clear of the names beside it");
 
         press("Voice");
         require(face.pageShown() == 1 && tab("Voice").getToggleState() && !tab("Sound").getToggleState(), "a press turns to the other page");
