@@ -222,6 +222,7 @@ static void layout() {
 #include "ApplicationToolbarTests.h"
 #include "DetachableViewTests.h"
 #include "PresetBrowserTests.h"
+#include "SynthSkinTests.h"
 #include "SampleBrowserTests.h"
 #include "WindowLayoutTests.h"
 #include "ProgressionEditorTests.h"
@@ -273,6 +274,7 @@ int main(int argc,char** argv) {
     randomizeScaleEditorChecks();
     applicationToolbarChecks();
     presetBrowserChecks();
+    synthskin::checks();
     sampleBrowserChecks();
     windowLayoutChecks();
     restoredDetachedLayoutChecks();
