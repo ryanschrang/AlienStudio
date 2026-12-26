@@ -7,7 +7,7 @@
 namespace alien {
 
 // The 16-step sequencer page: a hint line, Snap to key and the note grid with its scroll bar.
-class StepSequencerView final : public juce::Component, private juce::ScrollBar::Listener {
+class StepSequencerView final : public juce::Component, public ProjectChangeListener, private juce::ScrollBar::Listener {
 public:
     explicit StepSequencerView(ProjectController& projectController) : controller(projectController) {
         namespace col = ui::colours;
@@ -32,8 +32,17 @@ public:
         scrollBar.addListener(this);
         grid.onScrolled = [this] { syncScrollBar(); };
         refresh();
+        controller.addChangeListener(this);
     }
-    ~StepSequencerView() override { scrollBar.removeListener(this); }
+    ~StepSequencerView() override { controller.removeChangeListener(this); scrollBar.removeListener(this); }
+
+    // UISCALE-07: re-read after another project is loaded, or after undo or redo put back the steps, the
+    // project key (Snap to key) or the sound. An edit drawn in the grid is not answered here: the grid
+    // already shows it.
+    void projectChanged(ChangeSet changes) override {
+        const bool put = changes.has(Change::restored) && changes.any(Change::steps | Change::settings | Change::devices);
+        if (put || changes.has(Change::projectLoaded)) refresh();
+    }
 
     StepNoteGrid& noteGrid() noexcept { return grid; }
 

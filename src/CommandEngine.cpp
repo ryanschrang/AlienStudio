@@ -1167,7 +1167,7 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
         if (plan.relinked > 0) {
             controller.installRelink(plan);
             if (changed) controller.commit(undoLabel.isNotEmpty() ? undoLabel : label(commands.front()));
-            if (controller.onDocumentRestored) controller.onDocumentRestored();
+            controller.notifyDocumentRestored();
         }
         controller.reportRelink(*relink->prepared, plan);
         return {true, {}, -1, changed};
@@ -1273,9 +1273,9 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
         focusTrack,focusScene,coalesceKey,continuous,
         selects?before.selectedTrack:-1,selects?before.selectedScene:-1);
     controller.rackChannelsCommitted();
-    if (controller.onDocumentRestored && std::any_of(commands.begin(), commands.end(), [](const auto& c) {
+    if (std::any_of(commands.begin(), commands.end(), [](const auto& c) {
         return std::holds_alternative<FreezeTrack>(c);
-    })) controller.onDocumentRestored();
+    })) controller.notifyDocumentRestored();
     return result;
 }
 
