@@ -50,6 +50,7 @@
 #include "DrumSamplerPanel.h"
 #include "MidiPadBankPanel.h"
 #include "coordinators/PadBankCoordinator.h"
+#include "coordinators/MidiLearnCoordinator.h"
 #include "AudioToolsPanel.h"
 #include "AudioFileWrite.h"
 #include "DiskRecording.h"
@@ -1098,8 +1099,8 @@ private:
         };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
         sessionView.onControllerLearnArmed = [this] {
-            stopHoverMap();
-            cancelPluginMidiLearn();
+            midiLearn.stopHoverMap();
+            midiLearn.cancelPluginMidiLearn();
             mixerPanel.cancelTalkbackLearn();
         };
         pluginHost.linkedRacks = [this](int rack) {
@@ -1114,15 +1115,19 @@ private:
             return peers;
         };
         pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) {
-            if (pluginLearn.armed()) touchPluginMidiLearn(target);
+            if (midiLearn.pluginLearnArmed()) midiLearn.touchPluginMidiLearn(target);
             else sessionView.learnPluginParameter(target);
         };
-        pluginHost.learnHooks.arm = [this](std::uint64_t instance) { armPluginMidiLearn(instance); };
-        pluginHost.learnHooks.cancel = [this] { cancelPluginMidiLearn(); };
-        pluginHost.learnHooks.clear = [this](std::uint64_t instance) { clearPluginMidiLearn(instance); };
-        pluginHost.learnHooks.armed = [this](std::uint64_t instance) { return pluginLearn.armed() && pluginLearn.instance() == instance; };
-        pluginHost.learnHooks.canClear = [this](std::uint64_t instance) { return pluginMappingOfLastTouched(instance) != nullptr; };
-        pluginHost.learnHooks.status = [this](std::uint64_t instance) { return pluginMidiLearnStatus(instance); };
+        midiLearn.host.cancelOtherLearns = [this] { sessionView.cancelControllerLearn(); mixerPanel.cancelTalkbackLearn(); };
+        midiLearn.host.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
+        midiLearn.host.showHoverMap = [this](bool on) { mixerPanel.setHoverMap(on); };
+        midiLearn.host.hoverStatus = [this](const juce::String& text) { mixerPanel.setHoverMapStatus(text); };
+        pluginHost.learnHooks.arm = [this](std::uint64_t instance) { midiLearn.armPluginMidiLearn(instance); };
+        pluginHost.learnHooks.cancel = [this] { midiLearn.cancelPluginMidiLearn(); };
+        pluginHost.learnHooks.clear = [this](std::uint64_t instance) { midiLearn.clearPluginMidiLearn(instance); };
+        pluginHost.learnHooks.armed = [this](std::uint64_t instance) { return midiLearn.pluginLearnArmedFor(instance); };
+        pluginHost.learnHooks.canClear = [this](std::uint64_t instance) { return midiLearn.pluginMappingOfLastTouched(instance) != nullptr; };
+        pluginHost.learnHooks.status = [this](std::uint64_t instance) { return midiLearn.pluginMidiLearnStatus(instance); };
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {
@@ -1625,9 +1630,9 @@ private:
         };
         mixerPanel.onMasterCommandExecuted = [this] { updateEditorTitle(); };
         mixerPanel.onTalkbackLearnRequest = [this] {
-            stopHoverMap();
+            midiLearn.stopHoverMap();
             sessionView.cancelControllerLearn();
-            cancelPluginMidiLearn();
+            midiLearn.cancelPluginMidiLearn();
             mixerPanel.beginTalkbackLearn(&engine.controllerMappings);
         };
         mixerPanel.onStripCommandExecuted = [this] { updateEditorTitle(); };
@@ -1648,10 +1653,9 @@ private:
         };
 
         mixerPanel.onTrackMixCommandExecuted = [this](int) { sessionView.repaint(); };
-        mixerPanel.onHoverMapToggled = [this](bool on) { setHoverMap(on); };   // REQ-23
+        mixerPanel.onHoverMapToggled = [this](bool on) { midiLearn.setHoverMap(on); };   // REQ-23
         mixerPanel.onTrackControlHover = [this](alien::controller_map::Kind kind, int track, bool inside) {
-            if (inside) hoverMap.hover({kind, track}); else hoverMap.leave({kind, track});
-            armHoverMap();
+            midiLearn.hover(kind, track, inside);
         };
         mixerPanel.deviceSampleRate = [this] { return engine.deviceRate(); };   // PARITY-26
         mixerPanel.trackPluginCosts = [this](int t) { return engine.plugins->pluginCosts(t); };   // REQ-22
@@ -2638,8 +2642,7 @@ private:
         for (std::size_t p = 0; p < channels.size(); ++p) engine.channelWriting[p].store(channels[p], std::memory_order_relaxed);
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
-        tickPluginMidiLearn();
-        tickHoverMap();
+        midiLearn.tick();
         const auto stoppedTimecode = syncSource == alien::SyncSource::mtc ? engine.timecodePosition.load() : -1;
         timelineView.setPlayhead(engine.patternMode.load() == alien::songMode
             ? (isPlaying ? engine.timelinePosition.load() : stoppedTimecode) : -1);
@@ -2751,126 +2754,6 @@ private:
         padBank.host.connectFlkey = [this] { return devicesView.midi().connectFlkeyPads(); };
         padBank.host.dialogParent = this;
         padBank.loadSettings();
-    }
-
-    // Direct plug-in MIDI learn (from a plug-in window's bar): arm, touch a control in that plug-in, move a MIDI
-    // control. The capture comes from the audio thread's lock-free learn; the binding is the MapController command, so
-    // it is one Undo step and saved with the project. Only one learn is armed at a time (the Session view's is dropped).
-    static std::int64_t learnClockMs() { return static_cast<std::int64_t>(juce::Time::getMillisecondCounterHiRes()); }
-    void armPluginMidiLearn(std::uint64_t instance) {
-        stopHoverMap();
-        sessionView.cancelControllerLearn();
-        mixerPanel.cancelTalkbackLearn();
-        engine.controllerMappings.cancelLearn();
-        pluginLearn.arm(learnClockMs(), instance);
-        pluginLearnMessage = {}; pluginLearnName = {}; pluginLearnMessageInstance = instance;
-    }
-    void cancelPluginMidiLearn() {
-        if (!pluginLearn.armed()) return;
-        engine.controllerMappings.cancelLearn();
-        pluginLearn.cancel();
-        pluginLearnMessage = "Learn cancelled";
-    }
-    void touchPluginMidiLearn(const alien::automation::ParameterTarget& target) {
-        if (!pluginLearn.parameterTouched(target, learnClockMs())) return;
-        if (const auto touched = pluginHost.lastTouchedParameter(); touched && touched->first == target) pluginLearnName = touched->second;
-        engine.controllerMappings.beginLearn(alien::MidiControllerMappings::Learn::cc);
-    }
-    const alien::controller_map::Mapping* pluginMappingOfLastTouched(std::uint64_t instance) {
-        const auto touched = pluginHost.lastTouchedParameter();
-        if (!touched || touched->first.instance != instance) return nullptr;
-        return alien::controller_map::mappingFor(controller.document().controllerMappings,
-            alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, instance, touched->first.parameterId});
-    }
-    void clearPluginMidiLearn(std::uint64_t instance) {
-        const auto* mapping = pluginMappingOfLastTouched(instance);
-        if (mapping == nullptr) return;
-        const auto result = alien::command::CommandEngine(controller).execute(alien::command::ClearControllerMapping{mapping->channel, mapping->controller, mapping->source});
-        pluginLearnMessage = result.ok ? "Link cleared" : result.error;
-        pluginLearnMessageInstance = instance;
-    }
-    juce::String pluginMidiLearnStatus(std::uint64_t instance) {
-        if (pluginLearn.armed() && pluginLearn.instance() == instance)
-            return pluginLearn.wantsControl() ? "Move a knob or fader for " + pluginLearnName.fromFirstOccurrenceOf(": ", false, false) + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"))
-                                              : juce::String("Touch a control in this plug-in") + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"));
-        if (pluginLearnMessage.isNotEmpty() && pluginLearnMessageInstance == instance) return pluginLearnMessage;
-        if (const auto* m = pluginMappingOfLastTouched(instance)) {
-            const auto touched = pluginHost.lastTouchedParameter();
-            return touched->second.fromFirstOccurrenceOf(": ", false, false) + " linked to CC " + juce::String(m->controller) + ", channel " + juce::String(m->channel + 1);
-        }
-        return {};
-    }
-    void tickPluginMidiLearn() {
-        if (!pluginLearn.armed()) return;
-        if (pluginLearn.tick(learnClockMs())) {
-            engine.controllerMappings.cancelLearn();
-            pluginLearnMessage = "Learn timed out";
-            return;
-        }
-        if (!pluginLearn.wantsControl()) return;
-        const int code = engine.controllerMappings.takeLearned();
-        if (code < 0) return;
-        const auto instance = pluginLearn.instance();
-        const auto name = pluginLearnName.fromFirstOccurrenceOf(": ", false, false);
-        const auto result = pluginLearn.controlLearned(code, controller.document().controllerMappings);
-        pluginLearnMessageInstance = instance;
-        if (!result) { pluginLearnMessage = "That control cannot be linked (mapping table full)"; return; }
-        const auto& m = result->mapping;
-        const auto done = alien::command::CommandEngine(controller).execute(alien::command::MapController{
-            alien::controller_map::Kind::pluginParameter, -1, -1, m.channel, m.controller, m.target.instance, m.target.parameterId, m.source, m.options});
-        if (!done.ok) { pluginLearnMessage = done.error; return; }
-        pluginLearnMessage = name + " linked to CC " + juce::String(m.controller) + ", channel " + juce::String(m.channel + 1)
-            + (result->displacedByControl ? " (that control moved from another target)" : result->displacedByTarget ? " (its old control was replaced)" : "");
-    }
-
-    // REQ-23: hover-to-map. While the mode is on, the control under the pointer is the learn target. The audio thread's
-    // learn is armed for the hovered control (a CC for a fader or knob, any control for a button) and read back on the
-    // timer; the binding is the MapController command, one Undo step per mapping, and the mode stays on for the next.
-    void setHoverMap(bool on) {
-        if (on) {
-            sessionView.cancelControllerLearn();
-            mixerPanel.cancelTalkbackLearn();
-            cancelPluginMidiLearn();
-        }
-        hoverMap.setEnabled(on);
-        hoverMapArmed = false;
-        engine.controllerMappings.cancelLearn();
-        mixerPanel.setHoverMap(on);
-        mixerPanel.setHoverMapStatus(on ? juce::String("Point at a control, then move a knob or pad") : juce::String());
-    }
-    void stopHoverMap() { if (hoverMap.enabled()) setHoverMap(false); }
-    void armHoverMap() {
-        using Listen = alien::HoverMidiMap::Listen;
-        const auto listen = hoverMap.listen();
-        if (listen == Listen::none) {
-            if (hoverMapArmed) engine.controllerMappings.cancelLearn();
-            hoverMapArmed = false;
-            return;
-        }
-        engine.controllerMappings.beginLearn(listen == Listen::cc ? alien::MidiControllerMappings::Learn::cc : alien::MidiControllerMappings::Learn::any);
-        hoverMapArmed = true;
-    }
-    static juce::String hoverControlName(alien::controller_map::Kind kind, int track) {
-        using K = alien::controller_map::Kind;
-        return juce::String("track ") + juce::String(track + 1) + (kind == K::trackVolume ? " volume" : kind == K::trackPan ? " pan" : kind == K::trackMute ? " mute" : " solo");
-    }
-    void tickHoverMap() {
-        if (!hoverMap.enabled() || !hoverMapArmed) return;
-        const int code = engine.controllerMappings.takeLearned();
-        if (code < 0) return;
-        const auto hovered = hoverMap.hovered();
-        const auto& d = controller.document();
-        if (!hovered || hovered->track >= d.trackCount()) { armHoverMap(); return; }
-        const auto result = hoverMap.controlLearned(code, d.trackId(alien::TrackRole::session, hovered->track).value, d.controllerMappings);
-        if (!result) { mixerPanel.setHoverMapStatus("That control cannot be linked (mapping table full)"); armHoverMap(); return; }
-        const auto& m = result->mapping;
-        const auto done = alien::command::CommandEngine(controller).execute(alien::command::MapController{
-            hovered->kind, hovered->track, -1, m.channel, m.controller, 0, {}, m.source, m.options});
-        const auto control = juce::String(m.source == alien::controller_map::Source::note ? "note " : "CC ") + juce::String(m.controller) + ", channel " + juce::String(m.channel + 1);
-        mixerPanel.setHoverMapStatus(done.ok ? hoverControlName(hovered->kind, hovered->track) + " linked to " + control
-                                               + (result->displacesOtherTarget ? " (moved from another target)" : result->replacesOldControl ? " (old control replaced)" : "")
-                                             : juce::String(done.error));
-        armHoverMap();
     }
 
     // DJ-01: the optional DJ module. Absent is normal (the menu entry stays hidden); a file that is there but
@@ -6097,11 +5980,7 @@ private:
     } oscFeedbackSnapshot;
     juce::MidiKeyboardState keyboardState;
     alien::ProjectController controller{engine};
-    alien::PluginMidiLearn pluginLearn;
-    alien::HoverMidiMap hoverMap;   // REQ-23
-    bool hoverMapArmed{false};
-    juce::String pluginLearnMessage, pluginLearnName;
-    std::uint64_t pluginLearnMessageInstance{};
+    alien::MidiLearnCoordinator midiLearn{controller, engine.controllerMappings};   // UISCALE-08: plug-in MIDI learn and hover-to-map
     alien::PluginHost pluginHost{*engine.plugins, alien::DiagnosticLog::defaultFile("plugin-host.log")};
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;

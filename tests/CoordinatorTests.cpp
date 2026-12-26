@@ -3,6 +3,7 @@
 // Each coordinator is built here from the parts it names (the project controller, the engine, a panel) and a
 // Host of plain callbacks, with no main window, audio device or file dialog. The tests drive the part of the
 // main timer each one took over and the actions it answers, and check what it asks of its host.
+#include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PadBankCoordinator.h"
 #include <cstdlib>
 #include <iostream>
@@ -58,11 +59,43 @@ void padBank() {
     bank.closeWindows();
 }
 
+void midiLearn() {
+    Rig rig;
+    MidiLearnCoordinator learn(rig.controller, rig.engine->controllerMappings);
+    int othersCancelled = 0;
+    std::vector<bool> shown;
+    juce::String status;
+    learn.host.cancelOtherLearns = [&] { ++othersCancelled; };
+    learn.host.lastTouchedParameter = [] { return std::optional<std::pair<automation::ParameterTarget, juce::String>>(); };
+    learn.host.showHoverMap = [&](bool on) { shown.push_back(on); };
+    learn.host.hoverStatus = [&](const juce::String& text) { status = text; };
+
+    learn.setHoverMap(true);
+    require(learn.hoverMapEnabled() && shown.size() == 1 && shown.back() && status.isNotEmpty(),
+            "hover-to-map turns on in the Mixer with a line saying what to do");
+    require(othersCancelled == 1, "turning hover-to-map on stops the other learns");
+
+    learn.armPluginMidiLearn(7);
+    require(!learn.hoverMapEnabled() && !shown.back() && status.isEmpty(), "arming a plug-in's Learn turns hover-to-map off");
+    require(othersCancelled == 2, "arming a plug-in's Learn stops the other learns");
+    require(learn.pluginLearnArmedFor(7) && !learn.pluginLearnArmedFor(8), "the Learn is armed for that plug-in only");
+    require(learn.pluginMidiLearnStatus(7).startsWith("Touch a control"), "an armed Learn asks for a control to be touched");
+    require(learn.pluginMidiLearnStatus(8).isEmpty(), "another plug-in's window shows nothing");
+    learn.tick();
+    require(learn.pluginLearnArmed(), "a timer tick with nothing learned leaves the Learn armed");
+
+    learn.cancelPluginMidiLearn();
+    require(!learn.pluginLearnArmed() && learn.pluginMidiLearnStatus(7) == "Learn cancelled", "cancelling says so in the plug-in's window");
+    require(learn.pluginMappingOfLastTouched(7) == nullptr, "no parameter was touched, so there is no link to clear");
+    require(rig.controller.document().controllerMappings.empty(), "nothing was bound");
+}
+
 }  // namespace
 
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     padBank();
+    midiLearn();
     std::cout << "CoordinatorTests: all passed\n";
     return 0;
 }
