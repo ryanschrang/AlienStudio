@@ -186,6 +186,14 @@ enum class Id {
     appearanceWheel,
     appearanceEditorTabs,
     appearanceStationFaces,
+
+    // Words on the synth editor's Field Station pages
+    synthHowItRings,
+    synthStrike,
+    synthTones,
+    synthAtMiddleC,
+    synthLater,
+
     appearanceResetShortcuts,
     appearanceNoteColours,
     appearanceDefaultNoteColours,
@@ -206,6 +214,12 @@ enum class Id {
     appearanceOpenSkinDialog,
     appearanceSaveSkinDialog,
     appearanceNone,
+
+    // The two pages of a synth sound's Field Station window
+    synthPageSound,
+    synthPageVoice,
+    synthPageSoundTip,
+    synthPageVoiceTip,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -357,6 +371,11 @@ inline const char* english(Id id) {
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
         case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceStationFaces: return "Field Station look for stock effects and synth sounds that have one";
+        case Id::synthHowItRings: return "How it rings";
+        case Id::synthStrike: return "Strike";
+        case Id::synthTones: return "tones";
+        case Id::synthAtMiddleC: return "At middle C";
+        case Id::synthLater: return "later";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceNoteColours: return "Note colours";
         case Id::appearanceDefaultNoteColours: return "Default note colours";
@@ -377,6 +396,10 @@ inline const char* english(Id id) {
         case Id::appearanceOpenSkinDialog: return "Open a theme skin";
         case Id::appearanceSaveSkinDialog: return "Save current theme as JSON skin";
         case Id::appearanceNone: return "None";
+        case Id::synthPageSound: return "Sound";
+        case Id::synthPageVoice: return "Voice";
+        case Id::synthPageSoundTip: return "The controls that only this kind of sound has";
+        case Id::synthPageVoiceTip: return "The controls that every sound has: envelopes, second layer, LFOs, modulation and effects";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -519,6 +542,11 @@ inline const char* spanish(Id id) {
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceStationFaces: return "Aspecto Field Station en los efectos y sonidos propios que lo tengan";
+        case Id::synthHowItRings: return "Tonos que suenan";   // no accent: the heading is set in capitals, which JUCE makes of plain letters only
+        case Id::synthStrike: return "Golpe";
+        case Id::synthTones: return "tonos";
+        case Id::synthAtMiddleC: return "En el do central";
+        case Id::synthLater: return "después";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceNoteColours: return "Colores de las notas";
         case Id::appearanceDefaultNoteColours: return "Colores predeterminados";
@@ -539,6 +567,10 @@ inline const char* spanish(Id id) {
         case Id::appearanceOpenSkinDialog: return "Abrir una piel de tema";
         case Id::appearanceSaveSkinDialog: return "Guardar el tema actual como piel JSON";
         case Id::appearanceNone: return "Ninguno";
+        case Id::synthPageSound: return "Sonido";
+        case Id::synthPageVoice: return "Voz";
+        case Id::synthPageSoundTip: return "Los controles que solo tiene este tipo de sonido";
+        case Id::synthPageVoiceTip: return "Los controles que tienen todos los sonidos: envolventes, segunda capa, LFO, modulación y efectos";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

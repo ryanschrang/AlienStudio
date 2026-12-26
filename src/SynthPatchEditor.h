@@ -1,4 +1,5 @@
 #pragma once
+#include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "UserSynthPatch.h"
@@ -184,6 +185,10 @@ public:
 
     void paint(juce::Graphics& g) override { if (face) face->paint(g); }
     void lookAndFeelChanged() override { if (face) face->followTheme(); }
+    void mouseMove(const juce::MouseEvent& e) override {
+        if (face) setMouseCursor(face->targetAt(e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseDown(const juce::MouseEvent& e) override { if (face) face->press(e.position); }
     // The Field Station case round this window's controls, or null in the standard window.
     synthstation::Desk* desk() noexcept { return face.get(); }
 
@@ -285,6 +290,14 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::modal: return std::make_unique<debrisfield::Page>();
+            default: return nullptr;
+        }
+    }
+    // The page with the controls every sound has, for a sound whose own page leaves them out.
+    static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
+        switch (patch.waveform) {
+            case Waveform::modal: return std::make_unique<mothership::Page>("STRUCK");
             default: return nullptr;
         }
     }
@@ -297,7 +310,7 @@ private:
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);
         setOpaque(true);
-        face->show(std::move(page));
+        face->show(std::move(page), voicePage(preset.patch));
         const auto size = synthstation::DeskBoard::sizeFor(synthstation::DeskBoard::scaleFor(stock::station::Board::screenArea()));
         setSize(size.x, size.y);
     }

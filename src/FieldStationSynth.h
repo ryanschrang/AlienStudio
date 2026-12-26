@@ -3,6 +3,7 @@
 // header, the preset name, Audition and Save, the looks and the units. What is inside it is a `Page`, one per kind of
 // sound (MothershipSkin.h). The desk moves the editor's own controls about, so a page never makes or connects one.
 #include "FieldStation.h"
+#include "UiLocale.h"
 #include "UserSynthPatchControls.h"
 #include <functional>
 #include <map>
@@ -125,6 +126,17 @@ public:
     void drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour&, bool over, bool down) override {
         const auto shape = station::cut(button.getLocalBounds().toFloat().reduced(2.0f, 3.0f), static_cast<float>(button.getHeight()) * 0.24f);
         const auto lamp = station::readable(ui::colours::accent, station::plate());
+        if (button.getRadioGroupId() != 0) {   // half of the page switch: a lit screen for the page shown, plain metal for the other
+            const bool shown = button.getToggleState();
+            if (shown) station::paintReadout(g, button.getLocalBounds().toFloat().reduced(2.0f, 3.0f), static_cast<float>(button.getHeight()) * 0.24f);
+            else station::paintPlate(g, shape, station::mixed(station::plate(), lamp, over ? 0.16f : 0.0f), station::plate());
+            if (shown && station::darkTheme()) station::glow(g, shape, lamp, 0.04f, 10.0f);
+            if (shown || button.hasKeyboardFocus(false)) {
+                g.setColour(button.hasKeyboardFocus(false) ? ui::colours::accent : lamp);
+                g.strokePath(shape, juce::PathStrokeType(button.hasKeyboardFocus(false) ? 2.6f : 1.6f));
+            }
+            return;
+        }
         const auto top = station::mixed(station::plate(), lamp, down ? 0.4f : over ? 0.22f : 0.1f);
         station::paintPlate(g, shape, top, station::mixed(top, juce::Colours::black, station::darkTheme() ? 0.3f : 0.08f));
         if (station::darkTheme()) station::glow(g, shape, lamp, over ? 0.05f : 0.025f, 10.0f);
@@ -132,7 +144,8 @@ public:
         g.strokePath(shape, juce::PathStrokeType(button.hasKeyboardFocus(false) ? 2.4f : 1.4f));
     }
     void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override {
-        station::write(g, button.getButtonText(), button.getLocalBounds().toFloat(), static_cast<float>(button.getHeight()) * 0.34f, ui::colours::text,
+        station::write(g, button.getButtonText(), button.getLocalBounds().toFloat(), static_cast<float>(button.getHeight()) * (button.getRadioGroupId() != 0 ? 0.42f : 0.34f),
+                       button.getRadioGroupId() != 0 && button.getToggleState() ? station::lit(ui::colours::accent) : ui::colours::text,
                        juce::Justification::centred, true, 0.04f);
     }
 
@@ -279,6 +292,8 @@ public:
     virtual void paintStill(juce::Graphics&) const = 0;   // what no setting changes; kept as a picture
     virtual void paintLive(juce::Graphics&) const = 0;    // what settings change, from what `follow` last worked out
     virtual void follow(Desk&, const Patch&) = 0;         // a setting changed: say what sleeps, and redraw what differs
+    virtual int targetAt(juce::Point<float>) const { return -1; }                 // a part of the picture that can be clicked, or -1
+    virtual void press(Desk&, int) {}                                            // and what a click on it does
 };
 
 // A metal panel with its heading.
@@ -289,7 +304,15 @@ inline void paintPanel(juce::Graphics& g, juce::Rectangle<float> r, const juce::
 
 class Desk {
 public:
-    Desk(juce::Component& window, const Patch& edited) : owner(window), patch(edited) {}
+    Desk(juce::Component& window, const Patch& edited) : owner(window), patch(edited) {
+        for (int i = 0; i < 2; ++i) {
+            auto& button = switches[static_cast<std::size_t>(i)];
+            button.setLookAndFeel(&partLook);
+            button.setRadioGroupId(1);
+            button.onClick = [this, i] { turnTo(i); };
+            owner.addChildComponent(button);
+        }
+    }
 
     // The editor hands over each of its controls once.
     void add(const juce::String& key, juce::Component& control) { controls[key] = &control; }
@@ -301,10 +324,27 @@ public:
     }
     template <typename T> T& part(const juce::String& key) const { return dynamic_cast<T&>(*controls.at(key)); }
 
-    // Puts a page in the case. Controls that are on neither the page nor the foot are hidden until another page shows them.
-    void show(std::unique_ptr<Page> next) {
+    // Puts a sound's page in the case. If that page leaves out controls, `voice` is a second one that has them, and the
+    // header gets a "Sound / Voice" switch between the two.
+    void show(std::unique_ptr<Page> sound, std::unique_ptr<Page> voice = nullptr) {
+        page = nullptr;
+        pages = {std::move(sound), std::move(voice)};
+        turnTo(0);
+    }
+    int pageShown() const noexcept { return page == pages[1].get() ? 1 : 0; }
+    // Shows one of the two pages. Controls that are on neither the page nor the foot are hidden until the other shows them.
+    void turnTo(int index) {
+        auto* next = pages[static_cast<std::size_t>(index)].get();
+        if (next == nullptr || next == page) return;
+        page = next;
+        const std::array<std::pair<locale::Id, locale::Id>, 2> words{{{locale::Id::synthPageSound, locale::Id::synthPageSoundTip}, {locale::Id::synthPageVoice, locale::Id::synthPageVoiceTip}}};
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setButtonText(locale::tr(words[i].first));
+            switches[i].setTooltip(locale::tr(words[i].second));
+            switches[i].setToggleState(pages[i].get() == page, juce::dontSendNotification);
+            switches[i].setVisible(pages[1] != nullptr);
+        }
         for (auto& [key, control] : controls) control->setVisible(false);
-        page = std::move(next);
         for (const auto& p : page->parts()) {
             auto& control = *controls.at(p.key);
             if (auto* slider = dynamic_cast<juce::Slider*>(&control)) {
@@ -316,6 +356,7 @@ public:
                 control.setLookAndFeel(&partLook);
             }
             control.setVisible(true);
+            sleep(p.key, false);   // the other page's word; this one gives its own below
         }
         for (const char* key : {"name", "audition", "save", "status"}) {
             controls.at(key)->setLookAndFeel(&partLook);
@@ -340,6 +381,9 @@ public:
         owner.repaint();
     }
     void settingChanged() { page->follow(*this, patch); }
+    // Clicks on the picture itself, in window coordinates.
+    int targetAt(juce::Point<float> at) const { return page->targetAt(at / board.scale); }
+    void press(juce::Point<float> at) { if (const int target = targetAt(at); target >= 0) page->press(*this, target); }
 
     void resized() {
         board = DeskBoard::fit(owner.getLocalBounds());
@@ -356,6 +400,7 @@ public:
                 place(p.key, p.area);
             }
         }
+        for (int i = 0; i < 2; ++i) switches[static_cast<std::size_t>(i)].setBounds(board.place(300.0f + 98.0f * static_cast<float>(i), 31.0f, 98.0f, 40.0f));
         place("name", {32.0f, 781.0f, 248.0f, 29.0f});
         place("status", {32.0f, 812.0f, 248.0f, 22.0f});
         place("audition", {1070.0f, 780.0f, 130.0f, 52.0f});
@@ -415,7 +460,9 @@ private:
     CoreLook coreLook;
     PartLook partLook;
     std::map<juce::String, juce::Component*> controls;
-    std::unique_ptr<Page> page;
+    std::array<std::unique_ptr<Page>, 2> pages;
+    Page* page{};   // the one shown
+    std::array<juce::TextButton, 2> switches;
     station::Board board;
     station::Picture still;
     int drawn{};
