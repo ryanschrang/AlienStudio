@@ -207,6 +207,12 @@ enum class Id {
     appearanceSaveSkinDialog,
     appearanceNone,
 
+    // The two pages of a synth sound's Field Station window
+    synthPageSound,
+    synthPageVoice,
+    synthPageSoundTip,
+    synthPageVoiceTip,
+
     // Keymap action labels (window-level)
     actionNewProject,
     actionOpenProject,
@@ -377,6 +383,10 @@ inline const char* english(Id id) {
         case Id::appearanceOpenSkinDialog: return "Open a theme skin";
         case Id::appearanceSaveSkinDialog: return "Save current theme as JSON skin";
         case Id::appearanceNone: return "None";
+        case Id::synthPageSound: return "Sound";
+        case Id::synthPageVoice: return "Voice";
+        case Id::synthPageSoundTip: return "The controls that only this kind of sound has";
+        case Id::synthPageVoiceTip: return "The controls that every sound has: envelopes, second layer, LFOs, modulation and effects";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -539,6 +549,10 @@ inline const char* spanish(Id id) {
         case Id::appearanceOpenSkinDialog: return "Abrir una piel de tema";
         case Id::appearanceSaveSkinDialog: return "Guardar el tema actual como piel JSON";
         case Id::appearanceNone: return "Ninguno";
+        case Id::synthPageSound: return "Sonido";
+        case Id::synthPageVoice: return "Voz";
+        case Id::synthPageSoundTip: return "Los controles que solo tiene este tipo de sonido";
+        case Id::synthPageVoiceTip: return "Los controles que tienen todos los sonidos: envolventes, segunda capa, LFO, modulación y efectos";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
