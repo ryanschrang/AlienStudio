@@ -5,6 +5,7 @@
 // main timer each one took over and the actions it answers, and check what it asks of its host.
 #include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PadBankCoordinator.h"
+#include "coordinators/PluginLibraryCoordinator.h"
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -62,6 +63,7 @@ void padBank() {
 void midiLearn() {
     Rig rig;
     MidiLearnCoordinator learn(rig.controller, rig.engine->controllerMappings);
+    const auto boundBefore = rig.controller.document().controllerMappings.size();
     int othersCancelled = 0;
     std::vector<bool> shown;
     juce::String status;
@@ -87,7 +89,45 @@ void midiLearn() {
     learn.cancelPluginMidiLearn();
     require(!learn.pluginLearnArmed() && learn.pluginMidiLearnStatus(7) == "Learn cancelled", "cancelling says so in the plug-in's window");
     require(learn.pluginMappingOfLastTouched(7) == nullptr, "no parameter was touched, so there is no link to clear");
-    require(rig.controller.document().controllerMappings.empty(), "nothing was bound");
+    require(rig.controller.document().controllerMappings.size() == boundBefore, "nothing was bound");
+}
+
+// A folder of its own for the files a coordinator keeps, removed when the test ends.
+struct ScratchFolder {
+    juce::File folder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienCoordinatorTests", {}, false);
+    ScratchFolder() { folder.createDirectory(); }
+    ~ScratchFolder() { folder.deleteRecursively(); }
+};
+
+void pluginLibrary() {
+    Rig rig;
+    ScratchFolder scratch;
+    PluginPanel panel;
+    PluginHost pluginHost(*rig.engine->plugins);
+    PluginLibraryCoordinator library(panel, pluginHost, rig.controller,
+                                     {scratch.folder.getChildFile("Blocklist.xml"), scratch.folder.getChildFile("Library.xml")});
+    int refreshed = 0, reloaded = 0;
+    library.host.projectBusy = [] { return false; };
+    library.host.refreshPlugins = [&] { ++refreshed; };
+    library.host.reloadPlugins = [&] { ++reloaded; };
+
+    require(!library.isScanning() && library.knownPlugins.getNumTypes() == 0, "the library starts empty and idle");
+    require(library.projectPluginReferences().empty(), "a new project names no plug-in files");
+    library.allowBlockedPlugin(-1);
+    require(reloaded == 0, "with nothing blocked, allowing every plug-in reloads nothing");
+    library.recheckBlockedPlugins();
+    require(reloaded == 0, "without the safety check there is nothing to check again");
+
+    const bool before = library.scansAtStartup();
+    panel.setStartupScanEnabled(!before);
+    library.handleScanCommand(ScanCommand::toggleStartupScan);
+    require(library.scansAtStartup() == !before, "the Plugins page's startup-scan switch is kept by the library");
+
+    library.handleScanCommand(ScanCommand::retryFailed);
+    require(!library.isScanning(), "no plug-in has failed, so Retry starts no scan");
+    require(refreshed == 0, "nothing changed the known list");
+    library.shutdown();
 }
 
 }  // namespace
@@ -96,6 +136,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     padBank();
     midiLearn();
+    pluginLibrary();
     std::cout << "CoordinatorTests: all passed\n";
     return 0;
 }

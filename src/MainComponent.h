@@ -51,6 +51,7 @@
 #include "MidiPadBankPanel.h"
 #include "coordinators/PadBankCoordinator.h"
 #include "coordinators/MidiLearnCoordinator.h"
+#include "coordinators/PluginLibraryCoordinator.h"
 #include "AudioToolsPanel.h"
 #include "AudioFileWrite.h"
 #include "DiskRecording.h"
@@ -277,9 +278,11 @@ public:
             const auto problem = pluginHost.openEditor(alien::PluginRuntime::channelBase + channel, -1);
             if (problem.isNotEmpty()) statusBar.setProjectStatus(problem, problem);
         };
-        pluginPanel.onScanCommand = [this](alien::ScanCommand command) { handleScanCommand(command); };
-        pluginPanel.onCancelScan = [this] { if (scanCancel) scanCancel->store(true); };
-        wirePluginLibrary();
+        // UISCALE-08: scanning, the Plugin Library, the blocklist and the safety check (src/coordinators/PluginLibraryCoordinator.h).
+        pluginLibrary.host.projectBusy = [this] { return projectBusy; };
+        pluginLibrary.host.refreshPlugins = [this] { refreshPlugins(); };
+        pluginLibrary.host.reloadPlugins = [this] { snapshotPlugins(SnapshotReason::always); restorePlugins(true); };
+        pluginLibrary.wire();
         pluginPanel.health = [this](int destination, int slot) { return pluginHost.health(destination, slot); };
         pluginHost.onProblem = [this](const juce::String& problem) {
             pluginPanel.setStatus(problem);
@@ -290,38 +293,12 @@ public:
         pluginHost.onLatencyProblem = [this](const juce::String& problem) {
             statusBar.setProjectStatus(problem.upToFirstOccurrenceOf("\n", false, false), problem);
         };
-        // The first time a plugin file is seen it is tried out in a separate process, so a plugin that
-        // crashes or hangs while loading cannot take the session (and unsaved work) with it.
-        preflight = std::make_unique<alien::Preflight>(alien::scan::ScanDatabase::defaultFile().getSiblingFile("PluginPreflight.xml"),
-            alien::isolatedPreflightChecker(juce::File::getSpecialLocation(juce::File::currentExecutableFile), 45000), alien::DiagnosticLog(hostLogFile()));
-        pluginPanel.setPreflightEnabled(preflight->enabled());
         pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
         pluginHost.sandboxEnabled = false;
         pluginHost.tabbedEditors = appearance.tabbedPluginEditors;
         pluginPanel.setSandboxEnabled(false);
         pluginHost.sandboxInstruments = false;
         pluginPanel.setSandboxInstrumentsEnabled(false);
-        // A plugin that crashed while hosted earlier is refused before the safety check is even asked.
-        pluginHost.preflight = [this](const juce::PluginDescription& description) {
-            if (const auto refused = blocklist.refusal(description); refused.isNotEmpty()) return refused;
-            return preflight->verify(description);
-        };
-        pluginHost.onCrash = [this](const juce::String& descriptionXml, const juce::String& why) {
-            juce::PluginDescription description;
-            const auto xml = juce::parseXML(descriptionXml);
-            return xml != nullptr && description.loadFromXml(*xml) && blocklist.recordCrash(description, why);
-        };
-        pluginPanel.setStartupScanEnabled(blocklist.scanAtStartup());
-        pluginPanel.blockedPlugins = [this] {
-            juce::StringArray names;
-            for (const auto& entry : blocklist.blocked()) names.add(entry.name);
-            return names;
-        };
-        pluginPanel.onAllowBlocked = [this](int index) { allowBlockedPlugin(index); };
-        pluginPanel.isBlocked = [this](const juce::PluginDescription& d) {
-            return alien::isHostedPluginFormat(d.pluginFormatName) && d.pluginFormatName != "AudioUnit" && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
-        };
-        scanDatabase.load(alien::scan::ScanDatabase::defaultFile());
         pluginPanel.onLiveInput = [this](int track) {
             releaseNotes(); liveRackInstance = 0; engine.liveRackChannel.store(-1);
             engine.liveDrumTrack.store(track); drumPanel.setLiveInput(track);
@@ -425,7 +402,6 @@ public:
             const bool changed = runPluginCommand(alien::command::SetSidechain{stage,track,fx,from,source});
             mixerPanel.refreshSettings(); return changed;
         };
-        if (auto xml = juce::parseXML(pluginListFile())) knownPlugins.recreateFromXml(*xml);
         controller.onBeforeSnapshot = [this] { snapshotPlugins(SnapshotReason::save); };
         controller.decorateSong = [this](alien::ArrangementPlayback& song) {
             const auto errors = decorateAra(song, pluginHost, *araCoordinator);
@@ -523,8 +499,7 @@ public:
         if (audioWorkCancellation) audioWorkCancellation->store(true);
         if (exportCancellation) exportCancellation->store(true);
         engine.bounce.store(nullptr);
-        if (scanCancel) scanCancel->store(true);
-        scanPool.removeAllJobs(true, 20000);
+        pluginLibrary.shutdown();
         audioWorkPool.removeAllJobs(true, -1);
         // The DJ window and audio use the module; they go before it does.
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
@@ -583,7 +558,7 @@ public:
     // Close the app, prompting for unsaved changes first.
     // Called once the main window is up (Main.cpp), so tests that build this component never scan.
     void startBackgroundWork() {
-        startupPluginScan();
+        pluginLibrary.startupPluginScan();
         if (!alien::ProjectController::hasRecoverableSession()
             && alien::ProjectController::hasDefaultTemplate()
             && !controller.isDirty()
@@ -660,7 +635,7 @@ public:
         auto entries = applicationToolbar.paletteEntries();
         const auto presets = alien::palette::factoryPresetEntries();
         entries.insert(entries.end(), presets.begin(), presets.end());
-        palettePluginChoices = alien::PluginBrowser::entriesFor(knownPlugins, pluginPanel.isBlocked);
+        palettePluginChoices = alien::PluginBrowser::entriesFor(pluginLibrary.knownPlugins, pluginPanel.isBlocked);
         const auto plugins = alien::palette::pluginPaletteEntries(palettePluginChoices);
         entries.insert(entries.end(), plugins.begin(), plugins.end());
         palette.setEntries(std::move(entries));
@@ -1396,9 +1371,9 @@ private:
         };
         controller.onDocumentRestored = [this] { restorePlugins(); refreshAll(); };
         controller.installedPluginVersion = [this](std::uint64_t instance, const juce::String& description) {
-            return pluginHost.installedVersion(instance, description, knownPlugins);
+            return pluginHost.installedVersion(instance, description, pluginLibrary.knownPlugins);
         };
-        controller.onPluginVersionChanges = [this] { refreshLibrary(); };
+        controller.onPluginVersionChanges = [this] { pluginLibrary.refreshLibrary(); };
         controller.onRackPluginsChanged = [this] { restorePlugins(false, true); };
         controller.onHistoryChanged = [this] { updateUndoState(); };
         controller.onRecordingFinished = [this](const alien::ProjectController::RecordingOutcome& outcome) {
@@ -2256,7 +2231,7 @@ private:
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Imported " + file.getFileName(),
                     "Some things changed or did not come across:\n\n" + shown.joinIntoString("\n"));
             };
-            controller.chooseForeignProject(knownPlugins.getTypes());
+            controller.chooseForeignProject(pluginLibrary.knownPlugins.getTypes());
         });
     }
     void openProjectPluginsOff() {
@@ -2795,7 +2770,7 @@ private:
         services.midiInputs = [this] { return devicesView.midi().connectedInputs(); };
         services.hostedEffects = [this] {
             std::vector<juce::PluginDescription> found;
-            for (const auto& d : knownPlugins.getTypes())
+            for (const auto& d : pluginLibrary.knownPlugins.getTypes())
                 if (!d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName) && !(pluginPanel.isBlocked && pluginPanel.isBlocked(d))) found.push_back(d);
             return found;
         };
@@ -3402,7 +3377,7 @@ private:
         auto project=std::make_shared<alien::SessionProjectData>(alien::toProjectData(assets));
         alien::WavExportOptions options;options.freezeTrack=track;options.toTick=controller.freezeEndTick(track);
         auto renderEngine=std::make_shared<ToneEngine>();renderEngine->prepare(48000);
-        auto renderHost=std::make_shared<alien::PluginHost>(*renderEngine->plugins,hostLogFile());
+        auto renderHost=std::make_shared<alien::PluginHost>(*renderEngine->plugins,alien::PluginLibraryCoordinator::hostLogFile());
         std::vector<alien::PluginRackState> racks(static_cast<std::size_t>(assets.trackCount()));
         racks[static_cast<std::size_t>(track)]=assets.tracks[static_cast<std::size_t>(track)].plugins;
         auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},48000);
@@ -3858,7 +3833,7 @@ private:
         auto renderEngine = std::make_shared<ToneEngine>();
         renderEngine->prepare(renderRate);
         // Kept until the export ends: a plugin that fails during the render is reported through it.
-        auto renderHost = std::make_shared<alien::PluginHost>(*renderEngine->plugins, hostLogFile());
+        auto renderHost = std::make_shared<alien::PluginHost>(*renderEngine->plugins, alien::PluginLibraryCoordinator::hostLogFile());
         auto exportRacks=pluginStates();
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
         const bool withMaster = !stems && !analyse && !consolidate;
@@ -4094,9 +4069,6 @@ private:
         timelineView.setStatus(error.isNotEmpty() ? error : "Could not add the consolidated audio.");
     }
 
-    static juce::File pluginListFile() {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio/Plugins.xml");
-    }
     // A Session track's index, maxSessionTracks for the master, or a return's or bus's rack index (PluginRuntime::returnIndex, busIndex).
 
     int pluginTarget() const {
@@ -4111,7 +4083,7 @@ private:
     // The scanned hosted instruments, in the order the Channel Rack lists them.
     std::vector<juce::PluginDescription> rackInstrumentChoices() const {
         std::vector<juce::PluginDescription> choices;
-        for (const auto& d : knownPlugins.getTypes())
+        for (const auto& d : pluginLibrary.knownPlugins.getTypes())
             if (d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName)) choices.push_back(d);
         return choices;
     }
@@ -4158,9 +4130,9 @@ private:
         const int t=pluginTarget();
         pluginPanel.refresh(names,alien::PluginRuntime::isBus(t)?d.buses[static_cast<std::size_t>(t-alien::PluginRuntime::busBase)].plugins
                                   :alien::PluginRuntime::isReturn(t)?d.returns[static_cast<std::size_t>(t-alien::PluginRuntime::returnBase)].plugins
-                                  :t==alien::maxSessionTracks?d.masterPlugins:d.tracks[static_cast<std::size_t>(t)].plugins,knownPlugins,busNames,returnNames);
+                                  :t==alien::maxSessionTracks?d.masterPlugins:d.tracks[static_cast<std::size_t>(t)].plugins,pluginLibrary.knownPlugins,busNames,returnNames);
         refreshFxDock();
-        refreshLibrary();
+        pluginLibrary.refreshLibrary();
     }
     int fxDockTarget() const {
         const auto& d = controller.document();
@@ -4281,7 +4253,7 @@ private:
         const auto identity = fxDockIdentity;
         juce::PopupMenu menu, stockMenu, pluginMenu;
         std::vector<juce::PluginDescription> descriptions;
-        for (const auto& entry : alien::PluginBrowser::entriesFor(knownPlugins, pluginPanel.isBlocked)) {
+        for (const auto& entry : alien::PluginBrowser::entriesFor(pluginLibrary.knownPlugins, pluginPanel.isBlocked)) {
             if (entry.instrument) continue;
             if (const auto description = browserChoice(entry.choice)) {
                 descriptions.push_back(*description);
@@ -4519,7 +4491,7 @@ private:
             const int stockIndex=choice-alien::PluginPanel::stockBase; if(stockIndex<0 || stockIndex>=static_cast<int>(alien::stock::catalog.size()))return std::nullopt;
             return alien::stock::describe(alien::stock::catalog[static_cast<std::size_t>(stockIndex)]);
         }
-        auto types=knownPlugins.getTypes(); const int index=choice-1; if(index<0 || index>=types.size())return std::nullopt;
+        auto types=pluginLibrary.knownPlugins.getTypes(); const int index=choice-1; if(index<0 || index>=types.size())return std::nullopt;
         return types[index];
     }
     // Instrument racks part 2 (T2-02): the chosen instrument as a new layer on the shown track, playing every key at full level.
@@ -4549,7 +4521,7 @@ private:
         }
         const auto target = controller.drumSliceTarget(track, pad);
         const auto& slots = controller.document().tracks[static_cast<std::size_t>(track)].plugins.padInserts;
-        const auto types = knownPlugins.getTypes();
+        const auto types = pluginLibrary.knownPlugins.getTypes();
         const auto safe = juce::Component::SafePointer<MainComponent>(this);
         const auto edit = [safe, target, track, pad](int slot, int action, std::optional<juce::PluginDescription> description = {}) {
             if (safe == nullptr || safe->projectBusy || !safe->controller.canEditMidiClips()
@@ -5641,67 +5613,6 @@ private:
             :"The effect is keyed by "+name+": it reacts to that sound as it plays.");
     }
 
-    // ---- plugin scanning -------------------------------------------------------------------------------
-    static juce::File hostLogFile() { return alien::DiagnosticLog::defaultFile("plugin-host.log"); }
-    static juce::File scanLogFile() { return alien::DiagnosticLog::defaultFile("plugin-scan.log"); }
-    static juce::File lastScanFile() { return alien::DiagnosticLog::defaultFile("plugin-scan-last.txt"); }
-
-    void handleScanCommand(alien::ScanCommand command) {
-        using C = alien::ScanCommand;
-        switch (command) {
-            case C::standardFolders: { alien::scan::ScanOptions o; o.folders = alien::scan::standardPluginFolders(); startScan(std::move(o)); break; }
-            case C::folder: chooseScanFolder(); break;
-            case C::singleFile: choosePluginScan(); break;
-            case C::retryFailed: {
-                alien::scan::ScanOptions o; o.retryFailed = true;
-                for (const auto& failed : scanDatabase.failures()) if (juce::File(failed.path).exists()) o.bundles.push_back(juce::File(failed.path));
-                if (o.bundles.empty()) { pluginPanel.setStatus("No plugin has failed to scan, so there is nothing to retry."); break; }
-                startScan(std::move(o)); break; }
-            case C::rescanAll: {
-                auto o = libraryScanOptions(); o.rescanUnchanged = true; o.retryFailed = true;
-                for (const auto& entry : scanDatabase.all()) if (juce::File(entry.path).exists()) o.bundles.push_back(juce::File(entry.path));
-                startScan(std::move(o)); break; }
-            case C::recheckBlocked: recheckBlockedPlugins(); break;
-            case C::toggleStartupScan:
-                blocklist.setScanAtStartup(pluginPanel.startupScanIsEnabled());
-                pluginPanel.setStatus(blocklist.scanAtStartup() ? "New and updated plugins will be found when Alien Studio starts, in the background."
-                                                                : "Plugins will only be scanned when you choose a scan.");
-                break;
-            case C::togglePreflight:
-                if (preflight) {
-                    preflight->setEnabled(pluginPanel.preflightIsEnabled());
-                    pluginPanel.setStatus(preflight->enabled() ? "Plugins will be tried out in a separate process the first time they are loaded."
-                                                               : "Plugins will be loaded without a safety check. A plugin that crashes while loading will end the session.");
-                }
-                break;
-            case C::toggleSandbox: {
-                pluginHost.sandboxEnabled = pluginPanel.sandboxIsEnabled();
-                pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
-                const bool haveWorker = pluginHost.sandboxWorker.existsAsFile();
-                if (pluginHost.sandboxEnabled && !haveWorker) {
-                    pluginPanel.setStatus("Out-of-process hosting needs AlienPluginWorker beside the app (it was not found).");
-                } else {
-                    pluginPanel.setStatus(pluginHost.sandboxEnabled
-                        ? "Third-party VST3 effects will load in a separate process. Instruments and stock devices stay in-process."
-                        : "Plugins load in-process again (faults are contained on the calling thread only).");
-                }
-                break;
-            }
-            case C::toggleSandboxInstruments: {
-                pluginHost.sandboxInstruments = pluginPanel.sandboxInstrumentsIsEnabled();
-                pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
-                if (pluginHost.sandboxInstruments && !pluginHost.sandboxWorker.existsAsFile())
-                    pluginPanel.setStatus("Out-of-process hosting needs AlienPluginWorker beside the app (it was not found).");
-                else
-                    pluginPanel.setStatus(pluginHost.sandboxInstruments
-                        ? "Third-party VST3 instruments will load in a separate process (stereo output only). Instruments already loaded stay as they are until reloaded."
-                        : "Instruments load in-process again.");
-                break;
-            }
-            case C::openScanLog: openDiagnosticFile(lastScanFile(), "No scan has been run yet."); break;
-            case C::openProblemLog: openDiagnosticFile(hostLogFile(), "No plugin problems have been logged."); break;
-        }
-    }
     // Help > User manual / What's New: the PDF the build put in Documentation beside the app, in the default
     // PDF viewer; without a local copy (or a viewer), the same file on GitHub in the browser.
     void openHelpDocument(alien::help::Document document) {
@@ -5714,249 +5625,6 @@ private:
             "The document was not found beside the app and the browser could not be opened.\n\n"
                 + alien::help::onlineUrl(document).toString(false), "OK", this);
     }
-    void openDiagnosticFile(const juce::File& file, const juce::String& missing) {
-        if (!file.existsAsFile()) { pluginPanel.setStatus(missing); return; }
-        if (!file.startAsProcess()) file.revealToUser();
-    }
-    void recheckBlockedPlugins() {
-        if (projectBusy || controller.isBusy() || !preflight) return;
-        const int n = preflight->forgetBlocked();
-        if (n == 0) { pluginPanel.setStatus("No plugin is blocked."); return; }
-        pluginPanel.setStatus("Checking " + juce::String(n) + " blocked plugin(s) again...");
-        snapshotPlugins(SnapshotReason::always);
-        restorePlugins(true);
-    }
-    // Lets a plugin blocked after a crash load again (index into the Blocked plugins list; -1: all of them),
-    // then reloads the project's plugins so it comes back where it was.
-    void allowBlockedPlugin(int index) {
-        if (projectBusy || controller.isBusy()) return;
-        const auto list = blocklist.blocked();
-        juce::String what;
-        if (index < 0) { if (blocklist.allowAll() == 0) return; what = "every blocked plugin"; }
-        else if (index < static_cast<int>(list.size()) && blocklist.allow(list[static_cast<std::size_t>(index)].path)) what = list[static_cast<std::size_t>(index)].name;
-        else return;
-        pluginPanel.setStatus("Allowed " + what + " to load again. If it crashes again it will be switched off and blocked again.");
-        snapshotPlugins(SnapshotReason::always);
-        restorePlugins(true);
-    }
-    // At startup, in the background: finds plugins installed or updated since the last scan. Files that are
-    // unchanged, or failed before and have not changed, are not loaded again, so this is quick when nothing is new.
-    void startupPluginScan() {
-        if (!blocklist.scanAtStartup() || scanning) return;
-        auto o = libraryScanOptions();
-        startupScanRunning = true;
-        startScan(std::move(o));
-    }
-    // ---- Plugin Library (PLUGMAN-01) -------------------------------------------------------------------
-    // What a whole scan searches: the standard folders and the user's own list. A listed folder that cannot be
-    // reached now (an unplugged or network drive) is passed as offline, so its plugins are kept, not pruned.
-    alien::scan::ScanOptions libraryScanOptions() const {
-        const auto roots = librarySettings.roots();
-        alien::scan::ScanOptions o; o.folders = roots.scan; o.offlineFolders = roots.offline;
-        return o;
-    }
-    // Every project plugin that is a VST3 file, as its saved description names it.
-    std::vector<alien::plugin_library::ProjectPlugin> projectPluginReferences() const {
-        std::vector<alien::plugin_library::ProjectPlugin> used;
-        const auto add = [&](const alien::PluginState& p) {
-            if (p.descriptionXml.isEmpty()) return;
-            if (auto xml = juce::parseXML(p.descriptionXml)) {
-                juce::PluginDescription d;
-                if (d.loadFromXml(*xml)) used.push_back({d.name, d.pluginFormatName, d.fileOrIdentifier});
-            }
-        };
-        const auto addRack = [&](const alien::PluginRackState& r) {
-            add(r.instrument);
-            for (const auto& e : r.effects) add(e);
-            for (const auto& l : r.layers) { add(l.instrument); for (const auto& e : l.effects) add(e); }
-            for (const auto& m : r.midiEffect) add(m);
-        };
-        const auto& d = controller.document();
-        for (const auto& t : d.tracks) addRack(t.plugins);
-        addRack(d.masterPlugins);
-        for (const auto& b : d.buses) if (b.used) addRack(b.plugins);
-        for (const auto& r : d.returns) if (r.used) addRack(r.plugins);
-        return used;
-    }
-    // Rebuilds the Plugin Library's rows. Only while it is open: it checks each listed file exists.
-    void refreshLibrary() {
-        if (!pluginPanel.libraryShown()) return;
-        const auto roots = librarySettings.roots();
-        std::vector<juce::File> where = roots.scan;
-        for (const auto& f : roots.offline) where.push_back(f);
-        for (const auto& f : librarySettings.folders()) where.push_back(juce::File(f.path));
-        for (const auto& f : alien::scan::standardPluginFolders()) where.push_back(f);
-        auto rows = alien::plugin_library::build(knownPlugins, scanDatabase, blocklist.blocked(), where);
-        auto missing = alien::plugin_library::missingFromLibrary(projectPluginReferences(), rows);
-        pluginPanel.libraryView().setData(std::move(rows), librarySettings.folders(), librarySettings.includeStandard(), std::move(missing),
-                                          controller.pluginVersionChanges());
-    }
-    void savePluginLists() {
-        if (auto xml = knownPlugins.createXml()) { pluginListFile().getParentDirectory().createDirectory(); xml->writeTo(pluginListFile()); }
-        scanDatabase.save(alien::scan::ScanDatabase::defaultFile());
-    }
-    void wirePluginLibrary() {
-        auto& view = pluginPanel.libraryView();
-        pluginPanel.onLibraryOpened = [this] { refreshLibrary(); };
-        view.onAddFolder = [this] { chooseLibraryFolder(); };
-        view.onRemoveFolder = [this](const juce::String& path) {
-            if (librarySettings.removeFolder(path)) pluginPanel.setStatus("Stopped searching " + path + ". Plugins already found there stay in the list until their files are gone.");
-            refreshLibrary();
-        };
-        view.onSetFolderEnabled = [this](const juce::String& path, bool on) { librarySettings.setEnabled(path, on); refreshLibrary(); };
-        view.onSetIncludeStandard = [this](bool on) { librarySettings.setIncludeStandard(on); refreshLibrary(); };
-        view.onScanFolders = [this] {
-            if (scanning) return;
-            auto o = libraryScanOptions();
-            if (o.folders.empty()) { pluginPanel.setStatus("There are no folders to search. Add a folder, or turn on the standard plugin folders."); return; }
-            startScan(std::move(o));
-        };
-        view.onReveal = [](const juce::String& path) {
-            const juce::File f(path);
-            if (f.exists()) f.revealToUser(); else if (f.getParentDirectory().isDirectory()) f.getParentDirectory().revealToUser();
-        };
-        view.onRescan = [this](const juce::String& path) {
-            if (scanning || projectBusy || controller.isBusy()) return;
-            alien::scan::ScanOptions o; o.bundles.push_back(juce::File(path)); o.retryFailed = true; o.rescanUnchanged = true;
-            startScan(std::move(o));
-        };
-        view.onAllow = [this](const juce::String& path) {
-            const auto list = blocklist.blocked();
-            for (std::size_t i = 0; i < list.size(); ++i)
-                if (juce::File(list[i].path) == juce::File(path)) { allowBlockedPlugin(static_cast<int>(i)); break; }
-            refreshLibrary();
-        };
-        view.onRemoveEntry = [this](const juce::String& path) {
-            if (scanning) return;
-            const juce::File file(path);
-            const auto types = knownPlugins.getTypes();
-            for (int i = 0; i < types.size(); ++i) if (juce::File(types.getReference(i).fileOrIdentifier) == file) knownPlugins.removeType(types.getReference(i));
-            scanDatabase.erase(file);
-            savePluginLists();
-            refreshPlugins();
-            refreshLibrary();
-            pluginPanel.setStatus("Removed " + file.getFileName() + " from the list. A scan adds it back if the file is still in a searched folder.");
-        };
-    }
-    // Library > Add folder: remembered, then searched at once.
-    void chooseLibraryFolder() {
-        if (projectBusy || controller.isBusy() || scanning) return;
-        pluginChooser = std::make_unique<juce::FileChooser>("Choose a folder to search for plugins (subfolders are included)", juce::File{});
-        juce::Component::SafePointer<MainComponent> safe(this);
-        pluginChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [safe](const juce::FileChooser& chooser) {
-                if (!safe || chooser.getResult() == juce::File{}) return;
-                const auto folder = chooser.getResult();
-                if (alien::PluginLibrarySettings::isDriveRoot(folder)) {
-                    safe->pluginPanel.setStatus("Choose the folder your plugins are in, not a whole drive. Searching a drive can take a very long time.");
-                    return;
-                }
-                if (!safe->librarySettings.addFolder(folder)) { safe->pluginPanel.setStatus(folder.getFullPathName() + " is already in the list."); return; }
-                safe->refreshLibrary();
-                alien::scan::ScanOptions o; o.folders.push_back(folder);
-                safe->startScan(std::move(o));
-            });
-    }
-    void chooseScanFolder() {
-        if(projectBusy || controller.isBusy() || scanning)return;
-        pluginChooser=std::make_unique<juce::FileChooser>("Choose a folder to search for plugins (subfolders are included)",juce::File{});
-        juce::Component::SafePointer<MainComponent> safe(this);
-        pluginChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,
-            [safe](const juce::FileChooser& chooser){
-                if(!safe||chooser.getResult()==juce::File{})return;
-                alien::scan::ScanOptions o; o.folders.push_back(chooser.getResult()); safe->startScan(std::move(o));
-            });
-    }
-    void choosePluginScan() {
-        if(projectBusy || controller.isBusy() || scanning)return;
-        const auto filter = alien::audioUnitHostingEnabled() ? juce::String("*.vst3;*.component") : juce::String("*.vst3");
-        pluginChooser=std::make_unique<juce::FileChooser>("Select a plugin to scan",juce::File{},filter);
-        juce::Component::SafePointer<MainComponent> safe(this);
-        pluginChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectDirectories,
-            [safe](const juce::FileChooser& chooser){
-                if(!safe||chooser.getResult()==juce::File{})return;
-                const auto bundle=chooser.getResult();
-                if(!alien::scan::isHostedBundleName(bundle)){
-                    safe->pluginPanel.setStatus(alien::audioUnitHostingEnabled()
-                        ? "Choose a .vst3 or .component plugin, or use Scan a folder to search a folder."
-                        : "Choose a .vst3 plugin, or use Scan a folder to search a folder.");
-                    return;
-                }
-                // Asked for by name, so it is tried even if it failed before and has not changed.
-                alien::scan::ScanOptions o; o.bundles.push_back(bundle); o.retryFailed=true; o.rescanUnchanged=true; safe->startScan(std::move(o));
-            });
-    }
-    // A scan runs on its own thread so the project stays usable. It works on copies of the plugin list and the
-    // scan database, saves both after every file (so a crash of the whole application loses nothing), and
-    // hands the result back here when it ends.
-    struct ScanSession {
-        alien::scan::ScanDatabase database;
-        juce::KnownPluginList known;
-        std::atomic<bool> refreshQueued{false};
-    };
-    void startScan(alien::scan::ScanOptions options) {
-        if (scanning) return;
-        options.executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-        if (auto* app = juce::JUCEApplication::getInstance()) options.appVersion = app->getApplicationVersion();
-        scanning = true; pluginPanel.setScanning(true);
-        pluginPanel.setStatus("Scanning for VST3 plugins. Each file is loaded in a separate process, so a plugin that crashes or hangs is recorded and skipped.");
-        scanCancel = std::make_shared<std::atomic<bool>>(false);
-        auto session = std::make_shared<ScanSession>();
-        session->database = scanDatabase;
-        if (auto xml = knownPlugins.createXml()) session->known.recreateFromXml(*xml);
-        auto cancel = scanCancel;
-        juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, session, cancel, options] {
-            alien::DiagnosticLog log(scanLogFile(), 4 * 1024 * 1024);
-            alien::scan::ScanHooks hooks;
-            hooks.progress = [safe](int done, int total, const juce::String& current) {
-                if (current.isEmpty()) return;
-                const auto text = "Scanning " + juce::String(done + 1) + " of " + juce::String(total) + ": " + current + "\nCancel scan stops after the current file.";
-                juce::MessageManager::callAsync([safe, text] { if (safe) safe->pluginPanel.setStatus(text); });
-            };
-            hooks.checkpoint = [safe, session] {
-                session->database.save(alien::scan::ScanDatabase::defaultFile());
-                std::shared_ptr<juce::XmlElement> xml = session->known.createXml();
-                if (xml) { pluginListFile().getParentDirectory().createDirectory(); xml->writeTo(pluginListFile()); }
-                if (!session->refreshQueued.exchange(true))
-                    juce::MessageManager::callAsync([safe, session, xml] {
-                        session->refreshQueued = false;
-                        if (!safe) return;
-                        if (xml) safe->knownPlugins.recreateFromXml(*xml);
-                        safe->refreshPlugins();
-                    });
-            };
-            auto report = std::make_shared<alien::scan::ScanReport>(alien::scan::runScan(options, session->database, session->known, &alien::scan::runChildProcess, log, *cancel, hooks));
-            lastScanFile().getParentDirectory().createDirectory();
-            lastScanFile().replaceWithText(report->fullText());
-            juce::MessageManager::callAsync([safe, session, report] { if (safe) safe->finishScan(*session, *report); });
-            return juce::ThreadPoolJob::jobHasFinished;
-        };
-        scanPool.addJob(std::move(job));
-    }
-    void finishScan(ScanSession& session, const alien::scan::ScanReport& report) {
-        scanning = false; scanCancel.reset(); pluginPanel.setScanning(false);
-        scanDatabase = session.database;
-        if (auto xml = session.known.createXml()) knownPlugins.recreateFromXml(*xml);
-        // Kept for continuity with earlier versions: a plain list of files that failed to scan.
-        auto failures = pluginListFile().getSiblingFile("PluginScanFailures.txt");
-        for (const auto& b : report.bundles)
-            if (b.action == alien::scan::BundleReport::Action::scanned && b.status != alien::scan::Status::ok && b.status != alien::scan::Status::couldNotStart) {
-                failures.getParentDirectory().createDirectory(); failures.appendText(b.bundle.getFullPathName() + "\n");
-            }
-        refreshPlugins();
-        const bool quiet = std::exchange(startupScanRunning, false) && report.pluginsAdded == 0 && report.pluginsRemoved == 0 && !report.cancelled;
-        int newFailures = 0;
-        for (const auto& b : report.bundles) newFailures += b.action == alien::scan::BundleReport::Action::scanned && b.status != alien::scan::Status::ok;
-        if (quiet && newFailures == 0) {
-            pluginPanel.setStatus("Plugin list is up to date: " + juce::String(static_cast<int>(report.bundles.size())) + " plugin file(s) checked at startup.");
-            return;
-        }
-        auto text = report.summary();
-        if (report.failedCount() > 0) text += "\nScan plugins > Show the last scan log lists each file that failed and why. Retry plugins that failed tries them again.";
-        pluginPanel.setStatus(text);
-    }
-
     // Members (order matters: construction top to bottom) -------------------
     alien::ui::StudioLookAndFeel studioLookAndFeel;
     juce::TooltipWindow tooltipWindow{this, 650};
@@ -5984,14 +5652,7 @@ private:
     alien::PluginHost pluginHost{*engine.plugins, alien::DiagnosticLog::defaultFile("plugin-host.log")};
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;
-    juce::KnownPluginList knownPlugins;
-    alien::scan::ScanDatabase scanDatabase;       // what has been scanned, and what happened to each file
-    alien::PluginBlocklist blocklist{alien::PluginBlocklist::defaultFile()};   // plugins that crashed while hosted
-    alien::PluginLibrarySettings librarySettings{alien::PluginLibrarySettings::defaultFile()};   // folders searched for plugins (PLUGMAN-01)
-    bool startupScanRunning{};
-    std::unique_ptr<alien::Preflight> preflight;  // the safety check before a plugin is loaded into a project
-    bool scanning{};
-    std::shared_ptr<std::atomic<bool>> scanCancel;
+    alien::PluginLibraryCoordinator pluginLibrary{pluginPanel, pluginHost, controller};   // UISCALE-08: known plug-ins, scans, blocklist
     std::vector<int> loadedFrozen;
     std::vector<alien::InstrumentAuxRoute> loadedAuxRoutes;
     std::vector<std::pair<juce::String,std::uint64_t>> loadedRackPlugins;   // the rack instruments the host last loaded
@@ -6000,7 +5661,7 @@ private:
     alien::ReturnRacks loadedReturns;
     alien::BusRacks loadedBuses;
 
-    std::unique_ptr<juce::FileChooser> pluginChooser, relinkChooser;
+    std::unique_ptr<juce::FileChooser> relinkChooser;
     std::unique_ptr<juce::FileChooser> impulseChooser;
     std::unique_ptr<juce::FileChooser> tuningChooser;   // MIDI-09
     std::uint64_t impulseRequest{};
@@ -6093,7 +5754,6 @@ private:
     std::atomic<std::int64_t> deviceDropouts{0};   // the device's dropout count, for the export's worker to read
     bool realtimeExport{};   // the Song is playing for a real-time export: the transport is not the user's
     juce::ThreadPool audioWorkPool{1};
-    juce::ThreadPool scanPool{1};   // plugin scans can take minutes; they must not queue behind audio-tool jobs
     bool dockingAll{};
     // Destroy windows/wrappers before the original editors, typing router and controller.
     alien::views::Registry<alien::DetachableView> viewRegistry;   // by id; points into detachableViews
