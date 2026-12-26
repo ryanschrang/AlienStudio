@@ -1,0 +1,3 @@
+# Debris Field: a Field Station look for struck sounds in the built-in synth's Edit synth window (no project or preset format change, no change to the sound).
+checklist-id: FX-02
+checklist: With the Field Station look on, Edit synth opens a struck sound as Debris Field: four pieces of wreckage choose the material, and a screen shows the tones it rings at with their pitch, loudness and ring time (SongFlowTests compare every tone's pitch, level and fading with the sound the synth makes, for each material, for soft and hard strikes and with the filter, and check that a click on a piece, the Material list and the arrow keys choose the same thing, that every knob keeps its name, range and curve, the lettering at the largest and smallest window size, and the themes).
