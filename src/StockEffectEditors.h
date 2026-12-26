@@ -6,6 +6,7 @@
 #include "BlurryEvidenceSkin.h"
 #include "ErraticFlightSkin.h"
 #include "GoldenRecordSkin.h"
+#include "FirstContactSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SilencersSkin.h"
@@ -1761,6 +1762,53 @@ public:
     }
 };
 
+// The Vocoder's Field Station face (FirstContactSkin.h): the bands it listens in, the bands it lets through, and how a band's level follows a note.
+class FirstContactEditor final : public StationEditor {
+public:
+    explicit FirstContactEditor(VocoderEffect& e) : StationEditor(e, firstcontact::lamp) {
+        for (auto [id, name] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {vocoder::bands, "Bands"}, {vocoder::rangeLo, "Range Lo"}, {vocoder::rangeHi, "Range Hi"}, {vocoder::formant, "Formant"}, {vocoder::attack, "Attack"},
+                 {vocoder::release, "Release"}, {vocoder::depth, "Depth"}, {vocoder::mix, "Mix"}, {vocoder::output, "Output"}})
+            addStationKnob(id, name);
+        followSettings();
+        finishSetup();
+    }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { firstcontact::paintStill(still, effect.getName()); });
+        firstcontact::paintLive(g, board, shown, bank, trace);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t i = 0; i < knobs.size(); ++i) placeKnob(i, 34.0f + 126.0f * static_cast<float>(i), 492.0f, 116.0f, 142.0f, 20.0f);
+    }
+    void tick() override { followSettings(); followTheme(); }
+    const firstcontact::Settings& settings() const noexcept { return shown; }
+private:
+    void followSettings() {
+        namespace skin = firstcontact;
+        const auto now = [this](const char* id) { return static_cast<double>(plainValue(*effect.parameters.getParameter(id))); };
+        // Bands as the effect takes it: the part after the point is dropped.
+        const skin::Settings settings{static_cast<int>(now(vocoder::bands)), now(vocoder::depth), now(vocoder::formant), now(vocoder::attack), now(vocoder::release),
+                                      now(vocoder::rangeLo), now(vocoder::rangeHi), now(vocoder::mix), now(vocoder::output)};
+        const double rate = effect.getSampleRate() > 0.0 ? effect.getSampleRate() : 48000.0;
+        if (skin::same(settings, shown) && rate == shownRate) return;
+        if (settings.attackMs != shown.attackMs || settings.releaseMs != shown.releaseMs) {
+            trace = skin::Trace(settings.attackMs, settings.releaseMs);
+            redraw(skin::traceDisplay);
+        }
+        if (skin::share(settings) != skin::share(shown)) redraw(skin::readout);
+        if (settings.formant != shown.formant) redraw({40.0f, 660.0f, 520.0f, 36.0f});
+        shown = settings;
+        shownRate = rate;
+        bank = skin::bankFor(shown, rate);
+        redraw(skin::display);
+    }
+    firstcontact::Settings shown;
+    double shownRate{48000.0};
+    firstcontact::Bank bank{firstcontact::bankFor(shown, shownRate)};
+    firstcontact::Trace trace{shown.attackMs, shown.releaseMs};
+};
+
 // ---- Denoise -----------------------------------------------------------------------
 
 class DenoiseEditor final : public EffectEditor {
@@ -2104,7 +2152,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     }
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
     if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
-    if (id == catalog[33].id) return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    if (id == catalog[33].id) {
+        if (ui::stationFaces) return new FirstContactEditor(static_cast<VocoderEffect&>(effect));
+        return new VocoderEditor(static_cast<VocoderEffect&>(effect));
+    }
     if (id == catalog[34].id) return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;

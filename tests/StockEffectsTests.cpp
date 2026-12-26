@@ -2728,6 +2728,273 @@ static void goldenRecordWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// First Contact shows the Vocoder's own bands: where it listens, where it answers, how much of the sound is vocoded
+// and how one band's level follows a note.
+static std::unique_ptr<stock::Effect> vocoderWith(const stock::firstcontact::Settings& s, double bands = -1.0) {
+    auto e = stock::create("vocoder");
+    e->getBus(true, 1)->enable(true);
+    e->setRateAndBufferSizeDetails(rate, 512);
+    e->prepareToPlay(rate, 512);
+    namespace id = stock::vocoder;
+    setParam(*e, id::bands, bands > 0.0 ? bands : s.bands); setParam(*e, id::depth, s.depth); setParam(*e, id::formant, s.formant);
+    setParam(*e, id::attack, s.attackMs); setParam(*e, id::release, s.releaseMs); setParam(*e, id::rangeLo, s.rangeLo);
+    setParam(*e, id::rangeHi, s.rangeHi); setParam(*e, id::mix, s.mix); setParam(*e, id::output, s.outputDb);
+    return e;
+}
+// Runs a sound through the Vocoder with `voice` on its sidechain input.
+static void processKeyed(juce::AudioProcessor& e, std::vector<float>& l, std::vector<float>& r, std::vector<float> voice, int block = 512) {
+    juce::MidiBuffer midi;
+    auto voiceRight = voice;
+    for (std::size_t pos = 0; pos < l.size(); pos += static_cast<std::size_t>(block)) {
+        const int n = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(block), l.size() - pos));
+        float* ptrs[]{l.data() + pos, r.data() + pos, voice.data() + pos, voiceRight.data() + pos};
+        juce::AudioBuffer<float> view(ptrs, 4, n);
+        e.processBlock(view, midi);
+    }
+}
+
+static void firstContactTests() {
+    namespace skin = stock::firstcontact;
+    const auto named = [](const skin::Settings& s) { return " (" + std::to_string(s.bands) + " bands, formant " + std::to_string(s.formant) + ", " + std::to_string(s.rangeLo) + " to " + std::to_string(s.rangeHi) + " Hz)"; };
+    // How loud a steady tone comes out when the voice on the sidechain is another steady tone.
+    const auto answer = [](const skin::Settings& s, double toneHz, double voiceHz) {
+        auto e = vocoderWith(s);
+        auto l = sine(toneHz, 0.5, 24000), r = l;
+        processKeyed(*e, l, r, sine(voiceHz, 0.5, 24000));
+        return peak(l, 12000, 24000);
+    };
+
+    // The lights are joined as the effect joins its bands: a voice at a top light opens the band at the bottom light under its line.
+    for (const double formant : {0.0, 6.0, -6.0, 3.0}) {
+        const skin::Settings s{32, 1, formant, 5, 30, 80, 12000, 1, 0};
+        const auto bank = skin::bankFor(s, rate);
+        check(bank.count == 32, "one pair of lights for each band");
+        for (const int band : {9, 16, 22}) {
+            const auto b = static_cast<std::size_t>(band);
+            const double joined = answer(s, bank.answers[b], bank.listens[b]);
+            const double sixAway = answer(s, bank.answers[b], bank.listens[b + 6]), sixBelow = answer(s, bank.answers[b], bank.listens[b - 6]);
+            check(joined > 0.1 && joined > 5.0 * sixAway && joined > 5.0 * sixBelow,
+                  "a voice at a top light opens the band joined to it, and not one six bands away" + named(s) + ": " + std::to_string(joined) + " against " + std::to_string(sixAway) + " and " + std::to_string(sixBelow));
+            if (formant != 0.0) {
+                const double unshifted = answer(s, bank.answers[b], bank.answers[b]);
+                check(joined > 3.0 * unshifted, "with Formant turned, a voice at the band's own pitch no longer opens it" + named(s) + ": " + std::to_string(joined) + " against " + std::to_string(unshifted));
+            }
+            else checkNear(bank.listens[b], bank.answers[b], 1e-9, "with Formant at 0 the lines are upright");
+        }
+        checkNear(std::log(bank.listens[10] / bank.answers[10]) / bank.step, skin::shiftBands(s), 1e-9, "the lines lean by half a band for each step of Formant");
+    }
+    // The bottom lights are between Range Lo and Range Hi, evenly spaced by pitch, and the sound outside them is not let through.
+    for (const auto& s : {skin::Settings{8, 1, 0, 5, 30, 500, 2000, 1, 0}, skin::Settings{4, 1, 0, 5, 30, 80, 12000, 1, 0}, skin::Settings{32, 1, 0, 5, 30, 20, 20000, 1, 0}, skin::Settings{17, 1, 0, 5, 30, 2000, 500, 1, 0}}) {
+        const auto bank = skin::bankFor(s, rate);
+        const auto used = skin::taken(s);
+        bool inside = true, even = true;
+        for (int b = 0; b < bank.count; ++b) {
+            const auto i = static_cast<std::size_t>(b);
+            inside = inside && bank.answers[i] > used.rangeLo && bank.answers[i] < used.rangeHi;
+            if (b > 0) even = even && std::abs(std::log(bank.answers[i] / bank.answers[i - 1]) - bank.step) < 1e-9;
+        }
+        check(bank.count == s.bands && inside && even, "the bottom lights are spread evenly between the two ends of the range" + named(s));
+        checkNear(bank.step * bank.count, std::log(used.rangeHi / used.rangeLo), 1e-9, "and together they cover it");
+    }
+    check(skin::taken({16, 1, 0, 5, 30, 2000, 500, 1, 0}).rangeHi == 4000.0, "a range that ends below its start is taken as one octave, as the effect takes it");
+    {
+        const skin::Settings s{8, 1, 0, 5, 30, 500, 2000, 1, 0};
+        const auto bank = skin::bankFor(s, rate);
+        const auto alone = [&](double hz) { auto e = vocoderWith(s); auto l = sine(hz, 0.5, 24000), r = l; process(*e, l, r); return peak(l, 12000, 24000); };
+        const double inRange = alone(bank.answers[3]), farAbove = alone(12000.0), farBelow = alone(40.0);
+        check(inRange > 5.0 * farAbove && inRange > 5.0 * farBelow, "a tone at a bottom light comes through and tones far outside the range do not: " + std::to_string(inRange) + ", " + std::to_string(farAbove) + ", " + std::to_string(farBelow));
+    }
+    {   // The top lights stop where the effect's filters stop.
+        const auto high = skin::bankFor({16, 1, 24, 5, 30, 2000, 20000, 1, 0}, 44100.0), low = skin::bankFor({16, 1, -24, 5, 30, 20, 500, 1, 0}, 44100.0);
+        check(*std::max_element(high.listens.begin(), high.listens.begin() + 16) <= 0.45 * 44100.0 + 1e-9 && *std::min_element(low.listens.begin(), low.listens.begin() + 16) >= 10.0, "no top light is past what the effect can listen to");
+        check(skin::xFor(5.0) == skin::xFor(skin::axisLow) && skin::xFor(90000.0) == skin::xFor(skin::axisHigh) && skin::xFor(100.0) < skin::xFor(1000.0), "a light never leaves the scale");
+        checkNear(skin::xFor(1000.0) - skin::xFor(100.0), skin::xFor(10000.0) - skin::xFor(1000.0), 1e-3, "the scale is even by pitch");
+    }
+    {   // Bands between two whole numbers: the effect drops the part after the point, and so does the picture's owner.
+        const skin::Settings s{11, 1, 0, 5, 30, 80, 12000, 1, 0};
+        auto between = vocoderWith(s, 11.6), whole = vocoderWith(s, 11.3), more = vocoderWith(s, 12.4);
+        auto a = noise(8000, 0.5), a2 = a, b = a, b2 = a, c = a, c2 = a;
+        process(*between, a, a2); process(*whole, b, b2); process(*more, c, c2);
+        check(a == b && a != c, "11.6 bands sound as 11");
+    }
+
+    // How much of the sound is the vocoded one: Mix times Depth.
+    {
+        const auto through = [](double mix, double depth) {
+            auto e = vocoderWith({16, depth, 0, 5, 30, 80, 12000, mix, 0});
+            auto l = noise(12000, 0.5), r = l;
+            process(*e, l, r);
+            return l;
+        };
+        const auto half = through(1.0, 0.5), halfToo = through(0.5, 1.0), none = through(0.0, 1.0), noneToo = through(1.0, 0.0), all = through(1.0, 1.0);
+        const auto dry = noise(12000, 0.5);
+        double worst = 0, unlike = 0, untouched = 0;
+        for (std::size_t i = 0; i < half.size(); ++i) {
+            worst = std::max(worst, static_cast<double>(std::abs(half[i] - halfToo[i])));
+            unlike = std::max(unlike, static_cast<double>(std::abs(half[i] - all[i])));
+            untouched = std::max({untouched, static_cast<double>(std::abs(none[i] - dry[i])), static_cast<double>(std::abs(noneToo[i] - dry[i]))});
+        }
+        checkNear(worst, 0.0, 1e-6, "Mix 100 % with Depth 50 % sounds as Mix 50 % with Depth 100 %");
+        check(unlike > 0.01, "...and not as all of it");
+        checkNear(untouched, 0.0, 1e-6, "with either at 0 the sound is left as it was");
+        checkNear(skin::share({16, 0.5, 0, 5, 30, 80, 12000, 1, 0}), 0.5, 1e-12, "the share shown is Mix times Depth");
+        checkNear(skin::share({16, 1, 0, 5, 30, 80, 12000, 0.5, 0}), 0.5, 1e-12, "whichever of the two is turned down");
+        check(skin::shareText({16, 0.5, 0, 5, 30, 80, 12000, 0.5, 0}) == "25 %" && skin::shareText({16, 1, 0, 5, 30, 80, 12000, 1, 0}) == "100 %" && skin::shareText({16, 0, 0, 5, 30, 80, 12000, 1, 0}) == "0 %", "the share reads as a percentage");
+    }
+
+    // The trace: how the level of a band follows a note a tenth of a second long, as the effect's own level does.
+    for (const auto& [attack, release] : std::initializer_list<std::pair<double, double>>{{5.0, 30.0}, {50.0, 200.0}, {1.0, 10.0}, {20.0, 100.0}}) {
+        const skin::Trace trace(attack, release);
+        const int perMs = static_cast<int>(rate / 1000.0), lead = 100, total = lead + skin::Trace::points;
+        auto e = vocoderWith({4, 1, 0, attack, release, 80, 12000, 1, 0});
+        auto l = sine(1000.0, 0.5, total * perMs), r = l;
+        auto voice = sine(1000.0, 1.0, total * perMs);
+        for (int i = 0; i < total * perMs; ++i) if (i < lead * perMs || i >= (lead + skin::Trace::noteMs) * perMs) voice[static_cast<std::size_t>(i)] = 0.0f;
+        processKeyed(*e, l, r, voice);
+        std::array<double, skin::Trace::points> heard{};
+        for (int ms = 0; ms < skin::Trace::points; ++ms)
+            for (int i = 0; i < perMs; ++i) heard[static_cast<std::size_t>(ms)] += std::abs(l[static_cast<std::size_t>((lead + ms) * perMs + i)]);
+        const double loudest = *std::max_element(heard.begin(), heard.end()), highest = *std::max_element(trace.level.begin(), trace.level.end());
+        double worst = 0;
+        for (std::size_t ms = 0; ms < heard.size(); ++ms) worst = std::max(worst, std::abs(heard[ms] / loudest - trace.level[ms] / highest));
+        const auto with = " (attack " + std::to_string(attack) + " ms, release " + std::to_string(release) + " ms)";
+        // What is heard is the level times a tone, so with a short Release its ripple moves the measurement a little.
+        check(loudest > 0.0 && worst < 0.1, "the trace is the level the Vocoder gives a band" + with + ": off by " + std::to_string(worst));
+        check(highest > 0.3f && highest <= 1.0f, "the trace stays on its screen" + with);
+        const auto at = [&](int ms) { return static_cast<double>(trace.level[static_cast<std::size_t>(ms)]); };
+        check(at(skin::Trace::noteMs - 1) > at(2) && at(skin::Trace::points - 1) < at(skin::Trace::noteMs - 1), "it rises while the note lasts and falls after it" + with);
+        if (release <= 100.0) checkNear(at(skin::Trace::noteMs + juce::roundToInt(release)) / at(skin::Trace::noteMs), std::exp(-1.0), 0.03, "after Release it is down to about a third" + with);
+    }
+    check(skin::Trace(0.1, 1.0).level[skin::Trace::noteMs + 30] < 0.001f && skin::Trace(50.0, 200.0).level[skin::Trace::noteMs + 30] > 0.2f, "a short Release lets go sooner");
+    check(skin::Trace(1.0, 30.0).level[10] > skin::Trace(50.0, 30.0).level[10] + 0.2f, "a short Attack catches the note sooner");
+
+    check(skin::shiftText(0.0) == "as it is" && skin::shiftText(2.0) == "1 band higher" && skin::shiftText(-2.0) == "1 band lower" && skin::shiftText(7.0) == "3.5 bands higher"
+              && skin::shiftText(-24.0) == "12 bands lower" && skin::shiftText(0.04) == "as it is", "the line at the foot says how far the lines lean");
+
+    for (const float scale : {0.6f, 1.0f}) {
+        const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+        for (int percent = 0; percent <= 100; ++percent)
+            check(width(juce::String(percent) + " %", skin::shareSize, true, 0.0f) <= skin::shareArea.getWidth() * scale, "the share is shown whole");
+        check(width(skin::shareWord, skin::wordSize) <= skin::shareWordArea.getWidth() * scale, "...and its name");
+        for (const auto* line : skin::hint) check(width(line, skin::hintSize, false, 0.02f) <= skin::hintArea.getWidth() * scale, std::string("the hint is shown whole: ") + line);
+        for (const auto& [word, area] : skin::words) check(width(word, skin::wordSize) <= area.getWidth() * scale, std::string("a word on a screen is shown whole: ") + word);
+        for (const auto& mark : skin::marks) check(width(mark.second, skin::markSize, false, 0.02f) <= skin::markWidth * scale, std::string("a mark on the scale is shown whole: ") + mark.second);
+        for (const double formant : {-24.0, -23.9, -1.0, 0.0, 7.0, 23.9, 24.0})
+            check(width(skin::note.toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::shiftText(formant), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole");
+    }
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        check(ui::contrastRatio(skin::light(), stock::station::screen()) >= 4.5, std::string("the bottom lights are clear on the screen: ") + name);
+        check(ui::contrastRatio(skin::cool(), stock::station::screen()) >= 4.5, std::string("...and the top ones: ") + name);
+        check(ui::contrastRatio(skin::figures(), skin::earth()) >= 4.5 && ui::contrastRatio(skin::figures(), stock::station::screen()) >= 4.5, std::string("the words and the scale can be read on the sky and on the ground: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("...and the lamp's colour on the metal: ") + name);
+        check(ui::contrastRatio(skin::panel(0.0f), stock::station::screen()) >= 1.3 && ui::relativeLuminance(skin::panel(1.0f)) > ui::relativeLuminance(skin::panel(0.5f)) + 0.01
+                  && ui::relativeLuminance(skin::panel(0.5f)) > ui::relativeLuminance(skin::panel(0.0f)) + 0.01, std::string("a bottom light can be seen when it is out, and is brighter the bigger the share: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void firstContactWindowTests() {
+    namespace skin = stock::firstcontact;
+    namespace id = stock::vocoder;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("vocoder");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::VocoderEditor*>(standard.get()) != nullptr, "the Vocoder's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::FirstContactEditor*>(editor.get());
+    check(panel != nullptr, "First Contact opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == static_cast<std::size_t>(e->getParameters().size()) && panel->knobCount() == 9, "every Vocoder setting has a knob");
+    for (const auto& [param, value] : std::initializer_list<std::pair<const char*, double>>{{id::bands, 11.6}, {id::depth, 0.8}, {id::formant, -7.0}, {id::attack, 12.0}, {id::release, 80.0}, {id::rangeLo, 200.0}, {id::rangeHi, 5000.0}, {id::mix, 0.5}, {id::output, -6.0}})
+        setParam(*e, param, value);
+    panel->refreshFromParameters();
+    {
+        juce::StringArray shown, wanted;
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) shown.add(panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()));
+        for (auto* p : e->getParameters()) wanted.add(p->getCurrentValueAsText());
+        shown.sort(false); wanted.sort(false);
+        check(shown == wanted && shown.contains("11 bands"), "the values read as in the standard window: " + shown.joinIntoString(", ").toStdString());
+    }
+    check(panel->settings().bands == 11 && std::abs(panel->settings().formant + 7.0) < 1e-3 && std::abs(panel->settings().rangeLo - 200.0) < 1e-2, "the picture is drawn from the effect's own settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k)
+            for (const auto& screen : {skin::display, skin::traceDisplay, skin::hintArea, skin::readout})
+                check(!panel->knob(k).getBounds().toFloat().intersects(screen * scale), "no knob covers a screen, the share or the hint");
+    }
+    panel->setSize(1200, 720);
+
+    // The picture follows the controls, also when automation moves them.
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    for (auto [param, value, name, lights, trace, share] : std::initializer_list<std::tuple<const char*, float, const char*, bool, bool, bool>>{
+             {id::bands, 24.0f, "Bands", true, false, false}, {id::formant, 5.0f, "Formant", true, false, false}, {id::rangeLo, 60.0f, "Range Lo", true, false, false},
+             {id::rangeHi, 9000.0f, "Range Hi", true, false, false}, {id::attack, 40.0f, "Attack", false, true, false}, {id::release, 150.0f, "Release", false, true, false},
+             {id::depth, 0.3f, "Depth", true, false, true}, {id::mix, 0.9f, "Mix", true, false, true}, {id::output, 3.0f, "Output", false, false, false}}) {
+        const auto before = shot();
+        setParam(*e, param, value);
+        const auto after = shot();
+        check(differs(before, after, skin::scene) == lights, std::string(lights ? "the lights follow " : "the lights are left alone by ") + name);
+        check(differs(before, after, skin::traceDisplay) == trace, std::string(trace ? "the trace follows " : "the trace is left alone by ") + name);
+        check(differs(before, after, skin::readout) == share, std::string(share ? "the share follows " : "the share is left alone by ") + name);
+    }
+    {
+        const auto before = shot();
+        setParam(*e, id::formant, -3.0);
+        check(differs(before, shot(), {40.0f, 660.0f, 520.0f, 36.0f}), "the line at the foot follows Formant");
+    }
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("firstcontact-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        const auto set = [&](double bands, double formant, double lo, double hi, double share) {
+            setParam(*e, id::bands, bands); setParam(*e, id::formant, formant); setParam(*e, id::rangeLo, lo); setParam(*e, id::rangeHi, hi); setParam(*e, id::mix, share); setParam(*e, id::depth, 1.0);
+        };
+        set(16, 4, 80, 12000, 0.8);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(16, 0, 80, 12000, 1); save("new");
+        set(4, 0, 20, 20000, 1); save("fewest-bands");
+        set(32, 24, 2000, 20000, 1); save("highest");
+        set(32, -24, 20, 500, 0.5); save("lowest");
+        set(32, 0, 2000, 500, 0); save("narrowest-and-out");
+        panel->setSize(720, 432); set(12, -6, 100, 8000, 0.7); save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -2767,6 +3034,8 @@ int main() {
     erraticFlightWindowTests();
     goldenRecordTests();
     goldenRecordWindowTests();
+    firstContactTests();
+    firstContactWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();
