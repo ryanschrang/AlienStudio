@@ -53,6 +53,7 @@
 #include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PluginLibraryCoordinator.h"
 #include "coordinators/MacroCoordinator.h"
+#include "coordinators/MasteringCoordinator.h"
 #include "AudioToolsPanel.h"
 #include "AudioFileWrite.h"
 #include "DiskRecording.h"
@@ -371,22 +372,17 @@ public:
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetEffectChain{stage, rack, slot, chain});
         };
-        pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
-        pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
-        pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); mixSpectrumAverage.clear(); };
-        pluginPanel.spectrumView().onResetMixAverage = [this] { mixSpectrumAverage.clear(); };
-        pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
-        pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
-        pluginPanel.onMasteringSettingsChanged = [this](const alien::mastering::Settings& s) { commitMasteringSettings(s); };
+        // UISCALE-08: the mastering chain, assistant, settings and reference track (src/coordinators/MasteringCoordinator.h).
+        masteringCoordinator.host.projectBusy = [this] { return projectBusy; };
+        masteringCoordinator.host.exportForAnalysis = [this](const juce::File& file) { exportWav(file, 0, -1, false, true); };
+        masteringCoordinator.host.capturePlugins = [this] { snapshotPlugins(SnapshotReason::always); };
+        masteringCoordinator.host.restorePlugins = [this] { restorePlugins(); };
+        masteringCoordinator.host.songStatus = [this](const juce::String& text) { timelineView.setStatus(text); };
+        masteringCoordinator.host.deviceRate = [this] { return deviceRate(); };
+        masteringCoordinator.wire();
         pluginPanel.onCompareMaster = [this](bool on) {
             engine.masterCompare.comparing.store(on);
             pluginPanel.setCompareMaster(on, engine.masterCompare.matchDbNow());
-        };
-        pluginPanel.onReferenceListen = [this](bool on) {
-            // Switching to the reference matches it to the mix as measured so far.
-            if (on && referenceAudio != nullptr) publishReference();
-            engine.referenceListening.store(on && referenceAudio != nullptr);
-            updateReferenceControls();
         };
         pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
@@ -1794,7 +1790,7 @@ private:
         else
             devicesView.setPreset(d.livePreset);
         devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
-        showMasteringSettings();
+        masteringCoordinator.showMasteringSettings();
         loadSelectedClip();
         updateEditorTitle();
         refreshExtraViews();
@@ -2540,21 +2536,7 @@ private:
             if (engine.masterCompare.comparing.load()) pluginPanel.setCompareMaster(true, engine.masterCompare.matchDbNow());
         }
         pluginPanel.setStereo({engine.masterStereo.correlation(), engine.masterStereo.width(), engine.masterStereo.balanceDb()});
-        // T2-03: the Master spectrum, only while Master FX is on screen (the FFT runs here, not in the callback).
-        if (pluginPanel.showsMaster()) {
-            spectrumSamples.resize(alien::spectrum::fftSize);
-            if (engine.masterSpectrum.latest(spectrumSamples.data(), alien::spectrum::fftSize))
-            {
-                const auto frame = alien::spectrum::analyse(spectrumSamples.data(), deviceRate());
-                pluginPanel.spectrumView().setSpectrum(frame);
-                // The mix's long-term balance: only while the mix itself plays and is not silent.
-                const bool sounding = std::any_of(frame.db.begin(), frame.db.end(), [](float db) { return db > -100.0f; });
-                if (engine.playing.load() && !engine.referenceListening.load() && sounding) mixSpectrumAverage.add(frame);
-                pluginPanel.spectrumView().setAverages(mixSpectrumAverage.empty() ? alien::spectrum::Bands{} : mixSpectrumAverage.result(),
-                    referenceAudio && !referenceSpectrum.db.empty()
-                        ? alien::spectrum::shifted(referenceSpectrum, juce::Decibels::gainToDecibels(referenceGain())) : alien::spectrum::Bands{});
-            }
-        }
+        masteringCoordinator.tickSpectrum();   // T2-03: the Master spectrum, only while Master FX is on screen
         controller.pollRecording();
         controller.pollAudioLoop();   // T2-05
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
@@ -3893,7 +3875,7 @@ private:
                 host->poll();
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
-                if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
+                if (analyse) { safe->masteringCoordinator.finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
                 if (safe->pendingVideo && safe->pendingVideo->mix == file) {   // PARITY-43
                     safe->finishVideoExport(ok && pluginFailures.isEmpty() && !cancel->load(), !ok ? error : pluginFailures);
                     return;
@@ -4689,174 +4671,6 @@ private:
         juce::CallOutBox::launchAsynchronously(std::move(browser),button.getScreenBounds(),nullptr);
     }
 
-    // T2-03, FINISH-02: the mastering assistant. It renders the Song without Master FX, then sets the chain from what
-    // it measured (finishMasteringAnalysis). Refused up front when the chain would not fit.
-    void analyseAndMaster() {
-        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
-        if(const auto why=alien::mastering::assistantRefusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
-        if(controller.document().mastering.target==alien::mastering::Settings::referenceTrackTarget&&!referenceAudio){
-            pluginPanel.setStatus("The reference track is not loaded. Load it from Reference..., or choose another target.");return;
-        }
-        const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("Alien Studio mastering analysis",".wav",false);
-        masteringTarget=pluginPanel.masteringAnalysisTarget();   // the target as chosen when the analysis began
-        masteringStrength=pluginPanel.assistantStrength(); masteringCharacter=pluginPanel.assistantCharacter();
-        pluginPanel.setStatus("Listening to the mix before Master FX...");
-        exportWav(file,0,-1,false,true);
-    }
-    alien::mastering::Target masteringTarget=alien::mastering::targets.front();   // T2-03: the assistant target for the analysis in progress
-    alien::mastering::Strength masteringStrength=alien::mastering::strengths[alien::mastering::defaultStrength];
-    alien::mastering::ChainPreset masteringCharacter=alien::mastering::chainPresets.front();
-    // T2-03: the mastering reference: the decoded file and its measured loudness. The project saves its path and how its
-    // level is matched.
-    juce::String referenceRequestedPath;   // the project's reference path this session has already tried to read
-    std::shared_ptr<const alien::SessionAudioClip> referenceAudio;
-    std::optional<double> referenceLufs;
-    juce::String referenceName;
-    alien::reference::Match referenceMatch=alien::reference::Match::mix;
-    std::vector<float> spectrumSamples;   // T2-03: the latest Master samples for the spectrum (message thread)
-    alien::spectrum::Average mixSpectrumAverage;   // the mix's tonal balance since the last Reset
-    alien::spectrum::Bands referenceSpectrum;      // the reference's average spectrum, measured when it loads
-    std::unique_ptr<juce::FileChooser> referenceChooser;
-    std::unique_ptr<juce::FileChooser> foreignExportChooser;
-    int referenceRequest=0;
-    alien::reference::Matched referenceLevel() const {
-        return alien::reference::chooseMatch(referenceMatch, referenceLufs, engine.masterLoudness.integrated(), pluginPanel.masteringAnalysisTarget().lufs);
-    }
-    float referenceGain() const { return referenceLevel().gain; }
-    void publishReference() {
-        auto audio=std::make_shared<alien::reference::Audio>();
-        audio->clip=referenceAudio; audio->gain=referenceGain();
-        engine.referenceMailbox.publish(std::move(audio));
-        if(!referenceAudio) engine.referenceListening.store(false);
-        updateReferenceControls();
-    }
-    void updateReferenceControls() {
-        juce::String description;
-        if(referenceAudio){
-            description=referenceName+(referenceLufs?", "+juce::String(*referenceLufs,1)+" LUFS":juce::String(", silent"));
-            const auto level=referenceLevel();
-            if(level.basis==alien::reference::Match::asIs) description+=", played as it is";
-            else {
-                description+=", played "+juce::String(juce::Decibels::gainToDecibels(level.gain),1)+" dB to match "
-                    +(level.basis==alien::reference::Match::mix?juce::String("your mix"):juce::String("the target"))+" ("+juce::String(level.toLufs,1)+" LUFS)";
-                if(referenceMatch==alien::reference::Match::mix && level.basis!=alien::reference::Match::mix)
-                    description+="; play the mix first to measure it";
-            }
-        }
-        pluginPanel.setReference(referenceAudio!=nullptr,engine.referenceListening.load(),description);
-    }
-    void showReferenceMenu() {
-        juce::PopupMenu menu;
-        menu.addItem(1,referenceAudio?"Load another reference track...":"Load reference track...");
-        using M=alien::reference::Match;
-        menu.addSectionHeader("Reference level");
-        menu.addItem(2,"Match my mix's loudness (measured on Master)",referenceAudio!=nullptr,referenceMatch==M::mix);
-        menu.addItem(4,"Match the mastering target",referenceAudio!=nullptr,referenceMatch==M::target);
-        menu.addItem(5,"Play it as it is",referenceAudio!=nullptr,referenceMatch==M::asIs);
-        menu.addItem(3,"Remove reference",referenceAudio!=nullptr||controller.document().mastering.referencePath.isNotEmpty());
-        juce::Component::SafePointer<MainComponent> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.referenceButton()),[safe](int id){
-            if(safe==nullptr)return;
-            if(id==1)safe->chooseReference();
-            else if(id==2||id==4||id==5){
-                auto next=safe->controller.document().mastering;
-                next.level=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
-                safe->commitMasteringSettings(next);
-            }
-            else if(id==3){
-                auto next=safe->controller.document().mastering;
-                next.referencePath.clear();
-                if(next.target==alien::mastering::Settings::referenceTrackTarget)next.target=0;
-                if(safe->commitMasteringSettings(next))safe->pluginPanel.setStatus("Reference removed.");
-            }
-        });
-    }
-    // One Undo step; the panel and the reference then follow the project.
-    bool commitMasteringSettings(const alien::mastering::Settings& settings) {
-        const auto result=alien::command::CommandEngine(controller).execute(alien::command::SetMasteringSettings{settings});
-        showMasteringSettings();
-        if(!result.ok)pluginPanel.setStatus("The mastering settings cannot be changed while the project is busy.");
-        return result.ok;
-    }
-    // Shows the project's mastering settings, after a change, Undo or opening a project, and reads its reference track.
-    void showMasteringSettings() {
-        const auto& s=controller.document().mastering;
-        pluginPanel.setMasteringSettings(s);
-        const bool levelChanged=referenceMatch!=s.level;
-        referenceMatch=s.level;
-        if(s.referencePath!=referenceRequestedPath){
-            referenceRequestedPath=s.referencePath;
-            ++referenceRequest;   // a read still running is for another project or choice
-            clearReference();
-            if(s.referencePath.isEmpty())return;
-            const juce::File file(s.referencePath);
-            if(juce::File::isAbsolutePath(s.referencePath)&&file.existsAsFile())loadReference(file,false);
-            else pluginPanel.setStatus("Reference track not found: "+s.referencePath);
-        }
-        else if(levelChanged&&referenceAudio)publishReference();
-    }
-    void clearReference() {
-        referenceAudio.reset();referenceLufs.reset();referenceName.clear();
-        pluginPanel.setReferenceTarget(std::nullopt);
-        publishReference();
-    }
-    void chooseReference() {
-        referenceChooser=std::make_unique<juce::FileChooser>("Load a reference track",juce::File{},alien::audio_import::wildcard);
-        juce::Component::SafePointer<MainComponent> safe(this);
-        referenceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& chooser){
-            const auto file=chooser.getResult();
-            if(safe!=nullptr&&file!=juce::File{})safe->loadReference(file,true);
-        });
-    }
-    // Decodes and measures the file on a worker thread; the engine gets it as one immutable snapshot. A file the user
-    // chose is saved in the project once it has been read, so one that cannot be read leaves the project as it was.
-    void loadReference(const juce::File& file,bool chosen) {
-        juce::Component::SafePointer<MainComponent> safe(this);
-        const int request=++referenceRequest;
-        pluginPanel.setStatus("Reading and measuring "+file.getFileName()+"...");
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,request,file,chosen]{
-            auto decoded=alien::decodeSessionAudioClip(file,false);
-            std::optional<double> lufs;
-            alien::spectrum::Bands balance;
-            std::optional<std::array<double,alien::SpectralBalance48k::count>> tonal;   // T2-03: for Match the reference track
-            if(decoded.clip){
-                lufs=alien::reference::loudness(*decoded.clip);
-                tonal=alien::reference::balance(*decoded.clip);
-                const auto& clip=*decoded.clip;
-                balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
-            }
-            juce::MessageManager::callAsync([safe,request,file,chosen,decoded=std::move(decoded),lufs,balance=std::move(balance),tonal]()mutable{
-                if(!safe||safe->referenceRequest!=request)return;
-                if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
-                if(chosen){
-                    auto next=safe->controller.document().mastering;
-                    next.referencePath=file.getFullPathName();
-                    const auto previous=safe->referenceRequestedPath;
-                    safe->referenceRequestedPath=next.referencePath;   // already read: do not read it again
-                    if(!safe->commitMasteringSettings(next)){safe->referenceRequestedPath=previous;return;}
-                }
-                safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
-                safe->referenceSpectrum=std::move(balance);
-                safe->pluginPanel.setReferenceTarget(lufs&&tonal?std::optional(alien::mastering::referenceTarget(*lufs,*tonal)):std::nullopt);
-                safe->publishReference();
-                safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
-            });
-            return juce::ThreadPoolJob::jobHasFinished;
-        };
-        audioWorkPool.addJob(std::move(job));
-    }
-
-    void finishMasteringAnalysis(bool ok, const juce::String& error, const std::optional<alien::MasterExportLevels>& levels, const juce::String& pluginFailures) {
-        const auto tell=[this](const juce::String& text){pluginPanel.setStatus(text);timelineView.setStatus(text);};
-        if(!ok){tell("Mastering analysis stopped: "+error);return;}
-        if(pluginFailures.isNotEmpty()){tell("Mastering analysis not used: a plugin failed while rendering, so the mix it heard was incomplete: "+pluginFailures.trim().replace("\n"," "));return;}
-        const auto& target=masteringTarget;
-        const auto suggestion=levels?alien::mastering::suggest(*levels,target,masteringStrength):std::nullopt;
-        if(!suggestion){tell("The Song is silent before Master FX, so there was nothing to analyse.");return;}
-        const bool replacing=alien::mastering::hasAssistantChain(controller.document());
-        const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion,masteringCharacter);
-        tell(result.ok?alien::mastering::describe(*suggestion,target)+(replacing?" The earlier mastering chain was replaced; one Undo brings it back.":" One Undo removes the chain."):result.error);
-    }
     // RACK-01, T2-02: FX rack presets. Saving writes the shown rack's effects and macros, with the plugins' live state;
     // loading replaces them in one Undo step (rack_preset::load).
     static juce::File rackPresetFolder() {
@@ -5008,35 +4822,6 @@ private:
                                               + (layers > 0 ? " with " + juce::String(layers) + (layers == 1 ? " layer" : " layers") : juce::String())
                                               + ". One Undo puts the track's rack back." : result.error);
     }
-    // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
-    void addMasteringChain() {
-        if (projectBusy || controller.isBusy()) {
-            pluginPanel.setStatus("Wait for the save, import or export to finish.");
-            return;
-        }
-        juce::PopupMenu menu;
-        for (std::size_t i = 0; i < alien::mastering::chainPresets.size(); ++i)
-            menu.addItem(static_cast<int>(i) + 1, alien::mastering::chainPresets[i].name);
-        const auto scope = controller.document().identityScope;
-        juce::Component::SafePointer<MainComponent> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.masteringChainButton()),
-            [safe, scope](int selected) {
-                if (!safe || selected <= 0 || selected > static_cast<int>(alien::mastering::chainPresets.size())) return;
-                if (safe->controller.document().identityScope != scope) return;
-                if (safe->projectBusy) {
-                    safe->pluginPanel.setStatus("Wait for the save, import or export to finish.");
-                    return;
-                }
-                const auto& preset = alien::mastering::chainPresets[static_cast<std::size_t>(selected - 1)];
-                auto* app = safe.getComponent();
-                const auto result = alien::mastering::add(app->controller,
-                    [app] { app->snapshotPlugins(SnapshotReason::always); },
-                    [app] { app->restorePlugins(); }, std::nullopt, preset);
-                app->pluginPanel.setStatus(result.ok
-                    ? juce::String("Added the ") + preset.name + " mastering chain. One Undo removes it."
-                    : result.error);
-            });
-    }
     void pluginAction(int op,int slot) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy())return;
@@ -5182,7 +4967,8 @@ private:
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;
     alien::MacroCoordinator macros{controller, pluginHost, pluginPanel};   // UISCALE-08: macro knobs, menus and the channel macro window
-    alien::PluginLibraryCoordinator pluginLibrary{pluginPanel, pluginHost, controller};   // UISCALE-08: known plug-ins, scans, blocklist
+    alien::PluginLibraryCoordinator pluginLibrary{pluginPanel, pluginHost, controller};
+    std::unique_ptr<juce::FileChooser> foreignExportChooser;   // UISCALE-08: known plug-ins, scans, blocklist
     std::vector<int> loadedFrozen;
     std::vector<alien::InstrumentAuxRoute> loadedAuxRoutes;
     std::vector<std::pair<juce::String,std::uint64_t>> loadedRackPlugins;   // the rack instruments the host last loaded
@@ -5284,6 +5070,7 @@ private:
     std::atomic<std::int64_t> deviceDropouts{0};   // the device's dropout count, for the export's worker to read
     bool realtimeExport{};   // the Song is playing for a real-time export: the transport is not the user's
     juce::ThreadPool audioWorkPool{1};
+    alien::MasteringCoordinator masteringCoordinator{engine, controller, pluginPanel, audioWorkPool};   // UISCALE-08: mastering chain, assistant, reference track
     bool dockingAll{};
     // Destroy windows/wrappers before the original editors, typing router and controller.
     alien::views::Registry<alien::DetachableView> viewRegistry;   // by id; points into detachableViews
