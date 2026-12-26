@@ -770,6 +770,12 @@ if(BUILD_TESTING)
     target_link_libraries(PluginExportParityTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME PluginExportParityTests COMMAND PluginExportParityTests)
+    # PARITY-38: the instance that renders ARA crossfade tails follows the insert's settings.
+    add_executable(AraTailMirrorTests tests/AraTailMirrorTests.cpp)
+    target_include_directories(AraTailMirrorTests PRIVATE src)
+    target_compile_definitions(AraTailMirrorTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(AraTailMirrorTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics)
+    add_test(NAME AraTailMirrorTests COMMAND AraTailMirrorTests)
     add_executable(FlexibleReturnTests tests/FlexibleReturnTests.cpp)
     target_include_directories(FlexibleReturnTests PRIVATE src)
     target_compile_definitions(FlexibleReturnTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -988,6 +994,16 @@ if(BUILD_TESTING)
             target_link_options(SandboxAraTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
             add_test(NAME SandboxAraTests COMMAND SandboxAraTests "$<TARGET_FILE:AlienPluginWorker>" "${CMAKE_BINARY_DIR}/ara-examples" $<CONFIG>)
             set_tests_properties(SandboxAraTests PROPERTIES TIMEOUT 300)
+
+            # The same crossfade through export and freeze: a fresh engine, host and coordinator, rendered to a WAV.
+            add_executable(SandboxAraExportTests tests/SandboxAraExportTests.cpp)
+            add_dependencies(SandboxAraExportTests AraTestPlugIn AlienPluginWorker)
+            target_include_directories(SandboxAraExportTests PRIVATE src)
+            target_compile_definitions(SandboxAraExportTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
+            target_link_libraries(SandboxAraExportTests PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_devices juce::juce_audio_formats juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc juce::juce_dsp Threads::Threads ${CMAKE_DL_LIBS})
+            target_link_options(SandboxAraExportTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+            add_test(NAME SandboxAraExportTests COMMAND SandboxAraExportTests "$<TARGET_FILE:AlienPluginWorker>" "${CMAKE_BINARY_DIR}/ara-examples" $<CONFIG>)
+            set_tests_properties(SandboxAraExportTests PROPERTIES TIMEOUT 300)
         endif()
     endif()
 endif()
@@ -1344,7 +1360,7 @@ if(BUILD_TESTING)
         ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
-        PluginRuntimeTests ProjectControllerTests RackIntegrationTests RackPluginInstrumentTests RackProjectTests
+        PluginRuntimeTests ProjectControllerTests RackIntegrationTests SandboxAraExportTests RackPluginInstrumentTests RackProjectTests
         SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
