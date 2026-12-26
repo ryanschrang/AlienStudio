@@ -6,6 +6,7 @@
 #include "ProjectImport.h"
 #include "SongMidiTake.h"
 #include "ProjectDocument.h"
+#include "ProjectChanges.h"
 #include "PluginVersions.h"
 #include "ProjectBackup.h"
 #include "PerformanceRecording.h"
@@ -151,6 +152,29 @@ public:
     const std::vector<plugin_versions::Change>& pluginVersionChanges() const noexcept { return versionChanges; }
     std::function<void()> beforeStructureEdit;
     std::function<void()> onHistoryChanged;       // undo/redo availability or unsaved state changed
+
+    // Change notifications (UISCALE-07) ----------------------------------
+    // What changed, told to the views that show it; see ProjectChanges.h. Every finished edit (commit), undo,
+    // redo and project load publishes the kinds it changed, so a view refreshes for those alone. Message
+    // thread only: nothing here is touched by the audio thread.
+    // The first listener starts from the selection as it stands: nobody was told about an earlier one.
+    void addChangeListener(ProjectChangeListener* listener) {
+        if (changes.listenerCount() == 0) toldSelection = {doc.selectedTrack, doc.selectedScene, doc.channelRack.selectedPattern};
+        changes.add(listener);
+    }
+    void removeChangeListener(ProjectChangeListener* listener) { changes.remove(listener); }
+    // Tell the listeners now. For a change the controller cannot see for itself; edits that end in commit()
+    // need no call. A selection that moved since the last notification is added.
+    void publishChanges(ChangeSet set);
+    // The selected track, scene and rack pattern are set by many paths that make no Undo step. The main
+    // window calls this on its timer, so a moved selection is published between edits, never inside one.
+    void publishSelectionIfMoved() { publishChanges({}); }
+    // Counts the notifications sent. A view that notes it when it rebuilds can tell whether it is already
+    // built for the latest change.
+    std::uint64_t changeSerial() const noexcept { return changeCount; }
+    // "Re-read everything": an edit that replaced parts of the document without going through commit() alone
+    // (an import, a drum slice, a flatten). Publishes every kind as restored, then calls onDocumentRestored.
+    void notifyDocumentRestored() { publishChanges(ChangeSet::restoredEverything()); if (onDocumentRestored) onDocumentRestored(); }
 
     // Undo, redo and unsaved changes -------------------------------------
     // Call after every finished edit. focusTrack/focusScene name the clip the
@@ -1060,6 +1084,12 @@ private:
     static juce::String describeInvalidSession(const ProjectDocument& d);
 
     void historyChanged() { if (onHistoryChanged) onHistoryChanged(); }
+
+    // Change notifications: the listeners, and the selection as they were last told it.
+    ProjectChanges changes;
+    std::uint64_t changeCount{};
+    struct ToldSelection { int track{-1}, scene{-1}, pattern{-1}; bool operator==(const ToldSelection&) const = default; } toldSelection;
+    ChangeSet takeMovedSelection();
 
     // Recording helpers -----------------------------------------------------
     // Makes the target clip the one looping on its track. Overdub leaves a clip

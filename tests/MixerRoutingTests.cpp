@@ -636,7 +636,10 @@ static void mixerCommandHistory() {
         "mix commands avoid legacy commits and preserve selection and queued playback");
     gain->onDragStart(); require(c.moveTrack(0, 1), "reorder track during queued drag"); c.commit("Move row");
     const auto moved = c.document(); const int notified = commands;
-    gain->setValue(10, juce::sendNotificationSync); gain->onDragEnd();
+    // UISCALE-07: the panel hears the reorder and makes its strips again, so the dragged fader is gone rather than
+    // stale. Nothing is left that could edit the track now in that place.
+    require(panel.builtForLatestChange() && panel.trackStrip(0) != nullptr,
+        "a reorder rebuilds the strips without being asked");
     require(alien::sameContent(c.document(), moved) && commands == notified, "stale Mixer events cannot edit a replacement track");
     std::cout << "PASS: Mixer command history, long/separate/no-op gestures, busy rejection, stable identity and Session synchronization\n";
 }

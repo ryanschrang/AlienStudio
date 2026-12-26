@@ -43,7 +43,20 @@ inline juce::Rectangle<float> lfoScreen(int index) { return {36.0f, 466.0f + 148
 
 class Page final : public desk::Page {
 public:
+    // `sound` is the name on its small screen. Without one it is a sine, saw or square and says which; with one it is the
+    // Voice page of another kind of sound, whose own controls are on the Sound page.
+    explicit Page(juce::String sound = {}) : soundName(std::move(sound)) {}
     juce::String name() const override { return "Mothership"; }
+    juce::String soundShown(Waveform wave) const {
+        return soundName.isNotEmpty() ? soundName : wave == Waveform::sine ? "SINE" : wave == Waveform::saw ? "SAW" : "SQUARE";
+    }
+    // Where the sound's name and its layer's go: beside each other, or one above the other for a longer name.
+    struct SoundWords { juce::Rectangle<float> sound, layer; float soundSize, layerSize; juce::Justification layerSide; };
+    SoundWords soundWords() const {
+        const auto room = soundScreen.reduced(16.0f, 0.0f);
+        if (soundName.isEmpty()) return {room, room, 22.0f, 16.0f, juce::Justification::centredRight};
+        return {room.withTrimmedTop(4.0f).withHeight(21.0f), room.withTrimmedTop(25.0f).withHeight(17.0f), 19.0f, 15.0f, juce::Justification::centredLeft};
+    }
     juce::Colour lamp() const override { return mainLamp(); }
     const std::vector<desk::Part>& parts() const override {
         using desk::Kind;
@@ -139,8 +152,9 @@ public:
     void paintLive(juce::Graphics& g) const override {
         static constexpr std::array<const char*, 4> layers{"NO LAYER", "SINE LAYER", "SAW LAYER", "SQUARE LAYER"};
         const auto words = desk::PartLook::words();
-        station::write(g, now.wave == Waveform::sine ? "SINE" : now.wave == Waveform::saw ? "SAW" : "SQUARE", soundScreen.reduced(16.0f, 0.0f), 22.0f, station::lit(ui::colours::accent), juce::Justification::centredLeft, true, 0.1f);
-        station::write(g, layers[static_cast<std::size_t>(juce::jlimit(0, 3, now.layer))], soundScreen.reduced(16.0f, 0.0f), 16.0f, now.layer == 0 ? desk::PartLook::faint() : words, juce::Justification::centredRight);
+        const auto at = soundWords();
+        station::write(g, soundShown(now.wave), at.sound, at.soundSize, station::lit(ui::colours::accent), juce::Justification::centredLeft, true, 0.1f);
+        station::write(g, layers[static_cast<std::size_t>(juce::jlimit(0, 3, now.layer))], at.layer, at.layerSize, now.layer == 0 ? desk::PartLook::faint() : words, at.layerSide);
 
         for (int i = 0; i < 4; ++i) {   // a slot's arrow, from its source to its target
             const float y = slotTop(i) + 15.0f;
@@ -185,6 +199,7 @@ private:
         int layer{};
     };
     State now;
+    juce::String soundName;
 
     static float slotTop(int index) { return 140.0f + 68.0f * static_cast<float>(index); }
     static juce::Rectangle<float> disc(float r) { return juce::Rectangle<float>(2.0f * r, 2.0f * r).withCentre(middle); }

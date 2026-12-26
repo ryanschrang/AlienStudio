@@ -3,7 +3,7 @@
 #include "PatternSuggest.h"
 
 #include "Articulations.h"
-#include "UiPhrases.h"
+#include "UiLocale.h"
 #include "StepInput.h"
 #include <optional>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -65,7 +65,7 @@ public:
         setMouseClickGrabsKeyboardFocus(true);
 
         addAndMakeVisible(snapLabel);
-        snapLabel.setText("Snap", juce::dontSendNotification);
+        show(snapLabel, TextId::rollSnap);
         snapLabel.attachToComponent(&snap, true);
         addAndMakeVisible(snap);
         snap.setName("Piano roll grid snap");
@@ -78,12 +78,12 @@ public:
         snap.addItem("1/32T", 6);
         snap.addItem("1/16T", 7);
         snap.addItem("1/8T", 8);
-        snap.addItem("Off", 9);
+        addChoice(snap, TextId::rollOff, 9);
         snap.setSelectedId(1, juce::dontSendNotification);
         snap.onChange = [this] { repaint(); };
 
         addAndMakeVisible(velocityLabel);
-        velocityLabel.setText("Velocity", juce::dontSendNotification);
+        show(velocityLabel, TextId::rollVelocity);
         velocityLabel.attachToComponent(&velocity, true);
         addAndMakeVisible(velocity);
         velocity.setName("Selected note velocity");
@@ -104,7 +104,7 @@ public:
         velocity.onDragEnd = [this] { endEdit(); };
 
         addAndMakeVisible(probabilityLabel);
-        probabilityLabel.setText("Chance", juce::dontSendNotification);
+        show(probabilityLabel, TextId::rollChance);
         probabilityLabel.attachToComponent(&probability, true);
         addAndMakeVisible(probability);
         probability.setName("Selected note probability");
@@ -125,12 +125,12 @@ public:
         probability.onDragEnd = [this] { endEdit(); };
 
         addAndMakeVisible(clearButton);
-        clearButton.setButtonText("Clear");
+        show(clearButton, TextId::rollClear);
         clearButton.setName("Clear piano roll notes");
         clearButton.setTooltip("Remove all notes from the piano roll");
         clearButton.onClick = [this] { clearAllNotes(); };
         addAndMakeVisible(exampleButton);
-        exampleButton.setButtonText("Load example");
+        show(exampleButton, TextId::rollLoadExample);
         exampleButton.setName("Load example piano roll melody");
         exampleButton.setTooltip("Add an original example to an empty loop; clear existing notes first");
         exampleButton.onClick = [this] { loadExample(); };
@@ -140,29 +140,29 @@ public:
 
         addAndMakeVisible(tools);
         tools.setName("Piano roll processing tool");
-        tools.addItem("Strum", 1);
-        tools.addItem("Chop", 2);
-        tools.addItem("Randomize", 3);
-        tools.addItem("Quantize", 4);
-        tools.addItem("Chord stamp", 5);
-        tools.addItem("Scale", 6);
-        tools.addItem("Invert up", 7);
-        tools.addItem("Invert down", 8);
-        tools.addItem("Reverse", 9);
-        tools.addItem("Arpeggiate", 10);
-        tools.addItem("Chord progression", 11);
-        tools.addItem("Euclidean rhythm", 12);
-        tools.addItem("Seed melody", 13);   // MIDI-05
-        tools.addItem("Legato", 14);        // MIDI-05
-        tools.addItem("Flam", 15);          // MIDI-05
-        tools.addItem("Recombine", 16);     // MIDI-05
-        tools.addItem("Shape melody", 17);  // MIDI-05
-        tools.addItem("Connect", 18);       // MIDI-05
-        tools.addItem("Time warp", 19);     // MIDI-05
-        tools.addItem("Velocity ramp", 20); // MIDI-05
-        tools.addItem("Pitch mirror", 21);  // MIDI-05: runs at once, like Reverse
-        tools.addItem("Double", 22);        // MIDI-05
-        tools.addItem("Stretch", 23);       // MIDI-05
+        addChoice(tools, TextId::rollStrum, 1);
+        addChoice(tools, TextId::rollChop, 2);
+        addChoice(tools, TextId::rollRandomize, 3);
+        addChoice(tools, TextId::rollQuantize, 4);
+        addChoice(tools, TextId::rollChordStamp, 5);
+        addChoice(tools, TextId::rollScale, 6);
+        addChoice(tools, TextId::rollInvertUp, 7);
+        addChoice(tools, TextId::rollInvertDown, 8);
+        addChoice(tools, TextId::rollReverse, 9);
+        addChoice(tools, TextId::rollArpeggiate, 10);
+        addChoice(tools, TextId::rollChordProgression, 11);
+        addChoice(tools, TextId::rollEuclideanRhythm, 12);
+        addChoice(tools, TextId::rollSeedMelody, 13);   // MIDI-05
+        addChoice(tools, TextId::rollLegato, 14);        // MIDI-05
+        addChoice(tools, TextId::rollFlam, 15);          // MIDI-05
+        addChoice(tools, TextId::rollRecombine, 16);     // MIDI-05
+        addChoice(tools, TextId::rollShapeMelody, 17);  // MIDI-05
+        addChoice(tools, TextId::rollConnect, 18);       // MIDI-05
+        addChoice(tools, TextId::rollTimeWarp, 19);     // MIDI-05
+        addChoice(tools, TextId::rollVelocityRamp, 20); // MIDI-05
+        addChoice(tools, TextId::rollPitchMirror, 21);  // MIDI-05: runs at once, like Reverse
+        addChoice(tools, TextId::rollDouble, 22);        // MIDI-05
+        addChoice(tools, TextId::rollStretch, 23);       // MIDI-05
         tools.addItem("Bass line", 24);     // INTEL-01: from the Song chords
         tools.addItem("Suggest a pattern", 25);   // INTEL-01: what fits this clip
         tools.setSelectedId(1, juce::dontSendNotification);
@@ -175,10 +175,10 @@ public:
         };
         addChildComponent(progressionMode);
         progressionMode.setName("Progression scale");
-        progressionMode.addItem("Major", 1);
-        progressionMode.addItem("Natural minor", 2);
-        progressionMode.addItem("Project scale", 3);
-        progressionMode.addItem("Song chords", 4);   // INTEL-01: the chord track's chords over the clip, as block chords
+        addChoice(progressionMode, TextId::rollMajor, 1);
+        addChoice(progressionMode, TextId::rollNaturalMinor, 2);
+        addChoice(progressionMode, TextId::rollProjectScale, 3);
+        addChoice(progressionMode, TextId::rollSongChords, 4);   // INTEL-01: the chord track's chords over the clip, as block chords
         progressionMode.setSelectedId(1, juce::dontSendNotification);
         progressionMode.setTooltip("Diatonic triads. Project scale uses the saved key and a seven-note scale. Tonic sets the octave in Project scale mode.");
         for (std::size_t i = 0; i < progressionDegrees.size(); ++i) {
@@ -224,28 +224,28 @@ public:
         seed.setTextBoxStyle(juce::Slider::TextBoxRight, false, 125, 25);
         seed.setRange(1, 999999999, 1);
         seed.onValueChange = [this] { refreshChordPreview(); };
-        seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
+        show(seedLabel, TextId::rollRandomSeed);
         seedLabel.setJustificationType(juce::Justification::centredRight);
         addChildComponent(descending);
         addChildComponent(recombineMode);   // MIDI-05 Recombine: what the selected notes trade, and how
         recombineMode.setName("Recombine mode");
-        recombineMode.addItem("Shuffle pitches", 1);
-        recombineMode.addItem("Rotate pitches", 2);
-        recombineMode.addItem("Shuffle velocities", 3);
+        addChoice(recombineMode, TextId::rollShufflePitches, 1);
+        addChoice(recombineMode, TextId::rollRotatePitches, 2);
+        addChoice(recombineMode, TextId::rollShuffleVelocities, 3);
         recombineMode.setSelectedId(1, juce::dontSendNotification);
         recombineMode.setTooltip("Selected notes keep their timing and trade pitches or velocities. Rotate moves each pitch later along the notes.");
         recombineMode.onChange = [this] { updateRecombineControls(); };
         addChildComponent(shapeContour);   // MIDI-05 Shape melody: the contour the melody follows
         shapeContour.setName("Shape melody contour");
-        for (const auto& item : { std::pair{"Rise", 1}, {"Fall", 2}, {"Arch", 3}, {"Valley", 4}, {"Wave", 5} })
-            shapeContour.addItem(item.first, item.second);
+        for (const auto& item : { std::pair{TextId::rollRise, 1}, {TextId::rollFall, 2}, {TextId::rollArch, 3}, {TextId::rollValley, 4}, {TextId::rollWave, 5} })
+            addChoice(shapeContour, item.first, item.second);
         shapeContour.setSelectedId(3, juce::dontSendNotification);
         shapeContour.setTooltip("The line the melody follows over its steps, from the lowest pitch up to an octave and a fifth above it.");
         addChildComponent(seedMelodyPitches);   // MIDI-05 Seed melody: which pitches the melody may use
         seedMelodyPitches.setName("Seed melody pitches");
-        seedMelodyPitches.addItem("Any pitch", 1);
-        seedMelodyPitches.addItem("Project scale", 2);
-        seedMelodyPitches.addItem("Song chord tones", 3);
+        addChoice(seedMelodyPitches, TextId::rollAnyPitch, 1);
+        addChoice(seedMelodyPitches, TextId::rollProjectScale, 2);
+        addChoice(seedMelodyPitches, TextId::rollSongChordTones, 3);
         seedMelodyPitches.setTooltip("Which pitches the melody may use. Song chord tones uses the project scale, or any pitch, where there is no chord.");
         addChildComponent(bassStyle);   // INTEL-01 Bass line: which pattern the bass plays
         bassStyle.setName("Bass line style");
@@ -261,10 +261,10 @@ public:
         bassFills.setTooltip("Makes the last beat before a chord change two eighth notes that lead into the new chord.");
         addChildComponent(euclideanPitchMode);
         euclideanPitchMode.setName("Euclidean pitch mode");
-        euclideanPitchMode.addItem("MIDI pitch", 1);
-        euclideanPitchMode.addItem("Snap to project scale", 2);
-        euclideanPitchMode.addItem("Scale degree", 3);
-        euclideanPitchMode.addItem("Song chord tones", 4);   // INTEL-01: each hit on the Song chord at its step
+        addChoice(euclideanPitchMode, TextId::rollMidiPitch, 1);
+        addChoice(euclideanPitchMode, TextId::rollSnapToProjectScale, 2);
+        addChoice(euclideanPitchMode, TextId::rollScaleDegree, 3);
+        addChoice(euclideanPitchMode, TextId::rollSongChordTones, 4);   // INTEL-01: each hit on the Song chord at its step
         euclideanPitchMode.onChange = [this] { updateEuclideanPitchControls(); };
         addChildComponent(euclideanDegree);
         euclideanDegree.setName("Euclidean scale degree");
@@ -278,38 +278,39 @@ public:
         euclideanOctave.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 22);
         euclideanOctave.setRange(-1, 9, 1);
         addChildComponent(randomizeChords);
-        randomizeChords.setButtonText("Song chords");
+        show(randomizeChords, TextId::rollSongChords);
         randomizeChords.setName("Randomize follow Song chords");
         randomizeChords.setTooltip("In a Song clip, keep each randomized pitch on the tones of the Song chord where the note starts (the project scale, if on, where there is no chord).");
         addChildComponent(doubleScale);   // MIDI-06 Double: count the Interval in scale steps (a diatonic harmonizer)
-        doubleScale.setButtonText("Scale steps");
+        show(doubleScale, TextId::rollScaleSteps);
         doubleScale.setName("Double follow project scale");
         doubleScale.setTooltip("Count the Interval in steps of the project scale (2 is a third, 5 a sixth, 7 an octave), so every copy stays in the key. Offered once a project scale is defined.");
         addChildComponent(connectScale);   // MIDI-05 Connect: keep passing notes in the project scale
-        connectScale.setButtonText("Project scale");
+        show(connectScale, TextId::rollProjectScale);
         connectScale.setName("Connect follow project scale");
         connectScale.setTooltip("Move each passing note to the nearest pitch of the project scale. Offered once a project scale is defined.");
         addChildComponent(randomizeScale);
-        randomizeScale.setButtonText("Project scale");
+        show(randomizeScale, TextId::rollProjectScale);
         randomizeScale.setName("Randomize follow project scale");
         randomizeScale.setTooltip("Keep randomized pitches in the current project scale and within the chosen semitone range. Undefined key leaves pitches chromatic.");
-        descending.setButtonText(alien::locale::retranslate("High to low"));
+        show(descending, TextId::rollHighToLow);
         descending.setName("Strum from high pitch to low pitch");
         addChildComponent(chordTypeLabel);
         addChildComponent(chordType);
-        chordTypeLabel.setText("Chord", juce::dontSendNotification);
+        show(chordTypeLabel, TextId::rollChord);
         chordTypeLabel.setJustificationType(juce::Justification::centredRight);
         chordType.setName("Chord stamp type");
+        for (const auto& item : std::initializer_list<std::pair<TextId, int>> {
+                 {TextId::rollMajor, 1}, {TextId::rollMinor, 2}, {TextId::rollDiminished, 3}, {TextId::rollAugmented, 4},
+                 {TextId::rollSuspended2, 5}, {TextId::rollSuspended4, 6}, {TextId::rollDominant7, 7},
+                 {TextId::rollMajor7, 8}, {TextId::rollMinor7, 9} }) addChoice(chordType, item.first, item.second);
         for (const auto& item : std::initializer_list<std::pair<const char*, int>> {
-                 {"Major", 1}, {"Minor", 2}, {"Diminished", 3}, {"Augmented", 4},
-                 {"Suspended 2", 5}, {"Suspended 4", 6}, {"Dominant 7", 7},
-                 {"Major 7", 8}, {"Minor 7", 9},
                  {"Major 6", 10}, {"Minor 6", 11}, {"Diminished 7", 12}, {"Half-diminished 7", 13},
                  {"Minor-major 7", 14}, {"7sus4", 15} }) chordType.addItem(item.first, item.second);
         chordType.setSelectedId(1, juce::dontSendNotification);
         chordType.onChange = [this] { updateChordInversionRange(); refreshChordPreview(); };
         addChildComponent(useSongChord);
-        useSongChord.setButtonText("Use Song chord");
+        show(useSongChord, TextId::rollUseSongChord);
         useSongChord.setName("Use Song chord for stamp");
         useSongChord.setTooltip("Use the Song chord at the first occurrence of the cursor in this placement. Root (MIDI) chooses the octave.");
         useSongChord.onClick = [this] { updateChordSource(); refreshChordPreview(); };
@@ -319,7 +320,7 @@ public:
         scaleChord.setTooltip("Stamp the triad the project scale gives the Root note (C in C major is major, D is minor, B is diminished). The root must be in the scale. Offered once a seven-note project scale is defined.");
         scaleChord.onClick = [this] { updateChordSource(); refreshChordPreview(); };
         addChildComponent(previewChordButton);
-        previewChordButton.setButtonText("Preview");
+        show(previewChordButton, TextId::rollPreview);
         previewChordButton.setName("Preview chord stamp");
         previewChordButton.setTooltip("Toggle to audition the chord without adding notes");
         previewChordButton.onClick = [this] {
@@ -328,7 +329,7 @@ public:
         };
         addChildComponent(scaleRootLabel);
         addChildComponent(scaleRoot);
-        scaleRootLabel.setText("Root", juce::dontSendNotification);
+        show(scaleRootLabel, TextId::rollRoot);
         scaleRootLabel.setJustificationType(juce::Justification::centredRight);
         scaleRoot.setName("Scale root note");
         for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
@@ -336,25 +337,27 @@ public:
         scaleRoot.setSelectedId(1, juce::dontSendNotification);
         addChildComponent(scaleTypeLabel);
         addChildComponent(scaleType);
-        scaleTypeLabel.setText("Scale", juce::dontSendNotification);
+        show(scaleTypeLabel, TextId::rollScale);
         scaleTypeLabel.setJustificationType(juce::Justification::centredRight);
         scaleType.setName("Scale type");
-        for (const auto& item : std::initializer_list<std::pair<const char*, int>> {
-                 {"Major", 1}, {"Natural minor", 2}, {"Harmonic minor", 3}, {"Melodic minor", 4},
-                 {"Dorian", 5}, {"Mixolydian", 6}, {"Major pentatonic", 7},
-                 {"Minor pentatonic", 8}, {"Blues", 9}, {"Chromatic", 10} })
-            scaleType.addItem(item.first, item.second);
+        for (const auto& item : std::initializer_list<std::pair<TextId, int>> {
+                 {TextId::rollMajor, 1}, {TextId::rollNaturalMinor, 2}, {TextId::rollHarmonicMinor, 3}, {TextId::rollMelodicMinor, 4},
+                 {TextId::rollDorian, 5}, {TextId::rollMixolydian, 6}, {TextId::rollMajorPentatonic, 7},
+                 {TextId::rollMinorPentatonic, 8} })
+            addChoice(scaleType, item.first, item.second);
+        scaleType.addItem("Blues", 9);
+        addChoice(scaleType, TextId::rollChromatic, 10);
         scaleType.setSelectedId(1, juce::dontSendNotification);
         addChildComponent(scaleHighlight);
-        scaleHighlight.setButtonText("Highlight scale");
+        show(scaleHighlight, TextId::rollHighlightScale);
         scaleHighlight.setName("Highlight selected scale");
         scaleHighlight.setToggleState(false, juce::dontSendNotification);
         addChildComponent(scaleSnap);
-        scaleSnap.setButtonText("Snap note pitches");
+        show(scaleSnap, TextId::rollSnapNotePitches);
         scaleSnap.setName("Snap piano roll notes to scale");
         // INTEL-01: in a Song clip, new and moved notes can snap to the tones of the Song chord where they are.
         addChildComponent(chordSnap);
-        chordSnap.setButtonText("Snap to Song chords");
+        show(chordSnap, TextId::rollSnapToSongChords);
         chordSnap.setName("Snap piano roll notes to Song chords");
         chordSnap.setTooltip("In a Song clip, new and moved notes land on the tones of the Song chord at their position (the scale snap, if on, where there is no chord).");
         for (auto* control : std::initializer_list<juce::Component*> { &scaleRoot, &scaleType, &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &chordSnap })
@@ -363,9 +366,9 @@ public:
         scaleType.onChange = [this] { updateScaleSettings(); };
         scaleHighlight.onClick = [this] { updateScaleSettings(); };
         scaleSnap.onClick = [this] { updateScaleSettings(); };
-        addChildComponent(followProjectScale); followProjectScale.setButtonText("Follow project scale"); followProjectScale.setName("Follow project scale");
+        addChildComponent(followProjectScale); show(followProjectScale, TextId::rollFollowProjectScale); followProjectScale.setName("Follow project scale");
         followProjectScale.onClick = [this] { applyScaleContext(); };
-        addChildComponent(useProjectScale); useProjectScale.setButtonText("Use as project scale"); useProjectScale.setName("Use as project scale");
+        addChildComponent(useProjectScale); show(useProjectScale, TextId::rollUseAsProjectScale); useProjectScale.setName("Use as project scale");
         useProjectScale.onClick = [this] {
             const auto scope = projectScaleScope;
             const ProjectMusicalScale requested{true, scaleSettings.rootPitchClass, scaleSettings.type};
@@ -377,11 +380,11 @@ public:
         };
         addChildComponent(projectScaleSummary);
         addChildComponent(applyButton);
-        applyButton.setButtonText("Apply");
+        show(applyButton, TextId::rollApply);
         applyButton.setName("Apply piano roll processing");
         applyButton.onClick = [this] { applyTool(); };
         addChildComponent(cancelButton);
-        cancelButton.setButtonText("Cancel");
+        show(cancelButton, TextId::rollCancel);
         cancelButton.setName("Cancel piano roll processing");
         cancelButton.onClick = [this] { closeToolPanel(); };
         for (auto& parameter : parameters)
@@ -393,7 +396,7 @@ public:
         pitchScroll.setTitle("Piano roll pitch range");
         pitchScroll.setSingleStepSize(1);
         pitchScroll.addListener(this);
-        configureButton(pitchViewButton, "All", "Piano roll rows shown");
+        configureButton(pitchViewButton, TextId::rollAll, "Piano roll rows shown");
         pitchViewButton.setTooltip("Rows: all notes, only the pitches notes use, or the notes of the scale chosen in the Scale tool "
                                    "(Alt L). Hiding rows never changes notes; notes outside the scale stay visible.");
         pitchViewButton.onClick = [this] { showPitchViewMenu(); };
@@ -407,9 +410,20 @@ public:
         updateSelection();
     }
 
-    // Buttons, labels and choices in the current language; menus are translated as they are built.
+    // Every control given its text by show() or addChoice(), in the current language; menus read it as they are built.
     void applyLanguage() {
-        alien::locale::retranslateChildren(*this);
+        for (const auto& shown : shownTexts) {
+            const auto text = tr(shown.id);
+            if (auto* box = dynamic_cast<juce::ComboBox*>(shown.control)) {
+                const bool chosen = box->getSelectedId() == shown.choice;   // asked first: the box knows its choice by its text
+                box->changeItemText(shown.choice, text);
+                if (chosen) {
+                    box->setSelectedId(0, juce::dontSendNotification);
+                    box->setSelectedId(shown.choice, juce::dontSendNotification);
+                }
+            } else if (auto* button = dynamic_cast<juce::Button*>(shown.control)) button->setButtonText(text);
+            else if (auto* label = dynamic_cast<juce::Label*>(shown.control)) label->setText(text, juce::dontSendNotification);
+        }
         resized();
         repaint();
     }
@@ -516,7 +530,7 @@ public:
         endEdit();
         drag = Drag::none;
         pitchView = view;
-        pitchViewButton.setButtonText(alien::locale::retranslate(view == PitchView::all ? "All" : view == PitchView::used ? "Used" : "Scale"));
+        show(pitchViewButton, view == PitchView::all ? TextId::rollAll : view == PitchView::used ? TextId::rollUsed : TextId::rollScale);
         refreshRows();
         if (const auto* note = pattern.find(activeId)) revealPitch(note->pitch);
         statusMessage = view == PitchView::all ? juce::String("Showing all notes")
@@ -878,17 +892,16 @@ public:
         activeLane = static_cast<std::size_t>(std::find(shownLanes.begin(), shownLanes.end(), noteLane) - shownLanes.begin());
     }
     int activeController() const noexcept { return static_cast<int>(noteLane) - controllerLaneFirst; }
-    static juce::String noteLaneName(NoteLane lane) { return alien::locale::retranslate(noteLaneEnglish(lane)); }
-    static juce::String noteLaneEnglish(NoteLane lane) {
+    static juce::String noteLaneName(NoteLane lane) {
         const int controller = static_cast<int>(lane) - controllerLaneFirst;
         switch (controller) {
-        case 1: return "CC 1 Modulation";
-        case 7: return "CC 7 Volume";
-        case 11: return "CC 11 Expression";
-        case 64: return "CC 64 Sustain";
-        case MidiControllerPoint::pitchBend: return "Pitch Bend";
-        case MidiControllerPoint::channelPressure: return "Channel Pressure";
-        case MidiControllerPoint::programChange: return "Program Change";
+        case 1: return tr(TextId::rollCc1Modulation);
+        case 7: return tr(TextId::rollCc7Volume);
+        case 11: return tr(TextId::rollCc11Expression);
+        case 64: return tr(TextId::rollCc64Sustain);
+        case MidiControllerPoint::pitchBend: return tr(TextId::rollPitchBend);
+        case MidiControllerPoint::channelPressure: return tr(TextId::rollChannelPressure);
+        case MidiControllerPoint::programChange: return tr(TextId::rollProgramChange);
         default:
             if (MidiControllerPoint::isPolyPressure(controller))
                 return "Key pressure " + noteName(MidiControllerPoint::polyKey(controller));
@@ -896,10 +909,10 @@ public:
             break;
         }
         switch (lane) {
-        case NoteLane::velocity: return "Velocity";
-        case NoteLane::pressure: return "MPE pressure";
-        case NoteLane::bend: return "MPE pitch bend";
-        case NoteLane::slide: return "MPE slide";
+        case NoteLane::velocity: return tr(TextId::rollVelocity);
+        case NoteLane::pressure: return tr(TextId::rollMpePressure);
+        case NoteLane::bend: return tr(TextId::rollMpePitchBend);
+        case NoteLane::slide: return tr(TextId::rollMpeSlide);
         default: return {};
         }
         return "";
@@ -2266,19 +2279,19 @@ private:
         for (int i = 0; i < controllerLaneFirst; ++i)
             lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
         lanes.addSeparator();
-        lanes.addItem(addLaneMenuId, "Add lane", shownLanes.size() < maxNoteLanes);
-        lanes.addItem(removeLaneMenuId, "Remove this lane", shownLanes.size() > 1);
-        if (!controllerLanesAvailable) { alien::locale::retranslateMenu(lanes); return lanes; }
+        lanes.addItem(addLaneMenuId, tr(TextId::rollAddLane), shownLanes.size() < maxNoteLanes);
+        lanes.addItem(removeLaneMenuId, tr(TextId::rollRemoveThisLane), shownLanes.size() > 1);
+        if (!controllerLanesAvailable) return lanes;
         const auto addController = [this](juce::PopupMenu& target, int cc) {
             target.addItem(controllerMenuBase + cc, noteLaneName(static_cast<NoteLane>(cc + controllerLaneFirst)),
                            true, activeController() == cc);
         };
         lanes.addSeparator();
         juce::PopupMenu draw;
-        const char* const drawNames[] { "Freehand", "Steps on the grid", "Line, click to click" };
+        const TextId drawNames[] { TextId::rollFreehand, TextId::rollStepsOnTheGrid, TextId::rollLineClickToClick };
         for (int i = 0; i < 3; ++i)
-            draw.addItem(drawMenuBase + i, drawNames[i], true, static_cast<int>(controllerDraw) == i);
-        lanes.addSubMenu("Draw controllers", draw);
+            draw.addItem(drawMenuBase + i, tr(drawNames[i]), true, static_cast<int>(controllerDraw) == i);
+        lanes.addSubMenu(tr(TextId::rollDrawControllers), draw);
         lanes.addSeparator();
         for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure,
                                MidiControllerPoint::programChange}) addController(lanes, controller);
@@ -2291,13 +2304,12 @@ private:
                                     true, nullptr, MidiControllerPoint::isPolyPressure(activeController())
                                         && MidiControllerPoint::polyKey(activeController()) / 12 == first / 12);
         }
-        lanes.addSubMenu("Key pressure", pressureKeys);
+        lanes.addSubMenu(tr(TextId::rollKeyPressure), pressureKeys);
         for (int first = 0; first < MidiControllerPoint::pitchBend; first += 16) {
             juce::PopupMenu group;
             for (int controller = first; controller < first + 16; ++controller) addController(group, controller);
             lanes.addSubMenu("CC " + juce::String(first) + "-" + juce::String(first + 15), group);
         }
-        alien::locale::retranslateMenu(lanes);
         return lanes;
     }
     bool chooseLane(int action) {
@@ -2328,33 +2340,33 @@ public:
             item.isEnabled = enabled;
             menu.addItem(std::move(item));
         };
-        add(stepRecordAction, "Step recording", "", !locked);
+        add(stepRecordAction, tr(TextId::rollStepRecording), "", !locked);
         if (stepRecording) {   // tick the entry just added
             for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
                 if (it.getItem().itemID == stepRecordAction) it.getItem().isTicked = true;
         }
         menu.addSeparator();
-        add(1, "Select all", "Ctrl+A", pattern.notes.size() != 0);
+        add(1, tr(TextId::rollSelectAll), "Ctrl+A", pattern.notes.size() != 0);
         menu.addSeparator();
-        add(2, "Copy", "Ctrl+C", selection.count != 0);
-        add(3, "Paste", "Ctrl+V", !clipboard.empty());
-        add(4, "Duplicate", "Ctrl+D", selection.count != 0);
+        add(2, tr(TextId::rollCopy), "Ctrl+C", selection.count != 0);
+        add(3, tr(TextId::rollPaste), "Ctrl+V", !clipboard.empty());
+        add(4, tr(TextId::rollDuplicate), "Ctrl+D", selection.count != 0);
         menu.addSeparator();
-        add(5, "Transpose up a semitone", "", selection.count != 0);
-        add(6, "Transpose down a semitone", "", selection.count != 0);
-        add(7, "Transpose up an octave", "Shift+Up", selection.count != 0);
-        add(8, "Transpose down an octave", "Shift+Down", selection.count != 0);
-        add(10, alien::locale::retranslate("Transpose up a scale step") + " (" + scaleName() + ")", "Alt+Up", canTransposeInScale());
-        add(11, alien::locale::retranslate("Transpose down a scale step") + " (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
+        add(5, tr(TextId::rollTransposeUpASemitone), "", selection.count != 0);
+        add(6, tr(TextId::rollTransposeDownASemitone), "", selection.count != 0);
+        add(7, tr(TextId::rollTransposeUpAnOctave), "Shift+Up", selection.count != 0);
+        add(8, tr(TextId::rollTransposeDownAnOctave), "Shift+Down", selection.count != 0);
+        add(10, tr(TextId::rollTransposeUpAScaleStep) + " (" + scaleName() + ")", "Alt+Up", canTransposeInScale());
+        add(11, tr(TextId::rollTransposeDownAScaleStep) + " (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
-        add(9, "Split selected notes at cursor", "", selection.count != 0);
+        add(9, tr(TextId::rollSplitSelectedNotesAtCursor), "", selection.count != 0);
         const bool canEditPerformance = selection.count != 0 && !locked;
-        add(slideAction, "Toggle slide notes", "", canEditPerformance);
+        add(slideAction, tr(TextId::rollToggleSlideNotes), "", canEditPerformance);
         juce::PopupMenu channels;
-        channels.addItem(colourAction, "Track default");
+        channels.addItem(colourAction, tr(TextId::rollTrackDefault));
         for (int channel = 1; channel <= 16; ++channel)
-            channels.addItem(colourAction + channel, alien::locale::retranslate("MIDI Channel") + " " + juce::String(channel));
-        menu.addSubMenu("Note colour and MIDI channel", channels, canEditPerformance);
+            channels.addItem(colourAction + channel, tr(TextId::rollMidiChannel) + " " + juce::String(channel));
+        menu.addSubMenu(tr(TextId::rollNoteColourAndMidiChannel), channels, canEditPerformance);
         juce::PopupMenu switches;
         switches.addItem(noArticulationAction, "None", canEditPerformance);
         for (int i = 0; i < static_cast<int>(articulationList.size()); ++i) {
@@ -2364,11 +2376,11 @@ public:
         switches.addSeparator();
         switches.addItem(editArticulationsAction, "Edit list...");
         menu.addSubMenu("Articulation", switches, articulationsAvailable);
-        add(resetDeviationAction, "Reset velocity deviation", "", canEditPerformance);
+        add(resetDeviationAction, tr(TextId::rollResetVelocityDeviation), "", canEditPerformance);
         {
             juce::PopupMenu pool;
             const bool singleClip = editingClips == 1 && !pattern.notes.empty();
-            pool.addItem(extractGrooveAction, "Extract groove from clip", singleClip && grooves.size() < maxGrooves);
+            pool.addItem(extractGrooveAction, tr(TextId::rollExtractGrooveFromClip), singleClip && grooves.size() < maxGrooves);
             for (std::size_t i = 0; i < grooves.size(); ++i)
                 pool.addItem(grooveActionBase + static_cast<int>(i), "Commit " + grooves[i].name + "...", singleClip && !locked);
             // PARITY-29 part 2: a groove the clip carries and plays live, leaving its notes as written.
@@ -2385,51 +2397,50 @@ public:
                 pool.addItem(trackGrooveActionBase + static_cast<int>(i), "Play " + grooves[i].name + " on the whole track...", static_cast<bool>(onTrackGroove));
             pool.addItem(removeTrackGrooveAction, "Remove the track's groove", static_cast<bool>(onTrackGroove));
             pool.addSeparator();
-            pool.addItem(editLiveGrooveAction, "Edit live groove...", editingClips == 1 && !locked && pattern.groove.on());
-            pool.addItem(bakeLiveGrooveAction, "Bake the live groove into the notes", editingClips == 1 && !locked && pattern.groove.on());
-            pool.addItem(removeLiveGrooveAction, "Remove the live groove", editingClips == 1 && !locked && !(pattern.groove == ClipGroove{}));
+            pool.addItem(editLiveGrooveAction, tr(TextId::rollEditLiveGroove), editingClips == 1 && !locked && pattern.groove.on());
+            pool.addItem(bakeLiveGrooveAction, tr(TextId::rollBakeTheLiveGrooveIntoTheNotes), editingClips == 1 && !locked && pattern.groove.on());
+            pool.addItem(removeLiveGrooveAction, tr(TextId::rollRemoveTheLiveGroove), editingClips == 1 && !locked && !(pattern.groove == ClipGroove{}));
             if (!grooves.empty()) {
                 pool.addSeparator();
-                pool.addItem(clearGroovesAction, "Clear groove pool");
+                pool.addItem(clearGroovesAction, tr(TextId::rollClearGroovePool));
             }
-            menu.addSubMenu("Groove Pool", pool);
+            menu.addSubMenu(tr(TextId::rollGroovePool), pool);
         }
         {   // MIDI-08 part 4
             juce::PopupMenu shapes;
             for (int i = 0; i < expressionShapeCount; ++i)
                 shapes.addItem(expressionShapeBase + i, expressionShapeName(static_cast<ExpressionShape>(i)), selection.count != 0 && !locked);
             shapes.addSeparator();
-            shapes.addItem(12, "Clear MPE expression", canClearExpression());
-            menu.addSubMenu("MPE expression", shapes, selection.count != 0);
+            shapes.addItem(12, tr(TextId::rollClearMpeExpression), canClearExpression());
+            menu.addSubMenu(tr(TextId::rollMpeExpression), shapes, selection.count != 0);
         }
-        menu.addSubMenu("Lane below the notes", buildLaneMenu());
+        menu.addSubMenu(tr(TextId::rollLaneBelowTheNotes), buildLaneMenu());
         menu.addSeparator();
-        if (onCaptureMidi) add(51, "Capture MIDI (what you just played)", "", !locked);
+        if (onCaptureMidi) add(51, tr(TextId::rollCaptureMidi), "", !locked);
         if (onImportMidiFile) {
-            add(50, "Import MIDI clip...", "", !locked);
-            menu.addSubMenu("Import from Starter Pack", starterClipMenu(), !locked);
+            add(50, tr(TextId::rollImportMidiClip), "", !locked);
+            menu.addSubMenu(tr(TextId::rollImportFromStarterPack), starterClipMenu(), !locked);
         }
-        if (onImportMusicXmlFile) add(importMusicXmlActionId, "Import MusicXML clip...", "", !locked);
-        if (onExportMidiFile) add(exportMidiActionId, "Export MIDI clip...", "", !pattern.empty());
-        if (onExportMusicXmlFile) add(exportMusicXmlActionId, "Export MusicXML clip...", "", !pattern.empty());
+        if (onImportMusicXmlFile) add(importMusicXmlActionId, tr(TextId::rollImportMusicxmlClip), "", !locked);
+        if (onExportMidiFile) add(exportMidiActionId, tr(TextId::rollExportMidiClip), "", !pattern.empty());
+        if (onExportMusicXmlFile) add(exportMusicXmlActionId, tr(TextId::rollExportMusicxmlClip), "", !pattern.empty());
         if (onImportMidiFile || onExportMidiFile || onImportMusicXmlFile || onExportMusicXmlFile) menu.addSeparator();
         juce::PopupMenu labels;
-        labels.addItem(30, "C notes only", true, keyLabels == KeyLabels::cNotes);
-        labels.addItem(31, "All notes", true, keyLabels == KeyLabels::all);
-        menu.addSubMenu("Keyboard labels", labels);
+        labels.addItem(30, tr(TextId::rollCNotesOnly), true, keyLabels == KeyLabels::cNotes);
+        labels.addItem(31, tr(TextId::rollAllNotes), true, keyLabels == KeyLabels::all);
+        menu.addSubMenu(tr(TextId::rollKeyboardLabels), labels);
         juce::PopupMenu shown;
-        shown.addItem(40, "All notes", true, pitchView == PitchView::all);
-        shown.addItem(41, "Used notes", true, pitchView == PitchView::used);
-        shown.addItem(42, "Scale notes", true, pitchView == PitchView::scale);
-        menu.addSubMenu("Show rows", shown);
+        shown.addItem(40, tr(TextId::rollAllNotes), true, pitchView == PitchView::all);
+        shown.addItem(41, tr(TextId::rollUsedNotes), true, pitchView == PitchView::used);
+        shown.addItem(42, tr(TextId::rollScaleNotes), true, pitchView == PitchView::scale);
+        menu.addSubMenu(tr(TextId::rollShowRows), shown);
         juce::PopupMenu ghosts;
-        ghosts.addItem(20, "Off", true, ghostSource == GhostNoteSource::off);
-        ghosts.addItem(21, "Other clips in this scene", true, ghostSource == GhostNoteSource::sameScene);
-        ghosts.addItem(22, "This track's clips in other scenes", true, ghostSource == GhostNoteSource::sameTrack);
+        ghosts.addItem(20, tr(TextId::rollOff), true, ghostSource == GhostNoteSource::off);
+        ghosts.addItem(21, tr(TextId::rollOtherClipsInThisScene), true, ghostSource == GhostNoteSource::sameScene);
+        ghosts.addItem(22, tr(TextId::rollThisTracksClipsInOtherScenes), true, ghostSource == GhostNoteSource::sameTrack);
         ghosts.addSeparator();
-        ghosts.addItem(23, "Edit them with this clip", ghostSource != GhostNoteSource::off, multiClip);
-        menu.addSubMenu("Ghost notes", ghosts);
-        alien::locale::retranslateMenu(menu);
+        ghosts.addItem(23, tr(TextId::rollEditThemWithThisClip), ghostSource != GhostNoteSource::off, multiClip);
+        menu.addSubMenu(tr(TextId::rollGhostNotes), ghosts);
         return menu;
     }
 
@@ -2828,6 +2839,24 @@ private:
             statusMessage = "No changes: the note selection or paste position is invalid.";
     }
 
+    // Translated text comes from the UiLocale catalogue by id. show() and addChoice() set it and remember which id each
+    // control shows, so applyLanguage() can set it again; nothing is looked up by the wording on screen.
+    using TextId = alien::locale::Id;
+    struct ShownText { juce::Component* control; int choice; TextId id; };   // choice: a drop-down item id, else 0
+    static juce::String tr(TextId id) { return alien::locale::tr(id); }
+    void remember(juce::Component& control, int choice, TextId id) {
+        for (auto& shown : shownTexts)
+            if (shown.control == &control && shown.choice == choice) { shown.id = id; return; }
+        shownTexts.push_back({&control, choice, id});
+    }
+    void show(juce::Label& label, TextId id) { label.setText(tr(id), juce::dontSendNotification); remember(label, 0, id); }
+    void show(juce::Button& button, TextId id) { button.setButtonText(tr(id)); remember(button, 0, id); }
+    void addChoice(juce::ComboBox& box, TextId id, int choice) { box.addItem(tr(id), choice); remember(box, choice, id); }
+    void configureButton(juce::TextButton& button, TextId text, const char* name) {
+        addAndMakeVisible(button);
+        show(button, text);
+        button.setName(name);
+    }
     void configureButton(juce::TextButton& button, const char* text, const char* name) {
         addAndMakeVisible(button);
         button.setButtonText(text);
@@ -2881,7 +2910,7 @@ private:
                                     : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
-        applyButton.setButtonText(alien::locale::retranslate(tool == 6 ? "Done" : "Apply"));
+        show(applyButton, tool == 6 ? TextId::rollDone : TextId::rollApply);
         seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
         seedMelodyPitches.setVisible(tool == 13 || tool == 17);
         bassStyle.setVisible(tool == 24);
@@ -2916,10 +2945,10 @@ private:
         chordSnap.setVisible(tool == 6);
         chordSnap.setEnabled(songChordAvailable);
         if (tool == 1) {
-            descending.setButtonText(alien::locale::retranslate("High to low"));
+            show(descending, TextId::rollHighToLow);
             descending.setName("Strum from high pitch to low pitch");
             seed.setName("Processing random seed");
-            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
+            show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Delay (ticks)", "Strum delay ticks", 0, 960, strumSettings.delaySteps * 240.0);
             configureParameter(1, "Velocity +/- %", "Strum velocity variation percent", 0, 100, strumSettings.velocityVariation * 100.0);
@@ -2930,7 +2959,7 @@ private:
             configureParameter(1, "Gate (%)", "Chop gate percent", 5, 100, chopSettings.gate * 100.0);
         } else if (tool == 3) {
             seed.setName("Processing random seed");
-            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
+            show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Timing +/- ticks", "Randomize timing ticks", 0, 960, randomizeSettings.timingSteps * 240.0);
             configureParameter(1, "Velocity +/- %", "Randomize velocity variation percent", 0, 100, randomizeSettings.velocityVariation * 100.0);
@@ -2945,7 +2974,7 @@ private:
             configureParameter(1, "Length (ticks)", "Chord stamp length ticks", 1, 61440, chordSettings.lengthSteps * 240.0);
             configureParameter(2, "Velocity", "Chord stamp velocity", 1, 127, chordSettings.velocity * 127.0f);
             seed.setName("Chord inversion");
-            seedLabel.setText(alien::locale::retranslate("Inversion"), juce::dontSendNotification);
+            show(seedLabel, TextId::rollInversion);
             seed.setRange(0, 3, 1);
             seed.setValue(chordSettings.inversion, juce::dontSendNotification);
             chordType.setSelectedId(static_cast<int>(chordSettings.type) + 1, juce::dontSendNotification);
@@ -2961,7 +2990,7 @@ private:
             configureParameter(1, "Density (%)", "Seed melody density percent", 0, 100, seedMelodySettings.density);
             configureParameter(2, "Lowest (MIDI)", "Seed melody lowest MIDI pitch", 0, 127 - seedMelodySpan, seedMelodySettings.lowest);
             seed.setName("Seed melody random seed");
-            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
+            show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             seed.setValue(seedMelodySettings.seed, juce::dontSendNotification);
             seed.setTooltip("The same seed and settings give the same melody");
@@ -3013,7 +3042,7 @@ private:
         } else if (tool == 16) {
             configureParameter(0, "Rotate by", "Recombine rotate notes", 1, 63, recombineSettings.rotate);
             seed.setName("Recombine random seed");
-            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
+            show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             seed.setValue(recombineSettings.seed, juce::dontSendNotification);
             recombineMode.setSelectedId(static_cast<int>(recombineSettings.mode) + 1, juce::dontSendNotification);
@@ -3027,7 +3056,7 @@ private:
         } else if (tool == 10) {
             configureParameter(0, "Rate (ticks)", "Arpeggiate rate ticks", 1, 3840, arpeggiateSettings.rateSteps * 240.0);
             configureParameter(1, "Gate (%)", "Arpeggiate gate percent", 5, 100, arpeggiateSettings.gate * 100.0);
-            descending.setButtonText(alien::locale::retranslate("High to low"));
+            show(descending, TextId::rollHighToLow);
             descending.setName("Arpeggiate from high pitch to low pitch");
             descending.setToggleState(arpeggiateSettings.descending, juce::dontSendNotification);
         }
@@ -3056,7 +3085,7 @@ private:
         euclideanOctave.setVisible(useDegree);
         if (!active) return;
         seed.setVisible(!useDegree);
-        seedLabel.setText(alien::locale::retranslate(useDegree ? "Tonic octave" : "Pitch (MIDI)"), juce::dontSendNotification);
+        show(seedLabel, useDegree ? TextId::rollTonicOctave : TextId::rollPitchMidi);
         for (int degree = 1; degree <= 12; ++degree)
             euclideanDegree.setItemEnabled(degree, euclideanDegreePitch(projectMusicalScale, {degree, 4}).has_value());
     }
@@ -3487,10 +3516,9 @@ private:
     }
     void showPitchViewMenu() {
         juce::PopupMenu menu;
-        menu.addItem(1, "All notes", true, pitchView == PitchView::all);
-        menu.addItem(2, "Used notes", true, pitchView == PitchView::used);
-        menu.addItem(3, alien::locale::retranslate("Scale notes") + " (" + scaleName() + ")", true, pitchView == PitchView::scale);
-        alien::locale::retranslateMenu(menu);
+        menu.addItem(1, tr(TextId::rollAllNotes), true, pitchView == PitchView::all);
+        menu.addItem(2, tr(TextId::rollUsedNotes), true, pitchView == PitchView::used);
+        menu.addItem(3, tr(TextId::rollScaleNotes) + " (" + scaleName() + ")", true, pitchView == PitchView::scale);
         juce::Component::SafePointer<PianoRollEditor> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(pitchViewButton), [safe](int choice) {
             if (safe == nullptr || choice == 0) return;
@@ -3561,6 +3589,7 @@ private:
     juce::Label projectScaleSummary;
     juce::ComboBox snap, tools, chordType, scaleRoot, scaleType;
     juce::Label snapLabel, velocityLabel, probabilityLabel, chordTypeLabel, scaleRootLabel, scaleTypeLabel;
+    std::vector<ShownText> shownTexts;
     juce::Slider velocity, probability;
     juce::TextButton clearButton, exampleButton, editActionsButton, pitchViewButton, toolButton, undoButton, redoButton, applyButton, cancelButton;
     juce::Label panelTitle, panelHelp, seedLabel;

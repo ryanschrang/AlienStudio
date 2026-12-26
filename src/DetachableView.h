@@ -40,7 +40,7 @@ public:
             [safe]{if(safe&&safe->onWindowDeactivated)safe->onWindowDeactivated();});
         window->setLookAndFeel(&getLookAndFeel());
         window->setContentOwned(new FloatingContent(view,[safe]{if(safe)safe->dock();}),false);
-        window->setResizable(true,true);window->setResizeLimits(960,360,3840,2160);
+        window->setResizable(true,true);window->setResizeLimits(layout::panelLimits.minWidth,layout::panelLimits.minHeight,layout::panelLimits.maxWidth,layout::panelLimits.maxHeight);
         window->centreAroundComponent(isShowing()?this:nullptr,juce::jmax(1000,getWidth()),juce::jmax(480,getHeight()+34));
         const auto state = remembered.window.value_or(layout::WindowState{window->getBounds(), layout::areaFor(window->getBounds()), false});
         layout::apply(*window, state, layout::panelLimits);

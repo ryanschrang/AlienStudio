@@ -595,7 +595,9 @@ if(BUILD_TESTING)
     add_executable(LocalisationTests tests/LocalisationTests.cpp)
     target_include_directories(LocalisationTests PRIVATE src)
     target_compile_definitions(LocalisationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
+    # The audio modules are for PianoRollEditor.h, whose texts this test reads in both languages.
+    target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats
+        juce::juce_audio_basics juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
     add_test(NAME LocalisationTests COMMAND LocalisationTests)
     set_tests_properties(LocalisationTests PROPERTIES TIMEOUT 120)
     # UISCALE-05: the command registry, and the keymap, palette and menus that read it.
@@ -605,6 +607,24 @@ if(BUILD_TESTING)
     target_link_libraries(CommandRegistryTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
     add_test(NAME CommandRegistryTests COMMAND CommandRegistryTests)
     set_tests_properties(CommandRegistryTests PROPERTIES TIMEOUT 120)
+    # UISCALE-07: the change notifications the controller publishes, and the views that refresh from them.
+    add_executable(ProjectChangesTests tests/ProjectChangesTests.cpp)
+    target_include_directories(ProjectChangesTests PRIVATE src)
+    target_compile_definitions(ProjectChangesTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(ProjectChangesTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    target_link_options(ProjectChangesTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME ProjectChangesTests COMMAND ProjectChangesTests)
+    set_tests_properties(ProjectChangesTests PROPERTIES TIMEOUT 120)
+    # UISCALE-08: the coordinators split out of MainComponent.h, each built and driven without the main window.
+    add_executable(CoordinatorTests tests/CoordinatorTests.cpp)
+    target_include_directories(CoordinatorTests PRIVATE src)
+    target_compile_definitions(CoordinatorTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(CoordinatorTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics juce::juce_osc)
+    target_link_options(CoordinatorTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME CoordinatorTests COMMAND CoordinatorTests)
+    set_tests_properties(CoordinatorTests PROPERTIES TIMEOUT 120)
 endif()
 
 if(BUILD_TESTING)
@@ -737,6 +757,18 @@ if(BUILD_TESTING)
     target_link_options(AccessibleCanvasTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME AccessibleCanvasTests COMMAND AccessibleCanvasTests)
     set_tests_properties(AccessibleCanvasTests PROPERTIES TIMEOUT 120)
+
+    # UISCALE-06: every workspace view keeps its controls on screen in the smallest main window, also at 125% and 150% UI scale.
+    add_executable(WorkspaceLayoutTests tests/WorkspaceLayoutTests.cpp)
+    target_include_directories(WorkspaceLayoutTests PRIVATE src tests)
+    target_compile_definitions(WorkspaceLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
+    target_link_libraries(WorkspaceLayoutTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
+        juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # It holds an engine, a controller and all nine views; a Debug build overflows Windows' default 1 MB stack.
+    target_link_options(WorkspaceLayoutTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME WorkspaceLayoutTests COMMAND WorkspaceLayoutTests)
+    set_tests_properties(WorkspaceLayoutTests PROPERTIES TIMEOUT 120)
 
     # Piano-roll pitch rows (PROD-06 part 2): All / Used / Scale rows, scale shading, gestures on hidden rows.
     add_executable(PianoRollPitchViewTests tests/PianoRollPitchViewTests.cpp)
@@ -1328,10 +1360,10 @@ endif()
 # they link AlienCore; otherwise each builds those sources with its own JUCE settings.
 if(BUILD_TESTING)
     set(ALIEN_PROJECT_CONTROLLER_TESTS
-        AccessibleCanvasTests
+        AccessibleCanvasTests WorkspaceLayoutTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
+        RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
@@ -1356,12 +1388,12 @@ endif()
 # A new test that fails to link with undefined ToneEngine, RackPlayer or SessionProject functions belongs in one of these lists.
 if(BUILD_TESTING)
     set(ALIEN_TONE_ENGINE_TESTS
-        AccessibleCanvasTests
+        AccessibleCanvasTests WorkspaceLayoutTests
         ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests SandboxAraExportTests RackPluginInstrumentTests RackProjectTests
-        SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
+        ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
         AbletonImportTests DawProjectExportTests DawProjectTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
@@ -1409,10 +1441,10 @@ endif()
 set(ALIEN_HEAVY_TEST_LANES 0 CACHE STRING "At most this many ProjectController tests compile at once (0 = no limit)")
 if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
     set(alien_heavy_tests
-        AccessibleCanvasTests
+        AccessibleCanvasTests WorkspaceLayoutTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
-        RackPluginInstrumentTests RackProjectTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
+        RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
         TimelineViewTests TrackCapacityTests)
     set(alien_lane 0)
     set(alien_chained 0)
