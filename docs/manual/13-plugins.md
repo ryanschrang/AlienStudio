@@ -18,6 +18,8 @@ Sine, saw and square sounds have a second look for this window, called **Mothers
 
 Struck sounds have one called **Debris Field**, with the same option: four pieces of wreckage choose the material, and a screen shows the tones it rings at.
 
+Wavetable sounds have one too, called **Tractor Beam**, which the same setting turns on.
+
 - Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
 - An additive sound has a drawbar slider for each of its first eight harmonics.
 - An operator FM sound combines four or six sine waves, called operators. See the next section.

@@ -194,6 +194,21 @@ enum class Id {
     synthAtMiddleC,
     synthLater,
 
+    // Words on the wavetable page, Tractor Beam
+    beamDrag,
+    beamFrame,
+    beamFrameOf,
+    beamBetween,
+    beamSame,
+    beamNoSweep,
+    beamSweepTo,
+    beamSweepEnd,
+    beamSweepTime,
+    beamDrawing,
+    beamDrawHint,
+    beamBuiltIn,
+    beamOwnOne,
+    beamOwn,
     appearanceResetShortcuts,
     appearanceNoteColours,
     appearanceDefaultNoteColours,
@@ -570,6 +585,20 @@ inline const char* english(Id id) {
         case Id::synthTones: return "tones";
         case Id::synthAtMiddleC: return "At middle C";
         case Id::synthLater: return "later";
+        case Id::beamDrag: return "Drag the cow to scan";
+        case Id::beamFrame: return "Frame";
+        case Id::beamFrameOf: return "Frame {n} of {m}";
+        case Id::beamBetween: return "Between {n} and {m}";
+        case Id::beamSame: return "Position changes nothing";
+        case Id::beamNoSweep: return "No sweep";
+        case Id::beamSweepTo: return "Sweeps to {n}";
+        case Id::beamSweepEnd: return "Sweep stops at {n}";
+        case Id::beamSweepTime: return "95 % there after {n}";
+        case Id::beamDrawing: return "Drawing {n}";
+        case Id::beamDrawHint: return "Draw here to start your own table";
+        case Id::beamBuiltIn: return "Built-in table";
+        case Id::beamOwnOne: return "Your table: 1 frame";
+        case Id::beamOwn: return "Your table: {n} frames";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceNoteColours: return "Note colours";
         case Id::appearanceDefaultNoteColours: return "Default note colours";
@@ -743,6 +772,20 @@ inline const char* spanish(Id id) {
         case Id::synthTones: return "tonos";
         case Id::synthAtMiddleC: return "En el do central";
         case Id::synthLater: return "después";
+        case Id::beamDrag: return "Arrastra la vaca";
+        case Id::beamFrame: return "Cuadro";
+        case Id::beamFrameOf: return "Cuadro {n} de {m}";
+        case Id::beamBetween: return "Entre {n} y {m}";
+        case Id::beamSame: return "Toda posición suena igual";
+        case Id::beamNoSweep: return "Sin barrido";
+        case Id::beamSweepTo: return "Barre hasta {n}";
+        case Id::beamSweepEnd: return "Se detiene en {n}";
+        case Id::beamSweepTime: return "Al 95 % en {n}";
+        case Id::beamDrawing: return "Dibujas el {n}";
+        case Id::beamDrawHint: return "Dibuja aquí para crear tu tabla";
+        case Id::beamBuiltIn: return "Tabla incluida";
+        case Id::beamOwnOne: return "Tu tabla: 1 cuadro";
+        case Id::beamOwn: return "Tu tabla: {n} cuadros";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceNoteColours: return "Colores de las notas";
         case Id::appearanceDefaultNoteColours: return "Colores predeterminados";
