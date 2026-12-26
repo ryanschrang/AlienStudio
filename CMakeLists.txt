@@ -595,7 +595,9 @@ if(BUILD_TESTING)
     add_executable(LocalisationTests tests/LocalisationTests.cpp)
     target_include_directories(LocalisationTests PRIVATE src)
     target_compile_definitions(LocalisationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
+    # The audio modules are for PianoRollEditor.h, whose texts this test reads in both languages.
+    target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats
+        juce::juce_audio_basics juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
     add_test(NAME LocalisationTests COMMAND LocalisationTests)
     set_tests_properties(LocalisationTests PROPERTIES TIMEOUT 120)
     # UISCALE-05: the command registry, and the keymap, palette and menus that read it.
