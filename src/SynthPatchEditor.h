@@ -290,6 +290,7 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
             default: return nullptr;
         }
     }
