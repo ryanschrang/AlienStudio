@@ -9,6 +9,7 @@
 #include "../StudioTheme.h"
 #include "../UiDialogs.h"
 #include "../UserDevice.h"
+#include "../WindowChrome.h"
 #include <functional>
 #include <memory>
 #include <optional>
