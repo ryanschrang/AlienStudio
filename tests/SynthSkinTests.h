@@ -231,7 +231,7 @@ static void windowChecks() {
     }
     for (const auto wave : {Waveform::sine, Waveform::saw, Waveform::square}) sameControls(factory(firstOf(wave), "Test"));
     ui::stationFaces = true;
-    for (const auto wave : {Waveform::pulse, Waveform::unison, Waveform::fm, Waveform::additive, Waveform::string, Waveform::drum, Waveform::operators, Waveform::wavetable, Waveform::modal}) {
+    for (const auto wave : {Waveform::pulse, Waveform::unison, Waveform::fm, Waveform::additive, Waveform::string, Waveform::drum, Waveform::operators, Waveform::wavetable}) {
         alien::SynthPatchEditor other(factory(firstOf(wave)), {}, {}, {});
         require(other.desk() == nullptr, "a sound without a skin keeps the standard window");
     }

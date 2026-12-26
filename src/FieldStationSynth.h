@@ -278,6 +278,8 @@ public:
     virtual void paintStill(juce::Graphics&) const = 0;   // what no setting changes; kept as a picture
     virtual void paintLive(juce::Graphics&) const = 0;    // what settings change, from what `follow` last worked out
     virtual void follow(Desk&, const Patch&) = 0;         // a setting changed: say what sleeps, and redraw what differs
+    // The mouse is at a place on the page (in board units), or was pressed there. True where a press does something.
+    virtual bool pointed(Desk&, juce::Point<float>, bool /*pressed*/) { return false; }
 };
 
 // A metal panel with its heading.
@@ -339,6 +341,7 @@ public:
         owner.repaint();
     }
     void settingChanged() { page->follow(*this, patch); }
+    bool pointed(juce::Point<float> at, bool pressed) { return page->pointed(*this, at / board.scale, pressed); }
 
     void resized() {
         board = DeskBoard::fit(owner.getLocalBounds());

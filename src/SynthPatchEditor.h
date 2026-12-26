@@ -1,4 +1,5 @@
 #pragma once
+#include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "UserSynthPatch.h"
@@ -184,6 +185,9 @@ public:
 
     void paint(juce::Graphics& g) override { if (face) face->paint(g); }
     void lookAndFeelChanged() override { if (face) face->followTheme(); }
+    void mouseMove(const juce::MouseEvent& e) override { if (face) setMouseCursor(face->pointed(e.position, false) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseExit(const juce::MouseEvent&) override { if (face) face->pointed({-1.0f, -1.0f}, false); }
+    void mouseDown(const juce::MouseEvent& e) override { if (face && e.mods.isLeftButtonDown()) face->pointed(e.position, true); }
     // The Field Station case round this window's controls, or null in the standard window.
     synthstation::Desk* desk() noexcept { return face.get(); }
 
@@ -285,6 +289,7 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::modal: return std::make_unique<debrisfield::Page>();
             default: return nullptr;
         }
     }

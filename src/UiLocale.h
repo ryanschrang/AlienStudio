@@ -186,6 +186,14 @@ enum class Id {
     appearanceWheel,
     appearanceEditorTabs,
     appearanceStationFaces,
+
+    // Words on the synth editor's Field Station pages
+    synthHowItRings,
+    synthStrike,
+    synthTones,
+    synthAtMiddleC,
+    synthLater,
+
     appearanceResetShortcuts,
     appearanceNoteColours,
     appearanceDefaultNoteColours,
@@ -357,6 +365,11 @@ inline const char* english(Id id) {
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
         case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceStationFaces: return "Field Station look for stock effects and synth sounds that have one";
+        case Id::synthHowItRings: return "How it rings";
+        case Id::synthStrike: return "Strike";
+        case Id::synthTones: return "tones";
+        case Id::synthAtMiddleC: return "At middle C";
+        case Id::synthLater: return "later";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceNoteColours: return "Note colours";
         case Id::appearanceDefaultNoteColours: return "Default note colours";
@@ -519,6 +532,11 @@ inline const char* spanish(Id id) {
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceStationFaces: return "Aspecto Field Station en los efectos y sonidos propios que lo tengan";
+        case Id::synthHowItRings: return "Cómo resuena";
+        case Id::synthStrike: return "Golpe";
+        case Id::synthTones: return "tonos";
+        case Id::synthAtMiddleC: return "En el do central";
+        case Id::synthLater: return "después";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceNoteColours: return "Colores de las notas";
         case Id::appearanceDefaultNoteColours: return "Colores predeterminados";
