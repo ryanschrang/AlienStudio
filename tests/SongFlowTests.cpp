@@ -224,6 +224,7 @@ static void layout() {
 #include "PresetBrowserTests.h"
 #include "SynthSkinTests.h"
 #include "SynthPageSwitchTests.h"
+#include "CropCircleTests.h"
 #include "SampleBrowserTests.h"
 #include "WindowLayoutTests.h"
 #include "ProgressionEditorTests.h"
@@ -277,6 +278,7 @@ int main(int argc,char** argv) {
     presetBrowserChecks();
     synthskin::checks();
     synthskin::pageSwitchChecks();
+    synthskin::cropCircleChecks();
     sampleBrowserChecks();
     windowLayoutChecks();
     restoredDetachedLayoutChecks();
