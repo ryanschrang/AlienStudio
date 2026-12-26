@@ -54,6 +54,7 @@
 #include "coordinators/PluginLibraryCoordinator.h"
 #include "coordinators/MacroCoordinator.h"
 #include "coordinators/MasteringCoordinator.h"
+#include "coordinators/RackPresetCoordinator.h"
 #include "AudioToolsPanel.h"
 #include "AudioFileWrite.h"
 #include "DiskRecording.h"
@@ -384,7 +385,17 @@ public:
             engine.masterCompare.comparing.store(on);
             pluginPanel.setCompareMaster(on, engine.masterCompare.matchDbNow());
         };
-        pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
+        // UISCALE-08: rack presets and Plug Studio (src/coordinators/RackPresetCoordinator.h).
+        rackPresets.host.projectBusy = [this] { return projectBusy; };
+        rackPresets.host.pluginTarget = [this] { return pluginTarget(); };
+        rackPresets.host.pluginRackAddress = [this] { return pluginRackAddress(); };
+        rackPresets.host.capturePluginsForSave = [this] { snapshotPlugins(SnapshotReason::save); };
+        rackPresets.host.capturePlugins = [this] { snapshotPlugins(SnapshotReason::always); };
+        rackPresets.host.restorePlugins = [this] { restorePlugins(); };
+        rackPresets.host.applyMacros = [this](bool all) { applyMacros(all); };
+        rackPresets.host.refreshPlugins = [this] { refreshPlugins(); };
+        rackPresets.host.dialogParent = this;
+        pluginPanel.onRackPreset = [this] { rackPresets.showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         // UISCALE-08: macro knobs, menus and the channel macro window (src/coordinators/MacroCoordinator.h).
         macros.host.projectBusy = [this] { return projectBusy; };
@@ -4671,157 +4682,6 @@ private:
         juce::CallOutBox::launchAsynchronously(std::move(browser),button.getScreenBounds(),nullptr);
     }
 
-    // RACK-01, T2-02: FX rack presets. Saving writes the shown rack's effects and macros, with the plugins' live state;
-    // loading replaces them in one Undo step (rack_preset::load).
-    static juce::File rackPresetFolder() {
-        return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Alien Studio/Rack Presets");
-    }
-    void showRackPresetMenu() {
-        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
-        const auto [stage, rack] = pluginRackAddress();
-        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
-        if (state == nullptr) return;
-        juce::PopupMenu menu;
-        menu.addItem(1, "Save FX and macros as preset...", !state->effects.empty());
-        // T2-02: a track's whole rack - instrument, layers, FX and macros - as one preset.
-        if (stage == alien::RackStage::track)
-            menu.addItem(3, "Save instrument rack as preset...", !state->instrument.descriptionXml.isEmpty() || !state->layers.empty());
-        menu.addItem(2, "Load preset...", !controller.isTrackFrozen(pluginTarget()));
-        menu.addSeparator();   // REQ-21: build a personal effect from the stock tools
-        menu.addItem(4, "Plug Studio...");
-        menu.addItem(5, "Save rack as user device...", !state->effects.empty());
-        juce::Component::SafePointer<MainComponent> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.rackPresetButton()), [safe](int id) {
-            if (safe == nullptr) return;
-            if (id == 1) safe->saveRackPreset();
-            else if (id == 3) safe->saveInstrumentRackPreset();
-            else if (id == 2) safe->chooseRackPreset();
-            else if (id == 4) safe->openPlugStudio(std::nullopt);
-            else if (id == 5) safe->openPlugStudioFromRack();
-        });
-    }
-    // REQ-21 slice 1: Plug Studio. A resizable window to build a device from stock tools, save it to Documents/Alien Studio/
-    // User Devices and insert it into the rack the Plugins page shows (one Undo step).
-    void openPlugStudio(std::optional<alien::user_device::Device> start) {
-        if (plugStudioWindow != nullptr) {
-            if (start) if (auto* view = dynamic_cast<alien::PlugStudioView*>(plugStudioWindow->getContentComponent())) view->startFrom(std::move(*start));
-            plugStudioWindow->toFront(true); return;
-        }
-        juce::Component::SafePointer<MainComponent> safe(this);
-        auto* view = new alien::PlugStudioView([safe](const alien::user_device::Device& device) -> juce::String {
-            if (safe == nullptr) return {};
-            return safe->insertUserDevice(device);
-        });
-        if (start) view->startFrom(std::move(*start));
-        juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(view);
-        options.dialogTitle = "Plug Studio";
-        options.dialogBackgroundColour = alien::ui::colours::surface;
-        options.componentToCentreAround = this;
-        options.useNativeTitleBar = true;
-        options.resizable = true;
-        options.escapeKeyTriggersCloseButton = false;
-        plugStudioWindow = alien::ui::launchThemedDialog(options);
-    }
-    void openPlugStudioFromRack() {
-        snapshotPlugins(SnapshotReason::save);
-        const auto [stage, rack] = pluginRackAddress();
-        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
-        if (state == nullptr || state->effects.empty()) { pluginPanel.setStatus("This rack has no effects to save as a device."); return; }
-        auto device = alien::user_device::fromRack(*state, {});
-        if (const auto why = alien::user_device::problem(device); why.isNotEmpty()) { pluginPanel.setStatus(why); return; }
-        openPlugStudio(std::move(device));
-    }
-    juce::String insertUserDevice(const alien::user_device::Device& device) {
-        if (projectBusy || controller.isBusy()) return "Wait for the save, import or export to finish.";
-        if (controller.isTrackFrozen(pluginTarget())) return "Unfreeze the track before changing its instrument or effects.";
-        const auto [stage, rack] = pluginRackAddress();
-        const auto result = alien::user_device::insert(controller, stage, rack, device, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
-        if (result.ok) applyMacros(false);
-        refreshPlugins();
-        const auto name = device.name.isEmpty() ? juce::String("the device") : device.name;
-        if (result.ok) pluginPanel.setStatus("Inserted " + name + " (" + juce::String(device.rack.effects.size()) + " effects). One Undo removes it.");
-        return result.ok ? "Inserted " + name + ". One Undo removes it." : result.error;
-    }
-    void saveRackPreset() {
-        snapshotPlugins(SnapshotReason::save);   // the plugins' current sound, not the state they were loaded with
-        const auto [stage, rack] = pluginRackAddress();
-        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
-        if (state == nullptr || state->effects.empty()) { pluginPanel.setStatus("This rack has no effects to save."); return; }
-        const auto json = alien::rack_preset::toJson(alien::rack_preset::capture(*state));
-        const auto folder = rackPresetFolder(); folder.createDirectory();
-        rackPresetChooser = std::make_unique<juce::FileChooser>("Save FX rack preset", folder.getNonexistentChildFile("FX rack", alien::rack_preset::extension, false),
-                                                                juce::String("*") + alien::rack_preset::extension);
-        juce::Component::SafePointer<MainComponent> safe(this);
-        rackPresetChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe, json](const juce::FileChooser& chooser) {
-                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
-                const auto file = chooser.getResult().withFileExtension(alien::rack_preset::extension);
-                const bool ok = file.replaceWithText(json, false, false, nullptr);
-                safe->pluginPanel.setStatus(ok ? "Saved the FX rack preset " + file.getFileNameWithoutExtension() + "." : "Could not write " + file.getFullPathName() + ".");
-            });
-    }
-    void saveInstrumentRackPreset() {
-        snapshotPlugins(SnapshotReason::save);
-        const auto [stage, rack] = pluginRackAddress();
-        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
-        if (stage != alien::RackStage::track || state == nullptr || (state->instrument.descriptionXml.isEmpty() && state->layers.empty())) {
-            pluginPanel.setStatus("This track has no instrument to save."); return;
-        }
-        const auto json = alien::instrument_preset::toJson(alien::instrument_preset::capture(*state));
-        const auto folder = rackPresetFolder(); folder.createDirectory();
-        rackPresetChooser = std::make_unique<juce::FileChooser>("Save instrument rack preset", folder.getNonexistentChildFile("Instrument rack", alien::instrument_preset::extension, false),
-                                                                juce::String("*") + alien::instrument_preset::extension);
-        juce::Component::SafePointer<MainComponent> safe(this);
-        rackPresetChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe, json](const juce::FileChooser& chooser) {
-                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
-                const auto file = chooser.getResult().withFileExtension(alien::instrument_preset::extension);
-                const bool ok = file.replaceWithText(json, false, false, nullptr);
-                safe->pluginPanel.setStatus(ok ? "Saved the instrument rack preset " + file.getFileNameWithoutExtension() + "." : "Could not write " + file.getFullPathName() + ".");
-            });
-    }
-    void chooseRackPreset() {
-        const auto folder = rackPresetFolder();
-        rackPresetChooser = std::make_unique<juce::FileChooser>("Load FX rack preset", folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-                                                                juce::String("*") + alien::rack_preset::extension);
-        juce::Component::SafePointer<MainComponent> safe(this);
-        rackPresetChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe](const juce::FileChooser& chooser) {
-            if (safe != nullptr && chooser.getResult().existsAsFile()) safe->loadRackPreset(chooser.getResult());
-        });
-    }
-    void loadRackPreset(const juce::File& file) {
-        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
-        if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before changing its instrument or effects.");return;}
-        if (file.getSize() > alien::instrument_preset::maxFileBytes) { pluginPanel.setStatus("That rack preset is too large to load."); return; }
-        const auto text = file.loadFileAsString();
-        if (alien::instrument_preset::isInstrumentPreset(text)) { loadInstrumentRackPreset(file, text); return; }
-        if (file.getSize() > alien::rack_preset::maxFileBytes) { pluginPanel.setStatus("That FX rack preset is too large to load."); return; }
-        juce::String error;
-        const auto preset = alien::rack_preset::fromJson(text, error);
-        if (!preset) { pluginPanel.setStatus(error); return; }
-        const auto [stage, rack] = pluginRackAddress();
-        const auto result = alien::rack_preset::load(controller, stage, rack, *preset, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
-        if (result.ok) applyMacros(false);
-        refreshPlugins();
-        pluginPanel.setStatus(result.ok ? "Loaded the FX rack preset " + file.getFileNameWithoutExtension() + ": " + juce::String(preset->effects.size())
-                                              + (preset->effects.size() == 1 ? " effect" : " effects") + " and its macros. One Undo puts the rack back." : result.error);
-    }
-    // T2-02: an instrument rack preset replaces the whole track rack, as one Undo step.
-    void loadInstrumentRackPreset(const juce::File& file, const juce::String& text) {
-        const auto [stage, rack] = pluginRackAddress();
-        if (stage != alien::RackStage::track) { pluginPanel.setStatus("An instrument rack preset loads into a track; choose a track first."); return; }
-        juce::String error;
-        const auto preset = alien::instrument_preset::fromJson(text, error);
-        if (!preset) { pluginPanel.setStatus(error); return; }
-        const auto result = alien::instrument_preset::load(controller, rack, *preset, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
-        if (result.ok) applyMacros(false);
-        refreshPlugins();
-        const auto layers = static_cast<int>(preset->layers.size());
-        pluginPanel.setStatus(result.ok ? "Loaded the instrument rack preset " + file.getFileNameWithoutExtension()
-                                              + (layers > 0 ? " with " + juce::String(layers) + (layers == 1 ? " layer" : " layers") : juce::String())
-                                              + ". One Undo puts the track's rack back." : result.error);
-    }
     void pluginAction(int op,int slot) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy())return;
@@ -4967,6 +4827,7 @@ private:
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;
     alien::MacroCoordinator macros{controller, pluginHost, pluginPanel};   // UISCALE-08: macro knobs, menus and the channel macro window
+    alien::RackPresetCoordinator rackPresets{controller, pluginPanel};   // UISCALE-08: rack presets and Plug Studio
     alien::PluginLibraryCoordinator pluginLibrary{pluginPanel, pluginHost, controller};
     std::unique_ptr<juce::FileChooser> foreignExportChooser;   // UISCALE-08: known plug-ins, scans, blocklist
     std::vector<int> loadedFrozen;
@@ -5030,7 +4891,7 @@ private:
     bool keyboardVisible{}; // starts hidden; the toolbar piano button reveals it in any view
     std::shared_ptr<alien::DiskRecording> activeCapture;
     int takeTrack{}, takeScene{};
-    std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
+    std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser;
     std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
     std::unique_ptr<juce::FileChooser> backupFolderChooser;   // CLOUD-01
     std::unique_ptr<juce::FileChooser> pluginsOffChooser;
@@ -5038,7 +4899,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, plugStudioWindow, chordAssistantWindow, sessionPlayersWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;

@@ -8,6 +8,7 @@
 #include "coordinators/MidiLearnCoordinator.h"
 #include "coordinators/PadBankCoordinator.h"
 #include "coordinators/PluginLibraryCoordinator.h"
+#include "coordinators/RackPresetCoordinator.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -213,6 +214,40 @@ void mastering() {
     require(!alien::mastering::hasAssistantChain(rig.controller.document()), "no mastering chain was added");
 }
 
+void rackPresets() {
+    Rig rig;
+    ScratchFolder scratch;
+    PluginPanel panel;
+    RackPresetCoordinator presets(rig.controller, panel);
+    bool busy = false;
+    int captured = 0, restored = 0, refreshed = 0, macrosSent = 0;
+    presets.host.projectBusy = [&] { return busy; };
+    presets.host.pluginTarget = [] { return 0; };
+    presets.host.pluginRackAddress = [] { return std::pair<RackStage, int>{RackStage::track, 0}; };
+    presets.host.capturePluginsForSave = presets.host.capturePlugins = [&] { ++captured; };
+    presets.host.restorePlugins = [&] { ++restored; };
+    presets.host.applyMacros = [&](bool) { ++macrosSent; };
+    presets.host.refreshPlugins = [&] { ++refreshed; };
+
+    require(!presets.plugStudioOpen(), "Plug Studio is not made until it is asked for");
+    const bool couldUndo = rig.controller.canUndo();
+
+    busy = true;
+    require(presets.insertUserDevice({}).isNotEmpty(), "a busy project refuses a user device and says why");
+    require(refreshed == 0 && captured == 0, "a refused device touches nothing");
+    busy = false;
+
+    const auto file = scratch.folder.getChildFile("not a preset.alienrack");
+    file.replaceWithText("this is not a rack preset");
+    presets.loadRackPreset(file);
+    require(captured == 0 && restored == 0 && refreshed == 0 && macrosSent == 0, "a file that is not a preset changes nothing");
+    require(rig.controller.canUndo() == couldUndo, "the project is as it was");
+
+    require(presets.insertUserDevice({}).isNotEmpty(), "an empty device is refused with a reason");
+    require(macrosSent == 0, "a refused device sends no macro values");
+    require(rig.controller.canUndo() == couldUndo, "an empty device leaves the project as it was");
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +257,7 @@ int main() {
     midiLearn();
     pluginLibrary();
     mastering();
+    rackPresets();
     std::cout << "CoordinatorTests: all passed\n";
     return 0;
 }
