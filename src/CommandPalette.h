@@ -8,6 +8,7 @@
 #include "StudioTheme.h"
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,16 @@ public:
     void setEntries(std::vector<palette::Entry> newEntries) {
         entries = std::move(newEntries);
         refresh();
+    }
+
+    // UISCALE-05: the rows come from the command registry, so a command is never listed here by hand. Rows that
+    // are not commands (presets, plugins, recent projects) follow in `more`.
+    void setCommands(const commands::Registry& registry,
+                     const std::function<juce::String(const juce::String&)>& shortcutFor = {},
+                     std::vector<palette::Entry> more = {}) {
+        auto rows = palette::entriesFor(registry, shortcutFor);
+        rows.insert(rows.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+        setEntries(std::move(rows));
     }
 
     void open() {

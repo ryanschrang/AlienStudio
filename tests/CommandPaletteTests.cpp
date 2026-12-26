@@ -233,6 +233,34 @@ int main() {
         host.removeFromDesktop();
     }
 
+    {   // UISCALE-05: rows built from a command registry; choosing one reports the command's number.
+        commands::Registry registry;
+        bool canSave = false;
+        const auto add = [&](const char* id, int number, const char* label) {
+            commands::Command c;
+            c.id = id; c.number = number;
+            c.label = [label] { return juce::String(label); };
+            c.category = [] { return juce::String("File"); };
+            if (number == 12) c.isEnabled = [&] { return canSave; };
+            registry.add(std::move(c));
+        };
+        add("new", 10, "New project"); add("open", 11, "Open project"); add("save", 12, "Save project");
+        Rig r;
+        r.p.setCommands(registry, [](const juce::String& id) { return id == "new" ? juce::String("Ctrl+N") : juce::String(); });
+        r.p.open();
+        require(r.p.results().size() == 3 && r.p.rowText(0) == "New project" && r.p.rowText(2) == "Save project",
+                "registry commands are listed in registration order");
+        r.p.setQuery("save");
+        require(r.p.results().size() == 1 && r.p.selectedRow() == -1, "a disabled command is listed but cannot be selected");
+        r.key(juce::KeyPress(juce::KeyPress::returnKey));
+        require(r.chosen.empty(), "and cannot be chosen");
+        canSave = true;
+        r.p.setCommands(registry);
+        r.p.setQuery("save");
+        r.key(juce::KeyPress(juce::KeyPress::returnKey));
+        require(r.chosen == std::vector<int>{12}, "an enabled registry command is chosen by its number");
+    }
+
     std::cout << "CommandPaletteTests: all passed\n";
     return 0;
 }

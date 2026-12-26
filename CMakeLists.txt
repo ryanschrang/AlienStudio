@@ -598,6 +598,13 @@ if(BUILD_TESTING)
     target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
     add_test(NAME LocalisationTests COMMAND LocalisationTests)
     set_tests_properties(LocalisationTests PROPERTIES TIMEOUT 120)
+    # UISCALE-05: the command registry, and the keymap, palette and menus that read it.
+    add_executable(CommandRegistryTests tests/CommandRegistryTests.cpp)
+    target_include_directories(CommandRegistryTests PRIVATE src)
+    target_compile_definitions(CommandRegistryTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(CommandRegistryTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_gui_extra juce::juce_graphics juce::juce_events juce::juce_core)
+    add_test(NAME CommandRegistryTests COMMAND CommandRegistryTests)
+    set_tests_properties(CommandRegistryTests PROPERTIES TIMEOUT 120)
 endif()
 
 if(BUILD_TESTING)
