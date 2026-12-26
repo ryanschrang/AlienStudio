@@ -5,7 +5,7 @@
 #include "ViewRegistry.h"
 #include <array>
 #include <functional>
-#include <set>
+#include <optional>
 #include <vector>
 #include <utility>
 
@@ -14,64 +14,35 @@ namespace alien {
 // Window-level menus reuse the existing application actions. State is queried
 // when a menu opens AND when a result arrives, so a stale popup cannot start a
 // file operation after a recording/export began. All callbacks are message-thread only.
-class ApplicationToolbar final : public juce::Component, public juce::MenuBarModel {
+class ApplicationToolbar final : public juce::Component, public juce::MenuBarModel, public commands::AppIds {
 public:
     static constexpr int height = 28;
-    enum Command {
-        newProject = 1000, openProject, save, saveAs, savePortable, exportSong, exportLoop, quit,
-        undo, redo, devices, keyboard, playStop, record, metronome, songMode,
-        audioSettings, midiSettings, recordingOptions, plugins, recoverTakes, shortcuts, about,
-        detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
-        separateAudioStems,
-        addStemsFromFolder,
-        newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
-        importTracks,                            // File > Import tracks from project..., REQ-08
-        commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
-        scriptConsole, publishSnapshot, openSharedSnapshot,
-        oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
-        importForeignProject = 1071,             // File > Import project from another DAW..., REQ-30
-        exportForeignProject = 1072,             // File > Export to DAWproject..., REQ-30
-        chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
-        sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
-        djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
-        userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
-        presetBrowser = 1100, sampleBrowser, pluginBrowser,
-        exportMidi = 1050,
-        savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
-        undoHistory,                             // Edit > Undo history..., REQ-26
-        fileNaming,                              // File > File naming..., REQ-24
-        chooseBackupFolder = 1120, backUpNow, openBackupFolder, stopBackups,   // File > Backup folder, CLOUD-01
-        openPluginsOff = 1060, loadOffPlugins,
-        viewBase = 2000,                         // View > one item per view, in viewMenu order
-        versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
-        recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
-        templateBase = 2300, templateCount = 32  // File > New from template
-    };
-    struct State {
-        bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
-        bool metronome{}, songMode{}, hasSong{}, hasLoop{};
-        bool viewDetached{}, hasDetachedViews{};
-        views::Id view{views::steps};            // the view showing; empty for none
-        juce::String undoLabel, redoLabel;
-        bool pluginsOff{};
-        bool djModuleFound{};
-    };
+    using State = commands::AppState;
     std::function<State()> queryState;
     // CLOUD-01: whether saves keep versions, and the open project's kept versions (newest first). Asked only
     // when the File menu opens, since it reads the disk.
-    struct Versions { bool keep{}; juce::StringArray labels; };
+    using Versions = commands::AppVersions;
     std::function<Versions()> queryVersions;
     // CLOUD-01: the folder saves are backed up to; empty when that is off. Asked only when the File menu opens.
     std::function<juce::String()> queryBackupFolder;
-    struct RecentProjects { juce::StringArray labels; };
+    using RecentProjects = commands::AppRecentProjects;
     std::function<RecentProjects()> queryRecentProjects;
-    struct Templates { bool hasDefault{}; juce::StringArray labels; };
+    using Templates = commands::AppTemplates;
     std::function<Templates()> queryTemplates;
     std::function<void(int)> onCommand;
     keys::Keymap keymap = keys::Keymap::stock();
     void setKeymap(const keys::Keymap& next) { keymap = next; menuItemsChanged(); }
 
     ApplicationToolbar() : menus(this) {
+        // UISCALE-05: the commands, bound to this toolbar's state. The menus and the palette below read them.
+        commands::registerAppCommands(registry, {
+            [this] { return currentState(); },
+            [this] { return currentVersions(); },
+            [this] { return currentBackupFolder(); },
+            [this] { return currentRecentProjects(); },
+            [this] { return currentTemplates(); },
+            [this](int number) { if (onCommand) onCommand(number); }
+        });
         setName("Application settings toolbar");
         addAndMakeVisible(menus);
         menus.setName("Application menus");
@@ -89,6 +60,9 @@ public:
         applyLanguageLabels();
     }
     ~ApplicationToolbar() override { menus.setModel(nullptr); }
+
+    // Every command of the main window, in the order they were declared (AppCommands.h).
+    const commands::Registry& commandRegistry() const noexcept { return registry; }
 
     void applyLanguageLabels() {
         audio.setButtonText(locale::tr(locale::Id::toolbarAudioSettings));
@@ -117,12 +91,8 @@ public:
         };
     }
     // The View menu's view items, in the order shown. A command id is viewBase plus the place here.
-    struct ViewItem { views::Id view; locale::Id name; };
-    static constexpr std::array<ViewItem, 9> viewMenu{{
-        {views::steps, locale::Id::viewSteps}, {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
-        {views::mixer, locale::Id::viewMixer}, {views::drums, locale::Id::viewDrums}, {views::song, locale::Id::viewSong},
-        {views::audioLab, locale::Id::viewAudioLab}, {views::plugins, locale::Id::viewPlugins}, {views::rack, locale::Id::viewChannelRack}
-    }};
+    using ViewItem = commands::ViewItem;
+    static constexpr const std::array<ViewItem, 9>& viewMenu = commands::viewMenu;
     // The view a View-menu command shows, or the empty id for any other command.
     static constexpr views::Id viewForCommand(int id) noexcept {
         return id >= viewBase && id < viewBase + static_cast<int>(viewMenu.size()) ? viewMenu[static_cast<std::size_t>(id - viewBase)].view : views::Id{};
@@ -132,220 +102,174 @@ public:
         for (std::size_t i = 0; i < viewMenu.size(); ++i) if (viewMenu[i].view == view) return viewBase + static_cast<int>(i);
         return 0;
     }
-    State currentState() const { return queryState ? queryState() : State{}; }
+    // Inside a menu or palette build each query is asked once and kept until the build ends.
+    State currentState() const { return asked(frameState, queryState); }
+    // The rows that are data rather than commands (a recent project, a template, a kept version).
+    static bool isListRow(int id) noexcept {
+        return (id >= versionBase && id < versionBase + versionCount) || (id >= recentBase && id < recentBase + recentCount)
+            || (id >= templateBase && id < templateBase + templateCount);
+    }
+    // Whether a command's enabled test passes for a state. The registry holds the tests (AppCommands.h).
     static bool enabled(int id, const State& s) {
-        if (!viewForCommand(id).empty()) return true;
-        const bool idle = !s.busy && !s.recording;
-        if (id >= versionBase && id < versionBase + versionCount) return idle;
-        if (id >= recentBase && id < recentBase + recentCount) return idle;
-        if (id >= templateBase && id < templateBase + templateCount) return idle;
-        switch (id) {
-            case newProject: case openProject: case save: case saveAs: case savePortable:
-            case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
-            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: case importForeignProject: case exportForeignProject: return idle;
-            case loadOffPlugins: return idle && s.pluginsOff;
-            case djModule: return true;
-            case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
-            case exportSong: return idle && s.hasSong;
-            case exportLoop: return idle && s.hasSong && s.hasLoop;
-            case exportMidi: return idle && s.hasSong;
-            case savePreview: return idle && s.hasSong;
-            case undoHistory: case fileNaming: return idle;
-            case undo: return idle && s.undoLabel.isNotEmpty();
-            case redo: return idle && s.redoLabel.isNotEmpty();
-            case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: case chordAssistant: case sessionPlayers: return idle;
-            case record: return !s.busy || s.recording;
-            case devices: case keyboard: case playStop: case metronome: case midiSettings:
-            case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
-            case userManual: case whatsNew:
-            case keepVersionHistory: case chooseBackupFolder: case openBackupFolder: case stopBackups: return true;
-            case backUpNow: return idle;
-            case detachView: return !s.deviceView && !s.view.empty();
-            case dockView: return !s.deviceView && s.viewDetached;
-            case dockAllViews: return s.hasDetachedViews;
-            default: return false;
-        }
+        if (isListRow(id)) return commands::appIdle(s);
+        return commands::appEnabled(id, s);
     }
     juce::PopupMenu getMenuForIndex(int index, const juce::String&) override { return buildMenu(index); }
-    // PARITY-23: every menu action a person can run with no arguments, for the command palette. Built from the
-    // live menus so labels (Undo ...), shortcuts and enabled state always match what the menus show.
+    // PARITY-23: every action a person can run with no arguments, for the command palette: the registry's
+    // commands that are shown now, then the list rows. Labels (Undo ...), shortcuts and enabled state are the
+    // ones the menus show, because both read the registry.
     std::vector<palette::Entry> paletteEntries() const {
-        std::vector<palette::Entry> out; std::set<int> seen;
-        const auto names = const_cast<ApplicationToolbar*>(this)->getMenuBarNames();
-        std::function<void(const juce::PopupMenu&, const juce::String&)> walk = [&](const juce::PopupMenu& menu, const juce::String& group) {
-            juce::PopupMenu::MenuItemIterator it(menu, false);
-            while (it.next()) {
-                const auto& item = it.getItem();
-                if (item.isSeparator || item.isSectionHeader) continue;
-                if (auto* sub = item.subMenu.get()) { walk(*sub, group + " > " + item.text); continue; }
-                if (item.itemID == 0 || item.text.isEmpty() || !seen.insert(item.itemID).second) continue;
-                out.push_back({item.itemID, item.text, group, item.shortcutKeyDescription, item.isEnabled});
-            }
+        const Frame frame(*this);
+        auto out = palette::entriesFor(registry, [this](const juce::String& id) { return keymap.shortcutFor(id); });
+        const bool idle = commands::appIdle(currentState());
+        const auto fileMenu = locale::tr(locale::Id::menuFile) + " > ";
+        const auto rows = [&](const juce::StringArray& labels, int base, int count, locale::Id subMenu) {
+            for (int i = 0; i < labels.size() && i < count; ++i)
+                if (labels[i].isNotEmpty()) out.push_back({base + i, labels[i], fileMenu + locale::tr(subMenu), {}, idle});
         };
-        for (int i = 0; i < names.size(); ++i) walk(buildMenu(i), names[i]);
+        rows(currentTemplates().labels, templateBase, templateCount, locale::Id::newFromTemplate);
+        rows(currentRecentProjects().labels, recentBase, recentCount, locale::Id::openRecent);
+        rows(currentVersions().labels, versionBase, versionCount, locale::Id::openPreviousVersion);
         return out;
     }
+    // The order of each menu is written here; what an item says and whether it is enabled, ticked or shown
+    // comes from the registry.
     juce::PopupMenu buildMenu(int index) const {
-        const auto s = currentState(); juce::PopupMenu menu;
-        auto item = [&](int id, juce::String text, juce::String shortcut = {}, bool ticked = false) {
-            juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = enabled(id, s);
-            entry.isTicked = ticked; entry.shortcutKeyDescription = shortcut; menu.addItem(std::move(entry));
+        const Frame frame(*this);
+        const bool idle = commands::appIdle(currentState());
+        juce::PopupMenu menu;
+        const auto addTo = [&](juce::PopupMenu& target, int id) {
+            const auto* command = registry.findNumber(id);
+            if (command == nullptr || !command->visible()) return;
+            juce::PopupMenu::Item entry(command->text()); entry.itemID = id; entry.isEnabled = command->enabled();
+            entry.isTicked = command->ticked(); entry.shortcutKeyDescription = keymap.shortcutFor(command->id);
+            target.addItem(std::move(entry));
+        };
+        const auto item = [&](int id) { addTo(menu, id); };
+        const auto rows = [&](juce::PopupMenu& target, const juce::StringArray& labels, int base, int count) {
+            for (int i = 0; i < labels.size() && i < count; ++i) {
+                juce::PopupMenu::Item entry(labels[i]); entry.itemID = base + i; entry.isEnabled = idle;
+                target.addItem(std::move(entry));
+            }
         };
         switch (index) {
             case 0:
-                item(newProject, locale::tr(locale::Id::newProject), keymap.shortcutFor(keys::Action::newProject));
+                item(newProject);
                 {
-                    const auto templates = queryTemplates ? queryTemplates() : Templates{};
+                    const auto templates = currentTemplates();
                     juce::PopupMenu fromTemplate;
-                    auto subItem = [&](int id, juce::String text, bool isEnabled) {
-                        juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = isEnabled;
-                        fromTemplate.addItem(std::move(entry));
-                    };
-                    subItem(newEmptyProject, locale::tr(locale::Id::emptySession), enabled(newEmptyProject, s));
+                    addTo(fromTemplate, newEmptyProject);
                     if (templates.labels.size() > 0) {
                         fromTemplate.addSeparator();
-                        for (int i = 0; i < templates.labels.size() && i < templateCount; ++i)
-                            subItem(templateBase + i, templates.labels[i], enabled(templateBase + i, s));
+                        rows(fromTemplate, templates.labels, templateBase, templateCount);
                     }
                     fromTemplate.addSeparator();
-                    subItem(saveTemplate, locale::tr(locale::Id::saveAsTemplate), enabled(saveTemplate, s));
-                    subItem(saveDefaultTemplate, locale::tr(locale::Id::saveAsDefaultTemplate), enabled(saveDefaultTemplate, s));
-                    subItem(clearDefaultTemplate, locale::tr(locale::Id::clearDefaultTemplate),
-                            enabled(clearDefaultTemplate, s) && templates.hasDefault);
-                    menu.addSubMenu(locale::tr(locale::Id::newFromTemplate), fromTemplate, enabled(newEmptyProject, s));
+                    addTo(fromTemplate, saveTemplate);
+                    addTo(fromTemplate, saveDefaultTemplate);
+                    addTo(fromTemplate, clearDefaultTemplate);
+                    menu.addSubMenu(locale::tr(locale::Id::newFromTemplate), fromTemplate, idle);
                 }
-                item(openProject, locale::tr(locale::Id::openProject), keymap.shortcutFor(keys::Action::openProject));
-                item(openPluginsOff, locale::tr(locale::Id::openPluginsOff));
-                item(importTracks, locale::tr(locale::Id::importTracks));
-                item(importForeignProject, locale::tr(locale::Id::importForeignProject));
-                if (s.pluginsOff) item(loadOffPlugins, locale::tr(locale::Id::loadOffPlugins));
+                item(openProject);
+                item(openPluginsOff);
+                item(importTracks);
+                item(importForeignProject);
+                item(loadOffPlugins);
                 {
-                    const auto recent = queryRecentProjects ? queryRecentProjects() : RecentProjects{};
+                    const auto recent = currentRecentProjects();
                     juce::PopupMenu recentMenu;
-                    for (int i = 0; i < recent.labels.size() && i < recentCount; ++i) {
-                        juce::PopupMenu::Item entry(recent.labels[i]); entry.itemID = recentBase + i;
-                        entry.isEnabled = enabled(recentBase + i, s);
-                        recentMenu.addItem(std::move(entry));
-                    }
+                    rows(recentMenu, recent.labels, recentBase, recentCount);
                     if (recent.labels.size() > 0) {
                         recentMenu.addSeparator();
-                        juce::PopupMenu::Item clearEntry(locale::tr(locale::Id::clearRecentProjects));
-                        clearEntry.itemID = clearRecentProjects;
-                        clearEntry.isEnabled = enabled(clearRecentProjects, s);
-                        recentMenu.addItem(std::move(clearEntry));
+                        addTo(recentMenu, clearRecentProjects);
                     }
-                    menu.addSubMenu(locale::tr(locale::Id::openRecent), recentMenu,
-                                    recent.labels.size() > 0 && enabled(recentBase, s));
+                    menu.addSubMenu(locale::tr(locale::Id::openRecent), recentMenu, recent.labels.size() > 0 && idle);
                 }
                 menu.addSeparator();
-                item(save, locale::tr(locale::Id::save), keymap.shortcutFor(keys::Action::save));
-                item(saveAs, locale::tr(locale::Id::saveAs), keymap.shortcutFor(keys::Action::saveAs));
-                item(savePortable, locale::tr(locale::Id::savePortable)); menu.addSeparator();
-                item(publishSnapshot, locale::tr(locale::Id::publishSharedSnapshot));
-                item(openSharedSnapshot, locale::tr(locale::Id::openSharedSnapshot));
+                item(save);
+                item(saveAs);
+                item(savePortable); menu.addSeparator();
+                item(publishSnapshot);
+                item(openSharedSnapshot);
                 menu.addSeparator();
                 {
-                    const auto versions = queryVersions ? queryVersions() : Versions{};
-                    item(keepVersionHistory, locale::tr(locale::Id::keepVersionHistory), {}, versions.keep);
+                    const auto versions = currentVersions();
+                    item(keepVersionHistory);
                     juce::PopupMenu earlier;
-                    for (int i = 0; i < versions.labels.size() && i < versionCount; ++i) {
-                        juce::PopupMenu::Item entry(versions.labels[i]); entry.itemID = versionBase + i;
-                        entry.isEnabled = enabled(versionBase + i, s);
-                        earlier.addItem(std::move(entry));
-                    }
-                    menu.addSubMenu(locale::tr(locale::Id::openPreviousVersion), earlier,
-                                    versions.labels.size() > 0 && enabled(versionBase, s));
+                    rows(earlier, versions.labels, versionBase, versionCount);
+                    menu.addSubMenu(locale::tr(locale::Id::openPreviousVersion), earlier, versions.labels.size() > 0 && idle);
                 }
                 {   // CLOUD-01
-                    const auto folder = queryBackupFolder ? queryBackupFolder() : juce::String{};
+                    const auto folder = currentBackupFolder();
                     juce::PopupMenu backup;
-                    const auto subItem = [&](int id, juce::String text) {
-                        juce::PopupMenu::Item entry(text); entry.itemID = id; entry.isEnabled = enabled(id, s);
-                        backup.addItem(std::move(entry));
-                    };
                     if (folder.isNotEmpty()) backup.addSectionHeader(folder);
-                    subItem(chooseBackupFolder, locale::tr(locale::Id::chooseBackupFolder));
-                    if (folder.isNotEmpty()) {
-                        subItem(backUpNow, locale::tr(locale::Id::backUpNow));
-                        subItem(openBackupFolder, locale::tr(locale::Id::openBackupFolder));
-                        subItem(stopBackups, locale::tr(locale::Id::stopBackups));
-                    }
+                    addTo(backup, chooseBackupFolder);
+                    addTo(backup, backUpNow);
+                    addTo(backup, openBackupFolder);
+                    addTo(backup, stopBackups);
                     menu.addSubMenu(locale::tr(locale::Id::backupFolder), backup);
                 }
                 menu.addSeparator();
-                item(exportSong, locale::tr(locale::Id::exportSong));
-                item(exportLoop, locale::tr(locale::Id::exportLoop));
-                item(exportMidi, locale::tr(locale::Id::exportMidi));
-                item(exportForeignProject, locale::tr(locale::Id::exportForeignProject));
-                item(savePreview, "Save preview for the Open dialog");
-                item(fileNaming, "File naming...");
-#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-                item(separateAudioStems, locale::tr(locale::Id::separateAudioStems));
-#endif
-                item(addStemsFromFolder, locale::tr(locale::Id::addStemsFromFolder));
-                menu.addSeparator(); item(quit, locale::tr(locale::Id::exitApp)); break;
+                item(exportSong);
+                item(exportLoop);
+                item(exportMidi);
+                item(exportForeignProject);
+                item(savePreview);
+                item(fileNaming);
+                item(separateAudioStems);   // registered only in a build with stem separation
+                item(addStemsFromFolder);
+                menu.addSeparator(); item(quit); break;
             case 1:
-                item(undo, s.undoLabel.isEmpty() ? locale::tr(locale::Id::undo)
-                                                 : locale::tr(locale::Id::undoNamed) + s.undoLabel,
-                     keymap.shortcutFor(keys::Action::undo));
-                item(redo, s.redoLabel.isEmpty() ? locale::tr(locale::Id::redo)
-                                                 : locale::tr(locale::Id::redoNamed) + s.redoLabel,
-                     keymap.shortcutFor(keys::Action::redo)); item(undoHistory, "Undo history..."); break;
-            case 2: {
-                for (std::size_t i = 0; i < viewMenu.size(); ++i)
-                    item(viewBase + static_cast<int>(i), locale::tr(viewMenu[i].name), {}, !s.deviceView && s.view == viewMenu[i].view);
+                item(undo); item(redo); item(undoHistory); break;
+            case 2:
+                for (std::size_t i = 0; i < viewMenu.size(); ++i) item(viewBase + static_cast<int>(i));
                 menu.addSeparator();
-                item(presetBrowser, locale::tr(locale::Id::factoryPresetBrowser));
-                item(sampleBrowser, locale::tr(locale::Id::localSampleBrowser));
-                item(pluginBrowser, locale::tr(locale::Id::pluginBrowser));
-                item(devices, locale::tr(locale::Id::devicesMidiInput), {}, s.deviceView);
-                item(keyboard, locale::tr(locale::Id::showOnScreenKeyboard), {}, s.keyboardVisible);
+                item(presetBrowser);
+                item(sampleBrowser);
+                item(pluginBrowser);
+                item(devices);
+                item(keyboard);
                 menu.addSeparator();
-                item(detachView, s.viewDetached ? locale::tr(locale::Id::showDetachedView)
-                                                : locale::tr(locale::Id::detachCurrentView));
-                item(dockView, locale::tr(locale::Id::dockCurrentView));
-                item(dockAllViews, locale::tr(locale::Id::dockAllViews));
+                item(detachView);
+                item(dockView);
+                item(dockAllViews);
                 menu.addSeparator();
-                item(saveWindowLayout, locale::tr(locale::Id::saveWindowLayout));
-                item(resetWindowLayout, locale::tr(locale::Id::resetWindowLayout)); break;
-            }
+                item(saveWindowLayout);
+                item(resetWindowLayout); break;
             case 3:
-                item(playStop, s.playing ? locale::tr(locale::Id::stopPlayback)
-                                         : locale::tr(locale::Id::startPlayback));
-                item(record, s.recording ? locale::tr(locale::Id::stopRecording)
-                                         : locale::tr(locale::Id::record)); menu.addSeparator();
-                item(metronome, locale::tr(locale::Id::metronome), {}, s.metronome);
-                item(songMode, locale::tr(locale::Id::songMode), {}, s.songMode);
-                item(recordingOptions, locale::tr(locale::Id::recordingOptions)); break;
+                item(playStop);
+                item(record); menu.addSeparator();
+                item(metronome);
+                item(songMode);
+                item(recordingOptions); break;
             case 4:
-                item(audioSettings, locale::tr(locale::Id::audioSettings),
-                     keymap.shortcutFor(keys::Action::audioSettings));
-                item(midiSettings, locale::tr(locale::Id::midiInputControllerSettings));
-                item(oscSettings, locale::tr(locale::Id::oscRemoteSettings));
-                item(recordingOptions, locale::tr(locale::Id::recordingOptions));
-                item(plugins, locale::tr(locale::Id::pluginInstrumentsFx));
-                menu.addSeparator(); item(recoverTakes, locale::tr(locale::Id::recoverRecordedTakes));
-                menu.addSeparator(); item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling)); break;
+                item(audioSettings);
+                item(midiSettings);
+                item(oscSettings);
+                item(recordingOptions);
+                item(plugins);
+                menu.addSeparator(); item(recoverTakes);
+                menu.addSeparator(); item(shortcuts); break;
             case 5:
-                item(userManual, locale::tr(locale::Id::userManual));
-                item(whatsNew, locale::tr(locale::Id::whatsNew));
+                item(userManual);
+                item(whatsNew);
                 menu.addSeparator();
-                item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling));
-                item(commandPalette, locale::tr(locale::Id::commandPalette),
-                     keymap.shortcutFor(keys::Action::commandPalette));
-                item(about, locale::tr(locale::Id::aboutAlienStudio)); break;
+                item(shortcuts);
+                item(commandPalette);
+                item(about); break;
             case 6:
-                item(scriptConsole, locale::tr(locale::Id::scriptConsole));
-                item(chordAssistant, "Chord assistant...");
-                item(sessionPlayers, "Session players...");
-                if (s.djModuleFound) item(djModule, locale::tr(locale::Id::djModule));
+                item(scriptConsole);
+                item(chordAssistant);
+                item(sessionPlayers);
+                item(djModule);
                 break;
             default: break;
         }
         return menu;
     }
+    // State is asked again here, so a menu opened before a recording or export began cannot start anything.
     void menuItemSelected(int id, int) override {
-        if (enabled(id, currentState()) && onCommand) onCommand(id);
+        if (isListRow(id)) { if (commands::appIdle(currentState()) && onCommand) onCommand(id); return; }
+        registry.runNumber(id);
     }
     void openMenus() { menus.showMenu(0); }
     void refreshState() {
@@ -372,6 +296,34 @@ public:
         g.fillRect(0, getHeight() - 1, getWidth(), 1);
     }
 private:
+    // One build of a menu or the palette: the queries are asked once and dropped when the last build ends.
+    struct Frame {
+        explicit Frame(const ApplicationToolbar& owner) : toolbar(owner) { ++toolbar.frames; }
+        ~Frame() {
+            if (--toolbar.frames > 0) return;
+            toolbar.frameState.reset(); toolbar.frameVersions.reset(); toolbar.frameBackupFolder.reset();
+            toolbar.frameRecent.reset(); toolbar.frameTemplates.reset();
+        }
+        const ApplicationToolbar& toolbar;
+    };
+    template <typename Value>
+    Value asked(std::optional<Value>& kept, const std::function<Value()>& query) const {
+        if (frames <= 0) return query ? query() : Value{};
+        if (!kept) kept = query ? query() : Value{};
+        return *kept;
+    }
+    Versions currentVersions() const { return asked(frameVersions, queryVersions); }
+    juce::String currentBackupFolder() const { return asked(frameBackupFolder, queryBackupFolder); }
+    RecentProjects currentRecentProjects() const { return asked(frameRecent, queryRecentProjects); }
+    Templates currentTemplates() const { return asked(frameTemplates, queryTemplates); }
+
+    commands::Registry registry;
+    mutable int frames{0};
+    mutable std::optional<State> frameState;
+    mutable std::optional<Versions> frameVersions;
+    mutable std::optional<juce::String> frameBackupFolder;
+    mutable std::optional<RecentProjects> frameRecent;
+    mutable std::optional<Templates> frameTemplates;
     juce::MenuBarComponent menus;
     juce::TextButton audio, midi;
     ui::GlyphButton piano, detach;

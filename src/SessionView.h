@@ -54,7 +54,8 @@ public:
 // track's controls (light, pan, volume, name, solo, stop) at its left end, and one column per scene with the
 // scene's launch button on top. The track column stays pinned at the left and the scene row stays pinned at
 // the top while the clip grid scrolls in both directions, so any number of tracks and scenes fits the window.
-class SessionView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget {
+class SessionView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget,
+                          public ProjectChangeListener, private juce::Timer {
 public:
     // Scene menu ids for follow actions (T2-05): an action each, a bar count, a second action and a chance.
     static constexpr int followActionBase = 100, followBarsBase = 200, followActionBBase = 300, followChanceBase = 400;
@@ -307,7 +308,23 @@ public:
         rebuildGrid();
         refreshFromDocument();
         updateControllerMappingLabel();
+        controller.addChangeListener(this);
+        startTimerHz(tickHz);   // UISCALE-07: the view's own tick; see timerCallback
     }
+    ~SessionView() override { stopTimer(); controller.removeChangeListener(this); }
+
+    // UISCALE-07: the project changed. The grid is rebuilt only when its rows, columns or their names did;
+    // anything else re-reads the selected clip and repaints.
+    void projectChanged(ChangeSet changes) override {
+        if (changes.any(Change::projectLoaded | Change::tracks | Change::scenes)) rebuildGrid();
+        // Notes, the Song, the steps, the rack and the tempo are not shown here.
+        if (changes.any(Change::projectLoaded | Change::restored | Change::tracks | Change::scenes | Change::clips
+                        | Change::mixer | Change::devices | Change::settings | Change::selection))
+            refreshFromDocument();
+    }
+    // True when the grid was rebuilt for the latest notification; a caller about to rebuild can skip it.
+    bool gridBuiltForLatestChange() const noexcept { return gridBuiltAt == controller.changeSerial(); }
+    static constexpr int tickHz = 20;
 
     // Notifications for the owner.
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
@@ -1208,6 +1225,7 @@ public:
     // Rebuild the clip and scene buttons after the grid's shape changes.
     void rebuildGrid() {
         const auto& d = controller.document();
+        gridBuiltAt = controller.changeSerial();
         clipButtons.clear();
         sceneButtons.clear();
         for (int scene = 0; scene < d.sceneCount(); ++scene) {
@@ -1313,7 +1331,7 @@ public:
         updateControllerMappingLabel();
     }
 
-    // 20 Hz from the owner: live clip states and MIDI-learn feedback.
+    // 20 Hz, from the view's own timer while it is on screen: live clip states and MIDI-learn feedback.
     void tick() {
         refreshClips();
         if (isShowing()) trackStrip.repaint();
@@ -1322,7 +1340,7 @@ public:
     }
 
     // The part of tick() that must run even while the view is hidden: a MIDI Learn armed here still completes.
-    // The owner calls this instead of tick() while the view is not on screen; tick() catches up when it shows again.
+    // The timer calls this instead of tick() while the view is not on screen; tick() catches up when it shows again.
     void pollControllerLearn() {
         if (learningTarget >= 0 && !isShowing()) refreshControllerTargets();   // tick() did not run it
         if (learningTarget >= 0 && learningScope != controller.document().identityScope) cancelControllerLearn();
@@ -2018,7 +2036,8 @@ private:
 
     // Every edit here is a command that made its own Undo step; the host only refreshes.
     void structureChanged(bool shapeChanged) {
-        if (shapeChanged) rebuildGrid();
+        // The command's own notification has usually rebuilt the grid already (projectChanged).
+        if (shapeChanged && !gridBuiltForLatestChange()) rebuildGrid();
         refreshSelectedClip();
         repaint();
         if (onStructureChanged) onStructureChanged();
@@ -2313,8 +2332,15 @@ private:
         controllerMappingLabel.setText(control + "  |  Ch " + juce::String(mapping->channel + 1), juce::dontSendNotification);
     }
 
+    // Hidden, the view only finishes a MIDI Learn; its clip buttons catch up on the first tick it shows.
+    void timerCallback() override {
+        if (isShowing()) tick();
+        else pollControllerLearn();
+    }
+
     ProjectController& controller;
     ToneEngine& engine;
+    std::uint64_t gridBuiltAt{};   // controller.changeSerial() when the grid was last rebuilt
     juce::Label sessionHelp, launchTimingLabel, controllerMappingLabel, audioImportStatus;
     juce::ComboBox launchTiming, controllerTarget;
     juce::String learnRefusal;   // why the last learned control was not bound, if it was not
