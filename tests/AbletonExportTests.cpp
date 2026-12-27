@@ -172,6 +172,11 @@ static void readsBackWhatItWrote(const juce::File& root, const juce::File& keep)
             for (const auto* event : at(envelope, "Automation/Events")->getChildIterator())
                 if (event->getDoubleAttribute("Time") == 9.0) ++atNine;
     require(atNine == 2, "a hold point is two events at one time");
+    // Live refuses a whole-number setting written with a decimal point ("Unexpected value for int node: 200.0").
+    require(at(xml.get(), "LiveSet/MasterTrack/DeviceChain/Mixer/TimeSignature/Manual")->getStringAttribute("Value") == "200", "the time signature is a whole number");
+    for (const auto* envelope : at(xml.get(), "LiveSet/MasterTrack/AutomationEnvelopes/Envelopes")->getChildIterator())
+        for (const auto* event : at(envelope, "Automation/Events")->getChildWithTagNameIterator("EnumEvent"))
+            require(!event->getStringAttribute("Value").contains("."), "time signature changes are whole numbers");
 
     fp::Project again;
     bool pluginRead = false;

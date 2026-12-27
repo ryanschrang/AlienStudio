@@ -425,12 +425,16 @@ struct SetWriter {
         whole(*child(*e, "EnvelopeTarget"), "PointeeId", target);
         return child(*child(*e, "Automation"), "Events");
     }
-    static void event(juce::XmlElement& events, const char* tag, double time, double value) {
+    static juce::XmlElement* eventAt(juce::XmlElement& events, const char* tag, double time) {
         auto* e = child(events, tag);
         e->setAttribute("Id", events.getNumChildElements() - 1);
         e->setAttribute("Time", time);
-        e->setAttribute("Value", value);
+        return e;
     }
+    static void event(juce::XmlElement& events, const char* tag, double time, double value) {
+        eventAt(events, tag, time)->setAttribute("Value", value);
+    }
+    static void wholeEvent(juce::XmlElement& events, double time, int value) { eventAt(events, "EnumEvent", time)->setAttribute("Value", value); }
 
     void lane(Strip& strip, int target, const std::vector<automation::Point>& points, bool enabled, double lowest, double highest) {
         if (points.empty() || target == 0 || strip.envelopes == nullptr) return;
@@ -496,7 +500,10 @@ struct SetWriter {
         tempoTarget = parameter(*m, "Tempo", bpm);
         const auto meter = data.timeline.meterMap();
         const auto first = meter.meterAtBar(0);
-        meterTarget = parameter(*m, "TimeSignature", signature(first.numerator, first.denominator));
+        auto* time = child(*m, "TimeSignature");   // a whole number: Live refuses "200.0" here
+        whole(*time, "Manual", signature(first.numerator, first.denominator));
+        child(*time, "AutomationTarget")->setAttribute("Id", ++pointee);
+        meterTarget = pointee;
         devices(*chain, data.masterPlugins);
 
         if (!data.timeline.tempoChanges.empty()) {   // a sudden change is two events at one time
@@ -514,9 +521,9 @@ struct SetWriter {
         for (const auto& c : meter.changes) changes = changes || meter.tickOfBar(c.bar) > 0;
         if (changes) {
             auto& events = *envelope(master, meterTarget);
-            event(events, "EnumEvent", firstEventTime, signature(first.numerator, first.denominator));
+            wholeEvent(events, firstEventTime, signature(first.numerator, first.denominator));
             for (const auto& c : meter.changes)
-                if (const auto tick = meter.tickOfBar(c.bar); tick > 0) event(events, "EnumEvent", beats(tick), signature(c.numerator, c.denominator));
+                if (const auto tick = meter.tickOfBar(c.bar); tick > 0) wholeEvent(events, beats(tick), signature(c.numerator, c.denominator));
         }
     }
 
