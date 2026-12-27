@@ -78,7 +78,16 @@ inline Binding bindingFrom(const juce::String& action, const juce::KeyPress& key
     return binding;
 }
 
-struct RebindResult { bool ok{false}; juce::String message; };
+// `displaced` is the command a successful rebind took the chord from, or empty.
+struct RebindResult { bool ok{false}; juce::String message; juce::String displaced; };
+
+// UISCALE-13: a Song timeline command. Its keys only act while the timeline has the keyboard, so an
+// application command may take one of its chords; the Song command then has no key there until it is given
+// one again or the shortcuts are reset.
+inline bool isSongCommand(const juce::String& action, const commands::Registry& registry = commands::catalog()) {
+    const auto* command = registry.find(action);
+    return command != nullptr && commands::isSongNumber(command->number);
+}
 
 class Keymap {
 public:
@@ -116,15 +125,28 @@ public:
         return parts.joinIntoString(" / ");
     }
 
-    RebindResult tryRebind(int index, const juce::KeyPress& key) {
-        if (index < 0 || index >= static_cast<int>(bindings.size())) return {false, "Select a shortcut first."};
-        if (!acceptableShortcut(key)) return {false, "Escape and Return stay with dialogs."};
+    // A chord another row holds is refused, with one exception (UISCALE-13): an application command takes a
+    // chord from a Song timeline command, whose row is then empty. Nothing else changes when it is refused.
+    RebindResult tryRebind(int index, const juce::KeyPress& key, const commands::Registry& registry = commands::catalog()) {
+        if (index < 0 || index >= static_cast<int>(bindings.size())) return {false, "Select a shortcut first.", {}};
+        if (!acceptableShortcut(key)) return {false, "Escape and Return stay with dialogs.", {}};
         auto next = bindingFrom(bindings[static_cast<std::size_t>(index)].action, key);
-        for (int i = 0; i < static_cast<int>(bindings.size()); ++i)
-            if (i != index && sameChord(bindings[static_cast<std::size_t>(i)], next))
-                return {false, "Already used by " + actionLabel(bindings[static_cast<std::size_t>(i)].action) + "."};
+        const bool mayTake = !isSongCommand(next.action, registry);
+        std::vector<int> taken;
+        for (int i = 0; i < static_cast<int>(bindings.size()); ++i) {
+            const auto& other = bindings[static_cast<std::size_t>(i)];
+            if (i == index || !sameChord(other, next)) continue;
+            if (!mayTake || !isSongCommand(other.action, registry))
+                return {false, "Already used by " + actionLabel(other.action, registry) + ".", {}};
+            taken.push_back(i);
+        }
+        RebindResult result{true, {}, {}};
+        for (const int i : taken) {
+            result.displaced = bindings[static_cast<std::size_t>(i)].action;
+            clear(i);
+        }
         bindings[static_cast<std::size_t>(index)] = next;
-        return {true, {}};
+        return result;
     }
 
     void clear(int index) {
@@ -193,6 +215,13 @@ inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr, const comma
         binding.alt = static_cast<bool>(row["alt"]);
         if (binding.keyCode < 0) return fail();
         map.bindings.push_back(binding);
+    }
+    // UISCALE-13: a chord the file gives to both an application command and a Song command is the
+    // application's, as it is when the shortcut list makes that change; the Song row loads empty.
+    for (auto& binding : map.bindings) {
+        if (!binding.active() || !isSongCommand(binding.action, registry)) continue;
+        for (const auto& other : map.bindings)
+            if (!isSongCommand(other.action, registry) && sameChord(other, binding)) { binding = Binding{binding.action}; break; }
     }
     const auto saved = map.bindings.size();
     for (const auto& command : registry) {
