@@ -57,6 +57,12 @@ frozen the shared PC and failed with file-lock errors.
   out turns in arrival order, one target per turn, at one compile job, and
   waits for any build started outside it. `status` shows who has the turn.
   Start it in the background and keep writing or reading code while it waits.
+- A compiler whose CPU time has not changed for five minutes is a leftover of
+  a build that ended, not a build. The queue stops waiting for it, prints
+  `not waiting for ...` with its process id and start time, and never stops it.
+  `status` lists every compiler with its start time and whether its CPU time
+  moves. When you see either, tell the user, who decides whether to end that
+  process; do not end it yourself.
 - Ask for the smallest set of targets that covers the change. A full app build
   holds everyone else's tests back for one target at a time, so leave it until
   the tests pass.
