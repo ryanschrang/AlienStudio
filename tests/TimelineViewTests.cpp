@@ -2075,6 +2075,31 @@ static void markerChecks() {
     rig.seeks.clear(); c.setCursor(0, false);
     rig.menu.done(TimelineCanvas::cmdJump);
     require(!rig.seeks.empty() && rig.seeks.back() == 4 * bar, "Play from here jumps to it");
+    {   // UISCALE-12: "Lock to timecode" shared its number with "Note...", so it opened the note box and locked nothing.
+        int noteBoxes = 0;
+        c.noteRequester = [&noteBoxes](const juce::String&, const juce::String&, std::function<void(const juce::String&)>) { ++noteBoxes; };
+        const auto rowNamed = [&rig](const char* text) {
+            for (const auto& e : rig.menu.items()) if (e.text == text) return e.id;
+            return 0;
+        };
+        rig.rightClick(rig.markerStrip(4 * bar) + juce::Point<int>(4, 0));
+        const int noteRow = rowNamed("Note..."), lockRow = rowNamed("Lock to timecode");
+        require(noteRow != 0 && lockRow != 0 && noteRow != lockRow, "the marker menu's Note and Lock rows carry different numbers");
+        const auto unlocked = rig.t();
+        require(rig.t().markers[0].lockSeconds < 0.0, "a new marker is not locked");
+        rig.menu.done(lockRow);
+        require(noteBoxes == 0, "Lock to timecode does not open the note box");
+        require(rig.t().markers[0].lockSeconds >= 0.0, "Lock to timecode locks the marker");
+        require(rig.oneUndoRestores(unlocked, true), "locking a marker is one undo step");
+        rig.rightClick(rig.markerStrip(4 * bar) + juce::Point<int>(4, 0));
+        require(entry(rig.menu.items(), lockRow) != nullptr, "the menu still offers the lock on a locked marker");
+        rig.menu.done(lockRow);
+        require(noteBoxes == 0 && rig.t().markers[0].lockSeconds < 0.0, "choosing it again unlocks the marker");
+        rig.rightClick(rig.markerStrip(4 * bar) + juce::Point<int>(4, 0));
+        rig.menu.done(noteRow);
+        require(noteBoxes == 1 && rig.t().markers[0].lockSeconds < 0.0, "Note... still opens the note box and locks nothing");
+        c.noteRequester = nullptr;
+    }
     rig.rightClick(rig.markerStrip(4 * bar) + juce::Point<int>(4, 0));
     rig.menu.done(TimelineCanvas::cmdRemoveMarker);
     require(rig.t().markers.empty() && c.selectedMarkerId() == 0, "Delete marker removes it");
