@@ -2207,17 +2207,17 @@ private:
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
-    // REQ-30: File > Export to DAWproject. Loaded plugins are asked for their presets here, on the message thread.
+    // REQ-30, EXPORT-ALS: File > Export project for another DAW. Loaded plugins are asked for their presets here, on the message thread.
     void exportForeignProject() {
         if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
-        foreignExportChooser = std::make_unique<juce::FileChooser>("Export to DAWproject",
+        foreignExportChooser = std::make_unique<juce::FileChooser>("Export project for another DAW",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AlienStudioSession.dawproject"),
             alien::foreign_export::wildcard);
         const juce::Component::SafePointer<MainComponent> safe(this);
         foreignExportChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                 | juce::FileBrowserComponent::warnAboutOverwriting, [safe](const juce::FileChooser& chooser) {
             if (safe != nullptr && chooser.getResult() != juce::File{})
-                safe->writeForeignExport(chooser.getResult().withFileExtension("dawproject"));
+                safe->writeForeignExport(alien::foreign_export::target(chooser.getResult()));
         });
     }
     void writeForeignExport(const juce::File& file) {
