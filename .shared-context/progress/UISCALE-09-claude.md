@@ -1,9 +1,9 @@
 id: UISCALE-09
 title: Usable layouts at the minimum window (mixer, plug-ins, song toolbar)
 agent: claude
-branch: claude/uiscale-09-min-window-layout-2f21e7
+branch: claude/uiscale-09-mixer-real-window (follow-up; the first part merged as pull request 1138)
 status: review
-pr: the draft pull request titled "UISCALE-09: usable mixer, plug-in and song layouts at the minimum window"
+pr: the pull request titled "UISCALE-09: mixer usable at the real minimum window"
 cloud-agent: 
 files: src/TrackMixerPanel.h (MixerChannelStrip::resized), src/PluginPanel.h (resized), src/TimelineView.h (toolbar lines of the view's resized only, no menus), src/LayoutBreakpoints.h (new constants), tests/WorkspaceLayoutTests.cpp (known-issue list)
 format-bump: none
