@@ -302,6 +302,8 @@ public:
     virtual void paintStill(juce::Graphics&) const = 0;   // what no setting changes; kept as a picture
     virtual void paintLive(juce::Graphics&) const = 0;    // what settings change, from what `follow` last worked out
     virtual void follow(Desk&, const Patch&) = 0;         // a setting changed: say what sleeps, and redraw what differs
+    virtual int targetAt(juce::Point<float>) const { return -1; }                 // a part of the picture that can be clicked, or -1
+    virtual void press(Desk&, int) {}                                            // and what a click on it does
 };
 
 // A metal panel with its heading.
@@ -389,6 +391,9 @@ public:
         owner.repaint();
     }
     void settingChanged() { page->follow(*this, patch); }
+    // Clicks on the picture itself, in window coordinates.
+    int targetAt(juce::Point<float> at) const { return page->targetAt(at / board.scale); }
+    void press(juce::Point<float> at) { if (const int target = targetAt(at); target >= 0) page->press(*this, target); }
 
     void resized() {
         board = DeskBoard::fit(owner.getLocalBounds());

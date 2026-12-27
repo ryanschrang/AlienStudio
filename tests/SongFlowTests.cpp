@@ -224,6 +224,7 @@ static void layout() {
 #include "PresetBrowserTests.h"
 #include "SynthSkinTests.h"
 #include "SynthPageSwitchTests.h"
+#include "DebrisFieldTests.h"
 #include "TractorBeamTests.h"
 #include "SampleBrowserTests.h"
 #include "WindowLayoutTests.h"
@@ -278,6 +279,7 @@ int main(int argc,char** argv) {
     presetBrowserChecks();
     synthskin::checks();
     synthskin::pageSwitchChecks();
+    debristest::checks();
     beamskin::checks();
     sampleBrowserChecks();
     windowLayoutChecks();

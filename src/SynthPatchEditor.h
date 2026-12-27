@@ -1,4 +1,5 @@
 #pragma once
+#include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "TractorBeamSkin.h"
@@ -189,6 +190,10 @@ public:
 
     void paint(juce::Graphics& g) override { if (face) face->paint(g); }
     void lookAndFeelChanged() override { if (face) face->followTheme(); }
+    void mouseMove(const juce::MouseEvent& e) override {
+        if (face) setMouseCursor(face->targetAt(e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseDown(const juce::MouseEvent& e) override { if (face) face->press(e.position); }
     // The Field Station case round this window's controls, or null in the standard window.
     synthstation::Desk* desk() noexcept { return face.get(); }
 
@@ -290,6 +295,7 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::modal: return std::make_unique<debrisfield::Page>();
             case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
             default: return nullptr;
         }
@@ -297,6 +303,7 @@ private:
     // The page with the controls every sound has, for a sound whose own page leaves them out.
     static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
         switch (patch.waveform) {
+            case Waveform::modal: return std::make_unique<mothership::Page>("STRUCK");
             case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
             default: return nullptr;
         }

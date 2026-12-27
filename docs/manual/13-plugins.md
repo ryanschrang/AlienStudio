@@ -16,6 +16,8 @@ Open the **Devices** panel (`Shift+Tab`) to browse the factory sounds of the bui
 
 Sine, saw and square sounds have a second look for this window, called **Mothership**. To use it, turn on the Field Station look in the **Appearance** settings (see Section 4.9).
 
+Struck sounds have one called **Debris Field**, with the same option: four pieces of wreckage choose the material, and a screen shows the tones it rings at.
+
 Wavetable sounds have one too, called **Tractor Beam**, which the same setting turns on.
 
 - Every sound has a second layer: **Layer wave** (Off, Sine, Saw or Square), **Layer pitch**, **Layer detune**, **Layer mix** and **Layer pressure**.
