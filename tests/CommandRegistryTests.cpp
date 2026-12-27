@@ -3,6 +3,7 @@
 // No window or audio device is needed.
 #include "ApplicationToolbar.h"
 #include "CommandPalette.h"
+#include "CommandMenu.h"
 #include "CommandRegistry.h"
 #include "Keymap.h"
 #include <cstdlib>
@@ -110,16 +111,21 @@ static void keymapReadsTheRegistry() {
                                            | (shortcut.alt ? juce::ModifierKeys::altModifier : 0)), 0)),
                     "the default chord matches its command");
         }
-    require(expected == stock.bindings.size() && expected == 10, "the keymap holds exactly the registered shortcuts");
+    require(expected == stock.bindings.size() && expected == 23, "the keymap holds exactly the registered shortcuts");
     for (const auto& c : catalog)
         require(c.shortcuts.empty() == stock.shortcutFor(c.id).isEmpty(), "a command without a shortcut has no keymap row");
 
-    // The rows and chords a person had before the registry, in the same order.
+    // The rows and chords a person had before the registry, in the same order; then the Song timeline's own keys
+    // (UISCALE-10), which were written into its key handler before and are the same chords.
     juce::StringArray rows;
     for (const auto& binding : stock.bindings) rows.add(binding.action + "=" + keys::shortcutText(binding));
     require(rows == juce::StringArray{"newProject=Ctrl+N", "openProject=Ctrl+O", "save=Ctrl+S", "saveAs=Ctrl+Shift+S", "undo=Ctrl+Z",
-                                      "redo=Ctrl+Shift+Z", "redo=Ctrl+Y", "audioSettings=Ctrl+,", "commandPalette=Ctrl+K", "openMenus=F10"},
-            "the stock keymap is unchanged");
+                                      "redo=Ctrl+Shift+Z", "redo=Ctrl+Y", "audioSettings=Ctrl+,", "commandPalette=Ctrl+K", "openMenus=F10",
+                                      "song.paste=Ctrl+V", "song.selectAll=Ctrl+A", "song.addMarker=K", "song.toggleLoop=L",
+                                      "song.loopSelection=Shift+L", "song.split=S", "song.split=Ctrl+E", "song.mute=M",
+                                      "song.duplicate=Ctrl+D", "song.copy=Ctrl+C", "song.cut=Ctrl+X", "song.group=Ctrl+G",
+                                      "song.ungroup=Ctrl+Shift+G"},
+            "the stock keymap keeps the application's rows and adds the Song timeline's keys");
     require(stock.commandFor(chord('S', juce::ModifierKeys::commandModifier)) == "save"
             && stock.commandFor(chord('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier)) == "saveAs"
             && stock.commandFor(chord(juce::KeyPress::F10Key)) == "openMenus"
@@ -164,7 +170,9 @@ static void savedBindingsStillLoad() {
     require(path.replaceWithText(before), "old keymap file written");
     bool ok = false;
     auto loaded = keys::loadKeymap(path, &ok);
-    require(ok && loaded.bindings.size() == 10, "a keymap file from before the registry loads, row for row");
+    require(ok && loaded.bindings.size() == 23, "a keymap file from before the registry loads, row for row, and gains the Song rows");
+    require(loaded.shortcutFor("song.split") == "S" && loaded.shortcutFor("song.mute") == "M",
+            "a Song key the file already gave to something else (Ctrl+E, to Save as) stays with that; the rest get their defaults");
     require(loaded.shortcutFor(keys::Action::saveAs) == "Ctrl+E" && loaded.shortcutFor("redo") == "Ctrl+Shift+Z"
             && loaded.shortcutFor("save") == "Ctrl+S" && loaded.shortcutFor("commandPalette") == "Ctrl+K",
             "the person's own chords and the cleared row are kept");
@@ -281,9 +289,9 @@ static void paletteListsEveryCommand() {
     auto map = toolbar.keymap;
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == "save")
-            require(map.tryRebind(i, chord('E', juce::ModifierKeys::commandModifier)).ok, "save rebinds");
+            require(map.tryRebind(i, chord('B', juce::ModifierKeys::commandModifier)).ok, "save rebinds");
     toolbar.setKeymap(map);
-    require(find(toolbar.paletteEntries(), Menu::save)->shortcut == "Ctrl+E", "the palette shows the person's own shortcut");
+    require(find(toolbar.paletteEntries(), Menu::save)->shortcut == "Ctrl+B", "the palette shows the person's own shortcut");
     std::cout << "PASS: the palette lists every registered command\n";
 }
 
@@ -356,12 +364,12 @@ static void menusReadTheRegistry() {
     auto map = toolbar.keymap;
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == "newProject")
-            require(map.tryRebind(i, chord('E', juce::ModifierKeys::commandModifier)).ok, "new project rebinds");
+            require(map.tryRebind(i, chord('B', juce::ModifierKeys::commandModifier)).ok, "new project rebinds");
     toolbar.setKeymap(map);
     {
         auto menu = toolbar.getMenuForIndex(0, {});
         juce::PopupMenu::MenuItemIterator it(menu, false);
-        require(it.next() && it.getItem().itemID == Menu::newProject && it.getItem().shortcutKeyDescription == "Ctrl+E",
+        require(it.next() && it.getItem().itemID == Menu::newProject && it.getItem().shortcutKeyDescription == "Ctrl+B",
                 "the menu shows the person's own shortcut");
     }
 
@@ -375,9 +383,142 @@ static void menusReadTheRegistry() {
     std::cout << "PASS: the application menus are built from the registry\n";
 }
 
+// UISCALE-10: a command's target. A context menu pins what was clicked; with nothing pinned a command gets the
+// owner's fallback (what is selected).
+static void targetsPinAndFallBack() {
+    commands::Target<juce::String> target;
+    require(target.get().isEmpty() && !target.isPinned(), "with no fallback and nothing pinned the target is empty");
+    juce::String selection = "selected clip";
+    target.fallback = [&] { return selection; };
+    require(target.get() == "selected clip", "nothing pinned: the target is the fallback");
+    selection = "another clip";
+    require(target.get() == "another clip", "the fallback is asked each time");
+    {
+        const auto pin = target.pin("clicked clip");
+        require(target.isPinned() && target.get() == "clicked clip", "a pinned target hides the fallback");
+        selection = "a third clip";
+        require(target.get() == "clicked clip", "and stays what was clicked when the selection moves");
+        {
+            const auto inner = target.pin("clicked track");
+            require(target.get() == "clicked track", "pins nest");
+        }
+        require(target.get() == "clicked clip", "ending a pin puts back the one before it");
+    }
+    require(!target.isPinned() && target.get() == "a third clip", "after the last pin the fallback is back");
+
+    // Commands that read the target: one registry serves a menu (pinned) and the palette (not pinned).
+    commands::Registry registry;
+    juce::StringArray ran;
+    auto rename = command("rename", 1, "Rename");
+    rename.label = [&] { return "Rename " + target.get(); };
+    rename.isEnabled = [&] { return target.get() != "locked clip"; };
+    rename.isTicked = [&] { return target.get() == "clicked clip"; };
+    rename.action = [&] { ran.add(target.get()); };
+    auto hidden = command("clickOnly", 2, "Only from a click");
+    hidden.isVisible = [&] { return target.isPinned(); };
+    registry.add(rename); registry.add(hidden);
+
+    const auto shortcut = [](const juce::String& id) { return id == "rename" ? juce::String("F2") : juce::String(); };
+    juce::PopupMenu menu;
+    {
+        const auto pin = target.pin("clicked clip");
+        require(commands::addToMenu(menu, registry, 1, shortcut) && commands::addToMenu(menu, registry, 2, shortcut),
+                "a shown command is added to a menu");
+        require(!commands::addToMenu(menu, registry, 99, shortcut), "an unknown number adds nothing");
+    }
+    juce::PopupMenu::MenuItemIterator it(menu, false);
+    require(it.next() && it.getItem().itemID == 1 && it.getItem().text == "Rename clicked clip" && it.getItem().isEnabled
+            && it.getItem().isTicked && it.getItem().shortcutKeyDescription == "F2",
+            "a menu item carries the command's number, and its label, enabled, ticked and shortcut for the pinned target");
+    require(it.next() && it.getItem().itemID == 2 && it.getItem().shortcutKeyDescription.isEmpty() && !it.next(), "the menu has both items and no more");
+    juce::PopupMenu unpinned;
+    require(commands::addToMenu(unpinned, registry, 1) && !commands::addToMenu(unpinned, registry, 2),
+            "a command that is not shown for the target is left out of the menu");
+    const auto rows = palette::entriesFor(registry, shortcut);
+    require(rows.size() == 1 && rows[0].label == "Rename a third clip" && rows[0].shortcut == "F2",
+            "the palette lists the same command for the fallback target, and not the click-only one");
+
+    // A menu choice runs for the target pinned when it is answered, and does not ask the enabled test again.
+    {
+        const auto pin = target.pin("clicked clip");
+        require(commands::runMenuChoice(registry, 1) && ran == juce::StringArray{"clicked clip"}, "a menu choice acts on what was clicked");
+    }
+    require(registry.run("rename") && ran.size() == 2 && ran[1] == "a third clip", "the same command from the palette acts on the selection");
+    {
+        const auto pin = target.pin("locked clip");
+        require(!registry.run("rename") && commands::runMenuChoice(registry, 1) && ran.size() == 3 && ran[2] == "locked clip",
+                "a choice the menu already offered is carried out; the command checks for itself what changed");
+    }
+    require(!commands::runMenuChoice(registry, 99), "a number that is not a command is reported, so the menu can handle its own row");
+    std::cout << "PASS: a command target pins what was clicked and falls back to the selection\n";
+}
+
+// UISCALE-10: the Song timeline's commands, with no timeline behind them.
+static void songCommandsAreRegistered() {
+    commands::Registry app, song;
+    commands::registerAppCommands(app, {});
+    commands::registerSongCommands(song);
+    require(song.size() > 150, "the Song commands register");
+    const auto& catalog = commands::catalog();
+    require(catalog.size() == app.size() + song.size(), "the catalog holds every application and Song command: no id or number is refused");
+
+    std::set<juce::String> ids;
+    std::set<int> numbers;
+    int keyed = 0;
+    for (const auto& c : song) {
+        require(ids.insert(c.id).second && numbers.insert(c.number).second, "every Song command has its own id and number");
+        require(c.id.startsWith("song.") && c.number > 0 && c.number < commands::songNumberBase, "Song ids start with song. and carry a menu number");
+        require(app.find(c.id) == nullptr, "no Song id is an application id");
+        const auto* listed = catalog.find(c.id);
+        require(listed != nullptr && listed->number == c.number + commands::songNumberBase && commands::isSongNumber(listed->number)
+                && catalog.findNumber(listed->number) == listed,
+                "every Song command resolves in the catalog by id and by number");
+        require(c.text().isNotEmpty() && c.name() == c.text() && c.group().startsWith("Song"),
+                "with no timeline behind it a Song command keeps its own label, under Song");
+        require(c.enabled() && !c.ticked() && c.visible() && c.action != nullptr, "and is enabled, unticked and shown");
+        require(song.run(c.id), "running it with no timeline behind it does nothing, safely");
+        require(c.shortcuts.empty() || c.keyIgnoresEnabled, "a Song key reaches the timeline, which refuses by itself");
+        keyed += static_cast<int>(c.shortcuts.size());
+    }
+    for (const auto& c : app) require(!commands::isSongNumber(c.number), "no application number is in the Song range");
+    require(keyed == 13, "thirteen Song chords are in the keymap");
+    require(song.find("song.split") != nullptr && song.find("song.split")->number == commands::SongIds::cmdSplit
+            && song.find("song.track.arm")->number == commands::SongIds::cmdArm
+            && song.find("song.fadeShape.out.slow")->number == commands::songFadeShapeNumber(1, 2)
+            && song.find("song.envelope.cc.74")->text() == "CC74 Brightness"
+            && song.find("song.warp.beats")->group() == "Song > Clip > Warp mode",
+            "ids, numbers, labels and menus are the ones the timeline's menus use");
+    require(keys::actionLabel("song.split") == "Split at play position" && keys::Keymap::stock().shortcutFor("song.split") == "S / Ctrl+E",
+            "the shortcut list names a Song command and shows both its keys");
+
+    // A host answers for the label, the tests and the action.
+    std::vector<int> performed;
+    commands::Registry hosted;
+    commands::registerSongCommands(hosted, {[](int number) {
+        commands::SongItem item;
+        if (number == commands::SongIds::cmdMute) { item.label = "Unmute"; item.ticked = true; }
+        if (number == commands::SongIds::cmdCut) item.enabled = false;
+        if (number == commands::SongIds::cmdAddWarp) item.shown = false;
+        return item;
+    }, [&](int number) { performed.push_back(number); }});
+    require(hosted.find("song.mute")->text() == "Unmute" && hosted.find("song.mute")->name() == "Mute" && hosted.find("song.mute")->ticked(),
+            "the timeline's label and tick show; the shortcut list keeps the fixed name");
+    require(hosted.find("song.copy")->text() == "Copy" && !hosted.find("song.cut")->enabled() && !hosted.find("song.warp.addMarker")->visible(),
+            "an empty label keeps the command's own; enabled and shown are the timeline's");
+    require(hosted.run("song.mute") && !hosted.run("song.cut") && hosted.runFromKey("song.cut")
+            && performed == std::vector<int>{commands::SongIds::cmdMute, commands::SongIds::cmdCut},
+            "the action reaches the timeline with the command's number; a Song key gets through a greyed item");
+    locale::setLanguage(locale::Language::spanish);
+    require(song.find("song.split")->group() == juce::String::fromUTF8("Canci\xc3\xb3n > Clip"), "the Song menu name follows the language");
+    locale::setLanguage(locale::Language::english);
+    std::cout << "PASS: the Song timeline's commands have unique ids that resolve\n";
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     registryBasics();
+    targetsPinAndFallBack();
+    songCommandsAreRegistered();
     keymapReadsTheRegistry();
     savedBindingsStillLoad();
     paletteListsEveryCommand();

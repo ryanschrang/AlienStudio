@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandRegistry.h"
+#include "SongCommands.h"
 #include "UiLocale.h"
 #include "ViewRegistry.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -256,10 +257,12 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
 }
 
 // The commands with nothing behind them: ids, names and default shortcuts only. The keymap reads this.
+// The application's commands come first, then the Song timeline's (UISCALE-10).
 inline const Registry& catalog() {
     static const Registry registry = [] {
         Registry r;
         registerAppCommands(r, {});
+        registerSongCommands(r, {}, songNumberBase);
         return r;
     }();
     return registry;

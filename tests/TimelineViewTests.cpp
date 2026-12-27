@@ -1520,6 +1520,110 @@ static void commandChecks() {
 }
 
 // ---- zoom and scroll ----------------------------------------------------------------------------------
+// UISCALE-10: the timeline's menus, keys and palette rows come from one table of commands.
+static void songCommandChecks() {
+    Rig rig;
+    rig.song();
+    auto& c = rig.c;
+    const auto& id = rig.id;
+    const auto& mine = c.commandRegistry();
+    const auto& catalog = commands::catalog();
+
+    std::set<juce::String> names;
+    std::set<int> numbers;
+    for (const auto& command : mine) {
+        require(names.insert(command.id).second && numbers.insert(command.number).second, "every timeline command has its own id and number");
+        const auto* listed = catalog.find(command.id);
+        require(listed != nullptr && listed->number == command.number + commands::songNumberBase, "and resolves in the application's catalog");
+        require(mine.findNumber(command.number) == &command && mine.find(command.id) == &command, "by number and by id");
+    }
+    require(mine.size() > 150 && mine.find("song.split")->number == TimelineCanvas::cmdSplit, "the menu numbers are the canvas's own");
+
+    // With nothing clicked a command answers for the selection.
+    const auto shown = [&](const char* name) { return mine.find(name)->visible(); };
+    const auto enabled = [&](const char* name) { return mine.find(name)->enabled(); };
+    c.setSelection({});
+    require(!c.commandTarget().clicked && c.commandTarget().region == 0, "no click, no selection: no clip to act on");
+    require(!enabled("song.mute") && !enabled("song.copy") && !enabled("song.loopSelection"), "so the clip commands are off");
+    c.setSelection({id.au});
+    require(c.commandTarget().region == id.au && !c.commandTarget().clicked, "the selected clip is the target");
+    require(enabled("song.mute") && enabled("song.copy") && shown("song.fadeShape.out.slow"), "an audio clip offers its commands");
+    c.setSelection({id.a});
+    require(!shown("song.fadeShape.out.slow") && shown("song.envelope.cc.74"), "a MIDI clip offers its own instead");
+
+    // A click pins its own target while the menu is built and while the choice runs.
+    c.setSelection({id.au});
+    c.setCursor(bar / 2, false);
+    const auto clicked = c.clipTarget(id.au, -1, bar / 2);
+    require(clicked.clicked && clicked.region == id.au && clicked.tick == bar / 2, "a click names its clip and its place");
+    const auto built = entries(c.clipMenu(clicked));
+    int registered = 0;
+    for (const auto& e : built) registered += mine.findNumber(e.id) != nullptr ? 1 : 0;
+    require(registered > 20 && entry(built, TimelineCanvas::cmdMute) != nullptr && entry(built, TimelineCanvas::cmdMute)->enabled,
+            "the clip menu is built from the commands, for the clicked clip");
+    require(!c.commandTarget().clicked, "the pin ends with the menu");
+
+    rig.rightClick(rig.at(bar / 2, 2));
+    require(rig.menu.shown, "right-click on a clip opens its menu");
+    const auto live = rig.menu.items();
+    require(live.size() == built.size(), "the menu a click opens is that same menu");
+    for (std::size_t i = 0; i < live.size() && i < built.size(); ++i)
+        require(live[i].id == built[i].id && live[i].text == built[i].text, "item for item");
+    bool splitShowsItsKeys = false;
+    {
+        juce::PopupMenu::MenuItemIterator it(rig.menu.menu, true);
+        while (it.next()) if (it.getItem().itemID == TimelineCanvas::cmdSplit) splitShowsItsKeys = it.getItem().shortcutKeyDescription == "S / Ctrl+E";
+    }
+    require(splitShowsItsKeys, "a menu item shows the keys of its command");
+    const auto muted = rig.reg(id.au).muted;
+    rig.menu.done(TimelineCanvas::cmdMute);
+    require(rig.reg(id.au).muted != muted, "a choice from the menu runs its command");
+    rig.controller.undo(); rig.view.refresh();
+
+    // The track menu's commands answer for the clicked track.
+    const auto header = juce::Point<int>{40, c.rowTop(c.displayRowOf(1)) + 20};
+    rig.rightClick(header);
+    require(rig.menu.shown && entry(rig.menu.items(), TimelineCanvas::cmdArm) != nullptr, "the track menu holds the Arm command");
+    const auto armedNow = [&] { return rig.controller.document().tracks[1].settings.armed; };
+    const auto armed = armedNow();
+    rig.menu.done(TimelineCanvas::cmdArm);
+    require(armedNow() != armed, "and arms the track that was clicked");
+    rig.menu.done(TimelineCanvas::cmdArm);
+
+    // The palette lists the commands that make sense now, and runs them on the selection.
+    c.setSelection({id.a});
+    const auto rows = c.paletteEntries();
+    const auto row = [&](const char* name) -> const palette::Entry* {
+        const int number = mine.find(name)->number + commands::songNumberBase;
+        for (const auto& r : rows) if (r.id == number) return &r;
+        return nullptr;
+    };
+    require(row("song.split") != nullptr && row("song.split")->shortcut == "S / Ctrl+E" && row("song.split")->group.startsWith("Song"),
+            "the palette lists a Song command with its keys, under Song");
+    require(row("song.mute") != nullptr && row("song.mute")->enabled && row("song.fadeShape.out.slow") == nullptr,
+            "and leaves out what the selection cannot take");
+    for (const auto& r : rows) require(commands::isSongNumber(r.id), "palette numbers are in the Song range");
+    const auto wasMuted = rig.reg(id.a).muted;
+    require(c.runPaletteCommand(row("song.mute")->id) && rig.reg(id.a).muted != wasMuted, "a palette choice acts on the selection");
+    require(!c.runPaletteCommand(TimelineCanvas::cmdMute) && rig.reg(id.a).muted != wasMuted, "a number outside the Song range is not the timeline's");
+    rig.controller.undo(); rig.view.refresh();
+
+    // Keys come from the keymap, so a rebound key works and the old one stops.
+    c.setSelection({id.a});
+    require(rig.letter('m') && rig.reg(id.a).muted != wasMuted, "M mutes through the keymap");
+    rig.letter('m');
+    auto keymap = keys::Keymap::stock();
+    int muteRow = -1;
+    for (int i = 0; i < static_cast<int>(keymap.bindings.size()); ++i) if (keymap.bindings[static_cast<std::size_t>(i)].action == "song.mute") muteRow = i;
+    require(muteRow >= 0 && keymap.tryRebind(muteRow, juce::KeyPress('U', none, 'u')).ok, "Mute can be given another key");
+    c.setKeymap(keymap);
+    const auto beforeKey = rig.reg(id.a).muted;
+    rig.letter('m');
+    require(rig.reg(id.a).muted == beforeKey, "the old key no longer mutes");
+    require(rig.letter('u') && rig.reg(id.a).muted != beforeKey, "the new key does");
+    c.setKeymap(keys::Keymap::stock());
+}
+
 static void zoomAndScrollChecks() {
     Rig rig(1200, 420);
     rig.song();
@@ -1658,9 +1762,9 @@ static void loopChecks() {
     // The menu and the button.
     rig.rightClick(rig.loopStrip(10 * bar));
     auto items = rig.menu.items();
-    require(rig.menu.shown && entry(items, TimelineCanvas::cmdJump) != nullptr && entry(items, TimelineCanvas::cmdJump)->text == "Loop off", "the loop menu offers to turn the loop off");
+    require(rig.menu.shown && entry(items, TimelineCanvas::cmdToggleLoop) != nullptr && entry(items, TimelineCanvas::cmdToggleLoop)->text == "Loop off", "the loop menu offers to turn the loop off");
     require(entry(items, TimelineCanvas::cmdLoopSelection) != nullptr && !entry(items, TimelineCanvas::cmdLoopSelection)->enabled, "looping the selection needs a selection");
-    rig.menu.done(TimelineCanvas::cmdJump);
+    rig.menu.done(TimelineCanvas::cmdToggleLoop);
     require(!rig.t().loopEnabled, "and does");
     c.setSelection({rig.id.b});
     rig.rightClick(rig.loopStrip(10 * bar));
@@ -3411,6 +3515,7 @@ int main() {
     fadeChecks();
     recordingSetupChecks();
     commandChecks();
+    songCommandChecks();
     zoomAndScrollChecks();
     loopChecks();
     markerChecks();
