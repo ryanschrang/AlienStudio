@@ -90,8 +90,6 @@ static const std::vector<KnownIssue> knownIssues{
      "the song toolbar's right-hand controls and the hint line get no width or height"},
     {"session-hint-and-waveform-no-room", views::session, 125, "empty", "",
      "the hint label, toolbar buttons, mapping row and clip waveform are squeezed to nothing"},
-    {"pianoroll-toolbar-overlaps-edit", views::pianoRoll, 125, "overlap", "/ button \"Edit\"",
-     "the note toolbar is laid out from the right and reaches the Edit menu button"},
     {"audiolab-buttons-off-the-right", views::audioLab, 125, "outside", "",
      "the fixed-width button row is wider than the panel"},
     // Only at 150% of the minimum window.
@@ -99,8 +97,6 @@ static const std::vector<KnownIssue> knownIssues{
      "the return strips' fader and meter run out of height as the track strips do"},
     {"session-scene-buttons-off-the-right", views::session, 150, "outside", "button \"Scene",
      "four fixed-width scene buttons do not fit the scene header"},
-    {"pianoroll-velocity-off-the-left", views::pianoRoll, 150, "outside", "elocity",
-     "the right-aligned note toolbar is wider than the editor"},
     {"drums-pads-no-height", views::drums, 150, "empty", "",
      "the pad grid, routing box and source label get what is left under the fixed rows: nothing"},
     {"drums-buttons-off-the-right", views::drums, 150, "outside", "",

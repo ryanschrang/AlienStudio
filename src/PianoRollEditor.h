@@ -134,7 +134,7 @@ public:
         exampleButton.setName("Load example piano roll melody");
         exampleButton.setTooltip("Add an original example to an empty loop; clear existing notes first");
         exampleButton.onClick = [this] { loadExample(); };
-        configureButton(editActionsButton, "Edit", "Piano roll edit actions");
+        configureButton(editActionsButton, TextId::rollEdit, "Piano roll edit actions");
         editActionsButton.setTooltip("Select all, Copy, Paste, Duplicate, Transpose, Split selected notes at the amber cursor, and Ghost notes");
         editActionsButton.onClick = [this] { showEditMenu(); };
 
@@ -189,15 +189,15 @@ public:
             degree.setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
             degree.setTooltip("Choose scale degree for chord " + juce::String(static_cast<int>(i + 1)));
         }
-        configureButton(toolButton, "Edit...", "Open piano roll processing settings");
+        configureButton(toolButton, TextId::rollEditTool, "Open piano roll processing settings");
         toolButton.onClick = [this] {
             const auto tool = tools.getSelectedId();
             if (isImmediateTool(tool)) runImmediateTool(tool); else openToolPanel(tool);
         };
-        configureButton(undoButton, "Undo", "Undo piano roll edit");
+        configureButton(undoButton, TextId::undo, "Undo piano roll edit");
         undoButton.setTooltip("Undo the last piano roll edit (Ctrl Z)");
         undoButton.onClick = [this] { undo(); };
-        configureButton(redoButton, "Redo", "Redo piano roll edit");
+        configureButton(redoButton, TextId::redo, "Redo piano roll edit");
         redoButton.setTooltip("Redo a piano roll edit (Ctrl Y)");
         redoButton.onClick = [this] { redo(); };
 
@@ -402,8 +402,10 @@ public:
         pitchViewButton.onClick = [this] { showPitchViewMenu(); };
         refreshRows();
 
-        for (auto* label : { &snapLabel, &velocityLabel, &probabilityLabel })
+        for (auto* label : { &snapLabel, &velocityLabel, &probabilityLabel }) {
             label->setColour(juce::Label::textColourId, juce::Colour(0xff9ea3ab));
+            label->setMinimumHorizontalScale(toolbarLeastScale);   // a narrow toolbar narrows the letters before it cuts a word
+        }
         velocity.setColour(juce::Slider::thumbColourId, juce::Colour(0xfff2f4f6));
         velocity.setColour(juce::Slider::trackColourId, juce::Colour(0xff4fe0b6));
         pitchScroll.setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff31343b));
@@ -824,7 +826,7 @@ public:
         selection = result.selection;
         if (result.changed()) changed();
         endEdit();
-        statusMessage = result.changed() ? juce::String("MPE expression: ") + expressionShapeName(shape)
+        statusMessage = result.changed() ? tr(TextId::rollMpeExpression) + ": " + shapeName(shape)
             : selection.count == 0 ? juce::String("Select notes before giving them MPE expression.")
             : juce::String("No changes: the selected notes already have that shape.");
         if (!result.changed()) updateSelection();
@@ -892,6 +894,12 @@ public:
         activeLane = static_cast<std::size_t>(std::find(shownLanes.begin(), shownLanes.end(), noteLane) - shownLanes.begin());
     }
     int activeController() const noexcept { return static_cast<int>(noteLane) - controllerLaneFirst; }
+    // The ready-made MPE shapes are a fixed list, so each has an id (expressionShapeName() stays English for the tests).
+    static juce::String shapeName(ExpressionShape shape) {
+        static_assert(expressionShapeCount == 7 && static_cast<int>(TextId::rollShapeDarken) - static_cast<int>(TextId::rollShapeSwell) == 6,
+                      "one catalogue id per MPE shape, in the order of ExpressionShape");
+        return tr(static_cast<TextId>(static_cast<int>(TextId::rollShapeSwell) + static_cast<int>(shape)));
+    }
     static juce::String noteLaneName(NoteLane lane) {
         const int controller = static_cast<int>(lane) - controllerLaneFirst;
         switch (controller) {
@@ -1052,34 +1060,7 @@ public:
     }
 
     void resized() override {
-        snap.setBounds(184, 8, 76, 28);
-        snapLabel.setBounds(146, 8, 34, 28);
-        editActionsButton.setBounds(104, 8, 40, 28);
-        velocity.setBounds(312, 8, 78, 28);
-        velocityLabel.setBounds(264, 8, 44, 28);
-        probability.setBounds(440, 8, 96, 28);
-        probabilityLabel.setBounds(394, 8, 42, 28);
-        clearButton.setBounds(540, 8, 52, 28);
-        exampleButton.setBounds(596, 8, 88, 28);
-        tools.setBounds(688, 8, 90, 28);
-        toolButton.setBounds(782, 8, 47, 28);
-        undoButton.setBounds(833, 8, 43, 28);
-        redoButton.setBounds(880, 8, 43, 28);
-        if (getWidth() < 980) {
-            snapLabel.setBounds(140, 8, 28, 28);
-            snap.setBounds(172, 8, 44, 28);
-            int right = getWidth() - 8;
-            redoButton.setBounds(right - 43, 8, 43, 28); right -= 50;
-            undoButton.setBounds(right - 43, 8, 43, 28); right -= 50;
-            toolButton.setBounds(right - 47, 8, 47, 28); right -= 55;
-            tools.setBounds(right - 90, 8, 90, 28); right -= 98;
-            exampleButton.setBounds(right - 93, 8, 93, 28); right -= 101;
-            clearButton.setBounds(right - 52, 8, 52, 28);
-            probability.setBounds(clearButton.getX() - 84, 8, 80, 28);
-            probabilityLabel.setBounds(probability.getX() - 44, 8, 40, 28);
-            velocity.setBounds(probabilityLabel.getX() - 104, 8, 100, 28);
-            velocityLabel.setBounds(velocity.getX() - 48, 8, 44, 28);
-        }
+        layoutToolbar();
         panelTitle.setBounds(20, 48, getWidth() - 40, 24);
         for (std::size_t i = 0; i < parameters.size(); ++i) {
             const int x = 16 + static_cast<int>(i) * ((getWidth() - 32) / 3);
@@ -1152,13 +1133,67 @@ public:
         pitchViewButton.setBounds(a.piano.getX(), a.ruler.getY() + 1, a.piano.getWidth(), a.ruler.getHeight() - 2);
     }
 
+    // The toolbar row (UISCALE-11). The title, then every label and button as wide as its text in the current
+    // language, left to right from the Edit button. A row that is too narrow first takes width from the sliders and
+    // drop-downs, then narrows everything in step, so nothing reaches the Edit button or leaves the editor.
+    static constexpr float toolbarLeastScale = 0.6f;
+    static juce::String toolbarTitle() { return tr(TextId::viewPianoRoll).toUpperCase(); }
+    static int textWidth(const juce::Font& font, const juce::String& text) {
+        return static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(font, text)));
+    }
+    static int labelWidthFor(const juce::Label& label) {
+        return textWidth(label.getFont(), label.getText()) + label.getBorderSize().getLeftAndRight() + 2;
+    }
+    int buttonWidthFor(juce::TextButton& button, int least) {
+        return juce::jmax(least, textWidth(getLookAndFeel().getTextButtonFont(button, 28), button.getButtonText()) + 18);
+    }
+    int toolbarStart() const {
+        const juce::Font font(juce::FontOptions(15.0f, juce::Font::bold));
+        return juce::jmax(104, 12 + juce::jmax(textWidth(font, toolbarTitle()), textWidth(font, tr(TextId::rollStepRec))) + 8);
+    }
+    void layoutToolbar() {
+        struct Item { juce::Component* control; int width; int least; };   // least: how narrow a slider or drop-down may get
+        const auto fixed = [](juce::Component& c, int width) { return Item{&c, width, width}; };
+        std::array<Item, 13> items{{
+            fixed(editActionsButton, buttonWidthFor(editActionsButton, 40)),
+            fixed(snapLabel, labelWidthFor(snapLabel)), {&snap, 76, 52},
+            fixed(velocityLabel, labelWidthFor(velocityLabel)), {&velocity, 96, 64},
+            fixed(probabilityLabel, labelWidthFor(probabilityLabel)), {&probability, 96, 62},
+            fixed(clearButton, buttonWidthFor(clearButton, 52)),
+            fixed(exampleButton, buttonWidthFor(exampleButton, 88)),
+            {&tools, 104, 72},
+            fixed(toolButton, buttonWidthFor(toolButton, 47)),
+            fixed(undoButton, buttonWidthFor(undoButton, 43)),
+            fixed(redoButton, buttonWidthFor(redoButton, 43)) }};
+        const int gap = 4, start = toolbarStart();
+        const int room = juce::jmax(0, getWidth() - 8 - start - gap * static_cast<int>(items.size() - 1));
+        int total = 0, spare = 0;
+        for (const auto& item : items) { total += item.width; spare += item.width - item.least; }
+        if (total > room && spare > 0) {
+            const int give = juce::jmin(total - room, spare);
+            total = 0;
+            for (auto& item : items) { item.width -= (item.width - item.least) * give / spare; total += item.width; }
+        }
+        const double scale = total > room && total > 0 ? static_cast<double>(room) / total : 1.0;
+        // Twice: a label attached to its slider or drop-down is moved by JUCE when that control moves, so the
+        // labels get their own place again once every control has its own.
+        for (int pass = 0; pass < 2; ++pass) {
+            int x = start;
+            for (const auto& item : items) {
+                const int width = static_cast<int>(item.width * scale);
+                item.control->setBounds(x, 8, width, 28);
+                x += width + gap;
+            }
+        }
+    }
+
     void paint(juce::Graphics& g) override {
         const auto a = areas();
         g.fillAll(juce::Colour(0xff16171b));
         g.setColour(juce::Colour(0xff4fe0b6));
         g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
         if (stepRecording) g.setColour(juce::Colour(0xffff6b6b));
-        g.drawText(stepRecording ? "STEP REC" : "PIANO ROLL", 12, 7, 88, 29, juce::Justification::centredLeft);
+        g.drawText(stepRecording ? tr(TextId::rollStepRec) : toolbarTitle(), 12, 7, toolbarStart() - 16, 29, juce::Justification::centredLeft);
 
         if (panelOpen) {
             g.setColour(juce::Colour(0xff1d1f24));
@@ -2368,14 +2403,14 @@ public:
             channels.addItem(colourAction + channel, tr(TextId::rollMidiChannel) + " " + juce::String(channel));
         menu.addSubMenu(tr(TextId::rollNoteColourAndMidiChannel), channels, canEditPerformance);
         juce::PopupMenu switches;
-        switches.addItem(noArticulationAction, "None", canEditPerformance);
+        switches.addItem(noArticulationAction, tr(TextId::rollNone), canEditPerformance);
         for (int i = 0; i < static_cast<int>(articulationList.size()); ++i) {
             const auto& a = articulationList[static_cast<std::size_t>(i)];
-            switches.addItem(articulationAction + i, a.name + " (key " + juce::String(a.key) + ")", canEditPerformance);
+            switches.addItem(articulationAction + i, a.name + " (" + tr(TextId::rollKey) + " " + juce::String(a.key) + ")", canEditPerformance);   // the name is the user's own
         }
         switches.addSeparator();
-        switches.addItem(editArticulationsAction, "Edit list...");
-        menu.addSubMenu("Articulation", switches, articulationsAvailable);
+        switches.addItem(editArticulationsAction, tr(TextId::rollEditList));
+        menu.addSubMenu(tr(TextId::rollArticulation), switches, articulationsAvailable);
         add(resetDeviationAction, tr(TextId::rollResetVelocityDeviation), "", canEditPerformance);
         {
             juce::PopupMenu pool;
@@ -2409,7 +2444,7 @@ public:
         {   // MIDI-08 part 4
             juce::PopupMenu shapes;
             for (int i = 0; i < expressionShapeCount; ++i)
-                shapes.addItem(expressionShapeBase + i, expressionShapeName(static_cast<ExpressionShape>(i)), selection.count != 0 && !locked);
+                shapes.addItem(expressionShapeBase + i, shapeName(static_cast<ExpressionShape>(i)), selection.count != 0 && !locked);
             shapes.addSeparator();
             shapes.addItem(12, tr(TextId::rollClearMpeExpression), canClearExpression());
             menu.addSubMenu(tr(TextId::rollMpeExpression), shapes, selection.count != 0);
@@ -2862,9 +2897,18 @@ private:
         button.setButtonText(text);
         button.setName(name);
     }
+    void forget(juce::Component& control) {
+        std::erase_if(shownTexts, [&control](const ShownText& shown) { return shown.control == &control; });
+    }
+    // A parameter label that has an id follows the language; the others read as written.
+    void configureParameter(std::size_t index, TextId text, const char* name, double minimum, double maximum, double value) {
+        configureParameter(index, "", name, minimum, maximum, value);
+        show(parameterLabels[index], text);
+    }
     void configureParameter(std::size_t index, const char* text, const char* name,
                             double minimum, double maximum, double value) {
         auto& slider = parameters[index];
+        forget(parameterLabels[index]);
         parameterLabels[index].setText(text, juce::dontSendNotification);
         slider.setName(name);
         slider.setRange(minimum, maximum, 1.0);
@@ -2951,7 +2995,7 @@ private:
             show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Delay (ticks)", "Strum delay ticks", 0, 960, strumSettings.delaySteps * 240.0);
-            configureParameter(1, "Velocity +/- %", "Strum velocity variation percent", 0, 100, strumSettings.velocityVariation * 100.0);
+            configureParameter(1, TextId::rollVelocityVariation, "Strum velocity variation percent", 0, 100, strumSettings.velocityVariation * 100.0);
             seed.setValue(strumSettings.seed, juce::dontSendNotification);
             descending.setToggleState(strumSettings.descending, juce::dontSendNotification);
         } else if (tool == 2) {
@@ -2962,7 +3006,7 @@ private:
             show(seedLabel, TextId::rollRandomSeed);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Timing +/- ticks", "Randomize timing ticks", 0, 960, randomizeSettings.timingSteps * 240.0);
-            configureParameter(1, "Velocity +/- %", "Randomize velocity variation percent", 0, 100, randomizeSettings.velocityVariation * 100.0);
+            configureParameter(1, TextId::rollVelocityVariation, "Randomize velocity variation percent", 0, 100, randomizeSettings.velocityVariation * 100.0);
             configureParameter(2, "Pitch +/- st", "Randomize pitch semitones", 0, 24, randomizeSettings.pitchSemitones);
             seed.setValue(randomizeSettings.seed, juce::dontSendNotification);
         } else if (tool == 4) {
@@ -2972,7 +3016,7 @@ private:
         } else if (tool == 5) {
             configureParameter(0, "Root (MIDI)", "Chord root MIDI note", 0, 127, chordSettings.root);
             configureParameter(1, "Length (ticks)", "Chord stamp length ticks", 1, 61440, chordSettings.lengthSteps * 240.0);
-            configureParameter(2, "Velocity", "Chord stamp velocity", 1, 127, chordSettings.velocity * 127.0f);
+            configureParameter(2, TextId::rollVelocity, "Chord stamp velocity", 1, 127, chordSettings.velocity * 127.0f);
             seed.setName("Chord inversion");
             show(seedLabel, TextId::rollInversion);
             seed.setRange(0, 3, 1);
@@ -2982,7 +3026,7 @@ private:
         } else if (tool == 24) {
             configureParameter(0, "Steps", "Bass line steps", 1, 64, bassLineSettings.steps);
             configureParameter(1, "Lowest (MIDI)", "Bass line lowest MIDI pitch", 0, bassLineHighestLowest, bassLineSettings.lowest);
-            configureParameter(2, "Velocity", "Bass line velocity", 1, 127, bassLineSettings.velocity);
+            configureParameter(2, TextId::rollVelocity, "Bass line velocity", 1, 127, bassLineSettings.velocity);
             bassStyle.setSelectedId(static_cast<int>(bassLineSettings.style) + 1, juce::dontSendNotification);
             bassFills.setToggleState(bassLineSettings.fills, juce::dontSendNotification);
         } else if (tool == 13) {
@@ -3014,7 +3058,7 @@ private:
         } else if (tool == 11) {
             configureParameter(0, "Tonic (MIDI)", "Progression tonic MIDI note", 0, 127, progressionSettings.tonic);
             configureParameter(1, "Steps / chord", "Progression chord length steps", 1, 64, progressionSettings.chordSteps);
-            configureParameter(2, "Velocity", "Progression velocity", 1, 127, progressionSettings.velocity * 127.0f);
+            configureParameter(2, TextId::rollVelocity, "Progression velocity", 1, 127, progressionSettings.velocity * 127.0f);
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
@@ -3022,7 +3066,7 @@ private:
             configureParameter(0, "Amount (%)", "Stretch amount percent", 25, 400, stretchSettings.factor * 100.0);
         } else if (tool == 22) {
             configureParameter(0, "Interval (st)", "Double interval semitones", -24, 24, doubleSettings.semitones);
-            configureParameter(1, "Velocity (%)", "Double velocity percent", 5, 100, doubleSettings.velocity * 100.0);
+            configureParameter(1, TextId::rollVelocityPercent, "Double velocity percent", 5, 100, doubleSettings.velocity * 100.0);
         } else if (tool == 20) {
             configureParameter(0, "From", "Velocity ramp from", 1, 127, velocityRampSettings.from);
             configureParameter(1, "To", "Velocity ramp to", 1, 127, velocityRampSettings.to);
@@ -3030,7 +3074,7 @@ private:
             configureParameter(0, "Amount (%)", "Time warp amount percent", -100, 100, timeWarpSettings.amount * 100.0);
         } else if (tool == 18) {
             configureParameter(0, "Rate (ticks)", "Connect rate ticks", 1, 960, connectSettings.rateSteps * 240.0);
-            configureParameter(1, "Velocity (%)", "Connect velocity percent", 10, 100, connectSettings.velocity * 100.0);
+            configureParameter(1, TextId::rollVelocityPercent, "Connect velocity percent", 10, 100, connectSettings.velocity * 100.0);
         } else if (tool == 17) {
             configureParameter(0, "Steps", "Shape melody steps", 1, 64, shapeMelodySettings.steps);
             configureParameter(1, "Note every", "Shape melody cells per note", 1, 8, shapeMelodySettings.every);
@@ -3049,7 +3093,7 @@ private:
             updateRecombineControls();
         } else if (tool == 15) {
             configureParameter(0, "Before (ticks)", "Flam before ticks", 1, 480, flamSettings.beforeSteps * 240.0);
-            configureParameter(1, "Velocity (%)", "Flam velocity percent", 5, 100, flamSettings.velocity * 100.0);
+            configureParameter(1, TextId::rollVelocityPercent, "Flam velocity percent", 5, 100, flamSettings.velocity * 100.0);
             configureParameter(2, "Pitch (st)", "Flam pitch semitones", -12, 12, flamSettings.semitones);
         } else if (tool == 14) {
             configureParameter(0, "Gap (ticks)", "Legato gap ticks", 0, 960, legatoSettings.gapSteps * 240.0);
