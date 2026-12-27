@@ -7,7 +7,27 @@ Launch the app, open Audio settings (Ctrl+,), select a suitable output, then cli
 
 Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
 
-The next section, Newest additions, covers what was merged after the previous edition of December 23, 2026. The section after it covers December 19 to 23. The later sections cover the rest of the comparison range.
+The next section covers the nightly builds of December 26 and 27, 2026, merged after this edition. Newest additions covers what was merged after the previous edition of December 23, 2026, and the section after it covers December 19 to 23. The later sections cover the rest of the comparison range.
+
+## Nightly builds, December 26 and 27, 2026
+These changes merged to main after this edition (commit 9947a6f7), up to commit 108588d on December 27. They have automated tests only and have not yet been tried by hand.
+### New
+- Export a project as an Ableton Live set: File › Export project for another DAW... now offers .als beside .dawproject (#1141).
+### New looks
+- Open more stock effects in the optional Field Station look: Bit Crusher (#1116), Vinyl (#1118), Auto Pan (#1121), Vocoder (#1122) and Filter (#1140).
+- The Edit synth window has a Field Station look of its own (#1123), with matching scenes for wavetable sounds, Tractor Beam (#1126), operator FM sounds, Crop Circle (#1129), and struck sounds, Debris Field (#1130).
+### Accessibility
+- Screen readers now say what is selected in the Song timeline, Piano Roll, Channel Rack and Steps grids (#1120).
+### Fixes
+- The workspace header follows the chosen theme (#1115).
+- Older saved window layouts load more reliably (#1117).
+- The Edit synth window stays on the screen on small displays, and you can turn Cutoff by dragging its number (#1124).
+- The Mixer, plug-in and Song views keep all their controls in the smallest main window (#1138, #1142).
+- A CLAP plug-in's window opens safely a second time (#1136).
+- ARA crossfade tails follow changes to the insert's settings straight away (#1131).
+- The Piano Roll toolbar and title read correctly in Spanish (#1137).
+- Lock to timecode in a marker's right-click menu locks the marker again, instead of opening its note (#1144).
+- Shortcuts that the Song timeline uses can be given to other commands again (#1145).
 
 ## Newest additions (December 23 to 25, 2026)
 ### Highlights
