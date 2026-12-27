@@ -247,6 +247,28 @@ enum class Id {
     fmKeyBends,
     fmKeyRings,
 
+    // Words on a stock effect's Field Station window, and on Saucer Bay, the Filter's radar scope
+    stationStockEffect,
+    bayContact,
+    bayOutput,
+    bayFilter,
+    bayReading,
+    bayCutoff,
+    bayResonance,
+    bayMix,
+    bayLevel,
+    bayMode,
+    baySlope,
+    bayLowPass,
+    bayHighPass,
+    bayBandPass,
+    bayNotch,
+    bayPeak,
+    bayRings,
+    bayHeldAt,
+    bayHint,
+    bayScope,
+
     // Keymap action labels (window-level)
     actionNewProject,
     actionOpenProject,
@@ -663,6 +685,26 @@ inline const char* english(Id id) {
         case Id::fmKeyHeard: return "Heard: bigger is louder";
         case Id::fmKeyBends: return "Bends another operator: bigger bends it further";
         case Id::fmKeyRings: return "One ring for each doubling of the ratio above 0.25. Click a circle to choose it.";
+        case Id::stationStockEffect: return "Stock effect";
+        case Id::bayContact: return "Contact";
+        case Id::bayOutput: return "Output";
+        case Id::bayFilter: return "Filter";
+        case Id::bayReading: return "Reading";
+        case Id::bayCutoff: return "Cutoff";
+        case Id::bayResonance: return "Resonance";
+        case Id::bayMix: return "Mix";
+        case Id::bayLevel: return "Level";
+        case Id::bayMode: return "Mode";
+        case Id::baySlope: return "Slope";
+        case Id::bayLowPass: return "Low-pass";
+        case Id::bayHighPass: return "High-pass";
+        case Id::bayBandPass: return "Band-pass";
+        case Id::bayNotch: return "Notch";
+        case Id::bayPeak: return "Peak";
+        case Id::bayRings: return "Rings on";
+        case Id::bayHeldAt: return "Contact held at";
+        case Id::bayHint: return "Drag the saucer: sideways for the cutoff, up and down for the resonance. Double-click to reset both.";
+        case Id::bayScope: return "Filter scope";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -859,6 +901,26 @@ inline const char* spanish(Id id) {
         case Id::fmKeyHeard: return "Se oye: más grande, más fuerte";
         case Id::fmKeyBends: return "Modula a otro operador: más grande, más modulación";
         case Id::fmKeyRings: return "Un anillo por cada duplicación del ratio desde 0,25. Pulsa un círculo para elegirlo.";
+        case Id::stationStockEffect: return "Efecto propio";
+        case Id::bayContact: return "Contacto";
+        case Id::bayOutput: return "Salida";
+        case Id::bayFilter: return "Filtro";
+        case Id::bayReading: return "Lectura";
+        case Id::bayCutoff: return "Corte";
+        case Id::bayResonance: return "Resonancia";
+        case Id::bayMix: return "Mezcla";
+        case Id::bayLevel: return "Nivel";
+        case Id::bayMode: return "Modo";
+        case Id::baySlope: return "Pendiente";
+        case Id::bayLowPass: return "Paso bajo";
+        case Id::bayHighPass: return "Paso alto";
+        case Id::bayBandPass: return "Paso banda";
+        case Id::bayNotch: return "Elimina banda";
+        case Id::bayPeak: return "Pico";
+        case Id::bayRings: return "Resuena";
+        case Id::bayHeldAt: return "Contacto fijado en";
+        case Id::bayHint: return "Arrastra el platillo: a los lados para el corte, arriba y abajo para la resonancia. Doble clic para restablecer ambos.";
+        case Id::bayScope: return "Radar del filtro";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
