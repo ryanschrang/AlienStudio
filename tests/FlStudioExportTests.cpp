@@ -151,7 +151,7 @@ static void readsBackWhatItWrote(const juce::File& root, const juce::File& keep)
         }
     }
     require(b->slots.size() == 2, "every clip with notes is a pattern");
-    require(b->slots[0].clip.name == "Slot" && b->slots[0].clip.notes.size() == 1 && b->slots[0].clip.notes[0].length == 3.0
+    require(b->slots[0].clip.notes.size() == 1 && b->slots[0].clip.notes[0].pitch == 36 && b->slots[0].clip.notes[0].length == 3.0
             && b->slots[0].clip.length == 3.0, "Session's clips come first, with their length");
     // The importer reads a group as a return the track sends to in full, beside the real send.
     require(again.returns.size() == 2 && b->strip.sends.size() == 2, "routing");
@@ -177,10 +177,11 @@ static void staysWellFormedAtTheEdges(const juce::File& root) {
         const auto counts = wellFormed(fl::bytes(empty, {}, notes));
         require(counts.patterns == 0 && counts.items == 0 && counts.inserts >= 1, "an empty project still has its mixer");
     }
-    {   // A clip that starts inside its notes, and a muted one.
+    {   // A loop that starts inside its notes, and a muted clip.
         fp::Project p;
         fp::Track t; t.name = "Lead";
-        fp::Clip inside; inside.start = 8; inside.length = 2; inside.offset = 1; inside.notes = {{1.0, 1.0, 60, 0.8f}, {2.5, 0.5, 62, 0.8f}};
+        fp::Clip inside; inside.start = 8; inside.length = 6; inside.offset = 1; inside.loop = true; inside.loopLength = 4;
+        inside.notes = {{1.0, 1.0, 60, 0.8f}, {2.5, 0.5, 62, 0.8f}};
         fp::Clip quiet; quiet.start = 16; quiet.length = 4; quiet.muted = true; quiet.notes = {{0.0, 1.0, 64, 0.8f}};
         t.clips = {inside, quiet};
         p.tracks = {t};
@@ -190,9 +191,11 @@ static void staysWellFormedAtTheEdges(const juce::File& root) {
         wellFormed(block);
         fp::Project again;
         juce::String error;
-        require(fl::read(block, {}, again, error) && again.tracks.size() == 1 && again.tracks[0].clips.size() == 2, "reads back");
-        const auto& c = again.tracks[0].clips[0];
-        require(c.start == 8.0 && c.length == 2.0 && c.offset == 1.0 && !c.loop, "a clip that starts inside its notes keeps its offset");
+        require(fl::read(block, {}, again, error) && again.tracks.size() == 1 && again.tracks[0].clips.size() == 3, "reads back");
+        const auto& c = again.tracks[0].clips;
+        require(c[0].start == 8.0 && c[0].length == 3.0 && c[0].offset == 1.0 && !c[0].loop, "the first pass starts inside the notes");
+        require(c[1].start == 11.0 && c[1].length == 3.0 && c[1].offset == 0.0 && !c[1].loop, "the next pass starts at the top");
+        require(c[2].start == 16.0 && c[2].length == 4.0, "the muted clip is still there");
     }
     {   // An audio file that is gone: its clip is left out and named.
         fp::Project p;

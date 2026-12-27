@@ -287,7 +287,7 @@ struct ProjectWriter {
         out.writeInt(id);
         out.writeRepeatedByte(0, 16);
         out.writeFloat(item.audio ? 1.0f : 0.0f);
-        out.writeRepeatedByte(0, 12);
+        out.writeRepeatedByte(0, 8);
         out.writeDouble(1.0);
         out.writeInt(0);
         out.writeInt(-1);
