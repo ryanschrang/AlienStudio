@@ -5,7 +5,7 @@ branch: claude/uiscale-09-min-window-layout-2f21e7
 status: active
 pr: the draft pull request titled "UISCALE-09: usable mixer, plug-in and song layouts at the minimum window"
 cloud-agent: 
-files: src/TrackMixerPanel.h (MixerChannelStrip::resized), src/PluginPanel.h (resized), src/TimelineView.h (toolbar lines of the view's resized only, no menus), src/LayoutBreakpoints.h (new constants), tests/WorkspaceLayoutTests.cpp (known-issue list), docs/changes (one note)
+files: src/TrackMixerPanel.h (MixerChannelStrip::resized), src/PluginPanel.h (resized), src/TimelineView.h (toolbar lines of the view's resized only, no menus), src/LayoutBreakpoints.h (new constants), tests/WorkspaceLayoutTests.cpp (known-issue list)
 format-bump: none
 depends-on: UISCALE-06 (merged)
 blocked-by: none

@@ -768,7 +768,10 @@ public:
         // The browser takes the right-hand side when there is room, otherwise the space under the destination.
         const bool beside=r.getWidth()>=controlsWidth+20+320;
         if(beside){auto right=r.removeFromRight(r.getWidth()-controlsWidth-20);browser.setBounds(right);r.removeFromRight(20);}
-        auto row=r.removeFromTop(32);
+        // UISCALE-09: a stacked panel too short for its rows tightens them and puts the help text beside the browser.
+        const bool compact=!beside&&getHeight()<ui::breakpoint::pluginPanelCompactHeight;
+        const int gapV=compact?6:12, rowH=compact?26:32, comboH=compact?26:30;
+        auto row=r.removeFromTop(rowH);
         target.setBounds(row.removeFromLeft(190)); row.removeFromLeft(12); scan.setBounds(row.removeFromLeft(140)); row.removeFromLeft(8); cancelScan.setBounds(row.removeFromLeft(130));
         libraryButton.setBounds(cancelScan.getRight()+8,cancelScan.getY(),juce::jmin(140,juce::jmax(0,getWidth()-20-cancelScan.getRight()-8)),cancelScan.getHeight());
         if(libraryMode){
@@ -777,42 +780,47 @@ public:
             library.setBounds(area);
             return;
         }
-        r.removeFromTop(12);liveInput.setBounds(r.removeFromTop(30));
-        if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
-        r.removeFromTop(12);row=r.removeFromTop(32);
+        r.removeFromTop(gapV);liveInput.setBounds(r.removeFromTop(comboH));
+        if(compact){
+            r.removeFromTop(gapV);auto top=r.removeFromTop(juce::jmax(96,r.getHeight()-belowCompactBrowser));
+            status.setBounds(top.removeFromRight(juce::jmin(300,top.getWidth()/3)));top.removeFromRight(12);browser.setBounds(top);
+        }
+        else if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
+        r.removeFromTop(gapV);row=r.removeFromTop(rowH);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
         row.removeFromLeft(10);addLayer.setBounds(destination()<maxSessionTracks?row.removeFromLeft(130):juce::Rectangle<int>{});
         row.removeFromLeft(10);addMidiEffect.setBounds(destination()<maxSessionTracks?row.removeFromLeft(150):juce::Rectangle<int>{});
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
-        r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);
+        r.removeFromTop(compact?gapV:20);row=r.removeFromTop(comboH);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);
         if(destination()==maxSessionTracks){
             reference.setBounds(row.removeFromRight(150));row.removeFromRight(6);
             hearReference.setBounds(row.removeFromRight(124));row.removeFromRight(8);
             compareMaster.setBounds(row.removeFromRight(150));row.removeFromRight(8);
         }
         slot.setBounds(row);
-        r.removeFromTop(12);row=r.removeFromTop(32);
+        r.removeFromTop(gapV);row=r.removeFromTop(rowH);
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
         impulse.setBounds(sidechain.getBounds());
         layerKeys.setBounds(up.getBounds());
-        r.removeFromTop(4); row = r.removeFromTop(34);
+        r.removeFromTop(4); row = r.removeFromTop(compact?28:34);
         wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104)); row.removeFromLeft(8); rename.setBounds(row.removeFromLeft(118));
         row.removeFromLeft(10);strengthChoice.setBounds(row.removeFromLeft(150));row.removeFromLeft(6);characterChoice.setBounds(row.removeFromLeft(170));
         instrumentOutputs.setBounds(wetLabel.getBounds().withWidth(176));
-        r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
+        r.removeFromTop(compact?gapV:10);row=r.removeFromTop(compact?compactMacroRowHeight:macroRowHeight);
         {
             auto side=row.removeFromRight(112);
             const int third=side.getHeight()/3;
-            rackPreset.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,28));
-            macroVariations.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,28));
-            parallel.setBounds(side.withSizeKeepingCentre(112,28));
+            const int buttonH=juce::jmin(28,juce::jmax(0,third-2));   // never taller than its third: no overlap in a short row
+            rackPreset.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,buttonH));
+            macroVariations.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,buttonH));
+            parallel.setBounds(side.withSizeKeepingCentre(112,buttonH));
             row.removeFromRight(6);
         }
         const int macroWidth=juce::jmin(92,row.getWidth()/rackMacroCount);
         for(int m=0;m<rackMacroCount;++m){
             auto cell=row.removeFromLeft(macroWidth).reduced(3,0);
-            macroNames[static_cast<std::size_t>(m)].setBounds(cell.removeFromBottom(22));
+            macroNames[static_cast<std::size_t>(m)].setBounds(cell.removeFromBottom(compact?18:22));
             macroKnobs[static_cast<std::size_t>(m)].setBounds(cell);
         }
         r.removeFromTop(16);
@@ -821,7 +829,7 @@ public:
             stereo.setBounds(r.removeFromTop(22));r.removeFromTop(4);
             spectrumDisplay.setBounds(r.removeFromTop(spectrumHeight));r.removeFromTop(6);
         }
-        status.setBounds(r.removeFromTop(110));
+        if(!compact)status.setBounds(r.removeFromTop(110));
     }
 private:
     static constexpr int customMasteringTargetId = 100;
@@ -1039,6 +1047,9 @@ private:
     // with three lines of status (72). The browser grows into everything else.
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+48+macroRowHeight+16+72;
+    // The same rows in the compact layout (UISCALE-09): add (6+26), slot (6+26), slot buttons (6+26), dry/wet (4+28), macros (6+64).
+    static constexpr int compactMacroRowHeight=64;
+    static constexpr int belowCompactBrowser=32+32+32+32+6+compactMacroRowHeight;
     juce::ComboBox target,slot,liveInput,masteringTarget,strengthChoice,characterChoice;
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;

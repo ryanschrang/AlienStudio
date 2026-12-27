@@ -5454,19 +5454,28 @@ public:
             label.setBounds(c.removeFromTop(14));
             return c;
         };
-        snapBox.setBounds(column(snapLabel, 168)); bar.removeFromLeft(12);
+        // UISCALE-09: in a narrow view the fixed-width controls used the whole row, leaving the position read-out no
+        // width and cutting the Export button short. There the snap and length controls and the gaps narrow, and the
+        // read-out moves to the free line above the buttons, level with the two captions.
+        const bool compact = getWidth() < ui::breakpoint::songToolbarCompactWidth;
+        const int gap = compact ? 6 : 8;
+        snapBox.setBounds(column(snapLabel, compact ? 140 : 168)); bar.removeFromLeft(compact ? 8 : 12);
+        const int buttonsLeft = bar.getX();
         auto zoom = bar.removeFromLeft(142).withTrimmedTop(14);
         zoomOutButton.setBounds(zoom.removeFromLeft(34)); zoom.removeFromLeft(4);
         zoomInButton.setBounds(zoom.removeFromLeft(34)); zoom.removeFromLeft(4);
         fitButton.setBounds(zoom.removeFromLeft(54)); bar.removeFromLeft(4);
-        heightButton.setBounds(bar.removeFromLeft(62).withTrimmedTop(14)); bar.removeFromLeft(8);
-        followButton.setBounds(bar.removeFromLeft(74).withTrimmedTop(14)); bar.removeFromLeft(8);
-        loopButton.setBounds(bar.removeFromLeft(64).withTrimmedTop(14)); bar.removeFromLeft(8);
-        markerButton.setBounds(bar.removeFromLeft(92).withTrimmedTop(14)); bar.removeFromLeft(8);
-        placeButton.setBounds(bar.removeFromLeft(88).withTrimmedTop(14)); bar.removeFromLeft(14);
-        lengthSlider.setBounds(column(lengthLabel, 120));
+        heightButton.setBounds(bar.removeFromLeft(62).withTrimmedTop(14)); bar.removeFromLeft(gap);
+        followButton.setBounds(bar.removeFromLeft(74).withTrimmedTop(14)); bar.removeFromLeft(gap);
+        loopButton.setBounds(bar.removeFromLeft(64).withTrimmedTop(14)); bar.removeFromLeft(gap);
+        markerButton.setBounds(bar.removeFromLeft(92).withTrimmedTop(14)); bar.removeFromLeft(gap);
+        placeButton.setBounds(bar.removeFromLeft(88).withTrimmedTop(14));
+        const int buttonsRight = bar.getX();
+        bar.removeFromLeft(compact ? 8 : 14);
+        lengthSlider.setBounds(column(lengthLabel, compact ? 100 : 120));
         exportButton.setBounds(bar.removeFromRight(110).withTrimmedTop(14)); bar.removeFromRight(10);
-        readout.setBounds(bar.withTrimmedTop(14));
+        if (compact) readout.setBounds(buttonsLeft, bar.getY(), buttonsRight - buttonsLeft, 14);
+        else readout.setBounds(bar.withTrimmedTop(14));
         auto helpRow = r.removeFromBottom(helpHeight).reduced(14, 0);
         automationButton.setBounds(helpRow.removeFromLeft(110)); helpRow.removeFromLeft(8);
         followAutomationButton.setBounds(helpRow.removeFromLeft(152)); helpRow.removeFromLeft(8);

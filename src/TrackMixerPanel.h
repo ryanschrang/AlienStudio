@@ -372,24 +372,28 @@ public:
             const auto& rack = tracks[static_cast<std::size_t>(track)].plugins;
             return !rack.effects.empty() || !rack.midiEffect.empty() || rack.instrument.descriptionXml.isNotEmpty();
         }();
-        loadLabel.setVisible(any);
+        if (loadLabel.isVisible() != any) { loadLabel.setVisible(any); resized(); }   // a compact strip gives the line back to the fader
         if (any) loadLabel.setText(track_load::text(controls.load.load(std::memory_order_relaxed), latencyMs ? latencyMs(track) : 0.0), juce::dontSendNotification);
     }
     void tick() { meter.setPeak(controls.peak.load()); updateLoad(); }
 
     void resized() override {
+        // UISCALE-09: a strip too short for its full stack of rows drops the three captions (their controls
+        // keep their tooltips), tightens the rows and gaps, and gives the height it saves to the fader and meter.
+        const bool compact = getHeight() < ui::breakpoint::mixerStripCompactHeight;
+        for (auto* caption : {&outputLabel, &sendsLabel, &gainLabel}) caption->setVisible(!compact);
         auto r = getLocalBounds().reduced(8, 8);
-        title.setBounds(r.removeFromBottom(26));
-        r.removeFromBottom(8);
-        preset.setBounds(r.removeFromTop(26));
+        title.setBounds(r.removeFromBottom(compact ? 22 : 26));
+        r.removeFromBottom(compact ? 4 : 8);
+        preset.setBounds(r.removeFromTop(compact ? 22 : 26));
         if (crossfade.isVisible()) crossfade.setBounds(r.removeFromTop(22));
-        r.removeFromTop(4);
-        outputLabel.setBounds(r.removeFromTop(12));
-        output.setBounds(r.removeFromTop(24));
+        r.removeFromTop(compact ? 2 : 4);
+        if (!compact) outputLabel.setBounds(r.removeFromTop(12));
+        output.setBounds(r.removeFromTop(compact ? 22 : 24));
         r.removeFromTop(2);
         vcaBox.setBounds(r.removeFromTop(22));
-        r.removeFromTop(6);
-        sendsLabel.setBounds(r.removeFromTop(12));
+        r.removeFromTop(compact ? 4 : 6);
+        if (!compact) sendsLabel.setBounds(r.removeFromTop(12));
 
         // Up to four sends to a row, in slot order; more returns add a row.
         int shown = 0;
@@ -405,25 +409,25 @@ public:
             sendModes[i].setBounds(modes.removeFromLeft(cell).withSizeKeepingCentre(juce::jmin(cell - 2, 24), 16));
             ++column;
         }
-        if (shown == 0) r.removeFromTop(44);
-        r.removeFromTop(6);
+        if (shown == 0) r.removeFromTop(compact ? 0 : 44);
+        r.removeFromTop(compact ? 4 : 6);
         auto labels = r.removeFromTop(18);
         const bool split = panMode.getToggleState();
         const int panWidth = split ? labels.getWidth() * 3 / 5 : labels.getWidth() / 2;
         panMode.setBounds(labels.removeFromLeft(panWidth).reduced(2, 0));
         widthLabel.setBounds(labels);
-        auto knobsRow = r.removeFromTop(58);
+        auto knobsRow = r.removeFromTop(compact ? 44 : 58);
         auto panArea = knobsRow.removeFromLeft(panWidth);
         pan.setBounds(panArea);
         splitLeft.setBounds(panArea.removeFromLeft(panArea.getWidth() / 2));
         splitRight.setBounds(panArea);
         width.setBounds(knobsRow);
-        r.removeFromTop(4);
+        r.removeFromTop(compact ? 2 : 4);
         auto delayRow = r.removeFromTop(20);
         delayUnit.setBounds(delayRow.removeFromRight(34));
         delay.setBounds(delayRow.withTrimmedRight(2));
-        r.removeFromTop(6);
-        auto buttons = r.removeFromTop(24);
+        r.removeFromTop(compact ? 4 : 6);
+        auto buttons = r.removeFromTop(compact ? 22 : 24);
         polarity.setBounds(buttons.removeFromLeft(26));
         buttons.removeFromLeft(4);
         if (cueButton.isVisible()) {
@@ -433,11 +437,10 @@ public:
         mute.setBounds(buttons.removeFromLeft((buttons.getWidth() - 4) / 2));
         buttons.removeFromLeft(4);
         solo.setBounds(buttons);
-        r.removeFromTop(6);
-        loadLabel.setBounds(r.removeFromTop(14));
-        r.removeFromTop(4);
-        gainLabel.setBounds(r.removeFromTop(12));
-        r.removeFromTop(4);
+        r.removeFromTop(compact ? 4 : 6);
+        // The CPU read-out keeps its line in the full strip so the fader does not move when a plugin is added.
+        if (!compact || loadLabel.isVisible()) { loadLabel.setBounds(r.removeFromTop(14)); r.removeFromTop(4); }
+        if (!compact) { gainLabel.setBounds(r.removeFromTop(12)); r.removeFromTop(4); }
         const int faderW = 40, meterW = 6;
         auto area = r.withSizeKeepingCentre(faderW + 26 + meterW * 2 + 2, r.getHeight());
         gain.setBounds(area.removeFromLeft(faderW));
