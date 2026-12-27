@@ -14,7 +14,7 @@ namespace fp = alien::foreign;
 namespace dp = alien::dawproject;
 namespace fl = alien::flstudio;
 
-struct Counts { int channels{}, patterns{}, items{}, notes{}, inserts{}, headerChannels{}, ticks{}; };
+struct Counts { int channels{}, patterns{}, items{}, notes{}, inserts{}, outputs{}, headerChannels{}, ticks{}; };
 
 // Walks the stream the way FL Studio does: every event must end exactly where the next begins.
 static Counts wellFormed(const juce::MemoryBlock& block) {
@@ -43,7 +43,7 @@ static Counts wellFormed(const juce::MemoryBlock& block) {
             at += 2;
             continue;
         }
-        if (id < 192) { at += 4; continue; }
+        if (id < 192) { if (id == 147) ++c.outputs; at += 4; continue; }
         std::size_t length = 0;
         for (int shift = 0;; shift += 7) {
             require(at < size && shift < 35, "a block's length fits");
@@ -71,6 +71,8 @@ static Counts wellFormed(const juce::MemoryBlock& block) {
     c.channels = static_cast<int>(channels.size());
     c.patterns = static_cast<int>(patterns.size());
     require(c.headerChannels == c.channels, "the header counts the channels");
+    // FL Studio 2026 hangs on a project with an audio channel when an insert has no output event.
+    require(c.outputs == c.inserts, "every insert says where its output goes");
     return c;
 }
 

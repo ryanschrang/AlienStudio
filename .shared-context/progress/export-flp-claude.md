@@ -9,6 +9,6 @@ files: src/FlStudioExport.h, src/ForeignExport.h, src/UiLocale.h, tests/FlStudio
 format-bump: none
 depends-on: EXPORT-ALS (merged, pull request 1141)
 blocked-by: none
-next: write the exporter and its round-trip test, then open the file in FL Studio 2026
-updated: 2026-12-27T07:00:00-05:00
+next: look inside an exported project in FL Studio 2026 (needs the user to grant screen access to FL Studio), then merge
+updated: 2026-12-27T18:30:00-05:00
 notes: second half of the approved design in docs/superpowers/specs/2026-12-27-ableton-flstudio-export-design.md.

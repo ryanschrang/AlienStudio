@@ -363,6 +363,13 @@ struct ProjectWriter {
             std::vector<unsigned char> routes(inserts.size(), 0);
             for (const auto& [to, level] : insert.routes) routes[static_cast<std::size_t>(to)] = 1;
             s.block(235, routes.data(), routes.size());
+            // FL Studio 2026 stops responding on a project with an audio channel unless every insert also says
+            // where it takes its input and sends its output: no input, and only the master to the audio device.
+            s.dword(165, 3);
+            s.dword(166, 1);
+            s.byte(49, 0);
+            s.dword(154, 0xffffffffu);
+            s.dword(147, i == 0 ? 0u : 0xffffffffu);
             lowered = lowered || insert.gain > 1.25 + 1.0e-6;
             const int index = static_cast<int>(i);
             parameter(parameters, index, 192, juce::roundToInt(std::clamp(insert.gain, 0.0, 1.25) * unity));
