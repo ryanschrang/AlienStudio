@@ -57,8 +57,8 @@ static_assert(ui::breakpoint::minWindowWidth == 960 && ui::breakpoint::minWindow
 // A finding listed here is printed but does not fail the test. An entry covers its view from `fromPercent`
 // upwards (less room never brings a control back), for findings of `problem` whose Finding::key() contains
 // `match` ("" = any). None of these is a small local fix: each needs the view to scroll or reflow, which is
-// outside UISCALE-06. Only the 100% entries can be seen in a 960x650 window at the default scale; the 125%
-// and 150% ones need a screen too small for the window to grow.
+// outside UISCALE-06. None can be seen in a 960x650 window at the default scale; the 125% and 150% ones
+// need a screen too small for the window to grow.
 struct KnownIssue {
     const char* name;
     views::Id view;
@@ -68,19 +68,8 @@ struct KnownIssue {
     const char* why;
 };
 static const std::vector<KnownIssue> knownIssues{
-    // Visible at the minimum window, default scale.
-    {"mixer-fader-no-height", views::mixer, 100, "empty", "volume\"",
-     "the channel strip stacks fixed-height rows above the fader; in a 378 px strip nothing is left for the fader"},
-    {"mixer-meter-no-height", views::mixer, 100, "empty", "LevelMeter",
-     "the level meter shares the fader's leftover height"},
-    {"plugins-macros-no-height", views::plugins, 100, "empty", "slider \"Macro",
-     "the rack macro row is the last fixed-height row of the panel and gets 22 px, all of it used by the names"},
-    {"plugins-macro-buttons-stacked", views::plugins, 100, "overlap", "",
-     "the three 28 px buttons beside the macros are centred in thirds of that same squeezed row"},
-    {"plugins-status-no-height", views::plugins, 100, "empty", "label \"Pick a destination",
-     "the help text takes what is left under the macro row: nothing"},
-    {"song-position-readout-no-width", views::song, 100, "empty", "label \"Bar",
-     "the song toolbar gives its fixed-width controls the row first; the position read-out gets the remainder"},
+    // Nothing is listed for the minimum window at the default scale: UISCALE-09 fixed the six that were
+    // (mixer fader and meter, plug-in macros, macro buttons and status, song position read-out).
     // Only on a smaller area (125% of the minimum window and up).
     {"mixer-strip-rows-no-height", views::mixer, 125, "empty", "MixerChannelStrip",
      "more of the strip's lower rows (delay, polarity, mute, solo) run out of height"},
