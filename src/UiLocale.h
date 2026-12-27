@@ -223,6 +223,11 @@ enum class Id {
     appearanceStatusNoShortcut,
     appearanceStatusNowBound,
     appearanceStatusLostKey,
+    appearanceStatusReservedKey,
+    appearanceStatusSharedSong,
+    appearanceStatusSharedElsewhere,
+    appearanceRowSharedSong,
+    appearanceRowSharedElsewhere,
     appearanceStatusSkinApplied,
     appearanceStatusSkinBad,
     appearanceStatusSkinSaved,
@@ -667,6 +672,11 @@ inline const char* english(Id id) {
         case Id::appearanceStatusNoShortcut: return " has no shortcut.";
         case Id::appearanceStatusNowBound: return " is now ";
         case Id::appearanceStatusLostKey: return " no longer uses that key.";
+        case Id::appearanceStatusReservedKey: return "Escape and Return stay with dialogs.";
+        case Id::appearanceStatusSharedSong: return " On the Song timeline that key still runs ";
+        case Id::appearanceStatusSharedElsewhere: return " Away from the Song timeline that key still runs ";
+        case Id::appearanceRowSharedSong: return "on the Song timeline: ";
+        case Id::appearanceRowSharedElsewhere: return "elsewhere: ";
         case Id::appearanceStatusSkinApplied: return "Custom skin applied.";
         case Id::appearanceStatusSkinBad: return "That skin could not be read. Showing Graphite.";
         case Id::appearanceStatusSkinSaved: return "Saved skin to ";
@@ -884,6 +894,11 @@ inline const char* spanish(Id id) {
         case Id::appearanceStatusNoShortcut: return " no tiene atajo.";
         case Id::appearanceStatusNowBound: return " es ahora ";
         case Id::appearanceStatusLostKey: return " ya no usa esa tecla.";
+        case Id::appearanceStatusReservedKey: return "Escape e Intro se quedan con los diálogos.";
+        case Id::appearanceStatusSharedSong: return " En la línea de tiempo de Canción esa tecla sigue ejecutando ";
+        case Id::appearanceStatusSharedElsewhere: return " Fuera de la línea de tiempo de Canción esa tecla sigue ejecutando ";
+        case Id::appearanceRowSharedSong: return "en la línea de tiempo de Canción: ";
+        case Id::appearanceRowSharedElsewhere: return "en el resto: ";
         case Id::appearanceStatusSkinApplied: return "Piel personalizada aplicada.";
         case Id::appearanceStatusSkinBad: return "No se pudo leer esa piel. Mostrando Graphite.";
         case Id::appearanceStatusSkinSaved: return "Piel guardada en ";

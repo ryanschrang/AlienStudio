@@ -2386,13 +2386,18 @@ private:
         updateUndoState();
     }
 
+    // The application command a chord runs from the window. The Song timeline's commands are not looked at.
+    juce::String windowCommandFor(const juce::KeyPress& key) const {
+        return keymap.commandFor(key, alien::commands::Scope::application);
+    }
+
     // Window-level shortcuts. Text fields and the piano roll handle their own
     // Ctrl+Z first; this only sees keys nothing else used.
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
         if (key.getKeyCode()==juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
         // PARITY-40: the keymap supplies these chords. Ctrl+K still toggles the palette, and while it is open
         // nothing else acts, so typing in the palette does not trigger the other bindings.
-        const auto command = keymap.commandFor(key);
+        const auto command = windowCommandFor(key);
         if (command == alien::keys::Action::commandPalette) {
             if (palette.isOpen()) palette.close(); else { releaseNotes(); openCommandPalette(); }
             return true;
@@ -2400,7 +2405,8 @@ private:
         if (palette.isOpen()) return false;
         // UISCALE-05: every other chord runs its command from the registry, the same one the menus run.
         // A chord that belongs to the Song timeline (UISCALE-10) is the timeline's own key: it runs there while the
-        // timeline has the keyboard, and is nobody's here.
+        // timeline has the keyboard, and is nobody's here. UISCALE-14: so the window asks for the application
+        // scope only; a chord both hold reaches this point only when the timeline did not take it.
         if (command.isNotEmpty() && applicationToolbar.commandRegistry().find(command) != nullptr) {
             applicationToolbar.commandRegistry().runFromKey(command);
             return true;

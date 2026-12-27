@@ -87,6 +87,7 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
         Command c;
         c.id = "song." + name;
         c.number = number + offset;
+        c.scope = Scope::song;
         c.label = [host, number, label] {
             if (host->item) { const auto now = host->item(number).label; if (now.isNotEmpty()) return now; }
             return label;

@@ -2291,7 +2291,9 @@ public:
         const int code = key.getKeyCode();
         const bool command = mods.isCommandDown(), shift = mods.isShiftDown();
         // UISCALE-10: the keymap names the command for a chord (S, M, L, K, Ctrl+C...), so a rebound key works here.
-        if (const auto bound = keymap.commandFor(key); bound.isNotEmpty() && songCommands.find(bound) != nullptr) {
+        // UISCALE-14: it is asked for the Song scope, so a chord an application command also holds is the
+        // timeline's while the timeline has the keyboard. A chord with no Song command goes on to the window.
+        if (const auto bound = keymap.commandFor(key, commands::Scope::song); bound.isNotEmpty() && songCommands.find(bound) != nullptr) {
             songCommands.runFromKey(bound);
             return true;
         }

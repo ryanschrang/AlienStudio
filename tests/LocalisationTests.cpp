@@ -326,6 +326,25 @@ int main() {
         const char* es = alien::locale::spanish(static_cast<Id>(i));
         require(es != nullptr && es[0] != '\0', "every Piano Roll id has Spanish text");
     }
+    // UISCALE-14: the shortcut list's refusal and its notes about a shared chord are ids with Spanish text.
+    for (const Id id : {Id::appearanceStatusLostKey, Id::appearanceStatusReservedKey, Id::appearanceStatusSharedSong,
+                        Id::appearanceStatusSharedElsewhere, Id::appearanceRowSharedSong, Id::appearanceRowSharedElsewhere}) {
+        alien::locale::setLanguage(alien::locale::Language::english);
+        const auto english = alien::locale::tr(id);
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        require(alien::locale::spanish(id) != nullptr && alien::locale::tr(id) != english, "a shortcut-list wording has Spanish text of its own");
+    }
+    {
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        auto map = alien::keys::Keymap::stock();
+        const auto refused = map.tryRebind(0, juce::KeyPress(juce::KeyPress::escapeKey));
+        require(!refused.ok && refused.message == alien::locale::tr(Id::appearanceStatusReservedKey)
+                && map.tryRebind(-1, juce::KeyPress('Q')).message == alien::locale::tr(Id::appearanceStatusSelectShortcut),
+                "the keymap's own refusals come from the catalogue, in the language that is set");
+        alien::locale::setLanguage(alien::locale::Language::english);
+        require(map.tryRebind(0, juce::KeyPress(juce::KeyPress::escapeKey)).message == "Escape and Return stay with dialogs.",
+                "and read as before in English");
+    }
     for (const Id id : {Id::undo, Id::redo, Id::viewPianoRoll})
         require(alien::locale::spanish(id) != nullptr, "the shared ids the Piano Roll toolbar shows have Spanish text");
     require(static_cast<int>(Id::count) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");

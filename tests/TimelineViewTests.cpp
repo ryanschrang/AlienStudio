@@ -1623,26 +1623,56 @@ static void songCommandChecks() {
     require(rig.letter('u') && rig.reg(id.a).muted != beforeKey, "the new key does");
     c.setKeymap(keys::Keymap::stock());
 
-    // UISCALE-13: a chord an application command took from the timeline is no longer the timeline's.
+    // UISCALE-14: a chord an application command also has is still the timeline's while the timeline has the
+    // keyboard. (UISCALE-13 emptied the Song row, and the timeline let the key go to the window.)
+    const juce::KeyPress ctrlC('C', ctrl, 0);
+    const auto rowOf = [](const keys::Keymap& map, const char* action) {
+        for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i) if (map.bindings[static_cast<std::size_t>(i)].action == action) return i;
+        return -1;
+    };
     c.setSelection({id.a});
     TimelineCanvas::clipboard() = {};
     require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "Ctrl+C copies with the stock keymap");
     TimelineCanvas::clipboard() = {};
-    auto taken = keys::Keymap::stock();
-    int saveAsRow = -1;
-    for (int i = 0; i < static_cast<int>(taken.bindings.size()); ++i) if (taken.bindings[static_cast<std::size_t>(i)].action == "saveAs") saveAsRow = i;
-    const auto took = taken.tryRebind(saveAsRow, juce::KeyPress('C', ctrl, 0));
-    require(saveAsRow >= 0 && took.ok && took.displaced == "song.copy", "Save as can take Ctrl+C from the timeline");
-    c.setKeymap(taken);
+    auto shared = keys::Keymap::stock();
+    const auto took = shared.tryRebind(rowOf(shared, "saveAs"), ctrlC);
+    require(took.ok && took.displaced.isEmpty() && took.shared == "song.copy", "Save as can have Ctrl+C as well as the timeline's Copy");
+    c.setKeymap(shared);
+    require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "on the timeline the shared chord still copies: the Song command wins");
+    require(shared.commandFor(ctrlC, commands::Scope::application) == "saveAs" && shared.commandFor(ctrlC, commands::Scope::song) == "song.copy",
+            "and the window, which a key reaches when the timeline did not take it, runs Save as");
+    TimelineCanvas::clipboard() = {};
+
+    // A chord with an application command and no Song command is not the timeline's: it goes on to the window.
+    auto windowOnly = shared;
+    windowOnly.clear(rowOf(windowOnly, "song.copy"));
+    c.setKeymap(windowOnly);
     rig.messages.clear();
     require(!rig.letter('c', ctrl) && TimelineCanvas::clipboard().empty() && rig.messages.empty(),
-            "the timeline leaves the taken chord for the window and copies nothing");
+            "the timeline leaves a chord it has no command for to the window and copies nothing");
     require(rig.letter('x', ctrl) && !TimelineCanvas::clipboard().empty(), "the chords it still has work as before");
     rig.controller.undo(); rig.view.refresh();
     TimelineCanvas::clipboard() = {};
+
+    // Inside the Song scope a chord moves: Mute given K takes it from Add marker.
+    auto moved = keys::Keymap::stock();
+    const auto within = moved.tryRebind(rowOf(moved, "song.mute"), juce::KeyPress('K', none, 'k'));
+    require(within.ok && within.displaced == "song.addMarker", "Mute can take K from Add marker");
+    c.setKeymap(moved);
+    c.setSelection({id.a});
+    const auto markersBefore = rig.t().markers.size();
+    const auto mutedBefore = rig.reg(id.a).muted;
+    require(rig.letter('k') && rig.reg(id.a).muted != mutedBefore && rig.t().markers.size() == markersBefore, "K now mutes and adds no marker");
+    rig.letter('k');
+    rig.letter('m');
+    require(rig.reg(id.a).muted == mutedBefore, "and M, which Mute gave up, does nothing");
+
     c.setKeymap(keys::Keymap::stock());
     c.setSelection({id.a});
-    require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "and the stock keymap gives Ctrl+C back to Copy");
+    require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "and the stock keymap is as it was");
+    const auto markersStock = rig.t().markers.size();
+    require(rig.letter('k') && rig.t().markers.size() == markersStock + 1, "with K adding a marker again");
+    rig.controller.undo(); rig.view.refresh();
 }
 
 static void zoomAndScrollChecks() {
