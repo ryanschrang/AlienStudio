@@ -1,5 +1,6 @@
 #pragma once
 #include "CropCircleSkin.h"
+#include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
 #include "TractorBeamSkin.h"
@@ -296,6 +297,7 @@ private:
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
             case Waveform::operators: return std::make_unique<cropcircle::Page>();
+            case Waveform::modal: return std::make_unique<debrisfield::Page>();
             case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
             default: return nullptr;
         }
@@ -304,6 +306,7 @@ private:
     static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::operators: return std::make_unique<mothership::Page>("OPERATOR FM");
+            case Waveform::modal: return std::make_unique<mothership::Page>("STRUCK");
             case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
             default: return nullptr;
         }

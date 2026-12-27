@@ -186,6 +186,15 @@ enum class Id {
     appearanceWheel,
     appearanceEditorTabs,
     appearanceStationFaces,
+
+    // Words on the synth editor's Field Station pages
+    synthHowItRings,
+    synthStrike,
+    synthTones,
+    synthAtMiddleC,
+    synthLater,
+
+    // Words on the wavetable page, Tractor Beam
     beamDrag,
     beamFrame,
     beamFrameOf,
@@ -582,6 +591,11 @@ inline const char* english(Id id) {
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
         case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceStationFaces: return "Field Station look for stock effects and synth sounds that have one";
+        case Id::synthHowItRings: return "How it rings";
+        case Id::synthStrike: return "Strike";
+        case Id::synthTones: return "tones";
+        case Id::synthAtMiddleC: return "At middle C";
+        case Id::synthLater: return "later";
         case Id::beamDrag: return "Drag the cow to scan";
         case Id::beamFrame: return "Frame";
         case Id::beamFrameOf: return "Frame {n} of {m}";
@@ -773,6 +787,11 @@ inline const char* spanish(Id id) {
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
         case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceStationFaces: return "Aspecto Field Station en los efectos y sonidos propios que lo tengan";
+        case Id::synthHowItRings: return "Tonos que suenan";   // no accent: the heading is set in capitals, which JUCE makes of plain letters only
+        case Id::synthStrike: return "Golpe";
+        case Id::synthTones: return "tonos";
+        case Id::synthAtMiddleC: return "En el do central";
+        case Id::synthLater: return "después";
         case Id::beamDrag: return "Arrastra la vaca";
         case Id::beamFrame: return "Cuadro";
         case Id::beamFrameOf: return "Cuadro {n} de {m}";
