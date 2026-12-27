@@ -1,4 +1,5 @@
 #pragma once
+#include "CropCircleSkin.h"
 #include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
@@ -295,6 +296,7 @@ private:
     static std::unique_ptr<synthstation::Page> stationPage(const Patch& patch) {
         switch (patch.waveform) {
             case Waveform::sine: case Waveform::saw: case Waveform::square: return std::make_unique<mothership::Page>();
+            case Waveform::operators: return std::make_unique<cropcircle::Page>();
             case Waveform::modal: return std::make_unique<debrisfield::Page>();
             case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
             default: return nullptr;
@@ -303,6 +305,7 @@ private:
     // The page with the controls every sound has, for a sound whose own page leaves them out.
     static std::unique_ptr<synthstation::Page> voicePage(const Patch& patch) {
         switch (patch.waveform) {
+            case Waveform::operators: return std::make_unique<mothership::Page>("OPERATOR FM");
             case Waveform::modal: return std::make_unique<mothership::Page>("STRUCK");
             case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
             default: return nullptr;
@@ -314,6 +317,13 @@ private:
         for (std::size_t i = 0; i < sliders.size(); ++i) if (sliders[i].isVisible()) face->add(user_synth::controls[i], sliders[i]);
         for (std::size_t i = 0; i < choices.size(); ++i) if (choices[i].isVisible()) face->add(user_synth::intControls[i].key, choices[i]);
         face->add("name", name); face->add("audition", preview); face->add("save", saveButton); face->add("status", status);
+        if (preset.patch.waveform == Waveform::operators) {
+            static constexpr std::array<const char*, user_synth::operatorControls.size()> keys{"opRatio", "opDetune", "opLevel", "opAttack", "opDecay", "opSustain", "opRelease"};
+            face->add("operator", operatorBox);
+            for (std::size_t k = 0; k < keys.size(); ++k) face->add(keys[k], user_synth::operatorControls[k], operatorSliders[k]);
+            operatorLabel.setVisible(false);
+            for (auto& label : operatorLabels) label.setVisible(false);
+        }
         if (preset.patch.waveform == Waveform::wavetable) {
             cow = std::make_unique<tractorbeam::Cow>(sliderFor("wtPosition"));
             addAndMakeVisible(*cow);
@@ -427,6 +437,7 @@ private:
         for (std::size_t k = 0; k < operatorSliders.size(); ++k)
             operatorSliders[k].setValue(preset.patch.fmOps[static_cast<std::size_t>(shownOperator)].*user_synth::operatorControls[k].field,
                                         juce::dontSendNotification);
+        if (face) face->settingChanged();
     }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 
