@@ -336,6 +336,7 @@ public:
         startTimerHz(5);
     }
     ~Editor() override {
+        processor.editorBeingDeleted(this);   // or the processor keeps a dead editor and never makes another
         stopTimer();
         core->destroyGui();
     }
@@ -381,6 +382,7 @@ public:
         startTimerHz(30);
     }
     ~EmbeddedEditor() override {
+        processor.editorBeingDeleted(this);
         stopTimer();
         watcher.reset();
         core->destroyGui();
