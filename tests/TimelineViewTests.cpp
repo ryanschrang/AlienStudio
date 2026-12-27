@@ -1622,6 +1622,27 @@ static void songCommandChecks() {
     require(rig.reg(id.a).muted == beforeKey, "the old key no longer mutes");
     require(rig.letter('u') && rig.reg(id.a).muted != beforeKey, "the new key does");
     c.setKeymap(keys::Keymap::stock());
+
+    // UISCALE-13: a chord an application command took from the timeline is no longer the timeline's.
+    c.setSelection({id.a});
+    TimelineCanvas::clipboard() = {};
+    require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "Ctrl+C copies with the stock keymap");
+    TimelineCanvas::clipboard() = {};
+    auto taken = keys::Keymap::stock();
+    int saveAsRow = -1;
+    for (int i = 0; i < static_cast<int>(taken.bindings.size()); ++i) if (taken.bindings[static_cast<std::size_t>(i)].action == "saveAs") saveAsRow = i;
+    const auto took = taken.tryRebind(saveAsRow, juce::KeyPress('C', ctrl, 0));
+    require(saveAsRow >= 0 && took.ok && took.displaced == "song.copy", "Save as can take Ctrl+C from the timeline");
+    c.setKeymap(taken);
+    rig.messages.clear();
+    require(!rig.letter('c', ctrl) && TimelineCanvas::clipboard().empty() && rig.messages.empty(),
+            "the timeline leaves the taken chord for the window and copies nothing");
+    require(rig.letter('x', ctrl) && !TimelineCanvas::clipboard().empty(), "the chords it still has work as before");
+    rig.controller.undo(); rig.view.refresh();
+    TimelineCanvas::clipboard() = {};
+    c.setKeymap(keys::Keymap::stock());
+    c.setSelection({id.a});
+    require(rig.letter('c', ctrl) && !TimelineCanvas::clipboard().empty(), "and the stock keymap gives Ctrl+C back to Copy");
 }
 
 static void zoomAndScrollChecks() {

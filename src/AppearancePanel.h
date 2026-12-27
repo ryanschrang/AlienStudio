@@ -374,7 +374,9 @@ private:
         list.updateContent();
         publish(keys::actionLabel(keymap.bindings[static_cast<std::size_t>(row)].action)
                 + locale::tr(locale::Id::appearanceStatusNowBound)
-                + keys::shortcutText(keymap.bindings[static_cast<std::size_t>(row)]) + ".");
+                + keys::shortcutText(keymap.bindings[static_cast<std::size_t>(row)]) + "."
+                + (result.displaced.isEmpty() ? juce::String()
+                       : " " + keys::actionLabel(result.displaced) + locale::tr(locale::Id::appearanceStatusLostKey)));
         return true;
     }
 

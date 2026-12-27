@@ -222,6 +222,7 @@ enum class Id {
     appearanceStatusUnchanged,
     appearanceStatusNoShortcut,
     appearanceStatusNowBound,
+    appearanceStatusLostKey,
     appearanceStatusSkinApplied,
     appearanceStatusSkinBad,
     appearanceStatusSkinSaved,
@@ -665,6 +666,7 @@ inline const char* english(Id id) {
         case Id::appearanceStatusUnchanged: return "Shortcut unchanged.";
         case Id::appearanceStatusNoShortcut: return " has no shortcut.";
         case Id::appearanceStatusNowBound: return " is now ";
+        case Id::appearanceStatusLostKey: return " no longer uses that key.";
         case Id::appearanceStatusSkinApplied: return "Custom skin applied.";
         case Id::appearanceStatusSkinBad: return "That skin could not be read. Showing Graphite.";
         case Id::appearanceStatusSkinSaved: return "Saved skin to ";
@@ -881,6 +883,7 @@ inline const char* spanish(Id id) {
         case Id::appearanceStatusUnchanged: return "Atajo sin cambios.";
         case Id::appearanceStatusNoShortcut: return " no tiene atajo.";
         case Id::appearanceStatusNowBound: return " es ahora ";
+        case Id::appearanceStatusLostKey: return " ya no usa esa tecla.";
         case Id::appearanceStatusSkinApplied: return "Piel personalizada aplicada.";
         case Id::appearanceStatusSkinBad: return "No se pudo leer esa piel. Mostrando Graphite.";
         case Id::appearanceStatusSkinSaved: return "Piel guardada en ";

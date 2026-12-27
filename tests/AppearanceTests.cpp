@@ -100,9 +100,23 @@ int main() {
     const auto clash = map.tryRebind(saveAs, chord('O', juce::ModifierKeys::commandModifier));
     require(!clash.ok && clash.message.contains("Open project"), "a chord already used by Open project is refused");
     require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+Shift+S", "a refused rebind leaves the old chord");
-    // UISCALE-10: Ctrl+E is the Song timeline's Split now that its keys are in the keymap, so it is not free.
+    // UISCALE-13: Ctrl+E is the Song timeline's Split by default. An application command may take it; Split
+    // keeps its other key and that row of the list is empty.
     const auto taken = map.tryRebind(saveAs, chord('E', juce::ModifierKeys::commandModifier));
-    require(!taken.ok && taken.message.contains("Split at play position"), "a chord the Song timeline uses is refused, by name");
+    require(taken.ok && taken.displaced == "song.split", "an application command takes a chord from the Song timeline, and says from what");
+    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+E" && map.shortcutFor("song.split") == "S"
+            && map.commandFor(chord('E', juce::ModifierKeys::commandModifier)) == alien::keys::Action::saveAs
+            && map.bindings.size() == stock.bindings.size(),
+            "the chord moves to Save as, Split keeps S, and no row is added or removed");
+    int mute = -1;
+    for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
+        if (map.bindings[static_cast<std::size_t>(i)].action == "song.mute") mute = i;
+    const auto back = map.tryRebind(mute, chord('O', juce::ModifierKeys::commandModifier));
+    require(mute >= 0 && !back.ok && back.message.contains("Open project") && map.shortcutFor("song.mute") == "M",
+            "a Song command does not take an application command's chord");
+    const auto within = map.tryRebind(mute, chord('K', 0));
+    require(!within.ok && within.message.contains("marker") && map.shortcutFor("song.addMarker") == "K",
+            "and one Song command does not take another's");
     const auto moved = map.tryRebind(saveAs, chord('B', juce::ModifierKeys::commandModifier));
     require(moved.ok, "Ctrl+B is free for save as");
     require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+B", "save as shows the new chord");

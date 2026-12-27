@@ -221,6 +221,74 @@ static const palette::Entry* find(const std::vector<palette::Entry>& entries, in
     return nullptr;
 }
 
+// UISCALE-13: an application command may take a chord the Song timeline uses by default.
+static void applicationCommandsTakeSongChords() {
+    const auto ctrlC = chord('C', juce::ModifierKeys::commandModifier);
+    const auto rowOf = [](const keys::Keymap& map, const char* action) {
+        for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
+            if (map.bindings[static_cast<std::size_t>(i)].action == action) return i;
+        return -1;
+    };
+    require(keys::isSongCommand("song.copy") && !keys::isSongCommand("openProject") && !keys::isSongCommand("nope"),
+            "a Song command is told from an application command by its number");
+
+    auto map = keys::Keymap::stock();
+    require(map.commandFor(ctrlC) == "song.copy", "Ctrl+C is the timeline's Copy by default");
+    const auto took = map.tryRebind(rowOf(map, "openProject"), ctrlC);
+    require(took.ok && took.displaced == "song.copy" && took.message.isEmpty(), "Open project takes Ctrl+C and reports what lost it");
+    require(map.shortcutFor("openProject") == "Ctrl+C" && map.shortcutFor("song.copy").isEmpty() && map.commandFor(ctrlC) == "openProject"
+            && map.bindings.size() == keys::Keymap::stock().bindings.size() && rowOf(map, "song.copy") >= 0,
+            "the chord is Open project's, and Copy keeps its row in the list, empty");
+    require(map.shortcutFor("song.cut") == "Ctrl+X" && map.shortcutFor("song.paste") == "Ctrl+V" && map.shortcutFor("save") == "Ctrl+S",
+            "no other row changes");
+
+    // What stays refused: two application commands, a Song command taking from the application, two Song commands.
+    auto same = map;
+    const auto appClash = same.tryRebind(rowOf(same, "save"), ctrlC);
+    require(!appClash.ok && appClash.displaced.isEmpty() && appClash.message.contains("Open project") && same.shortcutFor("save") == "Ctrl+S",
+            "an application command's chord is still refused to another application command");
+    const auto songTakes = same.tryRebind(rowOf(same, "song.copy"), ctrlC);
+    require(!songTakes.ok && same.shortcutFor("song.copy").isEmpty() && same.commandFor(ctrlC) == "openProject",
+            "the Song command cannot take the chord back while the application command has it");
+    const auto songClash = same.tryRebind(rowOf(same, "song.copy"), chord('X', juce::ModifierKeys::commandModifier));
+    require(!songClash.ok && same.shortcutFor("song.cut") == "Ctrl+X", "one Song command does not take another's chord");
+    require(same.tryRebind(rowOf(same, "song.copy"), chord('C', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier)).ok
+            && same.shortcutFor("song.copy") == "Ctrl+Alt+C",
+            "a Song command that lost its key can be given a free one");
+
+    // Save and load: the same rows come back, Ctrl+C still Open project's and Copy still without a key.
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("AlienStudioCommandRegistryTests_take_" + juce::String(juce::Random::getSystemRandom().nextInt(1000000)));
+    require(dir.createDirectory().wasOk(), "test folder");
+    const auto path = dir.getChildFile("Keymap.json");
+    require(keys::saveKeymap(map, path), "keymap saved");
+    bool ok = false;
+    const auto loaded = keys::loadKeymap(path, &ok);
+    require(ok && loaded.bindings.size() == map.bindings.size(), "the saved keymap loads with every row");
+    for (std::size_t i = 0; i < loaded.bindings.size(); ++i)
+        require(loaded.bindings[i].action == map.bindings[i].action && loaded.bindings[i].keyCode == map.bindings[i].keyCode
+                && loaded.bindings[i].command == map.bindings[i].command && loaded.bindings[i].shift == map.bindings[i].shift
+                && loaded.bindings[i].alt == map.bindings[i].alt,
+                "every row loads as it was saved");
+    require(loaded.commandFor(ctrlC) == "openProject" && loaded.shortcutFor("song.copy").isEmpty() && loaded.shortcutFor("openProject") == "Ctrl+C",
+            "after loading, Ctrl+C is still Open project's and the timeline's Copy still has no key");
+
+    // A file that gives one chord to both (written by hand) loads with the application command keeping it.
+    auto both = keys::Keymap::stock();
+    both.bindings[static_cast<std::size_t>(rowOf(both, "openProject"))] = keys::bindingFrom("openProject", ctrlC);
+    require(both.shortcutFor("song.copy") == "Ctrl+C" && keys::saveKeymap(both, path), "a file with the chord on both rows is written");
+    const auto settled = keys::loadKeymap(path, &ok);
+    require(ok && settled.commandFor(ctrlC) == "openProject" && settled.shortcutFor("song.copy").isEmpty()
+            && settled.shortcutFor("song.cut") == "Ctrl+X" && settled.bindings.size() == both.bindings.size(),
+            "the Song row loads empty and nothing else changes");
+
+    // Reset to defaults is the stock map, which gives the chord back.
+    require(keys::Keymap::stock().commandFor(ctrlC) == "song.copy" && keys::Keymap::stock().shortcutFor("openProject") == "Ctrl+O",
+            "the stock keymap returns Ctrl+C to the timeline");
+    dir.deleteRecursively();
+    std::cout << "PASS: an application command takes a Song chord, through save and load\n";
+}
+
 static void paletteListsEveryCommand() {
     // A plain registry: every command with a number that is shown and listed, in order, with its own state.
     commands::Registry registry;
@@ -289,9 +357,9 @@ static void paletteListsEveryCommand() {
     auto map = toolbar.keymap;
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == "save")
-            require(map.tryRebind(i, chord('B', juce::ModifierKeys::commandModifier)).ok, "save rebinds");
+            require(map.tryRebind(i, chord('E', juce::ModifierKeys::commandModifier)).ok, "save rebinds");
     toolbar.setKeymap(map);
-    require(find(toolbar.paletteEntries(), Menu::save)->shortcut == "Ctrl+B", "the palette shows the person's own shortcut");
+    require(find(toolbar.paletteEntries(), Menu::save)->shortcut == "Ctrl+E", "the palette shows the person's own shortcut");
     std::cout << "PASS: the palette lists every registered command\n";
 }
 
@@ -364,12 +432,12 @@ static void menusReadTheRegistry() {
     auto map = toolbar.keymap;
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == "newProject")
-            require(map.tryRebind(i, chord('B', juce::ModifierKeys::commandModifier)).ok, "new project rebinds");
+            require(map.tryRebind(i, chord('E', juce::ModifierKeys::commandModifier)).ok, "new project rebinds");
     toolbar.setKeymap(map);
     {
         auto menu = toolbar.getMenuForIndex(0, {});
         juce::PopupMenu::MenuItemIterator it(menu, false);
-        require(it.next() && it.getItem().itemID == Menu::newProject && it.getItem().shortcutKeyDescription == "Ctrl+B",
+        require(it.next() && it.getItem().itemID == Menu::newProject && it.getItem().shortcutKeyDescription == "Ctrl+E",
                 "the menu shows the person's own shortcut");
     }
 
@@ -521,6 +589,7 @@ int main() {
     songCommandsAreRegistered();
     keymapReadsTheRegistry();
     savedBindingsStillLoad();
+    applicationCommandsTakeSongChords();
     paletteListsEveryCommand();
     menusReadTheRegistry();
     std::cout << "CommandRegistryTests: all passed\n";
