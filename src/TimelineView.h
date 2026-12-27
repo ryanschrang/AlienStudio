@@ -5459,7 +5459,7 @@ public:
         // read-out moves to the free line above the buttons, level with the two captions.
         const bool compact = getWidth() < ui::breakpoint::songToolbarCompactWidth;
         const int gap = compact ? 6 : 8;
-        snapBox.setBounds(column(snapLabel, compact ? 140 : 168)); bar.removeFromLeft(compact ? 8 : 12);
+        snapBox.setBounds(column(snapLabel, compact ? 132 : 168)); bar.removeFromLeft(compact ? 8 : 12);
         const int buttonsLeft = bar.getX();
         auto zoom = bar.removeFromLeft(142).withTrimmedTop(14);
         zoomOutButton.setBounds(zoom.removeFromLeft(34)); zoom.removeFromLeft(4);
@@ -5472,7 +5472,7 @@ public:
         placeButton.setBounds(bar.removeFromLeft(88).withTrimmedTop(14));
         const int buttonsRight = bar.getX();
         bar.removeFromLeft(compact ? 8 : 14);
-        lengthSlider.setBounds(column(lengthLabel, compact ? 100 : 120));
+        lengthSlider.setBounds(column(lengthLabel, compact ? 96 : 120));
         exportButton.setBounds(bar.removeFromRight(110).withTrimmedTop(14)); bar.removeFromRight(10);
         if (compact) readout.setBounds(buttonsLeft, bar.getY(), buttonsRight - buttonsLeft, 14);
         else readout.setBounds(bar.withTrimmedTop(14));

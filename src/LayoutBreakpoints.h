@@ -28,6 +28,8 @@ inline constexpr int editorMinHeightAboveFxDock = 140, fxDockMaxHeight = 208;
 // A mixer channel strip shorter than this drops its captions and tightens its rows, so the fader and meter
 // keep a usable height (the full stack of rows alone is 378 px).
 inline constexpr int mixerStripCompactHeight = 520;
+// A mixer panel shorter than this puts the crossfader in its header row and trims its margins.
+inline constexpr int mixerPanelCompactHeight = 600;
 // A plug-in panel shorter than this, with the browser stacked above the rack controls, tightens its rows and
 // puts the help text beside the browser (the full stacked layout needs this height to show everything).
 inline constexpr int pluginPanelCompactHeight = 606;
