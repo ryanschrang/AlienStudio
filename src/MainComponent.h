@@ -115,6 +115,7 @@ public:
         if (appearance.scale != 1.0f)
             juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
         applicationToolbar.setKeymap(keymap);
+        timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         setOpaque(true);
@@ -448,6 +449,7 @@ public:
         // PARITY-23: the command palette sits on top of every child; the hint bar follows the mouse over them all.
         addChildComponent(palette);
         palette.onChoose = [this](int id) {
+            if (alien::commands::isSongNumber(id)) { timelineView.timelineCanvas().runPaletteCommand(id); return; }   // UISCALE-10
             if (alien::palette::isFactoryPresetId(id)) {
                 if (devicesView.onPresetChanged) devicesView.onPresetChanged(alien::palette::factoryPresetIndex(id));
                 return;
@@ -649,6 +651,10 @@ public:
     void openCommandPalette() {
         if (!palette.isOpen()) paletteReturnFocus = juce::Component::getCurrentlyFocusedComponent();
         auto entries = applicationToolbar.paletteEntries();
+        if (timelineView.isShowing()) {   // UISCALE-10: the Song commands that have something to act on now
+            const auto song = timelineView.timelineCanvas().paletteEntries();
+            entries.insert(entries.end(), song.begin(), song.end());
+        }
         const auto presets = alien::palette::factoryPresetEntries();
         entries.insert(entries.end(), presets.begin(), presets.end());
         palettePluginChoices = alien::PluginBrowser::entriesFor(pluginLibrary.knownPlugins, pluginPanel.isBlocked);
@@ -2393,7 +2399,12 @@ private:
         }
         if (palette.isOpen()) return false;
         // UISCALE-05: every other chord runs its command from the registry, the same one the menus run.
-        if (command.isNotEmpty()) { applicationToolbar.commandRegistry().runFromKey(command); return true; }
+        // A chord that belongs to the Song timeline (UISCALE-10) is the timeline's own key: it runs there while the
+        // timeline has the keyboard, and is nobody's here.
+        if (command.isNotEmpty() && applicationToolbar.commandRegistry().find(command) != nullptr) {
+            applicationToolbar.commandRegistry().runFromKey(command);
+            return true;
+        }
         const auto mods = key.getModifiers();
         if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown() && alien::keys::normalizeKey(key) == 'J'
             && timelineView.isShowing()
@@ -2708,6 +2719,7 @@ private:
                 component->repaint();
             }
         applicationToolbar.setKeymap(keymap);
+        timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         if (appearanceWindow != nullptr)

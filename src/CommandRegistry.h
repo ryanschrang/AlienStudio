@@ -2,6 +2,7 @@
 #include <juce_core/juce_core.h>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,34 @@ private:
     }
 
     std::deque<Command> list;
+};
+
+// UISCALE-10: what a command acts on. A right-click menu pins the thing under the pointer while it builds its
+// items, and again while the chosen item runs, so the item's label, its enabled test and its action all see
+// that thing. A command asked with nothing pinned (from the palette or a key) gets `fallback`, which the owner
+// sets to "what is selected now". Pins nest; the last one ended puts back the one before it.
+template <typename Value>
+class Target {
+public:
+    std::function<Value()> fallback;
+
+    Value get() const { return pinned ? *pinned : fallback ? fallback() : Value{}; }
+    bool isPinned() const noexcept { return pinned.has_value(); }
+
+    class Pin {
+    public:
+        Pin(Target& owner, Value value) : target(owner), before(std::move(owner.pinned)) { owner.pinned = std::move(value); }
+        ~Pin() { target.pinned = std::move(before); }
+        Pin(const Pin&) = delete;
+        Pin& operator=(const Pin&) = delete;
+    private:
+        Target& target;
+        std::optional<Value> before;
+    };
+    [[nodiscard]] Pin pin(Value value) { return Pin(*this, std::move(value)); }
+
+private:
+    std::optional<Value> pinned;
 };
 
 } // namespace alien::commands
