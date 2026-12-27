@@ -3,7 +3,7 @@ title: Export FL Studio .flp projects
 agent: claude
 branch: claude/export-flp
 status: in-progress
-pr: 
+pr: 1147
 cloud-agent: 
 files: src/FlStudioExport.h, src/ForeignExport.h, src/UiLocale.h, tests/FlStudioExportTests.cpp, CMakeLists.txt, docs/manual/14-projects.md
 format-bump: none
