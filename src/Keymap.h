@@ -5,7 +5,13 @@
 #include <optional>
 #include <vector>
 
-// Window-level shortcuts. Editors keep their own keys. Message thread only; the file is user-local.
+// Window-level shortcuts, and the Song timeline's. Editors keep their own keys. Message thread only; the file
+// is user-local.
+//
+// UISCALE-14: every row has the scope of its command (commands::Scope). A chord may be held once in each scope:
+// by one application command and by one Song command. The Song timeline asks for its own scope first while it
+// has the keyboard, so its command wins there; anywhere else the key reaches the window, which asks for the
+// application scope. The file stores no scope, because the command id decides it.
 namespace alien::keys {
 
 // The commands with a shortcut come from the command registry (AppCommands.h). A binding names its command
@@ -78,15 +84,20 @@ inline Binding bindingFrom(const juce::String& action, const juce::KeyPress& key
     return binding;
 }
 
-// `displaced` is the command a successful rebind took the chord from, or empty.
-struct RebindResult { bool ok{false}; juce::String message; juce::String displaced; };
+// `displaced` is the command in the same scope a successful rebind took the chord from, or empty.
+// `shared` is a command in another scope that holds the same chord and keeps it, or empty.
+struct RebindResult { bool ok{false}; juce::String message; juce::String displaced; juce::String shared; };
 
-// UISCALE-13: a Song timeline command. Its keys only act while the timeline has the keyboard, so an
-// application command may take one of its chords; the Song command then has no key there until it is given
-// one again or the shortcuts are reset.
+// The scope a row has: its command's. A command the registry does not know counts as the application's.
+inline commands::Scope scopeOf(const juce::String& action, const commands::Registry& registry = commands::catalog()) {
+    const auto* command = registry.find(action);
+    return command != nullptr ? command->scope : commands::Scope::application;
+}
+
+// A Song timeline command. Its keys only act while the timeline has the keyboard.
 inline bool isSongCommand(const juce::String& action, const commands::Registry& registry = commands::catalog()) {
     const auto* command = registry.find(action);
-    return command != nullptr && commands::isSongNumber(command->number);
+    return command != nullptr && command->scope == commands::Scope::song;
 }
 
 class Keymap {
@@ -102,10 +113,22 @@ public:
         return map;
     }
 
-    // The command a key chord is bound to, or an empty id.
-    juce::String commandFor(const juce::KeyPress& key) const {
+    // The command a key chord is bound to in one scope, or an empty id. The first row wins when a file
+    // written by hand gives one chord to two commands of a scope.
+    juce::String commandFor(const juce::KeyPress& key, commands::Scope scope = commands::Scope::application,
+                            const commands::Registry& registry = commands::catalog()) const {
         for (const auto& binding : bindings)
-            if (keys::matches(binding, key)) return binding.action;
+            if (keys::matches(binding, key) && scopeOf(binding.action, registry) == scope) return binding.action;
+        return {};
+    }
+
+    // The command of another scope that holds the same chord as this row, or an empty id.
+    juce::String sharedWith(int index, const commands::Registry& registry = commands::catalog()) const {
+        if (index < 0 || index >= static_cast<int>(bindings.size())) return {};
+        const auto& mine = bindings[static_cast<std::size_t>(index)];
+        const auto scope = scopeOf(mine.action, registry);
+        for (const auto& other : bindings)
+            if (sameChord(other, mine) && scopeOf(other.action, registry) != scope) return other.action;
         return {};
     }
 
@@ -125,24 +148,25 @@ public:
         return parts.joinIntoString(" / ");
     }
 
-    // A chord another row holds is refused, with one exception (UISCALE-13): an application command takes a
-    // chord from a Song timeline command, whose row is then empty. Nothing else changes when it is refused.
+    // UISCALE-14: gives a row a chord. A row of the same scope that holds the chord loses it (its row stays,
+    // empty) and is named in `displaced`. A row of another scope keeps it and is named in `shared`. Only a key
+    // no shortcut may use (Escape, Return, a key with no name) is refused, and then nothing changes.
     RebindResult tryRebind(int index, const juce::KeyPress& key, const commands::Registry& registry = commands::catalog()) {
-        if (index < 0 || index >= static_cast<int>(bindings.size())) return {false, "Select a shortcut first.", {}};
-        if (!acceptableShortcut(key)) return {false, "Escape and Return stay with dialogs.", {}};
-        auto next = bindingFrom(bindings[static_cast<std::size_t>(index)].action, key);
-        const bool mayTake = !isSongCommand(next.action, registry);
-        std::vector<int> taken;
+        if (index < 0 || index >= static_cast<int>(bindings.size()))
+            return {false, locale::tr(locale::Id::appearanceStatusSelectShortcut), {}, {}};
+        if (!acceptableShortcut(key)) return {false, locale::tr(locale::Id::appearanceStatusReservedKey), {}, {}};
+        const auto next = bindingFrom(bindings[static_cast<std::size_t>(index)].action, key);
+        const auto scope = scopeOf(next.action, registry);
+        RebindResult result{true, {}, {}, {}};
         for (int i = 0; i < static_cast<int>(bindings.size()); ++i) {
-            const auto& other = bindings[static_cast<std::size_t>(i)];
+            const auto other = bindings[static_cast<std::size_t>(i)];
             if (i == index || !sameChord(other, next)) continue;
-            if (!mayTake || !isSongCommand(other.action, registry))
-                return {false, "Already used by " + actionLabel(other.action, registry) + ".", {}};
-            taken.push_back(i);
-        }
-        RebindResult result{true, {}, {}};
-        for (const int i : taken) {
-            result.displaced = bindings[static_cast<std::size_t>(i)].action;
+            if (scopeOf(other.action, registry) != scope) {
+                if (result.shared.isEmpty()) result.shared = other.action;
+                continue;
+            }
+            // The command's own second row holding the chord is just emptied: the command lost nothing.
+            if (other.action != next.action && result.displaced.isEmpty()) result.displaced = other.action;
             clear(i);
         }
         bindings[static_cast<std::size_t>(index)] = next;
@@ -187,7 +211,9 @@ inline bool saveKeymap(const Keymap& map, const juce::File& file) {
 
 // Missing file loads the stock map and reports ok. A corrupt file also loads stock and reports not ok.
 // A command the file has no row for (one added after the file was saved) gets its default shortcuts, except
-// a chord the file already gives to something else, which stays with that and leaves the new row empty.
+// a chord the file already gives to another command of the same scope, which stays with that and leaves the
+// new row empty. Rows the file has are kept as they are: an empty row stays empty, and a chord may sit on an
+// application row and a Song row at once (UISCALE-14).
 inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr, const commands::Registry& registry = commands::catalog()) {
     const auto fail = [&] {
         if (ok != nullptr) *ok = false;
@@ -216,13 +242,6 @@ inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr, const comma
         if (binding.keyCode < 0) return fail();
         map.bindings.push_back(binding);
     }
-    // UISCALE-13: a chord the file gives to both an application command and a Song command is the
-    // application's, as it is when the shortcut list makes that change; the Song row loads empty.
-    for (auto& binding : map.bindings) {
-        if (!binding.active() || !isSongCommand(binding.action, registry)) continue;
-        for (const auto& other : map.bindings)
-            if (!isSongCommand(other.action, registry) && sameChord(other, binding)) { binding = Binding{binding.action}; break; }
-    }
     const auto saved = map.bindings.size();
     for (const auto& command : registry) {
         bool known = false;
@@ -231,7 +250,7 @@ inline Keymap loadKeymap(const juce::File& file, bool* ok = nullptr, const comma
         for (const auto& chord : command.shortcuts) {
             Binding binding{command.id, chord.keyCode, chord.command, chord.shift, chord.alt};
             for (const auto& other : map.bindings)
-                if (sameChord(other, binding)) { binding = Binding{command.id}; break; }
+                if (sameChord(other, binding) && scopeOf(other.action, registry) == command.scope) { binding = Binding{command.id}; break; }
             map.bindings.push_back(binding);
         }
     }

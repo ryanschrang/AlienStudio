@@ -97,26 +97,32 @@ int main() {
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == alien::keys::Action::saveAs) saveAs = i;
     require(saveAs >= 0, "save as has a row");
+    // UISCALE-14: inside the application's scope a chord moves to the command it is given to.
     const auto clash = map.tryRebind(saveAs, chord('O', juce::ModifierKeys::commandModifier));
-    require(!clash.ok && clash.message.contains("Open project"), "a chord already used by Open project is refused");
-    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+Shift+S", "a refused rebind leaves the old chord");
-    // UISCALE-13: Ctrl+E is the Song timeline's Split by default. An application command may take it; Split
-    // keeps its other key and that row of the list is empty.
-    const auto taken = map.tryRebind(saveAs, chord('E', juce::ModifierKeys::commandModifier));
-    require(taken.ok && taken.displaced == "song.split", "an application command takes a chord from the Song timeline, and says from what");
-    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+E" && map.shortcutFor("song.split") == "S"
-            && map.commandFor(chord('E', juce::ModifierKeys::commandModifier)) == alien::keys::Action::saveAs
+    require(clash.ok && clash.displaced == "openProject" && clash.shared.isEmpty(), "Save as takes Ctrl+O, and Open project is named as having lost it");
+    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+O" && map.shortcutFor("openProject").isEmpty()
+            && map.commandFor(chord('O', juce::ModifierKeys::commandModifier)) == alien::keys::Action::saveAs
             && map.bindings.size() == stock.bindings.size(),
-            "the chord moves to Save as, Split keeps S, and no row is added or removed");
+            "the chord moves and Open project keeps its row, empty");
+    // Ctrl+E is the Song timeline's Split by default. An application command may have it too: Split keeps it
+    // for the timeline, and the window runs Save as.
+    const auto taken = map.tryRebind(saveAs, chord('E', juce::ModifierKeys::commandModifier));
+    require(taken.ok && taken.displaced.isEmpty() && taken.shared == "song.split", "an application command shares a chord with the Song timeline, and says with what");
+    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+E" && map.shortcutFor("song.split") == "S / Ctrl+E"
+            && map.commandFor(chord('E', juce::ModifierKeys::commandModifier)) == alien::keys::Action::saveAs
+            && map.commandFor(chord('E', juce::ModifierKeys::commandModifier), alien::commands::Scope::song) == "song.split"
+            && map.bindings.size() == stock.bindings.size(),
+            "Save as has the chord for the window, Split keeps both its keys, and no row is added or removed");
     int mute = -1;
     for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
         if (map.bindings[static_cast<std::size_t>(i)].action == "song.mute") mute = i;
-    const auto back = map.tryRebind(mute, chord('O', juce::ModifierKeys::commandModifier));
-    require(mute >= 0 && !back.ok && back.message.contains("Open project") && map.shortcutFor("song.mute") == "M",
-            "a Song command does not take an application command's chord");
+    const auto back = map.tryRebind(mute, chord('N', juce::ModifierKeys::commandModifier));
+    require(mute >= 0 && back.ok && back.displaced.isEmpty() && back.shared == "newProject" && map.shortcutFor("song.mute") == "Ctrl+N"
+            && map.shortcutFor("newProject") == "Ctrl+N",
+            "a Song command shares an application command's chord the same way");
     const auto within = map.tryRebind(mute, chord('K', 0));
-    require(!within.ok && within.message.contains("marker") && map.shortcutFor("song.addMarker") == "K",
-            "and one Song command does not take another's");
+    require(within.ok && within.displaced == "song.addMarker" && map.shortcutFor("song.addMarker").isEmpty() && map.shortcutFor("song.mute") == "K",
+            "and one Song command takes another's, which is named");
     const auto moved = map.tryRebind(saveAs, chord('B', juce::ModifierKeys::commandModifier));
     require(moved.ok, "Ctrl+B is free for save as");
     require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+B", "save as shows the new chord");
@@ -235,6 +241,64 @@ int main() {
         require(reimported && palettesEqual(*reimported, res.palette), "saved theme JSON round-trips all 22 swatches");
     }
     alien::ui::applyPalette(alien::ui::graphitePalette());
+
+    {
+        // UISCALE-14: the shortcut list shows a shared chord on both rows and names what a takeover displaced.
+        alien::locale::setLanguage(alien::locale::Language::english);
+        alien::AppearancePanel panel(alien::prefs::Appearance{}, stock);
+        auto published = stock;
+        panel.onChanged = [&](const alien::prefs::Appearance&, const alien::keys::Keymap& next) { published = next; };
+        const auto rowOf = [&](const char* action, int nth = 0) {
+            for (int i = 0; i < static_cast<int>(stock.bindings.size()); ++i)
+                if (stock.bindings[static_cast<std::size_t>(i)].action == action && nth-- == 0) return i;
+            return -1;
+        };
+        const auto ctrlE = chord('E', juce::ModifierKeys::commandModifier);
+        require(panel.shortcutColumnText(rowOf("saveAs")) == "Ctrl+Shift+S" && panel.shortcutColumnText(rowOf("song.split", 1)) == "Ctrl+E",
+                "a chord only one command has is shown plain");
+        panel.shortcutList().selectRow(rowOf("saveAs"));
+        panel.assignToSelectedRow(ctrlE);
+        require(panel.statusText() == "Save as is now Ctrl+E. On the Song timeline that key still runs Split at play position.",
+                "the status line says the chord is shared and what the timeline still does with it");
+        require(panel.shortcutColumnText(rowOf("saveAs")) == "Ctrl+E  (on the Song timeline: Split at play position)"
+                && panel.shortcutColumnText(rowOf("song.split", 1)) == "Ctrl+E  (elsewhere: Save as)"
+                && panel.shortcutColumnText(rowOf("song.split", 0)) == "S",
+                "both rows show the sharing, and Split's other key is untouched");
+        require(published.commandFor(ctrlE) == "saveAs" && published.commandFor(ctrlE, alien::commands::Scope::song) == "song.split",
+                "the keymap the panel hands on has the chord in both scopes");
+        panel.shortcutList().selectRow(rowOf("song.mute"));
+        panel.assignToSelectedRow(chord('O', juce::ModifierKeys::commandModifier));
+        require(panel.statusText() == "Mute is now Ctrl+O. Away from the Song timeline that key still runs Open project."
+                && panel.shortcutColumnText(rowOf("song.mute")) == "Ctrl+O  (elsewhere: Open project)",
+                "a Song command given an application chord says where the application command still runs");
+        panel.shortcutList().selectRow(rowOf("save"));
+        panel.assignToSelectedRow(chord('O', juce::ModifierKeys::commandModifier));
+        require(panel.statusText().endsWith("is now Ctrl+O. Open project no longer uses that key. On the Song timeline that key still runs Mute.")
+                && panel.shortcutColumnText(rowOf("openProject")) == "None" && published.shortcutFor("openProject").isEmpty()
+                && published.shortcutFor("save") == "Ctrl+O",
+                "a takeover inside the application's scope empties the other row and names it");
+        panel.shortcutList().selectRow(rowOf("song.cut"));
+        panel.assignToSelectedRow(chord('K', 0));
+        require(panel.statusText() == "Cut is now K. Add marker here no longer uses that key." && panel.shortcutColumnText(rowOf("song.addMarker")) == "None",
+                "and so does one inside the Song scope");
+        panel.shortcutList().selectRow(rowOf("save"));
+        panel.assignToSelectedRow(chord(juce::KeyPress::returnKey, 0));
+        require(panel.statusText() == "Escape and Return stay with dialogs." && published.shortcutFor("save") == "Ctrl+O", "Return is still refused, and nothing changes");
+        panel.assignToSelectedRow(chord(juce::KeyPress::escapeKey, 0));   // ends the capture
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        panel.shortcutList().selectRow(rowOf("saveAs"));
+        panel.assignToSelectedRow(chord('D', juce::ModifierKeys::commandModifier));
+        require(panel.statusText().contains(juce::String::fromUTF8("En la l\xc3\xadnea de tiempo de Canci\xc3\xb3n esa tecla sigue ejecutando "))
+                && panel.shortcutColumnText(rowOf("saveAs")).contains(juce::String::fromUTF8("(en la l\xc3\xadnea de tiempo de Canci\xc3\xb3n: ")),
+                "the sharing notes are in Spanish when the language is");
+        alien::locale::setLanguage(alien::locale::Language::english);
+        panel.resetShortcutsButton().onClick();
+        bool allStock = published.bindings.size() == stock.bindings.size();
+        for (std::size_t i = 0; allStock && i < stock.bindings.size(); ++i)
+            allStock = published.bindings[i].action == stock.bindings[i].action && alien::keys::shortcutText(published.bindings[i]) == alien::keys::shortcutText(stock.bindings[i]);
+        require(allStock && panel.shortcutColumnText(rowOf("openProject")) == "Ctrl+O" && panel.shortcutColumnText(rowOf("song.split", 1)) == "Ctrl+E",
+                "Reset shortcuts puts every chord back, shared and taken ones alike");
+    }
 
     {
         alien::AppearancePanel panel(alien::prefs::Appearance{}, stock);
