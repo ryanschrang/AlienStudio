@@ -100,10 +100,13 @@ int main() {
     const auto clash = map.tryRebind(saveAs, chord('O', juce::ModifierKeys::commandModifier));
     require(!clash.ok && clash.message.contains("Open project"), "a chord already used by Open project is refused");
     require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+Shift+S", "a refused rebind leaves the old chord");
-    const auto moved = map.tryRebind(saveAs, chord('E', juce::ModifierKeys::commandModifier));
-    require(moved.ok, "Ctrl+E is free for save as");
-    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+E", "save as shows the new chord");
-    require(map.matches(alien::keys::Action::saveAs, chord('e', juce::ModifierKeys::commandModifier)), "a lowercase E still matches Ctrl+E");
+    // UISCALE-10: Ctrl+E is the Song timeline's Split now that its keys are in the keymap, so it is not free.
+    const auto taken = map.tryRebind(saveAs, chord('E', juce::ModifierKeys::commandModifier));
+    require(!taken.ok && taken.message.contains("Split at play position"), "a chord the Song timeline uses is refused, by name");
+    const auto moved = map.tryRebind(saveAs, chord('B', juce::ModifierKeys::commandModifier));
+    require(moved.ok, "Ctrl+B is free for save as");
+    require(map.shortcutFor(alien::keys::Action::saveAs) == "Ctrl+B", "save as shows the new chord");
+    require(map.matches(alien::keys::Action::saveAs, chord('b', juce::ModifierKeys::commandModifier)), "a lowercase B still matches Ctrl+B");
     require(!map.matches(alien::keys::Action::saveAs, chord('S', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier)),
             "the old save-as chord no longer matches");
     map.clear(saveAs);
