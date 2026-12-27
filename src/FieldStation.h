@@ -61,6 +61,14 @@ inline void write(juce::Graphics& g, const juce::String& text, juce::Rectangle<f
     g.setFont(lettering(height, bold, spacing));
     g.drawText(text, area, where, false);
 }
+// Capitals for the panel's lettering. String::toUpperCase leaves accented letters small where the C library does,
+// so the ones Spanish has are raised here.
+inline juce::String capitals(const juce::String& text) {
+    static const auto small = juce::String::fromUTF8("\xc3\xa1\xc3\xa9\xc3\xad\xc3\xb3\xc3\xba\xc3\xbc\xc3\xb1"), large = juce::String::fromUTF8("\xc3\x81\xc3\x89\xc3\x8d\xc3\x93\xc3\x9a\xc3\x9c\xc3\x91");
+    auto raised = text.toUpperCase();
+    for (int i = 0; i < small.length(); ++i) raised = raised.replaceCharacter(small[i], large[i]);
+    return raised;
+}
 // "–24" with a dash as its minus sign (the panel font has no real one), and never "–0".
 inline juce::String decibels(double db, int places) {
     const auto digits = places > 0 ? juce::String(std::abs(db), places) : juce::String(juce::roundToInt(std::abs(db)));   // String(x, 0) would keep every decimal
@@ -202,8 +210,8 @@ inline void paintHeadline(juce::Graphics& g, juce::Rectangle<float> area, float 
 }
 inline void paintHeading(juce::Graphics& g, const juce::String& text, float x, float y, float ruleRight, juce::Colour lamp) {
     const auto colour = readable(lamp, plate());
-    write(g, text.toUpperCase(), {x, y - 10.0f, 200.0f, 20.0f}, 17.0f, colour, juce::Justification::centredLeft, false, 0.1f);
-    const float from = x + juce::GlyphArrangement::getStringWidth(lettering(17.0f, false, 0.1f), text.toUpperCase()) + 14.0f;
+    write(g, capitals(text), {x, y - 10.0f, 200.0f, 20.0f}, 17.0f, colour, juce::Justification::centredLeft, false, 0.1f);
+    const float from = x + juce::GlyphArrangement::getStringWidth(lettering(17.0f, false, 0.1f), capitals(text)) + 14.0f;
     g.setColour(colour.withAlpha(0.35f));
     if (ruleRight > from) g.fillRect(from, y - 0.75f, ruleRight - from, 1.5f);
 }
@@ -216,9 +224,9 @@ inline void paintWords(juce::Graphics& g, const Board& board, const juce::String
     const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
     const auto left = juce::Justification::centredLeft;
     write(g, "ALIEN STUDIO", at(116.0f, 30.0f, 220.0f, 22.0f), 19.0f * s, ui::colours::text, left, false, 0.12f);
-    write(g, kind.toUpperCase(), at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, ui::colours::textDim, left, false, 0.12f);
+    write(g, capitals(kind), at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, ui::colours::textDim, left, false, 0.12f);
     write(g, faceName.toUpperCase(), at(450.0f, 63.0f, 300.0f, 20.0f), 17.0f * s, readable(lamp, plate()), juce::Justification::centred, false, 0.24f);
-    paintHeadline(g, at(82.0f, 666.0f, 410.0f, 24.0f), s, lamp, note.toUpperCase(), value);
+    paintHeadline(g, at(82.0f, 666.0f, 410.0f, 24.0f), s, lamp, capitals(note), value);
 }
 
 // ---- Screens -----------------------------------------------------------------------------
@@ -346,7 +354,7 @@ public:
             g.setColour(ui::colours::accent);
             g.drawEllipse(disc(41.0f * unit), 1.5f);
         }
-        write(g, nameOf(slider).toUpperCase(), name.expanded(8.0f, 0.0f), nameSize(static_cast<float>(width), static_cast<float>(height)),
+        write(g, capitals(nameOf(slider)), name.expanded(8.0f, 0.0f), nameSize(static_cast<float>(width), static_cast<float>(height)),
               slider.isEnabled() ? ui::colours::text : ui::colours::textFaint, juce::Justification::centred, false, 0.08f);
     }
     juce::Label* createSliderTextBox(juce::Slider& slider) override {

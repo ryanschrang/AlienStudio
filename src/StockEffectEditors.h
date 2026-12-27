@@ -9,6 +9,7 @@
 #include "FirstContactSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
+#include "SaucerBayChorusSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1315,6 +1316,63 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 3, area.getWidth() / 3); }
 };
 
+// The Chorus's Field Station face (SaucerBayChorusSkin.h): the standard window's three knobs round a sky in which
+// each voice is a craft in orbit.
+class SaucerBayChorusEditor final : public StationEditor {
+public:
+    explicit SaucerBayChorusEditor(ChorusEffect& e) : StationEditor(e, bayorbit::lamp) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        followSettings();
+        finishSetup();
+    }
+    double sweep() const noexcept { return flown; }   // how far through a trip the craft are drawn, 0 to 1
+    juce::Point<float> craftPlace(int voice) const { return bayorbit::craftPlace(shown, flown, voice); }   // on the board
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { bayorbit::paintStill(still, effect.getName()); });
+        bayorbit::paintLive(g, board, figures, shown, flown);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t k = 0; k < knobs.size(); ++k) {
+            const auto r = bayorbit::knobArea(k);
+            placeKnob(k, r.getX(), r.getY(), r.getWidth(), r.getHeight(), 22.0f);
+        }
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        followSettings();
+        if (const double now = static_cast<ChorusEffect&>(effect).sweepPosition(); now != flown) {   // it only moves while sound runs
+            flown = now;
+            redraw(bayorbit::display);
+            redraw(bayorbit::pair);
+        }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        figures = bayorbit::figuresFor(shown);
+        repaint();
+    }
+    void followSettings() {
+        namespace skin = bayorbit;
+        const auto settings = skin::tidy(static_cast<ChorusEffect&>(effect).settings());
+        if (drawn && skin::same(settings, shown)) return;
+        shown = settings;
+        drawn = true;
+        figures = skin::figuresFor(settings);
+        for (const auto& part : {skin::display, skin::readout, skin::reading, skin::pair, skin::fleetPlate, skin::footArea}) redraw(part);
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{chorus::rate, locale::Id::orbitRate}, {chorus::depth, locale::Id::orbitDepth}, {chorus::mix, locale::Id::bayMix}}};
+    bayorbit::Settings shown;
+    bayorbit::Figures figures;
+    double flown{};
+    locale::Language spoken{locale::language()};
+    bool drawn{};
+};
+
 class PhaserEditor final : public EffectEditor {
 public:
     explicit PhaserEditor(PhaserEffect& e) : EffectEditor(e, ui::colours::solo, 520, 220) {
@@ -2235,7 +2293,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     }
     if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
     if (id == catalog[7].id) return new GateEditor(static_cast<GateEffect&>(effect));
-    if (id == catalog[8].id) return new ChorusEditor(static_cast<ChorusEffect&>(effect));
+    if (id == catalog[8].id) {
+        if (ui::stationFaces) return new SaucerBayChorusEditor(static_cast<ChorusEffect&>(effect));
+        return new ChorusEditor(static_cast<ChorusEffect&>(effect));
+    }
     if (id == catalog[9].id) return new PhaserEditor(static_cast<PhaserEffect&>(effect));
     if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
     if (id == catalog[11].id) {

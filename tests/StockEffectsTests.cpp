@@ -3386,6 +3386,437 @@ static void saucerBayWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// ---- Saucer Bay for the Chorus: two craft in orbit ----------------------------------------------------------------
+static void bayOrbitTests() {
+    namespace skin = stock::bayorbit;
+    namespace id = stock::chorus;
+    using Engine = dsp::StereoChorus;
+    const auto with = [](double hz, double depth, double mix) { skin::Settings s; s.rateHz = hz; s.depth = depth; s.mix = mix; return s; };
+    const auto named = [](const skin::Settings& s) { return " (rate " + std::to_string(s.rateHz) + " Hz, depth " + std::to_string(s.depth) + ", mix " + std::to_string(s.mix) + ")"; };
+    const auto chorusWith = [](const skin::Settings& s) {
+        auto e = make("chorus");
+        setParam(*e, id::rate, s.rateHz); setParam(*e, id::depth, s.depth); setParam(*e, id::mix, s.mix);
+        return e;
+    };
+    const juce::Point<float> planet{skin::centreX, skin::centreY};
+
+    // The figures come from the Chorus itself.
+    checkNear(skin::centreMs, Engine::centreSeconds * 1000.0, 1e-9, "the middle orbit is the Chorus's own middle delay");
+    checkNear(skin::reachMs, Engine::swingSeconds * 1000.0, 1e-9, "and the widest swing is its own");
+    check(Engine::tailSeconds >= Engine::centreSeconds + Engine::swingSeconds, "the longest delay is inside the tail the Chorus reports");
+    const auto usual = with(0.8, 0.5, 0.35);
+    checkNear(skin::swingMs(usual), 4.0, 1e-9, "Swing is how far Depth moves a voice each way");
+    checkNear(skin::closestMs(usual), 16.0, 1e-9, "the closest pass is the middle less the swing");
+    checkNear(skin::farthestMs(usual), 24.0, 1e-9, "and the farthest is the middle and the swing");
+    checkNear(skin::tripSeconds(usual), 1.25, 1e-9, "one trip round takes one turn of Rate");
+    checkNear(skin::swingMs(with(0.8, 0.0, 0.35)), 0.0, 1e-9, "without Depth nothing swings");
+    const auto tidied = skin::tidy(with(90.0, -3.0, 7.0));
+    check(tidied.rateHz == 5.0 && tidied.depth == 0.0 && tidied.mix == 1.0, "settings outside the Chorus's range are drawn as the Chorus hears them");
+    check(skin::same(usual, with(0.8, 0.5, 0.35)) && !skin::same(usual, with(0.8, 0.5, 0.36)), "the window knows when a setting changed");
+
+    // Where a craft is: as far out as its voice is late, and a quarter of a trip apart.
+    for (const auto& s : {usual, with(2.0, 1.0, 1.0), with(0.05, 0.2, 0.5)})
+        for (const double turn : {0.0, 0.1, 0.25, 0.6, 0.875}) {
+            checkNear(skin::delayMs(s, turn, 0), 20.0 + 8.0 * s.depth * std::sin(2.0 * dsp::pi * turn), 1e-9, "the left voice is late by the middle delay and its swing" + named(s));
+            checkNear(skin::delayMs(s, turn, 1), 20.0 + 8.0 * s.depth * std::cos(2.0 * dsp::pi * turn), 1e-9, "the right voice by its own" + named(s));
+            checkNear(skin::delayMs(s, turn, 1), skin::delayMs(s, turn + 0.25, 0), 1e-9, "the right voice is a quarter of a trip ahead of the left" + named(s));
+            for (const int voice : {0, 1}) {
+                const auto place = skin::craftPlace(s, turn, voice);
+                const double across = (place.x - planet.x) / skin::pixelsPerMs, up = (planet.y - place.y) / (skin::pixelsPerMs * skin::tilt);
+                checkNear(std::hypot(across, up), skin::delayMs(s, turn, voice), 1e-3, "a craft is as far from the planet as its voice is late" + named(s));
+                checkNear(skin::craftPlace(s, turn, voice).getDistanceFrom(skin::orbitPlace(skin::delayMs(s, turn, voice), skin::craftTurn(turn, voice))), 0.0, 1e-4, "and that is a place on its orbit");
+                check(skin::glass.reduced(skin::craftRadius).contains(place), "a craft and its light stay on the glass" + named(s));
+                check(place.getDistanceFrom(planet) > skin::planetRadius + 6.0f, "and clear of the planet" + named(s));
+            }
+            checkNear(skin::craftTurn(turn, 1) - skin::craftTurn(turn, 0), 0.25, 1e-12, "the two craft are a quarter of the way round from each other");
+        }
+    checkNear(skin::craftPlace(usual, 0.25, 0).x, planet.x + skin::pixelsPerMs * 24.0, 1e-3, "a quarter of a trip in, the left craft is at its farthest, out to the right");
+    checkNear(skin::craftPlace(usual, 0.75, 0).x, planet.x - skin::pixelsPerMs * 16.0, 1e-3, "and three quarters in at its closest, on the other side");
+    checkNear(skin::craftPlace(with(0.8, 0.0, 0.35), 0.3, 0).getDistanceFrom(skin::orbitPlace(20.0, 0.3)), 0.0, 1e-4, "without Depth the orbit is the 20 ms circle");
+    check(skin::orbitPlace(skin::highestMs, 0.25).x + skin::craftRadius < skin::glass.getRight() && skin::orbitPlace(skin::highestMs, 0.75).x - skin::craftRadius > skin::glass.getX(), "the widest orbit is on the glass");
+    checkNear(skin::lowestMs, 12.0, 1e-9, "the nearest ring is the shortest delay the Chorus can have");
+    checkNear(skin::highestMs, 28.0, 1e-9, "and the outer ring the longest");
+
+    // The small screen: across for the left voice, up for the right.
+    const auto& plot = skin::pairPlot;
+    checkNear(skin::pairPlace(with(1.0, 1.0, 1.0), 0.25).x, plot.getRight(), 1e-3, "the dot is at the right edge when the left voice is at its latest");
+    checkNear(skin::pairPlace(with(1.0, 1.0, 1.0), 0.0).y, plot.getY(), 1e-3, "and at the top when the right voice is");
+    checkNear(skin::pairPlace(with(1.0, 0.0, 1.0), 0.4).getDistanceFrom(plot.getCentre()), 0.0, 1e-3, "without Depth both voices stay at 20 ms, in the middle");
+    for (const double turn : {0.0, 0.2, 0.55, 0.9}) {
+        const auto dot = skin::pairPlace(usual, turn);
+        checkNear(plot.getX() + plot.getWidth() * (skin::delayMs(usual, turn, 0) - skin::lowestMs) / (skin::highestMs - skin::lowestMs), dot.x, 1e-3, "the dot is as far across as the left voice is late");
+        checkNear(plot.getBottom() - plot.getHeight() * (skin::delayMs(usual, turn, 1) - skin::lowestMs) / (skin::highestMs - skin::lowestMs), dot.y, 1e-3, "and as high as the right voice is late");
+        checkNear(dot.getDistanceFrom(plot.getCentre()), 0.5 * plot.getWidth() * usual.depth, 1e-3, "its path is a circle as wide as Depth, as the voices are a quarter of a trip apart");
+    }
+    checkNear(plot.getWidth(), plot.getHeight(), 1e-6, "both voices are drawn to the same scale");
+
+    // What is drawn is what the Chorus does to a sound. A click comes back from each voice as late as its craft is far out.
+    for (const auto& s : {with(0.8, 0.5, 1.0), with(2.0, 1.0, 1.0), with(0.3, 0.25, 1.0)}) {
+        auto e = chorusWith(s);
+        auto& effect = static_cast<stock::ChorusEffect&>(*e);
+        const int gap = 1920, clicks = 30;   // 40 ms apart: longer than the longest delay
+        std::vector<float> l(static_cast<std::size_t>(gap * clicks), 0.0f), r;
+        for (int i = 0; i < clicks; ++i) l[static_cast<std::size_t>(i * gap)] = 1.0f;
+        r = l;
+        process(*e, l, r);
+        double worstLeft = 0, worstRight = 0;
+        for (int i = 0; i + 1 < clicks; ++i) {
+            for (const int voice : {0, 1}) {
+                const auto& heard = voice == 0 ? l : r;
+                int loudest = i * gap + 1;
+                for (int n = i * gap + 1; n < (i + 1) * gap; ++n) if (std::abs(heard[static_cast<std::size_t>(n)]) > std::abs(heard[static_cast<std::size_t>(loudest)])) loudest = n;
+                const double turn = std::fmod(s.rateHz * loudest / rate, 1.0);
+                const double late = (loudest - i * gap) * 1000.0 / rate;
+                auto& worst = voice == 0 ? worstLeft : worstRight;
+                worst = std::max(worst, std::abs(late - skin::delayMs(s, turn, voice)));
+            }
+        }
+        checkNear(worstLeft, 0.0, 0.05, "the left voice plays a click as late as its craft is far out, all the way round" + named(s));
+        checkNear(worstRight, 0.0, 0.05, "and so does the right voice" + named(s));
+        checkNear(effect.sweepPosition(), std::fmod(s.rateHz * gap * clicks / rate, 1.0), 1e-6, "the Chorus says how far round its trip it is" + named(s));
+        const auto drawn = static_cast<stock::ChorusEffect&>(*e).settings();
+        checkNear(drawn.rateHz, s.rateHz, 1e-6, "the window is given the Rate in use");
+        checkNear(drawn.depth, s.depth, 1e-6, "and the Depth");
+    }
+    {
+        auto e = chorusWith(usual);
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.0, 1e-12, "before any sound the trip has not begun");
+        std::vector<float> l(15000, 0.1f), r = l;   // a quarter of a trip at 0.8 Hz
+        process(*e, l, r);
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.25, 1e-6, "a quarter of a trip's worth of sound moves it a quarter of the way");
+        e->reset();
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.0, 1e-12, "and a reset puts it back at the start");
+    }
+    // Pitch: a steady tone comes back from a voice bent by as much as the screen says, at most.
+    for (const auto& s : {with(2.0, 1.0, 1.0), with(0.8, 0.5, 1.0), with(5.0, 0.6, 1.0)}) {
+        auto e = chorusWith(s);
+        auto l = sine(1000.0, 0.5, 96000), r = l;
+        process(*e, l, r);
+        double longest = 0, last = -1;
+        for (std::size_t n = 4800; n + 1 < l.size(); ++n) {
+            if (!(l[n] < 0.0f && l[n + 1] >= 0.0f)) continue;
+            const double crossing = static_cast<double>(n) + l[n] / (l[n] - l[n + 1]);
+            if (last >= 0) longest = std::max(longest, crossing - last);
+            last = crossing;
+        }
+        const double flattest = 1200.0 * std::log2((rate / longest) / 1000.0);
+        checkNear(-flattest, skin::pitchCents(s), 0.03 * skin::pitchCents(s) + 0.5, "Pitch bend is how far a voice's pitch is pulled, at most" + named(s));
+    }
+    checkNear(skin::pitchCents(with(0.8, 0.0, 1.0)), 0.0, 1e-9, "without Depth the pitch is not bent");
+    check(skin::pitchCents(with(1.6, 0.5, 1.0)) > 1.9 * skin::pitchCents(usual) && skin::pitchCents(with(0.8, 1.0, 1.0)) > 1.9 * skin::pitchCents(usual), "a faster trip or a wider swing bends it more");
+    // Mix: the dry sound gives way to the voices.
+    for (const double mix : {0.0, 0.3, 1.0}) {
+        auto e = chorusWith(with(0.8, 0.0, mix));
+        std::vector<float> l(4800, 0.0f), r;
+        l[0] = 1.0f; r = l;
+        process(*e, l, r);
+        double voices = 0;
+        for (std::size_t n = 1; n < l.size(); ++n) voices += l[n];
+        checkNear(l[0], skin::dryShare(mix), 1e-6, "the dry sound is as strong as its bar says at Mix " + std::to_string(mix));
+        checkNear(voices, skin::voiceShare(mix), 0.01, "and the voice as strong as its own");
+    }
+    check(skin::craftLight(0.0) > 0.0f && skin::craftLight(0.0) < skin::craftLight(0.5) && skin::craftLight(0.5) < skin::craftLight(1.0) && skin::craftLight(1.0) == 1.0f, "the craft are brighter the more of them is heard, and never dark");
+
+    const auto dash = ui::utf8("\xe2\x80\x93");
+    check(skin::rateText(0.8) == "0.80 Hz" && skin::rateText(5.0) == "5.00 Hz" && skin::rateText(0.05) == "0.05 Hz", "the rate reads as on the knob");
+    check(skin::swingText(4.0) == "4.0 ms" && skin::swingText(0.0) == "0.0 ms" && skin::swingText(8.0) == "8.0 ms", "the swing has one decimal");
+    check(skin::delayText(16.0) == "16.0 ms" && skin::delayText(27.96) == "28.0 ms", "and so has a delay");
+    check(skin::tripText(1.25) == "1.25 s" && skin::tripText(0.2) == "200 ms" && skin::tripText(20.0) == "20.00 s", "a trip's time is short to read");
+    locale::setLanguage(locale::Language::english);
+    check(skin::centsText(34.4) == "34 cents" && skin::centsText(3.44) == "3.4 cents" && skin::centsText(0.0) == "0.0 cents" && skin::centsText(501.2) == "501 cents", "the pitch bend is in cents");
+    check(skin::centsText(skin::pitchCents(with(0.8, 0.0, 1.0))) == "0.0 cents" && skin::figuresFor(with(0.05, 0.0, 0.0)).pitch == "0.0 cents", "and has no sign when there is none");
+    check(skin::shareText(0.35) == "35 %" && skin::shareText(1.0) == "100 %" && skin::shareText(0.0) == "0 %", "a share reads as Mix does");
+    check(stock::station::capitals(dash + juce::String::fromUTF8("\xc3\xb3rbita, vaiv\xc3\xa9n, m\xc3\xa1s, var\xc3\xad" "a, ping\xc3\xbcino, a\xc3\xb1o")) == dash + juce::String::fromUTF8("\xc3\x93RBITA, VAIV\xc3\x89N, M\xc3\x81S, VAR\xc3\x8d" "A, PING\xc3\x9cINO, A\xc3\x91O"),
+          "capitals raise the accented letters Spanish has, and leave the rest alone");
+    check(stock::station::capitals("Left and right 12 ms") == "LEFT AND RIGHT 12 MS", "and plain letters as before");
+
+    // Every word is in English and in Spanish, and is shown whole at the largest and the smallest size.
+    std::set<juce::String> spoken;
+    for (const auto language : {locale::Language::english, locale::Language::spanish}) {
+        locale::setLanguage(language);
+        const std::string in = language == locale::Language::spanish ? " (Spanish)" : " (English)";
+        for (const auto id : skin::wordIds) {
+            check(locale::tr(id).isNotEmpty(), "a word of the face has a text" + in);
+            spoken.insert(locale::tr(id));
+        }
+        check(locale::tr(locale::Id::orbitCents).isNotEmpty(), "the unit of the pitch bend has a text" + in);
+        for (const float scale : {0.6f, 1.0f}) {
+            const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+            for (const auto& word : skin::words)
+                check(width(stock::station::capitals(locale::tr(word.id)), word.size) <= word.area.getWidth() * scale, "a word on the face is shown whole: " + locale::tr(word.id).toStdString() + in);
+            for (const auto id : skin::headings)
+                check(width(stock::station::capitals(locale::tr(id)), 17.0f, false, 0.1f) <= 200.0f * scale, "a heading is shown whole: " + locale::tr(id).toStdString());
+            for (const double depth : {0.0, 0.5, 1.0}) {
+                const auto s = with(0.8, depth, 0.5);
+                check(width(skin::swingText(skin::swingMs(s)), skin::swingSize, true, 0.0f) <= skin::swingArea.getWidth() * scale, "the swing on the read-out is shown whole");
+                check(width(skin::skySwing(s), skin::skySize, false, 0.04f) <= skin::skySwingArea.getWidth() * scale, "and so is the one on the glass" + in);
+                for (const auto& value : {skin::delayText(skin::closestMs(s)), skin::delayText(skin::farthestMs(s))})
+                    check(width(value, skin::valueSize, true, 0.0f) <= skin::valueArea(0).getWidth() * scale, "a delay on the Reading screen is shown whole");
+            }
+            for (const double hz : {0.05, 0.8, 5.0}) {
+                check(width(skin::skyOrbit(with(hz, 0.5, 0.5)), skin::skySize, false, 0.04f) <= skin::skyOrbitArea.getWidth() * scale, "the rate on the glass is shown whole" + in);
+                check(width(stock::station::capitals(locale::tr(locale::Id::orbitTrip)), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::tripText(1.0 / hz), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole" + in);
+            }
+            for (const double cents : {0.0, 34.0, 501.0})
+                check(width(skin::centsText(cents), skin::valueSize, true, 0.0f) <= skin::valueArea(2).getWidth() * scale, "the pitch bend is shown whole" + in);
+            check(width(stock::station::capitals(locale::tr(locale::Id::orbitTwoCraft)), skin::skySize, false, 0.04f) <= skin::skyCountArea.getWidth() * scale, "the line at the top of the glass is shown whole" + in);
+            for (const int voice : {0, 1}) {
+                check(width(stock::station::capitals(skin::voiceName(voice)), skin::skySize, false, 0.04f) <= skin::skyVoiceArea(voice).getWidth() * scale, "a craft's name on the glass is shown whole" + in);
+                check(width(stock::station::capitals(skin::voiceName(voice)), skin::skySize, false, 0.04f) <= skin::pairVoiceArea(voice).getWidth() * scale, "and on the small screen" + in);
+            }
+            for (const double share : {0.0, 0.35, 1.0}) check(width(skin::shareText(share), skin::shareSize, true, 0.0f) <= skin::shareValueArea(0).getWidth() * scale, "a share of the mix is shown whole");
+            check(width(stock::station::capitals(locale::tr(locale::Id::stationStockEffect)), 15.0f, false, 0.12f) <= 220.0f * scale, "the line under the maker's name is shown whole" + in);
+            check(stock::saucerbay::hintHeight(locale::tr(locale::Id::orbitHint), skin::hintArea.getWidth() * scale, skin::hintSize * scale) <= skin::hintArea.getHeight() * scale, "the hint fits its place" + in);
+        }
+    }
+    locale::setLanguage(locale::Language::english);
+    check(spoken.size() == 2 * skin::wordIds.size(), "no word is the same in Spanish as in English, or as another word");
+
+    // Lettering has its own place: no two boxes overlap, and none is on a control.
+    std::vector<std::pair<std::string, juce::Rectangle<float>>> boxes;
+    for (const auto& word : skin::words) boxes.push_back({locale::tr(word.id).toStdString(), word.area});
+    for (int row = 0; row < 3; ++row) boxes.push_back({"reading value " + std::to_string(row), skin::valueArea(row)});
+    for (int row = 0; row < 2; ++row) { boxes.push_back({"share bar " + std::to_string(row), skin::shareBarArea(row)}); boxes.push_back({"share value " + std::to_string(row), skin::shareValueArea(row)}); }
+    for (int voice = 0; voice < 2; ++voice) boxes.push_back({"small screen voice " + std::to_string(voice), skin::pairVoiceArea(voice)});
+    boxes.push_back({"small screen plot", skin::pairPlot}); boxes.push_back({"small screen low end", skin::pairLowArea}); boxes.push_back({"small screen high end", skin::pairHighArea});
+    boxes.push_back({"swing read-out", skin::swingArea}); boxes.push_back({"hint", skin::hintArea}); boxes.push_back({"sky", skin::display}); boxes.push_back({"foot line", skin::footArea});
+    for (std::size_t k = 0; k < 3; ++k) boxes.push_back({"knob " + std::to_string(k), skin::knobArea(k)});
+    for (std::size_t a = 0; a < boxes.size(); ++a)
+        for (std::size_t b = 0; b < a; ++b)
+            check(!boxes[a].second.intersects(boxes[b].second), "two things on the face do not overlap: " + boxes[a].first + " and " + boxes[b].first);
+    for (const auto& [name, area] : boxes) check(juce::Rectangle<float>(16.0f, 14.0f, 1168.0f, 692.0f).contains(area), "everything is on the metal: " + name);
+    // On the glass: the lettering keeps clear of the orbits, whatever the settings.
+    std::vector<std::pair<std::string, juce::Rectangle<float>>> onGlass{{"craft count", skin::skyCountArea}, {"orbit rate", skin::skyOrbitArea}, {"swing", skin::skySwingArea},
+                                                                       {"left craft's name", skin::skyVoiceArea(0)}, {"right craft's name", skin::skyVoiceArea(1)}};
+    const auto widest = juce::Rectangle<float>(2.0f * skin::pixelsPerMs * static_cast<float>(skin::highestMs), 2.0f * skin::pixelsPerMs * skin::tilt * static_cast<float>(skin::highestMs)).withCentre(planet).expanded(skin::craftRadius);
+    for (std::size_t a = 0; a < onGlass.size(); ++a) {
+        check(skin::glass.reduced(10.0f).contains(onGlass[a].second), "lettering on the glass is inside it: " + onGlass[a].first);
+        check(!onGlass[a].second.intersects(widest), "and clear of the widest orbit: " + onGlass[a].first);
+        for (std::size_t b = 0; b < a; ++b) check(!onGlass[a].second.intersects(onGlass[b].second), "two lines on the glass do not overlap: " + onGlass[a].first + " and " + onGlass[b].first);
+    }
+    check(skin::pair.reduced(4.0f).contains(skin::pairPlot) && skin::pair.contains(skin::pairVoiceArea(0)) && skin::pair.contains(skin::pairVoiceArea(1)) && skin::pair.contains(skin::pairLowArea) && skin::pair.contains(skin::pairHighArea),
+          "the small screen holds its plot and its lettering");
+    check(skin::reading.contains(skin::valueArea(0)) && skin::reading.contains(skin::valueArea(2)), "the Reading screen holds its figures");
+
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        for (const auto& colour : {skin::light(), skin::craftColour(0), skin::craftColour(1)})
+            check(ui::contrastRatio(colour, stock::station::screen()) >= 4.5, std::string("the orbit and both craft are clear on the screen: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("the lamp's colour is clear on the metal: ") + name);
+        check(skin::craftColour(0) != skin::craftColour(1), std::string("the two craft have their own colours: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void bayOrbitWindowTests() {
+    namespace skin = stock::bayorbit;
+    namespace id = stock::chorus;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("chorus");
+    auto& effect = static_cast<stock::ChorusEffect&>(*e);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::ChorusEditor*>(standard.get()) != nullptr, "the Chorus's standard window opens unless Field Station is on");
+    }
+    {
+        prefs::Appearance chosen;
+        chosen.stationFaces = true;
+        chosen.theme = prefs::ThemeId::highContrast;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::ChorusEditor*>(plain.get()) != nullptr, "High contrast keeps the Chorus's standard window, also with Field Station on");
+        chosen.theme = prefs::ThemeId::graphite;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        check(ui::stationFaces, "any other theme shows the face once Field Station is on");
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::SaucerBayChorusEditor*>(editor.get());
+    check(panel != nullptr, "Saucer Bay opens for the Chorus when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    {
+        using Board = stock::station::Board;
+        const auto opened = Board::sizeFor(Board::scaleFor(Board::screenArea()));
+        check(panel->getWidth() == opened.x && panel->getHeight() == opened.y, "it opens at the size the screen has room for");
+        check(panel->getWidth() >= 720 && panel->getWidth() <= 1200 && panel->getHeight() >= 432 && panel->getHeight() <= 720, "that size is between the smallest and the full board");
+    }
+
+    // The same controls as the standard window, on the same settings.
+    check(panel->knobCount() == 3 && e->getParameters().size() == 3, "every Chorus setting has a knob, and there is no other");
+    const std::array<const char*, 3> knobIds{id::rate, id::depth, id::mix};
+    const std::array<const char*, 3> knobNames{"Rate", "Depth", "Mix"};
+    {
+        auto other = make("chorus");
+        ui::stationFaces = false;
+        std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorIfNeeded());
+        ui::stationFaces = true;
+        auto* standard = dynamic_cast<stock::ChorusEditor*>(standardEditor.get());
+        check(standard != nullptr && standard->knobCount() == panel->knobCount(), "the standard window has the same number of knobs");
+        for (std::size_t k = 0; standard != nullptr && k < panel->knobCount() && k < 3; ++k) {
+            check(standard->knob(k).parameter().getParameterID() == panel->knob(k).parameter().getParameterID(), std::string("a knob is on the setting the standard window's is: ") + knobNames[k]);
+            check(standard->knob(k).slider.getName() == panel->knob(k).slider.getName() && standard->knob(k).slider.getTitle() == panel->knob(k).slider.getTitle(), std::string("with the same name: ") + knobNames[k]);
+            check(standard->knob(k).slider.getTextFromValue(0.37) == panel->knob(k).slider.getTextFromValue(0.37), std::string("and reads the same: ") + knobNames[k]);
+            checkNear(standard->knob(k).slider.getDoubleClickReturnValue(), panel->knob(k).slider.getDoubleClickReturnValue(), 1e-9, std::string("a double-click puts it back to the same value: ") + knobNames[k]);
+        }
+    }
+    for (std::size_t k = 0; k < panel->knobCount() && k < 3; ++k) {
+        check(&panel->knob(k).parameter() == e->parameters.getParameter(knobIds[k]), std::string("a knob is on its own setting: ") + knobNames[k]);
+        check(panel->knob(k).slider.getName() == knobNames[k], std::string("and carries its name: ") + knobNames[k]);
+    }
+    for (const auto& [k, value] : std::initializer_list<std::pair<std::size_t, double>>{{0, 2.5}, {1, 0.8}, {2, 0.4}}) {
+        panel->knob(k).slider.setValue(value, juce::sendNotificationSync);
+        checkNear(getParam(*e, knobIds[k]), value, std::abs(value) * 1e-3, std::string("turning a knob changes its setting: ") + knobNames[k]);
+    }
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "2.50 Hz" && shownText(1) == "80 %" && shownText(2) == "40 %", "the values read as in the standard window: " + (shownText(0) + ", " + shownText(1) + ", " + shownText(2)).toStdString());
+    const auto set = [&](double hz, double depth, double mix) {
+        setParam(*e, id::rate, hz); setParam(*e, id::depth, depth); setParam(*e, id::mix, mix);
+        panel->refreshFromParameters();
+    };
+    set(0.8, 0.5, 0.35);
+    check(shownText(0) == "0.80 Hz" && shownText(1) == "50 %" && shownText(2) == "35 %", "the knobs follow automation too");
+
+    for (const float scale : {1.0f, 0.6f}) {
+        const std::string size = scale < 1.0f ? " (smallest window)" : "";
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds().toFloat();
+            checkNear(r.getCentreX(), skin::knobArea(k).getCentreX() * scale, 1.0, "a knob is in its place on the board" + size);
+            for (const auto& part : {skin::display, skin::readout, skin::reading, skin::pair, skin::hintArea, skin::footArea})
+                check(!r.intersects(part * scale), "no knob covers a screen, the hint or the line at the foot" + size);
+            for (const auto& word : skin::words) check(!r.intersects(word.area * scale), "no knob covers a word" + size);
+            for (int row = 0; row < 2; ++row) check(!r.intersects(skin::shareBarArea(row) * scale) && !r.intersects(skin::shareValueArea(row) * scale), "no knob covers a bar of the mix" + size);
+        }
+    }
+    check(stock::station::Board::sizeFor(0.6f) == juce::Point<int>(720, 432), "the smallest window is 720 x 432");
+    panel->setSize(1200, 720);
+
+    // The craft are where the Chorus is on its trip. They only move while sound runs.
+    e->reset();
+    panel->refreshFromParameters();
+    checkNear(panel->sweep(), 0.0, 1e-9, "before any sound the craft wait at the start of a trip");
+    {
+        std::vector<float> l(15000, 0.1f), r = l;   // a quarter of a trip at 0.8 Hz
+        process(*e, l, r);
+    }
+    panel->refreshFromParameters();
+    checkNear(panel->sweep(), 0.25, 1e-6, "a quarter of a trip of sound on, the craft are a quarter of the way round");
+    checkNear(panel->craftPlace(0).getDistanceFrom(skin::craftPlace(effect.settings(), 0.25, 0)), 0.0, 1e-3, "the left craft is where its voice is");
+    checkNear(panel->craftPlace(1).getDistanceFrom(skin::craftPlace(effect.settings(), 0.25, 1)), 0.0, 1e-3, "and the right craft where its own is");
+    checkNear(panel->craftPlace(0).x, skin::centreX + skin::pixelsPerMs * 24.0, 0.01, "which for the left voice is its farthest, 24 ms out");
+
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    const auto sky = skin::glass.reduced(60.0f, 120.0f);   // where the orbits are
+    const auto still = shot();
+    check(!differs(still, shot(), {0.0f, 0.0f, 1200.0f, 720.0f}), "with no sound and nothing changed, the picture stays as it is");
+    {
+        std::vector<float> l(6000, 0.1f), r = l;
+        process(*e, l, r);
+    }
+    const auto flown = shot();
+    check(differs(still, flown, sky) && differs(still, flown, skin::pairPlot), "sound moves the craft, and the dot on the small screen");
+    check(!differs(still, flown, skin::readout) && !differs(still, flown, skin::reading) && !differs(still, flown, skin::footArea), "but none of the figures");
+
+    // The picture follows every control, also when automation moves it.
+    set(0.8, 0.5, 0.35);
+    const auto first = shot();
+    setParam(*e, id::rate, 2.0);
+    const auto faster = shot();
+    check(differs(first, faster, skin::footArea) && differs(first, faster, skin::skyOrbitArea) && differs(first, faster, skin::valueArea(2)), "Rate changes the trip's time at the foot, the rate on the glass and the pitch bend");
+    check(!differs(first, faster, skin::swingArea) && !differs(first, faster, skin::valueArea(0)) && !differs(first, faster, skin::valueArea(1)) && !differs(first, faster, sky), "and leaves the swing, the delays and the orbit alone");
+    setParam(*e, id::depth, 0.9);
+    const auto deeper = shot();
+    check(differs(faster, deeper, sky) && differs(faster, deeper, skin::pairPlot), "Depth changes the orbit and the path on the small screen");
+    check(differs(faster, deeper, skin::swingArea) && differs(faster, deeper, skin::skySwingArea) && differs(faster, deeper, skin::valueArea(0)) && differs(faster, deeper, skin::valueArea(1)) && differs(faster, deeper, skin::valueArea(2)),
+          "and the swing, both delays and the pitch bend");
+    check(!differs(faster, deeper, skin::footArea) && !differs(faster, deeper, skin::skyOrbitArea), "which leaves the trip's time alone");
+    setParam(*e, id::mix, 0.9);
+    const auto wetter = shot();
+    check(differs(deeper, wetter, skin::shareBarArea(0)) && differs(deeper, wetter, skin::shareBarArea(1)) && differs(deeper, wetter, skin::shareValueArea(0)) && differs(deeper, wetter, skin::shareValueArea(1)), "Mix changes both of its bars and their figures");
+    check(differs(deeper, wetter, sky), "and how bright the craft are");
+    check(!differs(deeper, wetter, skin::readout) && !differs(deeper, wetter, skin::reading) && !differs(deeper, wetter, skin::footArea) && !differs(deeper, wetter, skin::pairPlot), "but no figure of the orbit");
+    check(!differs(wetter, shot(), {0.0f, 0.0f, 1200.0f, 720.0f}), "with nothing changed, the picture stays as it is");
+
+    // Spanish: the names change while the window is open, and still fit at the smallest size.
+    const auto english = shot();
+    locale::setLanguage(locale::Language::spanish);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == locale::tr(locale::Id::orbitRate) && panel->knob(1).slider.getName() == locale::tr(locale::Id::orbitDepth) && panel->knob(2).slider.getName() == "Mezcla", "the knobs have their Spanish names");
+    check(panel->knob(0).slider.getName() != "Rate" && panel->knob(1).slider.getName() != "Depth", "which are not the English ones");
+    check(panel->knob(0).slider.getTitle() == "Rate", "a knob keeps its title");
+    const auto spanish = shot();
+    check(differs(english, spanish, skin::hintArea) && differs(english, spanish, skin::footArea) && differs(english, spanish, skin::skyCountArea) && differs(english, spanish, {40.0f, 110.0f, 262.0f, 26.0f}) && differs(english, spanish, skin::pairVoiceArea(0)),
+          "the hint, the line at the foot, the lettering on the glass and the headings are redrawn in Spanish");
+    for (const float size : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(size);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        // The lettering's face differs between systems (Bahnschrift on Windows is the wider), so a name needs room to spare.
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds();
+            const auto& slider = panel->knob(k).slider;
+            const auto face = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+            check(juce::GlyphArrangement::getStringWidth(face, stock::station::capitals(slider.getName())) * 1.2f <= static_cast<float>(r.getWidth()),
+                  "a knob's Spanish name has room to spare: " + slider.getName().toStdString());
+        }
+    }
+    panel->setSize(1200, 720);
+    locale::setLanguage(locale::Language::english);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == "Rate" && panel->knob(2).slider.getName() == "Mix", "and back in English");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("saucerbay-chorus-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        const auto fly = [&](double turn) {   // sound enough to take the craft this far round from the start
+            e->reset();
+            std::vector<float> l(static_cast<std::size_t>(turn * rate / getParam(*e, id::rate)), 0.1f), r = l;
+            process(*e, l, r);
+        };
+        set(0.8, 0.5, 0.35); fly(0.62);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        e->reset(); save("new");
+        set(5.0, 1.0, 1.0); fly(0.1); save("fastest-and-widest");
+        set(0.05, 0.0, 0.0); fly(0.4); save("slowest-no-depth-no-mix");
+        set(1.5, 0.8, 0.6); fly(0.3);
+        locale::setLanguage(locale::Language::spanish);
+        save("spanish");
+        panel->setSize(720, 432); save("spanish-small");
+        locale::setLanguage(locale::Language::english);
+        save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -3429,6 +3860,8 @@ int main() {
     firstContactWindowTests();
     saucerBayTests();
     saucerBayWindowTests();
+    bayOrbitTests();
+    bayOrbitWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();

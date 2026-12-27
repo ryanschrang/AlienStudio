@@ -269,6 +269,24 @@ enum class Id {
     bayHeldAt,
     bayHint,
     bayScope,
+    // Words on Saucer Bay's sky of orbits, the Chorus's face
+    orbitOrbit,
+    orbitFleet,
+    orbitPair,
+    orbitRate,
+    orbitDepth,
+    orbitSwing,
+    orbitTwoCraft,
+    orbitLeft,
+    orbitRight,
+    orbitClosest,
+    orbitFarthest,
+    orbitPitch,
+    orbitCents,
+    orbitDry,
+    orbitVoices,
+    orbitTrip,
+    orbitHint,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -707,6 +725,23 @@ inline const char* english(Id id) {
         case Id::bayHeldAt: return "Contact held at";
         case Id::bayHint: return "Drag the saucer: sideways for the cutoff, up and down for the resonance. Double-click to reset both.";
         case Id::bayScope: return "Filter scope";
+        case Id::orbitOrbit: return "Orbit";
+        case Id::orbitFleet: return "Fleet";
+        case Id::orbitPair: return "Left and right";
+        case Id::orbitRate: return "Rate";
+        case Id::orbitDepth: return "Depth";
+        case Id::orbitSwing: return "Swing";
+        case Id::orbitTwoCraft: return "Two craft in orbit";
+        case Id::orbitLeft: return "Left";
+        case Id::orbitRight: return "Right";
+        case Id::orbitClosest: return "Closest pass";
+        case Id::orbitFarthest: return "Farthest pass";
+        case Id::orbitPitch: return "Pitch bends up to";
+        case Id::orbitCents: return "cents";
+        case Id::orbitDry: return "Dry";
+        case Id::orbitVoices: return "Voices";
+        case Id::orbitTrip: return "One trip round takes";
+        case Id::orbitHint: return "The further out a craft flies, the later its voice sounds.";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -924,6 +959,23 @@ inline const char* spanish(Id id) {
         case Id::bayHeldAt: return "Contacto fijado en";
         case Id::bayHint: return "Arrastra el platillo: a los lados para el corte, arriba y abajo para la resonancia. Doble clic para restablecer ambos.";
         case Id::bayScope: return "Radar del filtro";
+        case Id::orbitOrbit: return "Órbita";
+        case Id::orbitFleet: return "Flota";
+        case Id::orbitPair: return "Ambos lados";
+        case Id::orbitRate: return "Velocidad";
+        case Id::orbitDepth: return "Amplitud";
+        case Id::orbitSwing: return "Vaivén";
+        case Id::orbitTwoCraft: return "Dos naves en órbita";
+        case Id::orbitLeft: return "Izquierda";
+        case Id::orbitRight: return "Derecha";
+        case Id::orbitClosest: return "Paso más cercano";
+        case Id::orbitFarthest: return "Paso más lejano";
+        case Id::orbitPitch: return "El tono varía hasta";
+        case Id::orbitCents: return "centésimas";
+        case Id::orbitDry: return "Seco";
+        case Id::orbitVoices: return "Voces";
+        case Id::orbitTrip: return "Una vuelta dura";
+        case Id::orbitHint: return "Cuanto más lejos vuela una nave, más tarde suena su voz.";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
