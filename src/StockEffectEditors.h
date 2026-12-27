@@ -9,6 +9,7 @@
 #include "FirstContactSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
+#include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
 #include "StudioTheme.h"
@@ -1058,7 +1059,8 @@ inline float gainToY(double db, float height) { return height * static_cast<floa
 
 // Response curve with one handle at the cutoff: drag sideways for the cutoff, up and down
 // for the resonance (the mouse wheel also changes it); double-click resets both.
-class FilterCurve final : public juce::Component {
+// A Field Station face draws its own picture over this and keeps the handle and the mouse.
+class FilterCurve : public juce::Component {
 public:
     explicit FilterCurve(FilterEffect& e)
         : filterEffect(e), cutoff(e.parameters.getParameter(filter::cutoff)), resonance(e.parameters.getParameter(filter::resonance)) {}
@@ -1066,10 +1068,14 @@ public:
     double responseDb(double hz) const {
         return dsp::MultimodeFilter::responseDb(filterEffect.settings(), hz, filterEffect.currentSampleRate());
     }
+    // Where the scales are drawn: all of the curve, unless a face leaves a margin round them.
+    virtual juce::Rectangle<float> plot() const { return getLocalBounds().toFloat(); }
     juce::Point<float> handlePosition() const {
         const double hz = filterEffect.settings().frequency;
-        return {eqmap::frequencyToX(hz, static_cast<float>(getWidth())), filtermap::gainToY(responseDb(hz), static_cast<float>(getHeight()))};
+        const auto area = plot();
+        return {area.getX() + eqmap::frequencyToX(hz, area.getWidth()), area.getY() + filtermap::gainToY(responseDb(hz), area.getHeight())};
     }
+    bool held() const noexcept { return dragging; }
     // Sets the cutoff and resonance together (what dragging the handle does).
     void moveHandle(double hz, double q) {
         set(cutoff, hz); set(resonance, q);
@@ -1125,8 +1131,9 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if (!dragging) return;
-        const float up = static_cast<float>(e.getDistanceFromDragStartY()) / static_cast<float>(std::max(1, getHeight()));
-        cutoff->setValueNotifyingHost(cutoff->convertTo0to1(static_cast<float>(eqmap::xToFrequency(e.position.x, static_cast<float>(getWidth())))));
+        const auto area = plot();
+        const float up = static_cast<float>(e.getDistanceFromDragStartY()) / std::max(1.0f, area.getHeight());
+        cutoff->setValueNotifyingHost(cutoff->convertTo0to1(static_cast<float>(eqmap::xToFrequency(e.position.x - area.getX(), std::max(1.0f, area.getWidth())))));
         resonance->setValueNotifyingHost(std::clamp(startResonance - up, 0.0f, 1.0f));
         repaint();
     }
@@ -1145,9 +1152,10 @@ public:
         resonance->endChangeGesture();
     }
     juce::Colour accent{juce::Colour(0xff4fe0b6)};
+protected:
+    FilterEffect& filterEffect;
 private:
     static void set(juce::RangedAudioParameter* p, double v) { p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(v))); p->endChangeGesture(); }
-    FilterEffect& filterEffect;
     juce::RangedAudioParameter *cutoff, *resonance;
     float startResonance{};
     bool dragging{false};
@@ -1188,6 +1196,115 @@ private:
     juce::ComboBox mode, slope;
     std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment;
     double lastKey{-1.0};
+};
+
+// The Saucer Bay scope: the Filter's curve and its handle, drawn as a radar scope (SaucerBaySkin.h). It covers
+// the glass of the display, and only the round scope takes the mouse.
+class SaucerBayScope final : public FilterCurve, public juce::SettableTooltipClient {
+public:
+    explicit SaucerBayScope(FilterEffect& e) : FilterCurve(e) {}
+    float scale{1.0f};   // the board's
+    juce::Rectangle<float> plot() const override { return (saucerbay::plot - saucerbay::glass.getPosition()) * scale; }
+    bool hitTest(int x, int y) override {
+        const auto centre = (juce::Point<float>(saucerbay::centreX, saucerbay::centreY) - saucerbay::glass.getPosition()) * scale;
+        return juce::Point<int>(x, y).toFloat().getDistanceFrom(centre) <= saucerbay::radius * scale;
+    }
+    void paint(juce::Graphics& g) override {
+        const auto settings = filterEffect.settings();
+        const double rate = filterEffect.currentSampleRate();
+        const auto corner = getPosition().toFloat();   // in the window, where the still picture has the glass
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(juce::AffineTransform::scale(scale).translated(-corner.x, -corner.y));
+            saucerbay::paintScope(g, settings, rate, held() || isMouseOver());
+        }
+        saucerbay::paintScopeWords(g, scale, corner, settings, rate, filter::slopeNames()[settings.steep ? 1 : 0]);
+    }
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+};
+
+// The Filter's Field Station face (SaucerBaySkin.h): the standard window's controls round a radar scope.
+class SaucerBayEditor final : public StationEditor {
+public:
+    explicit SaucerBayEditor(FilterEffect& e) : StationEditor(e, saucerbay::lamp), scope(e) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        addAndMakeVisible(scope);
+        mode.addItemList(saucerbay::modeNames(), 1); slope.addItemList(filter::slopeNames(), 1);
+        mode.setTitle("Filter mode"); slope.setTitle("Filter slope");
+        for (auto* box : {&mode, &slope}) { box->setLookAndFeel(&chooserLook); addAndMakeVisible(*box); }
+        modeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, filter::mode, mode);
+        slopeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, filter::slope, slope);
+        follow(mode, filter::mode); follow(slope, filter::slope);
+        speak();
+        followSettings();
+        finishSetup();
+    }
+    SaucerBayScope& response() { return scope; }
+    juce::ComboBox& modeBox() { return mode; }
+    juce::ComboBox& slopeBox() { return slope; }
+    juce::Point<float> contactPlace() const {   // on the board
+        const auto& source = static_cast<FilterEffect&>(effect);
+        return saucerbay::contactPlace(source.settings(), source.currentSampleRate());
+    }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { saucerbay::paintStill(still, effect.getName()); });
+        saucerbay::paintLive(g, board, figures);
+    }
+    void resized() override {
+        namespace skin = saucerbay;
+        board = station::Board::fit(getLocalBounds());
+        const auto place = [this](juce::Rectangle<float> r) { return board.place(r.getX(), r.getY(), r.getWidth(), r.getHeight()); };
+        for (std::size_t k = 0; k < knobs.size(); ++k) {
+            const auto r = skin::knobArea(k);
+            placeKnob(k, r.getX(), r.getY(), r.getWidth(), r.getHeight(), 22.0f);
+        }
+        scope.scale = chooserLook.scale = board.scale;
+        scope.setBounds(place(skin::glass));
+        mode.setBounds(place(skin::modeBox)); slope.setBounds(place(skin::slopeBox));
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        followSettings();
+        if (chooserLook.follow()) repaint();   // the theme changed
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        const auto modes = saucerbay::modeNames();
+        const int chosen = mode.getSelectedItemIndex();
+        for (int i = 0; i < modes.size(); ++i) mode.changeItemText(i + 1, modes[i]);
+        mode.setSelectedItemIndex(chosen, juce::dontSendNotification);   // so the box reads out the new name
+        scope.setTitle(locale::tr(locale::Id::bayScope));
+        scope.setTooltip(locale::tr(locale::Id::bayHint));
+        repaint();
+    }
+    void followSettings() {
+        namespace skin = saucerbay;
+        const auto& source = static_cast<FilterEffect&>(effect);
+        const auto s = source.settings();
+        const double rate = source.currentSampleRate();
+        if (drawn && s.mode == shown.mode && s.steep == shown.steep && s.frequency == shown.frequency && s.resonance == shown.resonance && rate == shownRate) return;
+        const skin::Figures next{skin::cutoffText(s.frequency), skin::peakText(skin::peakDb(s, rate)), skin::ringText(skin::ringSeconds(s))};
+        if (next.cutoff != figures.cutoff) { redraw(skin::readout); redraw(skin::footArea); }
+        if (next.peak != figures.peak || next.rings != figures.rings) redraw(skin::reading);
+        figures = next; shown = s; shownRate = rate; drawn = true;
+        scope.repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{filter::cutoff, locale::Id::bayCutoff}, {filter::resonance, locale::Id::bayResonance},
+                                                                                  {filter::mix, locale::Id::bayMix}, {filter::output, locale::Id::bayLevel}}};
+    SaucerBayScope scope;
+    saucerbay::ChooserLook chooserLook;   // before the boxes that wear it
+    juce::ComboBox mode, slope;
+    std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment;
+    saucerbay::Settings shown;
+    saucerbay::Figures figures;
+    double shownRate{};
+    locale::Language spoken{locale::language()};
+    bool drawn{};
 };
 
 class ChorusEditor final : public EffectEditor {
@@ -2112,7 +2229,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     }
     if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
     if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
-    if (id == catalog[5].id) return new FilterEditor(static_cast<FilterEffect&>(effect));
+    if (id == catalog[5].id) {
+        if (ui::stationFaces) return new SaucerBayEditor(static_cast<FilterEffect&>(effect));
+        return new FilterEditor(static_cast<FilterEffect&>(effect));
+    }
     if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
     if (id == catalog[7].id) return new GateEditor(static_cast<GateEffect&>(effect));
     if (id == catalog[8].id) return new ChorusEditor(static_cast<ChorusEffect&>(effect));

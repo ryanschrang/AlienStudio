@@ -208,13 +208,15 @@ inline void paintHeading(juce::Graphics& g, const juce::String& text, float x, f
     if (ruleRight > from) g.fillRect(from, y - 0.75f, ruleRight - from, 1.5f);
 }
 
-// The words every face has, in window coordinates: the maker, the face's name, and a line at the foot that ends in a live value.
-inline void paintWords(juce::Graphics& g, const Board& board, const juce::String& faceName, juce::Colour lamp, const juce::String& note, const juce::String& value) {
+// The words every face has, in window coordinates: the maker, what kind of thing this is, the face's name, and a
+// line at the foot that ends in a live value. A face with translated lettering passes `kind` in the language in use.
+inline void paintWords(juce::Graphics& g, const Board& board, const juce::String& faceName, juce::Colour lamp, const juce::String& note, const juce::String& value,
+                       const juce::String& kind = "Stock effect") {
     const float s = board.scale;
     const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
     const auto left = juce::Justification::centredLeft;
     write(g, "ALIEN STUDIO", at(116.0f, 30.0f, 220.0f, 22.0f), 19.0f * s, ui::colours::text, left, false, 0.12f);
-    write(g, "STOCK EFFECT", at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, ui::colours::textDim, left, false, 0.12f);
+    write(g, kind.toUpperCase(), at(116.0f, 52.0f, 220.0f, 18.0f), 15.0f * s, ui::colours::textDim, left, false, 0.12f);
     write(g, faceName.toUpperCase(), at(450.0f, 63.0f, 300.0f, 20.0f), 17.0f * s, readable(lamp, plate()), juce::Justification::centred, false, 0.24f);
     paintHeadline(g, at(82.0f, 666.0f, 410.0f, 24.0f), s, lamp, note.toUpperCase(), value);
 }

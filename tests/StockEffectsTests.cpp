@@ -1,6 +1,7 @@
 // Stock effects as hosted processors: parameters, state, rack integration, latency
 // compensation, real-time safety and editor panels.
 #include "PluginHost.h"
+#include "AppearancePrefs.h"
 #include "ConvolutionImport.h"
 #include "AudioFileWrite.h"
 #include "SessionProject.h"
@@ -2995,6 +2996,396 @@ static void firstContactWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static std::unique_ptr<stock::Effect> filterWith(int mode, bool steep, double cutoff, double resonance) {
+    auto e = make("filter");
+    setParam(*e, stock::filter::mode, mode); setParam(*e, stock::filter::slope, steep ? 1 : 0);
+    setParam(*e, stock::filter::cutoff, cutoff); setParam(*e, stock::filter::resonance, resonance);
+    return e;
+}
+
+static void saucerBayTests() {
+    namespace skin = stock::saucerbay;
+    using Mode = dsp::FilterMode;
+    const auto with = [](Mode mode, bool steep, double hz, double q) { skin::Settings s; s.mode = mode; s.steep = steep; s.frequency = hz; s.resonance = q; return s; };
+    const auto named = [](const skin::Settings& s) {
+        return " (mode " + std::to_string(static_cast<int>(s.mode)) + (s.steep ? ", 24 dB/oct, " : ", 12 dB/oct, ") + std::to_string(s.frequency) + " Hz, Q " + std::to_string(s.resonance) + ")";
+    };
+    const auto& plot = skin::plot;
+
+    // The scope is read like the standard window's curve: the same frequencies across it and the same levels up it.
+    for (const double hz : {20.0, 50.0, 632.4555, 1200.0, 20000.0}) {
+        checkNear(skin::frequencyToX(hz), plot.getX() + stock::eqmap::frequencyToX(hz, plot.getWidth()), 1e-3, "a frequency is as far across the scope as across the standard curve");
+        checkNear(skin::xToFrequency(skin::frequencyToX(hz)), hz, hz * 1e-4, "and a place on the scope reads back as its frequency");
+    }
+    for (const double db : {18.0, 0.0, -12.0, -42.0, 30.0, -90.0})
+        checkNear(skin::levelToY(db), plot.getY() + stock::filtermap::gainToY(db, plot.getHeight()), 1e-3, "a level is as high on the scope as on the standard curve");
+    checkNear(skin::frequencyToX(20.0), plot.getX(), 1e-3, "20 Hz is at the left end of the scale");
+    checkNear(skin::frequencyToX(20000.0), plot.getRight(), 1e-3, "and 20 kHz at the right end");
+    checkNear(skin::frequencyToX(632.4555), skin::centreX, 0.01, "the middle of the scope is half way between them");
+
+    // The contact: across for the cutoff, and as high as the response is there.
+    const auto low = with(Mode::lowPass, false, 1200.0, 0.7071);
+    checkNear(skin::contactPlace(low, rate).x, skin::frequencyToX(1200.0), 1e-3, "the saucer is over the cutoff");
+    checkNear(skin::contactPlace(low, rate).y, skin::levelToY(skin::responseDb(low, 1200.0, rate)), 1e-3, "at the height of the response there");
+    check(skin::contactPlace(with(Mode::lowPass, false, 4000.0, 0.7071), rate).x > skin::contactPlace(low, rate).x + 50.0f, "a higher cutoff moves it to the right");
+    check(skin::contactPlace(with(Mode::lowPass, false, 1200.0, 4.0), rate).y < skin::contactPlace(low, rate).y - 30.0f, "more resonance lifts it, as the peak rises");
+    checkNear(skin::contactPlace(with(Mode::bandPass, false, 1200.0, 4.0), rate).y, skin::levelToY(0.0), 0.05, "a band-pass has its top at 0 dB, so the saucer sits on that line");
+    checkNear(skin::contactPlace(with(Mode::notch, false, 1200.0, 4.0), rate).y, plot.getBottom(), 0.05, "a notch is deepest at the cutoff, so the saucer is at the bottom");
+    checkNear(std::hypot(plot.getX() - skin::centreX, plot.getY() - skin::centreY), std::hypot(plot.getRight() - skin::centreX, plot.getBottom() - skin::centreY), 1e-3, "the scale is centred on the scope");
+    double farthest = 0;
+    for (const Mode mode : {Mode::lowPass, Mode::highPass, Mode::bandPass, Mode::notch})
+        for (const bool steep : {false, true})
+            for (const double hz : {20.0, 60.0, 632.0, 5000.0, 20000.0})
+                for (const double q : {0.5, 0.7071, 2.0, 10.0}) {
+                    const auto place = skin::contactPlace(with(mode, steep, hz, q), rate);
+                    check(plot.expanded(0.01f).contains(place), "the saucer stays on the scale" + named(with(mode, steep, hz, q)));
+                    farthest = std::max(farthest, static_cast<double>(place.getDistanceFrom({skin::centreX, skin::centreY})));
+                }
+    check(farthest < skin::radius - 4.0, "wherever the controls put it, the saucer is inside the scope's rim");
+    check(skin::glass.contains(juce::Rectangle<float>(2.0f * skin::radius + 24.0f, 2.0f * skin::radius + 24.0f).withCentre({skin::centreX, skin::centreY})), "the scope and its ring of marks are on the glass");
+
+    // The curve is what the Filter does to a sound, in every mode and at both slopes.
+    for (const auto& s : {with(Mode::lowPass, false, 1200.0, 0.7071), with(Mode::lowPass, true, 800.0, 3.0), with(Mode::highPass, false, 600.0, 1.5), with(Mode::highPass, true, 2000.0, 0.7071),
+                          with(Mode::bandPass, false, 1000.0, 2.0), with(Mode::notch, true, 1000.0, 1.0)}) {
+        auto e = filterWith(static_cast<int>(s.mode), s.steep, s.frequency, s.resonance);
+        const auto set = static_cast<stock::FilterEffect&>(*e).settings();
+        for (const double hz : {150.0, 700.0, 1150.0, 3000.0}) {
+            const double drawn = skin::responseDb(set, hz, rate);
+            if (drawn < -40.0) continue;   // below the bottom of the scope
+            auto l = sine(hz, 0.05, 48000), r = l;
+            process(*e, l, r);
+            checkNear(20.0 * std::log10(peak(l, 24000, 48000) / 0.05), drawn, 0.2, "the curve shows the change in level the Filter makes at " + std::to_string(static_cast<int>(hz)) + " Hz" + named(s));
+        }
+    }
+    const auto lowAt1k = with(Mode::lowPass, false, 1000.0, 0.7071);
+    check(skin::responseDb(lowAt1k, 100.0, rate) > -1.0 && skin::responseDb(with(Mode::highPass, false, 1000.0, 0.7071), 100.0, rate) < -30.0, "the mode changes the curve: a high-pass cuts what a low-pass keeps");
+    check(skin::responseDb(with(Mode::lowPass, true, 1000.0, 0.7071), 4000.0, rate) < skin::responseDb(lowAt1k, 4000.0, rate) - 15.0, "and so does the slope: 24 dB/oct falls twice as fast");
+
+    // The two figures on the Reading screen.
+    checkNear(skin::peakDb(lowAt1k, rate), 0.0, 0.05, "a filter without resonance has no peak above 0 dB");
+    checkNear(skin::peakDb(with(Mode::lowPass, false, 1000.0, 4.0), rate), 20.0 * std::log10(4.0 / std::sqrt(1.0 - 1.0 / 64.0)), 0.1, "the peak of a resonant low-pass is worked out right");
+    checkNear(skin::peakDb(with(Mode::bandPass, true, 300.0, 6.0), rate), 0.0, 0.05, "a band-pass tops out at 0 dB");
+    for (const auto& s : {with(Mode::lowPass, false, 500.0, 8.0), with(Mode::highPass, true, 3000.0, 5.0)}) {
+        double highest = -100.0;
+        for (double hz = 20.0; hz < 20000.0; hz *= 1.002) highest = std::max(highest, skin::responseDb(s, hz, rate));
+        checkNear(skin::peakDb(s, rate), highest, 0.1, "the peak is the highest point of the curve" + named(s));
+    }
+    {
+        // A click through a ringing filter: it rings on for as long as the screen says.
+        const auto ringing = with(Mode::lowPass, false, 500.0, 8.0);
+        auto e = filterWith(0, false, 500.0, 8.0);
+        std::vector<float> l(48000, 0.0f), r;
+        l[0] = 1.0f; r = l;
+        process(*e, l, r);
+        std::size_t loudest = 0, last = 0;
+        for (std::size_t i = 0; i < l.size(); ++i) if (std::abs(l[i]) > std::abs(l[loudest])) loudest = i;
+        for (std::size_t i = 0; i < l.size(); ++i) if (std::abs(l[i]) > std::abs(l[loudest]) * 0.001f) last = i;
+        const double heard = static_cast<double>(last - loudest) / rate;
+        checkNear(skin::ringSeconds(ringing), heard, heard * 0.2, "Rings on is how long a click rings before it is 60 dB down");
+        check(skin::ringSeconds(with(Mode::lowPass, false, 500.0, 2.0)) < skin::ringSeconds(ringing) && skin::ringSeconds(with(Mode::lowPass, false, 2000.0, 8.0)) < skin::ringSeconds(ringing),
+              "less resonance or a higher cutoff rings for a shorter time");
+    }
+    const auto dash = ui::utf8("\xe2\x80\x93");
+    check(skin::cutoffText(1200.0) == "1.20 kHz" && skin::cutoffText(632.0) == "632 Hz" && skin::cutoffText(20000.0) == "20.0 kHz" && skin::cutoffText(20.0) == "20.0 Hz", "the cutoff reads as on the knob");
+    check(skin::peakText(6.04) == "+6.0 dB" && skin::peakText(0.0) == "0.0 dB" && skin::peakText(0.04) == "0.0 dB" && skin::peakText(-3.01) == dash + "3.0 dB" && skin::peakText(-0.04) == "0.0 dB", "the peak has its sign, and no sign at 0");
+    check(skin::ringText(0.0352) == "35.2 ms" && skin::ringText(0.25) == "250 ms" && skin::ringText(1.25) == "1.25 s", "the ringing time is short to read");
+
+    // Every word is in English and in Spanish, and is shown whole at the largest and the smallest size.
+    std::set<juce::String> spoken;
+    for (const auto language : {locale::Language::english, locale::Language::spanish}) {
+        locale::setLanguage(language);
+        const std::string in = language == locale::Language::spanish ? " (Spanish)" : " (English)";
+        for (const auto id : skin::wordIds) {
+            check(locale::tr(id).isNotEmpty(), "a word of the face has a text" + in);
+            spoken.insert(locale::tr(id));
+        }
+        check(skin::modeNames().size() == 4 && skin::modeNames()[3] == locale::tr(locale::Id::bayNotch), "the four modes have names" + in);
+        for (const float scale : {0.6f, 1.0f}) {
+            const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+            for (const auto& word : skin::words)
+                check(width(locale::tr(word.id).toUpperCase(), word.size) <= word.area.getWidth() * scale, "a word on the face is shown whole: " + locale::tr(word.id).toStdString());
+            for (const auto id : skin::headings)
+                check(width(locale::tr(id).toUpperCase(), 17.0f, false, 0.1f) <= 200.0f * scale, "a heading is shown whole: " + locale::tr(id).toStdString());
+            for (const double hz : {20.0, 632.0, 1234.0, 20000.0}) {
+                check(width(skin::cutoffText(hz), skin::cutoffSize, true, 0.0f) <= skin::cutoffArea.getWidth() * scale, "the cutoff on the read-out is shown whole");
+                check(width(skin::cutoffText(hz).toUpperCase(), skin::labelSize, true, 0.04f) <= skin::contactLabelWidth * scale, "and so is the one over the saucer");
+                check(width(locale::tr(locale::Id::bayHeldAt).toUpperCase(), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::cutoffText(hz), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole" + in);
+            }
+            for (const auto& value : {skin::peakText(18.0), skin::peakText(-42.0), skin::ringText(0.0551), skin::ringText(0.112), skin::ringText(2.5)})
+                check(width(value, skin::valueSize, true, 0.0f) <= skin::valueArea(0).getWidth() * scale, "a figure on the Reading screen is shown whole: " + value.toStdString());
+            for (const auto& name : skin::modeNames())
+                check(width(name.toUpperCase(), skin::chooserSize) <= skin::chooserTextArea(skin::modeBox).getWidth() * scale, "a mode's name fits its chooser: " + name.toStdString());
+            for (const auto& name : stock::filter::slopeNames())
+                check(width(name.toUpperCase(), skin::chooserSize) <= skin::chooserTextArea(skin::slopeBox).getWidth() * scale, "a slope's name fits its chooser");
+            check(width(locale::tr(locale::Id::stationStockEffect).toUpperCase(), 15.0f, false, 0.12f) <= 220.0f * scale, "the line under the maker's name is shown whole" + in);
+            check(skin::hintHeight(locale::tr(locale::Id::bayHint), skin::hintArea.getWidth() * scale, skin::hintSize * scale) <= skin::hintArea.getHeight() * scale, "the hint fits its place" + in);
+        }
+    }
+    locale::setLanguage(locale::Language::english);
+    check(spoken.size() == 2 * skin::wordIds.size(), "no word is the same in Spanish as in English, or as another word");
+
+    // Lettering has its own place: no two boxes overlap, and none is on a control.
+    std::vector<std::pair<std::string, juce::Rectangle<float>>> boxes;
+    for (const auto& word : skin::words) boxes.push_back({locale::tr(word.id).toStdString(), word.area});
+    for (int row = 0; row < 2; ++row) boxes.push_back({"reading value " + std::to_string(row), skin::valueArea(row)});
+    boxes.push_back({"cutoff read-out", skin::cutoffArea}); boxes.push_back({"hint", skin::hintArea}); boxes.push_back({"mode chooser", skin::modeBox}); boxes.push_back({"slope chooser", skin::slopeBox});
+    boxes.push_back({"scope", skin::display}); boxes.push_back({"foot line", skin::footArea});
+    for (std::size_t k = 0; k < 4; ++k) boxes.push_back({"knob " + std::to_string(k), skin::knobArea(k)});
+    for (std::size_t a = 0; a < boxes.size(); ++a)
+        for (std::size_t b = 0; b < a; ++b)
+            check(!boxes[a].second.intersects(boxes[b].second), "two things on the face do not overlap: " + boxes[a].first + " and " + boxes[b].first);
+    for (const auto& [name, area] : boxes) check(juce::Rectangle<float>(16.0f, 14.0f, 1168.0f, 692.0f).contains(area), "everything is on the metal: " + name);
+
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        for (const auto& colour : {skin::light(), skin::cool(), skin::contact()})
+            check(ui::contrastRatio(colour, stock::station::screen()) >= 4.5, std::string("the curve, the echoes and the saucer's ring are clear on the screen: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("the lamp's colour is clear on the metal: ") + name);
+        check(ui::contrastRatio(skin::chooserText(), skin::chooserFill()) >= 4.5, std::string("a chooser is easy to read: ") + name);
+        check(skin::contact() != skin::light(), std::string("the saucer's ring is not the colour of the curve: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void saucerBayWindowTests() {
+    namespace skin = stock::saucerbay;
+    namespace id = stock::filter;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("filter");
+    auto& effect = static_cast<stock::FilterEffect&>(*e);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::FilterEditor*>(standard.get()) != nullptr, "the Filter's standard window opens unless Field Station is on");
+    }
+    {
+        prefs::Appearance chosen;
+        chosen.stationFaces = true;
+        chosen.theme = prefs::ThemeId::highContrast;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::FilterEditor*>(plain.get()) != nullptr, "High contrast keeps the Filter's standard window, also with Field Station on");
+        chosen.theme = prefs::ThemeId::graphite;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        check(ui::stationFaces, "any other theme shows the face once Field Station is on");
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::SaucerBayEditor*>(editor.get());
+    check(panel != nullptr, "Saucer Bay opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+
+    // The same controls as the standard window, on the same settings.
+    check(panel->knobCount() == 4 && e->getParameters().size() == 6, "the Filter's four knobs, and its two choosers for Mode and Slope");
+    const std::array<const char*, 4> knobIds{id::cutoff, id::resonance, id::mix, id::output};
+    const std::array<const char*, 4> knobNames{"Cutoff", "Resonance", "Mix", "Level"};
+    for (std::size_t k = 0; k < panel->knobCount() && k < 4; ++k) {
+        check(&panel->knob(k).parameter() == e->parameters.getParameter(knobIds[k]), std::string("a knob is on its own setting: ") + knobNames[k]);
+        check(panel->knob(k).slider.getName() == knobNames[k], std::string("and carries its name: ") + knobNames[k]);
+    }
+    for (const auto& [k, value] : std::initializer_list<std::pair<std::size_t, double>>{{0, 2500.0}, {1, 3.0}, {2, 0.4}, {3, -6.0}}) {
+        panel->knob(k).slider.setValue(value, juce::sendNotificationSync);
+        checkNear(getParam(*e, knobIds[k]), value, std::abs(value) * 1e-3, std::string("turning a knob changes its setting: ") + knobNames[k]);
+    }
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "2.50 kHz" && shownText(1) == "3.00" && shownText(2) == "40 %" && shownText(3) == "-6.0 dB",
+          "the values read as in the standard window: " + (shownText(0) + ", " + shownText(1) + ", " + shownText(2) + ", " + shownText(3)).toStdString());
+    auto &mode = panel->modeBox(), &slope = panel->slopeBox();
+    check(mode.getNumItems() == 4 && slope.getNumItems() == 2, "Mode has its four choices and Slope its two");
+    check(mode.getTitle() == "Filter mode" && slope.getTitle() == "Filter slope", "the choosers have the titles of the standard window's");
+    for (int i = 0; i < 4; ++i) check(mode.getItemText(i) == id::modeNames()[i], "a mode has the name the standard window gives it");
+    for (int i = 0; i < 2; ++i) check(slope.getItemText(i) == id::slopeNames()[i], "and so has a slope");
+    check(mode.getSelectedItemIndex() == 0 && slope.getSelectedItemIndex() == 0, "they show a new Filter's low-pass at 12 dB/oct");
+    mode.setSelectedItemIndex(2, juce::sendNotificationSync);
+    slope.setSelectedItemIndex(1, juce::sendNotificationSync);
+    check(getParam(*e, id::mode) == 2.0 && getParam(*e, id::slope) == 1.0 && effect.settings().mode == dsp::FilterMode::bandPass && effect.settings().steep, "choosing a mode and a slope sets the Filter");
+    setParam(*e, id::mode, 1); setParam(*e, id::slope, 0);
+    panel->refreshFromParameters();
+    check(mode.getSelectedItemIndex() == 1 && slope.getSelectedItemIndex() == 0, "the choosers follow automation too");
+    check(mode.getWantsKeyboardFocus() && slope.getWantsKeyboardFocus(), "and can be reached from the keyboard");
+
+    auto& scope = panel->response();
+    const auto set = [&](int m, bool steep, double hz, double q) {
+        setParam(*e, id::mode, m); setParam(*e, id::slope, steep ? 1 : 0); setParam(*e, id::cutoff, hz); setParam(*e, id::resonance, q);
+        panel->refreshFromParameters();
+    };
+    auto* cutoff = e->parameters.getParameter(id::cutoff);
+    auto* resonance = e->parameters.getParameter(id::resonance);
+    check(scope.getTitle().isNotEmpty() && scope.getTooltip() == locale::tr(locale::Id::bayHint), "the scope says what it is and how to use it");
+
+    // The standard window's curve, to compare the drag with.
+    auto other = make("filter");
+    ui::stationFaces = false;
+    std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorIfNeeded());
+    ui::stationFaces = true;
+    auto* standard = dynamic_cast<stock::FilterEditor*>(standardEditor.get());
+    check(standard != nullptr, "a second Filter opens the standard window for comparison");
+
+    for (const float scale : {1.0f, 0.6f}) {
+        const std::string size = scale < 1.0f ? " (smallest window)" : "";
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        const auto window = panel->getLocalBounds();
+        check(window.contains(scope.getBounds()) && window.contains(mode.getBounds()) && window.contains(slope.getBounds()), "the scope and the choosers are inside the window" + size);
+        check(mode.getHeight() >= 20 && slope.getHeight() >= 20 && mode.getWidth() >= 120 && slope.getWidth() >= 120, "a chooser is large enough to press" + size);
+        check(!mode.getBounds().intersects(slope.getBounds()) && !mode.getBounds().intersects(scope.getBounds()) && !slope.getBounds().intersects(scope.getBounds()), "the choosers and the scope are apart" + size);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds();
+            check(!r.intersects(scope.getBounds()) && !r.intersects(mode.getBounds()) && !r.intersects(slope.getBounds()), "no knob covers the scope or a chooser" + size);
+            for (const auto& part : {skin::display, skin::readout, skin::reading, skin::hintArea, skin::footArea})
+                check(!r.toFloat().intersects(part * scale), "no knob covers a screen, the hint or the line at the foot" + size);
+            for (const auto& word : skin::words) check(!r.toFloat().intersects(word.area * scale), "no knob covers a word" + size);
+        }
+
+        // The saucer is where the settings say, on the board and on the scope itself.
+        for (const auto& [m, steep, hz, q] : {std::tuple{0, false, 1200.0, 0.7071}, std::tuple{0, true, 300.0, 6.0}, std::tuple{1, false, 9000.0, 2.0}, std::tuple{2, false, 60.0, 9.0}, std::tuple{3, true, 2000.0, 1.0}}) {
+            set(m, steep, hz, q);
+            const auto wantedPlace = skin::contactPlace(effect.settings(), effect.currentSampleRate());
+            checkNear(panel->contactPlace().getDistanceFrom(wantedPlace), 0.0, 1e-3, "the saucer is where the cutoff and the resonance put it" + size);
+            const auto onScope = (wantedPlace - skin::glass.getPosition()) * scale;
+            checkNear(scope.handlePosition().getDistanceFrom(onScope), 0.0, 0.01, "and that is where it can be taken hold of" + size);
+            check(scope.hitTest(juce::roundToInt(onScope.x), juce::roundToInt(onScope.y)), "the saucer can be clicked" + size);
+        }
+        check(!scope.hitTest(3, 3) && !scope.hitTest(scope.getWidth() - 3, scope.getHeight() - 3), "the corners of the glass, outside the scope, do nothing" + size);
+
+        // Dragging: sideways for the cutoff, up and down for the resonance, exactly as on the standard curve.
+        const auto drag = [](stock::FilterCurve& curve, juce::Point<float> from, juce::Point<float> to) {
+            curve.mouseDown(mouseAt(curve, from, from));
+            curve.mouseDrag(mouseAt(curve, to, from));
+            curve.mouseUp(mouseAt(curve, to, from));
+        };
+        set(0, false, 1000.0, 0.7071);
+        const float before = resonance->getValue();
+        const auto area = scope.plot();
+        const auto from = scope.handlePosition();
+        const float rise = std::round(0.25f * area.getHeight());   // a drag is counted in whole pixels
+        const juce::Point<float> to(area.getX() + stock::eqmap::frequencyToX(2000.0, area.getWidth()), from.y - rise);
+        drag(scope, from, to);
+        panel->refreshFromParameters();
+        checkNear(getParam(*e, id::cutoff), 2000.0, 2.0, "dragging the saucer sideways sets the cutoff" + size);
+        checkNear(resonance->getValue(), before + rise / area.getHeight(), 2e-3, "dragging it up raises the resonance, by the share of the scale's height it moved" + size);
+        checkNear(scope.handlePosition().x, to.x, 0.05, "the saucer stays under the pointer's place across the scope" + size);
+        check(scope.handlePosition().y < from.y - 1.0f, "and rises with the peak" + size);
+        if (standard != nullptr) {
+            auto& curve = standard->response();
+            setParam(*other, id::cutoff, 1000.0); setParam(*other, id::resonance, 0.7071);
+            const auto start = curve.handlePosition();
+            const auto whole = curve.getLocalBounds().toFloat();
+            drag(curve, start, {stock::eqmap::frequencyToX(2000.0, whole.getWidth()), start.y - std::round(rise / area.getHeight() * whole.getHeight())});
+            checkNear(getParam(*e, id::cutoff), getParam(*other, id::cutoff), 2.0, "the same drag on the standard curve gives the same cutoff" + size);
+            checkNear(resonance->getValue(), other->parameters.getParameter(id::resonance)->getValue(), 0.5f / whole.getHeight() + 1e-4f, "and the same resonance, to the nearest pixel of its scale" + size);
+        }
+        drag(scope, scope.handlePosition(), {area.getX() - 40.0f * scale, scope.handlePosition().y});
+        checkNear(getParam(*e, id::cutoff), 20.0, 0.01, "dragged past the end of the scale, the cutoff stops at 20 Hz" + size);
+        const float beforeWheel = resonance->getValue();
+        scope.mouseWheelMove(mouseAt(scope, area.getCentre(), area.getCentre()), {0.0f, 0.5f, false, false, false});
+        check(resonance->getValue() > beforeWheel + 0.05f, "the wheel over the scope changes the resonance" + size);
+        scope.mouseDoubleClick(mouseAt(scope, area.getCentre(), area.getCentre(), 2));
+        checkNear(cutoff->getValue(), cutoff->getDefaultValue(), 1e-6, "a double-click puts the cutoff back" + size);
+        checkNear(resonance->getValue(), resonance->getDefaultValue(), 1e-6, "and the resonance" + size);
+    }
+    panel->setSize(1200, 720);
+
+    // The picture follows every control, also when automation moves it.
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    const auto scale = skin::plot.reduced(4.0f);
+    set(0, false, 1000.0, 0.7071);
+    const auto first = shot();
+    setParam(*e, id::cutoff, 3000.0);
+    const auto moved = shot();
+    check(differs(first, moved, scale), "the scope follows Cutoff");
+    check(differs(first, moved, skin::cutoffArea), "and so does the read-out");
+    check(differs(first, moved, skin::footArea), "and the line at the foot");
+    check(!differs(first, moved, skin::valueArea(0)), "the peak does not change with the cutoff");
+    setParam(*e, id::resonance, 5.0);
+    const auto rung = shot();
+    check(differs(moved, rung, scale) && differs(moved, rung, skin::valueArea(0)) && differs(moved, rung, skin::valueArea(1)), "the scope and both figures follow Resonance");
+    check(!differs(moved, rung, skin::cutoffArea) && !differs(moved, rung, skin::footArea), "which leaves the cutoff's figures alone");
+    setParam(*e, id::mode, 1);
+    const auto high = shot();
+    check(differs(rung, high, scale), "the curve follows Mode");
+    setParam(*e, id::slope, 1);
+    const auto steepShot = shot();
+    check(differs(high, steepShot, scale), "and Slope");
+    setParam(*e, id::mix, 0.3); setParam(*e, id::output, 4.0);
+    check(!differs(steepShot, shot(), skin::glass), "Mix and Level are not part of the curve, as in the standard window");
+    const auto later = shot();
+    check(!differs(later, shot(), {0.0f, 0.0f, 1200.0f, 720.0f}), "with nothing changed, the picture stays as it is");
+
+    // Spanish: the names change while the window is open, and still fit at the smallest size.
+    const auto english = shot();
+    locale::setLanguage(locale::Language::spanish);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == "Corte" && panel->knob(1).slider.getName() == "Resonancia" && panel->knob(2).slider.getName() == "Mezcla" && panel->knob(3).slider.getName() == "Nivel", "the knobs have their Spanish names");
+    check(mode.getItemText(0) == "Paso bajo" && mode.getItemText(3) == "Elimina banda" && mode.getSelectedItemIndex() == 1, "the modes have theirs, and the choice is kept");
+    check(mode.getTitle() == "Filter mode" && slope.getTitle() == "Filter slope", "the choosers keep their titles");
+    check(scope.getTooltip() == locale::tr(locale::Id::bayHint) && scope.getTooltip().startsWith("Arrastra"), "the scope's hint is in Spanish");
+    const auto spanish = shot();
+    check(differs(english, spanish, skin::hintArea) && differs(english, spanish, skin::footArea) && differs(english, spanish, {40.0f, 110.0f, 262.0f, 26.0f}), "the hint, the line at the foot and the headings are redrawn in Spanish");
+    for (const float size : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(size);
+        panel->setSize(wanted.x, wanted.y);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {   // the look draws a name in its cell and 8 px to each side
+            const auto r = panel->knob(k).getBounds();
+            const auto& slider = panel->knob(k).slider;
+            const auto lettering = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+            check(juce::GlyphArrangement::getStringWidth(lettering, slider.getName().toUpperCase()) <= static_cast<float>(r.getWidth()), "a knob's whole Spanish name is shown: " + slider.getName().toStdString());
+        }
+    }
+    panel->setSize(1200, 720);
+    locale::setLanguage(locale::Language::english);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == "Cutoff" && mode.getItemText(0) == "Low-pass", "and back in English");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("saucerbay-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        setParam(*e, id::mix, 1.0); setParam(*e, id::output, 0.0);
+        set(0, false, 1200.0, 2.5);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        set(0, false, 1000.0, 0.7071); save("new");
+        set(1, true, 300.0, 6.0); save("high-pass-steep");
+        set(2, false, 4000.0, 3.0); save("band-pass");
+        set(3, false, 800.0, 1.0); save("notch");
+        set(0, true, 20.0, 10.0); save("lowest-and-loudest");
+        set(1, false, 20000.0, 0.5); save("highest");
+        locale::setLanguage(locale::Language::spanish);
+        set(0, false, 1200.0, 2.5); save("spanish");
+        panel->setSize(720, 432); save("spanish-small");
+        locale::setLanguage(locale::Language::english);
+        set(0, true, 2500.0, 4.0); save("small");
+    }
+    editor.reset();
+    standardEditor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -3036,6 +3427,8 @@ int main() {
     goldenRecordWindowTests();
     firstContactTests();
     firstContactWindowTests();
+    saucerBayTests();
+    saucerBayWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();
