@@ -8,6 +8,7 @@
 // dragging the window or an open menu does not stop it.
 #include "AraHost.h"
 #include "AraSharedAudio.h"
+#include "AraTailMirror.h"
 #include "AraWire.h"
 #include "PluginHost.h"
 #include "SandboxProtocol.h"
@@ -69,6 +70,7 @@ struct AraSlot {
     std::unique_ptr<juce::AudioProcessor> tail;
     juce::AudioBuffer<float> tailWork;
     std::vector<ara::RegionLevel> tailLevels;
+    ara::TailMirror mirror;   // the tail instance follows the insert's settings between the copies below
     std::unique_ptr<ara::Session> session;
 
     bool bind(juce::AudioProcessor& plugin, juce::String& error) {
@@ -120,10 +122,19 @@ struct AraSlot {
             made->setPlayHead(&head);
             tail = std::move(made);
         }
-        juce::MemoryBlock settings;   // the insert's own settings; the edits are in the shared document
+        copySettings(plugin);
+        mirror.attach(plugin, *tail);
+        prepareTail(sampleRate, blockSize);
+    }
+    // The insert's own settings; the edits are in the shared document.
+    void copySettings(juce::AudioProcessor& plugin) {
+        juce::MemoryBlock settings;
         plugin.getStateInformation(settings);
         if (!settings.isEmpty()) tail->setStateInformation(settings.getData(), static_cast<int>(settings.getSize()));
-        prepareTail(sampleRate, blockSize);
+    }
+    // Message thread, with the audio stopped: a change the mirror could not pass on one parameter at a time.
+    void syncTail(juce::AudioProcessor& plugin) {
+        if (tail != nullptr && mirror.takeStale()) copySettings(plugin);
     }
     void prepareTail(double sampleRate, int blockSize) {
         if (tail == nullptr) return;
@@ -158,6 +169,7 @@ struct AraSlot {
     }
     // Before the instance it is bound to goes, which must be released by now.
     void reset() {
+        mirror.detach();
         if (tail != nullptr) {
             tail->releaseResources();
             session->unbind(static_cast<juce::AudioPluginInstance&>(*tail));
@@ -516,6 +528,12 @@ int workerMain(const std::string& channelName) {
         {
             const std::lock_guard<std::mutex> lock(pluginLock);
             handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work, araSlot, window);
+           #if JUCE_PLUGINHOST_ARA
+            if (plugin != nullptr && araSlot.bound) {
+                fault::Fault fault;
+                if (!fault::guarded([&] { araSlot.syncTail(*plugin); }, fault)) std::_Exit(4);
+            }
+           #endif
             port.setState(plugin != nullptr && prepared ? WorkerState::ready : WorkerState::starting);
         }
        #if JUCE_WINDOWS
