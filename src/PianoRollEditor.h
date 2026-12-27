@@ -1137,6 +1137,7 @@ public:
     // language, left to right from the Edit button. A row that is too narrow first takes width from the sliders and
     // drop-downs, then narrows everything in step, so nothing reaches the Edit button or leaves the editor.
     static constexpr float toolbarLeastScale = 0.6f;
+    static juce::Font titleFont() { return juce::Font(juce::FontOptions(15.0f, juce::Font::bold)); }
     static juce::String toolbarTitle() { return tr(TextId::viewPianoRoll).toUpperCase(); }
     static int textWidth(const juce::Font& font, const juce::String& text) {
         return static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(font, text)));
@@ -1148,7 +1149,7 @@ public:
         return juce::jmax(least, textWidth(getLookAndFeel().getTextButtonFont(button, 28), button.getButtonText()) + 18);
     }
     int toolbarStart() const {
-        const juce::Font font(juce::FontOptions(15.0f, juce::Font::bold));
+        const auto font = titleFont();
         return juce::jmax(104, 12 + juce::jmax(textWidth(font, toolbarTitle()), textWidth(font, tr(TextId::rollStepRec))) + 8);
     }
     void layoutToolbar() {
@@ -1191,7 +1192,7 @@ public:
         const auto a = areas();
         g.fillAll(juce::Colour(0xff16171b));
         g.setColour(juce::Colour(0xff4fe0b6));
-        g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
+        g.setFont(titleFont());
         if (stepRecording) g.setColour(juce::Colour(0xffff6b6b));
         g.drawText(stepRecording ? tr(TextId::rollStepRec) : toolbarTitle(), 12, 7, toolbarStart() - 16, 29, juce::Justification::centredLeft);
 
