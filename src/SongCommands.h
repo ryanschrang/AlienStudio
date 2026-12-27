@@ -30,7 +30,7 @@ struct SongIds {
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
-                   cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000, cmdLockMarker = 291, cmdShowTimecode, cmdStartTimecode, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdRemoveVideo, cmdExportVideo, cmdAddHitPoint, cmdFrameRateBase = 310,
+                   cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000, cmdLockMarker = 59 /* UISCALE-12: was 291, the same as cmdMarkerNote */, cmdShowTimecode = 292, cmdStartTimecode, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdRemoveVideo, cmdExportVideo, cmdAddHitPoint, cmdFrameRateBase = 310,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,

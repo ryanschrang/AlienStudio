@@ -81,6 +81,12 @@ inline command::Result enableWarp(ProjectController& controller, std::uint32_t i
 }
 } // namespace tlui
 
+// True when no two of the numbers are equal. A class cannot call its own member in a static_assert, so it lives here.
+constexpr bool menuNumbersDiffer(std::initializer_list<int> numbers) noexcept {
+    for (auto a = numbers.begin(); a != numbers.end(); ++a)
+        for (auto b = a + 1; b != numbers.end(); ++b) if (*a == *b) return false;
+    return true;
+}
 class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient, public ui::AccessibleCanvas,
                              public commands::SongIds {   // the menu item numbers (cmdSplit, ...), UISCALE-10
 public:
@@ -2626,6 +2632,11 @@ private:
                   && commands::songPlaylists == static_cast<int>(timeline::maxVersionsPerTrack)
                   && commands::songFadeShapeNumber(1, 2) == cmdFadeShapeBase + 12,
                   "SongCommands.h repeats these sizes of the model");
+    // UISCALE-12: the rows of one menu each need their own number, or the menu cannot tell which one was chosen.
+    static_assert(menuNumbersDiffer({cmdJump, cmdRename, cmdMarkerNote, cmdLockMarker, cmdRemoveMarker, cmdColourBase, cmdColourBase + 7})
+                  && (cmdLockMarker < cmdColourBase || cmdLockMarker > cmdColourBase + 7), "the marker menu");
+    static_assert(menuNumbersDiffer({cmdShowTimecode, cmdStartTimecode, cmdAddHitPoint, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdExportVideo, cmdRemoveVideo})
+                  && cmdAddHitPoint < cmdFrameRateBase, "the scoring menu");
 
     commands::Registry songCommands;
     mutable commands::Target<MenuTarget> menuTarget;
