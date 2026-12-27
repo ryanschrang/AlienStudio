@@ -465,10 +465,13 @@ public:
         g.setColour(colour);
         g.fillRoundedRectangle(title.getBounds().toFloat(), 4.0f);
         g.setFont(ui::font(9.5f));
+        int lastY = -100;   // UISCALE-09: beside a short fader, a mark that would touch the one above it is left out
         for (const auto db : {6.0, 0.0, -6.0, -12.0, -24.0, -48.0}) {
             const double pct = 100.0 * std::pow(10.0, db / 20.0);
             if (pct > gain.getMaximum()) continue;
             const int y = gain.getY() + juce::roundToInt(gain.getPositionOfValue(pct));
+            if (y - lastY < 11) continue;
+            lastY = y;
             g.setColour(db == 0.0 ? ui::colours::textDim : ui::colours::textFaint);
             g.drawText(db > 0 ? "+" + juce::String(static_cast<int>(db)) : juce::String(static_cast<int>(db)),
                        scaleBounds.getX(), y - 6, scaleBounds.getWidth(), 12, juce::Justification::centred);
