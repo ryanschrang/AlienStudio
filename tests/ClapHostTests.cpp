@@ -262,6 +262,11 @@ int main(int argc, char** argv) {
                 }
                 editor.reset();
                 check(base(3) == destroyed0 + 1 && base(4) == 0, "closing the editor destroys the plug-in's window");
+                {   // The host opens editors this way; a closed one must be forgotten, or the window cannot open again.
+                    std::unique_ptr<juce::AudioProcessorEditor> viaHost(synth->createEditorIfNeeded());
+                    viaHost.reset();
+                    check(synth->getActiveEditor() == nullptr, "a closed editor is forgotten by its plug-in, so its window can open again");
+                }
                 // A window left open is destroyed before the plug-in is.
                 editor.reset(synth->createEditor());
                 const int destroyed1 = base(3);
