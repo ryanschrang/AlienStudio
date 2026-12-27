@@ -960,7 +960,7 @@ inline const char* spanish(Id id) {
         case Id::orbitFleet: return "Flota";
         case Id::orbitPair: return "Ambos lados";
         case Id::orbitRate: return "Velocidad";
-        case Id::orbitDepth: return "Profundidad";
+        case Id::orbitDepth: return "Amplitud";
         case Id::orbitSwing: return "Vaivén";
         case Id::orbitTwoCraft: return "Dos naves en órbita";
         case Id::orbitLeft: return "Izquierda";

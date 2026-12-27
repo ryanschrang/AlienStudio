@@ -3634,7 +3634,12 @@ static void bayOrbitWindowTests() {
     auto* panel = dynamic_cast<stock::SaucerBayChorusEditor*>(editor.get());
     check(panel != nullptr, "Saucer Bay opens for the Chorus when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
-    check(panel->getWidth() == 1200 && panel->getHeight() == 720, "it opens at full size where the screen has room");
+    {
+        using Board = stock::station::Board;
+        const auto opened = Board::sizeFor(Board::scaleFor(Board::screenArea()));
+        check(panel->getWidth() == opened.x && panel->getHeight() == opened.y, "it opens at the size the screen has room for");
+        check(panel->getWidth() >= 720 && panel->getWidth() <= 1200 && panel->getHeight() >= 432 && panel->getHeight() <= 720, "that size is between the smallest and the full board");
+    }
 
     // The same controls as the standard window, on the same settings.
     check(panel->knobCount() == 3 && e->getParameters().size() == 3, "every Chorus setting has a knob, and there is no other");
@@ -3753,6 +3758,14 @@ static void bayOrbitWindowTests() {
         const auto wanted = stock::station::Board::sizeFor(size);
         panel->setSize(wanted.x, wanted.y);
         checkStationKnobs(*panel);
+        // The lettering's face differs between systems (Bahnschrift on Windows is the wider), so a name needs room to spare.
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds();
+            const auto& slider = panel->knob(k).slider;
+            const auto face = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+            check(juce::GlyphArrangement::getStringWidth(face, stock::station::capitals(slider.getName())) * 1.2f <= static_cast<float>(r.getWidth()),
+                  "a knob's Spanish name has room to spare: " + slider.getName().toStdString());
+        }
     }
     panel->setSize(1200, 720);
     locale::setLanguage(locale::Language::english);
