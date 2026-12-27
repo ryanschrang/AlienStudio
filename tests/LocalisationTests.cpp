@@ -6,7 +6,9 @@
 #include "UiLocale.h"
 #include <cstdlib>
 #include <iostream>
+#include <algorithm>
 #include <iterator>
+#include <vector>
 
 static void require(bool value, const char* message) {
     if (!value) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
@@ -137,7 +139,11 @@ static void pianoRollShows(alien::PianoRollEditor& roll, bool spanish) {
     require(buttonText(roll, "Clear piano roll notes") == say("Clear", "Borrar"), "piano roll Clear button");
     require(buttonText(roll, "Load example piano roll melody") == say("Load example", "Cargar ejemplo"), "piano roll example button");
     require(buttonText(roll, "Piano roll rows shown") == say("All", "Todas"), "piano roll rows button");
-    require(buttonText(roll, "Piano roll edit actions") == "Edit", "a button with no translation stays as it is");
+    require(buttonText(roll, "Piano roll edit actions") == say("Edit", "Editar")
+                && buttonText(roll, "Open piano roll processing settings") == say("Edit...", "Editar...")
+                && buttonText(roll, "Undo piano roll edit") == say("Undo", "Deshacer")
+                && buttonText(roll, "Redo piano roll edit") == say("Redo", "Rehacer"),
+            "piano roll Edit, tool, Undo and Redo buttons");
 
     require(choiceText(*tools, 1) == say("Strum", "Rasgueo") && choiceText(*tools, 9) == say("Reverse", "Invertir en el tiempo")
                 && choiceText(*tools, 23) == say("Stretch", "Estirar"), "piano roll tool names");
@@ -153,6 +159,16 @@ static void pianoRollShows(alien::PianoRollEditor& roll, bool spanish) {
 
     // The Chord stamp panel is open: its labels and buttons change with the tool, and follow the language too.
     require(hasLabel(roll, say("Chord", "Acorde")) && hasLabel(roll, say("Inversion", "Inversión")), "tool panel labels");
+    // A parameter label with an id follows the language (the toolbar's own Velocity label is hidden for this check);
+    // one without an id reads as written.
+    {
+        int velocityLabels = 0;
+        for (auto* child : roll.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->isVisible() && label->getText() == say("Velocity", "Velocidad"))
+                ++velocityLabels;
+        require(velocityLabels == 2, "the Chord stamp panel's Velocity parameter label, beside the toolbar's");
+        require(hasLabel(roll, "Length (ticks)"), "a parameter label with no translation stays as it is");
+    }
     require(buttonText(roll, "Apply piano roll processing") == say("Apply", "Aplicar")
                 && buttonText(roll, "Cancel piano roll processing") == say("Cancel", "Cancelar")
                 && buttonText(roll, "Preview chord stamp") == say("Preview", "Escuchar")
@@ -170,9 +186,52 @@ static void pianoRollShows(alien::PianoRollEditor& roll, bool spanish) {
     require(lists(menu, say("MIDI Channel", "Canal MIDI") + " 16"), "a menu item built from a translated wording and a number");
     require(itemText(menu, 10) == say("Transpose up a scale step (C Harmonic minor)", "Subir un grado (C Menor armónica)"),
             "a menu item built from a translated wording and the chosen scale");
-    require(lists(menu, "Articulation") && lists(menu, "Load groove from file..."), "menu items with no translation stay as they are");
+    require(lists(menu, say("Articulation", "Articulación")) && lists(menu, say("None", "Ninguna"))
+                && lists(menu, say("Edit list...", "Editar lista...")), "the Articulation submenu");
+    require(lists(menu, say("Staccato (key 24)", "Staccato (tecla 24)")), "an articulation keeps the name the user gave it");
+    require(lists(menu, say("Swell (pressure rises)", "Crescendo (sube la presión)"))
+                && lists(menu, say("Darken (slide falls)", "Oscurecer (baja el deslizamiento)")), "the ready-made MPE shapes");
+    require(lists(menu, "Load groove from file..."), "menu items with no translation stay as they are");
     require(alien::PianoRollEditor::noteLaneName(alien::PianoRollEditor::NoteLane::velocity) == say("Velocity", "Velocidad"),
             "the velocity lane name");
+}
+
+// The toolbar row at one editor width: in order, apart, inside the editor and clear of the title. `whole` asks for
+// every label and button to be as wide as its text; otherwise a label may be narrowed, but never past the point
+// where its text would be cut.
+static void toolbarFits(alien::PianoRollEditor& roll, int width, bool whole, const char* message) {
+    roll.setSize(width, 520);
+    const juce::Font titleFont(juce::FontOptions(15.0f, juce::Font::bold));
+    const auto textWidth = [](const juce::Font& font, const juce::String& text) { return juce::GlyphArrangement::getStringWidth(font, text); };
+    std::vector<juce::Component*> row;
+    for (const char* name : {"Piano roll edit actions", "Piano roll grid snap", "Selected note velocity", "Selected note probability",
+                             "Clear piano roll notes", "Load example piano roll melody", "Piano roll processing tool",
+                             "Open piano roll processing settings", "Undo piano roll edit", "Redo piano roll edit"}) {
+        auto* control = named(roll, name);
+        require(control != nullptr && control->isVisible(), "a toolbar control is found by name");
+        row.push_back(control);
+        if (auto* button = dynamic_cast<juce::TextButton*>(control)) {
+            const float needed = textWidth(roll.getLookAndFeel().getTextButtonFont(*button, button->getHeight()), button->getButtonText());
+            require(static_cast<float>(button->getWidth()) >= (whole ? needed + 8.0f : needed * 0.6f), message);
+        }
+    }
+    int labels = 0;
+    for (auto* child : roll.getChildren())
+        if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->isVisible() && label->getY() == 8) {
+            ++labels;
+            row.push_back(label);
+            const float needed = textWidth(label->getFont(), label->getText());
+            const float room = static_cast<float>(label->getWidth() - label->getBorderSize().getLeftAndRight());
+            require(room >= needed * (whole ? 1.0f : label->getMinimumHorizontalScale()), message);
+        }
+    require(labels == 3, "the toolbar has its Snap, Velocity and Chance labels");
+    std::sort(row.begin(), row.end(), [](const juce::Component* a, const juce::Component* b) { return a->getX() < b->getX(); });
+    const float titleEnd = 12.0f + textWidth(titleFont, alien::locale::tr(Id::viewPianoRoll).toUpperCase());
+    require(static_cast<float>(row.front()->getX()) >= titleEnd && row.front()->getName() == "Piano roll edit actions", message);
+    for (std::size_t i = 0; i < row.size(); ++i) {
+        require(row[i]->getWidth() > 0 && row[i]->getRight() <= width, message);
+        if (i + 1 < row.size()) require(row[i]->getRight() <= row[i + 1]->getX(), message);
+    }
 }
 
 int main() {
@@ -262,6 +321,17 @@ int main() {
         require(alien::locale::tr(phrase.id) == utf8(phrase.es), "a former table entry reads the same in Spanish");
     }
     require(std::size(formerPhrases) == 141, "all 141 former table entries are checked");
+    // UISCALE-11: every Piano Roll id, old and new, and the three shared ids its toolbar shows, has Spanish text of its own.
+    for (int i = static_cast<int>(Id::rollSnap); i < static_cast<int>(Id::count); ++i) {
+        const char* es = alien::locale::spanish(static_cast<Id>(i));
+        require(es != nullptr && es[0] != '\0', "every Piano Roll id has Spanish text");
+    }
+    for (const Id id : {Id::undo, Id::redo, Id::viewPianoRoll})
+        require(alien::locale::spanish(id) != nullptr, "the shared ids the Piano Roll toolbar shows have Spanish text");
+    require(static_cast<int>(Id::count) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    require(alien::locale::tr(Id::rollArticulation) == utf8("Articulación") && alien::locale::tr(Id::rollEdit) == "Editar"
+                && alien::locale::tr(Id::rollVelocityPercent) == "Velocidad (%)", "the added wordings read in Spanish");
     // An id with no Spanish text reads in English; an id outside the catalogue reads as nothing in either language.
     require(alien::locale::spanish(alien::locale::Id::count) == nullptr && alien::locale::tr(alien::locale::Id::count).isEmpty(),
             "an id with no text falls back to English, which is empty past the end of the catalogue");
@@ -272,6 +342,7 @@ int main() {
         alien::locale::setLanguage(alien::locale::Language::spanish);
         alien::PianoRollEditor roll;
         roll.setSize(900, 520);
+        roll.setArticulations({{"Staccato", 24}}, true);
         auto* tools = dynamic_cast<juce::ComboBox*>(named(roll, "Piano roll processing tool"));
         auto* scale = dynamic_cast<juce::ComboBox*>(named(roll, "Scale type"));
         auto* open = dynamic_cast<juce::TextButton*>(named(roll, "Open piano roll processing settings"));
@@ -286,6 +357,15 @@ int main() {
         alien::locale::setLanguage(alien::locale::Language::spanish);
         roll.applyLanguage();
         pianoRollShows(roll, true);
+
+        // The toolbar: whole at the default window's width, and still in order, apart and uncut at the smallest window's.
+        toolbarFits(roll, 1280, true, "the Spanish toolbar fits the default window with every word whole");
+        toolbarFits(roll, 960, false, "the Spanish toolbar stays in order and uncut in the smallest window");
+        alien::locale::setLanguage(alien::locale::Language::english);
+        roll.applyLanguage();
+        toolbarFits(roll, 1280, true, "the English toolbar fits the default window with every word whole");
+        toolbarFits(roll, 960, true, "the English toolbar fits the smallest window with every word whole");
+        toolbarFits(roll, 768, false, "the English toolbar stays in order and uncut at 125% of the smallest window");
     }
 
     alien::locale::setLanguage(alien::locale::Language::english);

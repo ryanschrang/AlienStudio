@@ -305,6 +305,10 @@ enum class Id {
     rollEditThemWithThisClip, rollGhostNotes, rollCc1Modulation, rollCc7Volume, rollCc11Expression, rollCc64Sustain,
     rollPitchBend, rollChannelPressure, rollKeyPressure, rollProgramChange, rollMpePressure, rollMpePitchBend,
     rollMpeSlide,
+    // UISCALE-11: the Piano Roll wordings that had no id
+    rollEdit, rollEditTool, rollStepRec, rollArticulation, rollNone, rollEditList, rollKey,
+    rollVelocityVariation, rollVelocityPercent,
+    rollShapeSwell, rollShapeFade, rollShapeScoop, rollShapeFall, rollShapeBendUp, rollShapeBrighten, rollShapeDarken,
 
     count
 };
@@ -468,6 +472,22 @@ inline constexpr Wording wordings[] = {
     {Id::rollMpePressure, "MPE pressure", "Presión MPE"},
     {Id::rollMpePitchBend, "MPE pitch bend", "Tono MPE"},
     {Id::rollMpeSlide, "MPE slide", "Deslizamiento MPE"},
+    {Id::rollEdit, "Edit", "Editar"},
+    {Id::rollEditTool, "Edit...", "Editar..."},
+    {Id::rollStepRec, "STEP REC", "POR PASOS"},
+    {Id::rollArticulation, "Articulation", "Articulación"},
+    {Id::rollNone, "None", "Ninguna"},
+    {Id::rollEditList, "Edit list...", "Editar lista..."},
+    {Id::rollKey, "key", "tecla"},
+    {Id::rollVelocityVariation, "Velocity +/- %", "Velocidad +/- %"},
+    {Id::rollVelocityPercent, "Velocity (%)", "Velocidad (%)"},
+    {Id::rollShapeSwell, "Swell (pressure rises)", "Crescendo (sube la presión)"},
+    {Id::rollShapeFade, "Fade (pressure falls)", "Desvanecer (baja la presión)"},
+    {Id::rollShapeScoop, "Scoop up into the note", "Subir hasta la nota"},
+    {Id::rollShapeFall, "Fall off the end", "Caída al final"},
+    {Id::rollShapeBendUp, "Bend up a whole step", "Subir un tono entero"},
+    {Id::rollShapeBrighten, "Brighten (slide rises)", "Aclarar (sube el deslizamiento)"},
+    {Id::rollShapeDarken, "Darken (slide falls)", "Oscurecer (baja el deslizamiento)"},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);
