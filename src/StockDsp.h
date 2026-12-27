@@ -484,6 +484,11 @@ class StereoChorus {
 public:
     struct Settings { double rateHz{.8}, depth{.5}, mix{.35}; };
     static constexpr double tailSeconds = .032;
+    // How late each voice is: `centreSeconds`, and at full depth up to `swingSeconds` more or less than that.
+    static constexpr double centreSeconds = .020, swingSeconds = .008;
+    // How far through its sweep the chorus is, 0 to 1. The left voice is at its latest a quarter of the way
+    // through, and the right voice is a quarter of a sweep ahead of the left.
+    double position() const noexcept { return phase / (2 * pi); }
     void prepare(double sampleRate) {
         rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100;
         leftLine.prepare(static_cast<int>(std::ceil(rate * tailSeconds)) + 8);
@@ -500,8 +505,8 @@ public:
         for (int i = 0; i < count; ++i) {
             smooth(speed, targetRate); smooth(depth, targetDepth); smooth(mix, targetMix);
             const float dryLeft = finite(left[i]) ? left[i] : 0, dryRight = finite(right[i]) ? right[i] : 0;
-            const float wetLeft = leftLine.read(rate * (.020 + .008 * depth * std::sin(phase)));
-            const float wetRight = rightLine.read(rate * (.020 + .008 * depth * std::cos(phase)));
+            const float wetLeft = leftLine.read(rate * (centreSeconds + swingSeconds * depth * std::sin(phase)));
+            const float wetRight = rightLine.read(rate * (centreSeconds + swingSeconds * depth * std::cos(phase)));
             leftLine.push(dryLeft); rightLine.push(dryRight);
             left[i] = static_cast<float>(dryLeft + mix * (wetLeft - dryLeft));
             right[i] = static_cast<float>(dryRight + mix * (wetRight - dryRight));

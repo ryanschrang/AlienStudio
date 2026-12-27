@@ -786,12 +786,16 @@ class ChorusEffect final : public Effect {
 public:
     ChorusEffect() : Effect(catalog[8], layout()) { speed = source(chorus::rate); depth = source(chorus::depth); mix = source(chorus::mix); }
     void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
-    void reset() override { engine.reset(); }
+    void reset() override { engine.reset(); swept.store(0.0, std::memory_order_relaxed); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (!prepared || buffer.getNumChannels() < 2) return;
-        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {value(speed), value(depth), value(mix)});
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        swept.store(engine.position(), std::memory_order_relaxed);
     }
+    // For the window: how far through its sweep the effect is, 0 to 1. It stays put while no sound runs.
+    double sweepPosition() const noexcept { return swept.load(std::memory_order_relaxed); }
+    dsp::StereoChorus::Settings settings() const noexcept { return {value(speed), value(depth), value(mix)}; }
     double getTailLengthSeconds() const override { return dsp::StereoChorus::tailSeconds; }
 private:
     static Layout layout() {
@@ -803,6 +807,7 @@ private:
     }
     Source speed, depth, mix;
     dsp::StereoChorus engine;
+    std::atomic<double> swept{0.0};
 };
 
 // ---- Phaser -------------------------------------------------------------------
