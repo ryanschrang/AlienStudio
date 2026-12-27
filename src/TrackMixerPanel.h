@@ -377,12 +377,22 @@ public:
     }
     void tick() { meter.setPeak(controls.peak.load()); updateLoad(); }
 
+    // UISCALE-09: a strip too short for its full stack of rows drops the three captions (their controls
+    // keep their tooltips), tightens the rows and gaps, and gives the height it saves to the fader and meter.
+    // If the fader still has less than compactMinFaderHeight, the strip hides its track-delay row and then its
+    // VCA box: both are set once and left, and both return when the window is made taller.
     void resized() override {
-        // UISCALE-09: a strip too short for its full stack of rows drops the three captions (their controls
-        // keep their tooltips), tightens the rows and gaps, and gives the height it saves to the fader and meter.
         const bool compact = getHeight() < ui::breakpoint::mixerStripCompactHeight;
+        if (layoutRows(compact, true, true) >= compactMinFaderHeight || !compact) return;
+        if (layoutRows(true, false, true) >= compactMinFaderHeight) return;
+        layoutRows(true, false, false);
+    }
+    static constexpr int compactMinFaderHeight = 88;
+    // Lays the strip out and returns the height the fader got.
+    int layoutRows(bool compact, bool showDelay, bool showVca) {
         for (auto* caption : {&outputLabel, &sendsLabel, &gainLabel}) caption->setVisible(!compact);
-        auto r = getLocalBounds().reduced(8, 8);
+        vcaBox.setVisible(showVca); delay.setVisible(showDelay); delayUnit.setVisible(showDelay);
+        auto r = getLocalBounds().reduced(8, compact ? 4 : 8);
         title.setBounds(r.removeFromBottom(compact ? 22 : 26));
         r.removeFromBottom(compact ? 4 : 8);
         preset.setBounds(r.removeFromTop(compact ? 22 : 26));
@@ -390,8 +400,7 @@ public:
         r.removeFromTop(compact ? 2 : 4);
         if (!compact) outputLabel.setBounds(r.removeFromTop(12));
         output.setBounds(r.removeFromTop(compact ? 22 : 24));
-        r.removeFromTop(2);
-        vcaBox.setBounds(r.removeFromTop(22));
+        if (showVca) { r.removeFromTop(2); vcaBox.setBounds(r.removeFromTop(22)); }
         r.removeFromTop(compact ? 4 : 6);
         if (!compact) sendsLabel.setBounds(r.removeFromTop(12));
 
@@ -422,10 +431,12 @@ public:
         splitLeft.setBounds(panArea.removeFromLeft(panArea.getWidth() / 2));
         splitRight.setBounds(panArea);
         width.setBounds(knobsRow);
-        r.removeFromTop(compact ? 2 : 4);
-        auto delayRow = r.removeFromTop(20);
-        delayUnit.setBounds(delayRow.removeFromRight(34));
-        delay.setBounds(delayRow.withTrimmedRight(2));
+        if (showDelay) {
+            r.removeFromTop(compact ? 2 : 4);
+            auto delayRow = r.removeFromTop(20);
+            delayUnit.setBounds(delayRow.removeFromRight(34));
+            delay.setBounds(delayRow.withTrimmedRight(2));
+        }
         r.removeFromTop(compact ? 4 : 6);
         auto buttons = r.removeFromTop(compact ? 22 : 24);
         polarity.setBounds(buttons.removeFromLeft(26));
@@ -446,6 +457,7 @@ public:
         gain.setBounds(area.removeFromLeft(faderW));
         scaleBounds = area.removeFromLeft(26);
         meter.setBounds(area.withTrimmedBottom(22).withSizeKeepingCentre(meterW * 2 + 2, area.getHeight() - 22));
+        return r.getHeight();
     }
 
     void paint(juce::Graphics& g) override {
@@ -1665,7 +1677,10 @@ public:
 
 
     void resized() override {
-        auto area = getLocalBounds().reduced(16, 12);
+        // UISCALE-09: a short panel puts the crossfader in the header row (the help line gives way) and
+        // trims its margins, so the strips get the height.
+        const bool compact = getHeight() < ui::breakpoint::mixerPanelCompactHeight;
+        auto area = getLocalBounds().reduced(16, compact ? 6 : 12);
         auto header = area.removeFromTop(22);
         routingButton.setBounds(header.removeFromRight(80));
         header.removeFromRight(gap);
@@ -1687,15 +1702,24 @@ public:
         crossfader.setVisible(crossfadePosition && !routingShown);
         for (auto* label : {&crossfadeLabel, &crossfadeA, &crossfadeB})
             label->setVisible(crossfader.isVisible());
-        if (crossfader.isVisible()) {
+        if (crossfader.isVisible() && compact) {
+            auto row = header.removeFromLeft(juce::jmin(342, header.getWidth()));
+            header.removeFromLeft(gap);
+            crossfadeLabel.setVisible(row.getWidth() >= 242);   // the name goes first when the row is narrow
+            if (crossfadeLabel.isVisible()) crossfadeLabel.setBounds(row.removeFromLeft(82));
+            crossfadeA.setBounds(row.removeFromLeft(20));
+            crossfadeB.setBounds(row.removeFromRight(20));
+            crossfader.setBounds(row);
+        } else if (crossfader.isVisible()) {
             auto row = area.removeFromTop(26);
             crossfadeLabel.setBounds(row.removeFromLeft(82));
             crossfadeA.setBounds(row.removeFromLeft(20));
             crossfader.setBounds(row.removeFromLeft(220));
             crossfadeB.setBounds(row.removeFromLeft(20));
         }
+        help.setVisible(!compact || header.getWidth() >= 120);
         help.setBounds(header);
-        area.removeFromTop(10);
+        area.removeFromTop(compact ? 6 : 10);
         viewport.setVisible(!routingShown); masterStrip.setVisible(!routingShown);
         for (auto& [slot, strip] : busStrips) strip->setVisible(!routingShown);
         for (auto& [slot, strip] : vcaStrips) strip->setVisible(!routingShown);

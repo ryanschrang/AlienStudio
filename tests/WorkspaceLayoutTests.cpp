@@ -102,7 +102,11 @@ struct ViewRig {
     StepSequencerView steps{controller};
     PianoRollEditor pianoRoll;
     SessionView session{controller, *engine};
-    TrackMixerPanel mixer{controller, engine->tracks, engine->returns, engine->masterControls, engine->buses};
+    // With the crossfader, as in the app: it adds a row to the panel and a box to every track strip (UISCALE-09).
+    // Not with the app's cue and talkback controls: they fill the master strip, whose fader then has no
+    // height at 150% of the minimum window, a finding nobody has looked at yet.
+    TrackMixerPanel mixer{controller, engine->tracks, engine->returns, engine->masterControls, engine->buses,
+                          &engine->crossfadePosition};
     DrumSamplerPanel drums;
     TimelineView song{controller};
     AudioToolsPanel audioLab;
