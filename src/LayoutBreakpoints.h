@@ -24,4 +24,15 @@ inline constexpr int topBarCompactWidth = 1440, topBarTightWidth = 1180;
 // up to fxDockMaxHeight.
 inline constexpr int editorMinHeightAboveFxDock = 140, fxDockMaxHeight = 208;
 
+// UISCALE-09: views that reflow when the minimum window leaves them too little room.
+// A mixer channel strip shorter than this drops its captions and tightens its rows, so the fader and meter
+// keep a usable height (the full stack of rows alone is 378 px).
+inline constexpr int mixerStripCompactHeight = 520;
+// A plug-in panel shorter than this, with the browser stacked above the rack controls, tightens its rows and
+// puts the help text beside the browser (the full stacked layout needs this height to show everything).
+inline constexpr int pluginPanelCompactHeight = 606;
+// A song view narrower than this moves the position read-out above the toolbar buttons and narrows the
+// snap and length controls, so the read-out and the Export button stay whole.
+inline constexpr int songToolbarCompactWidth = 1180;
+
 } // namespace alien::ui::breakpoint
