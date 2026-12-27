@@ -1,8 +1,9 @@
 #pragma once
 
-// REQ-30: writes the session as another DAW's project. Worker thread. The caller reads what only a loaded plugin
+// REQ-30, EXPORT-ALS: writes the session as another DAW's project, in the format the file's extension names. Worker thread. The caller reads what only a loaded plugin
 // knows (its class ID and preset) on the message thread first; see PluginHost::exportIdentity.
 
+#include "AbletonExport.h"
 #include "DawProjectExport.h"
 #include "PluginStateConvert.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -10,7 +11,12 @@
 
 namespace alien::foreign_export {
 
-inline constexpr const char* wildcard = "*.dawproject";
+inline constexpr const char* wildcard = "*.dawproject;*.als";
+
+// The file an export goes to: the name as chosen when it has a format's extension, else as a DAWproject.
+inline juce::File target(const juce::File& chosen) {
+    return chosen.hasFileExtension("als;dawproject") ? chosen : chosen.withFileExtension("dawproject");
+}
 
 struct PluginIdentity {
     juce::String format;   // "VST3" or "CLAP"
@@ -42,6 +48,7 @@ inline bool write(const SessionProjectData& data, const juce::File& file, const 
         ref.state = found->second.preset;
         return true;
     };
+    if (file.hasFileExtension("als")) return ableton::write(data, file, context, notes, error);
     return dawproject::write(data, file, context, notes, error);
 }
 

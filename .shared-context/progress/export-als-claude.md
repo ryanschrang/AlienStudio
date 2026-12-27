@@ -3,7 +3,7 @@ title: Export Ableton Live .als sets
 agent: claude
 branch: claude/export-als
 status: in-progress
-pr: 
+pr: 1141
 cloud-agent: 
 files: src/AbletonExport.h, src/ForeignExport.h, src/MainComponent.h, src/AppCommands.h, src/UiLocale.h, src/ProjectController.h, tests/AbletonExportTests.cpp, CMakeLists.txt, docs/manual/14-projects.md
 format-bump: none

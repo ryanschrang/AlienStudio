@@ -484,7 +484,7 @@ inline const char* english(Id id) {
         case Id::openPluginsOff: return "Open project with plugins off...";
         case Id::importTracks: return "Import tracks from project...";
         case Id::importForeignProject: return "Import project from another DAW...";
-        case Id::exportForeignProject: return "Export to DAWproject...";
+        case Id::exportForeignProject: return "Export project for another DAW...";
         case Id::loadOffPlugins: return "Load switched-off plugins";
         case Id::save: return "Save";
         case Id::saveAs: return "Save as...";
@@ -680,7 +680,7 @@ inline const char* spanish(Id id) {
         case Id::openPluginsOff: return "Abrir proyecto con plugins desactivados...";
         case Id::importTracks: return "Importar pistas de un proyecto...";
         case Id::importForeignProject: return "Importar un proyecto de otra DAW...";
-        case Id::exportForeignProject: return "Exportar a DAWproject...";
+        case Id::exportForeignProject: return "Exportar el proyecto para otra DAW...";
         case Id::loadOffPlugins: return "Cargar los plugins desactivados";
         case Id::save: return "Guardar";
         case Id::saveAs: return "Guardar como...";

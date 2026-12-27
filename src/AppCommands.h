@@ -31,7 +31,7 @@ struct AppIds {
         scriptConsole, publishSnapshot, openSharedSnapshot,
         oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
         importForeignProject = 1071,             // File > Import project from another DAW..., REQ-30
-        exportForeignProject = 1072,             // File > Export to DAWproject..., REQ-30
+        exportForeignProject = 1072,             // File > Export project for another DAW..., REQ-30
         chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
         sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
