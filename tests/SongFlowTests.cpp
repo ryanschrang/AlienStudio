@@ -226,6 +226,7 @@ static void layout() {
 #include "SynthPageSwitchTests.h"
 #include "CropCircleTests.h"
 #include "DebrisFieldTests.h"
+#include "SoundSkinTests.h"
 #include "TractorBeamTests.h"
 #include "SampleBrowserTests.h"
 #include "WindowLayoutTests.h"
@@ -283,6 +284,12 @@ int main(int argc,char** argv) {
     synthskin::cropCircleChecks();
     debristest::checks();
     beamskin::checks();
+    synthskin::soundSkinChecks(alien::Waveform::pulse, "beacon");
+    synthskin::soundSkinChecks(alien::Waveform::unison, "formation");
+    synthskin::soundSkinChecks(alien::Waveform::fm, "binarypulsar");
+    synthskin::soundSkinChecks(alien::Waveform::additive, "monolith");
+    synthskin::soundSkinChecks(alien::Waveform::string, "cropline");
+    synthskin::soundSkinChecks(alien::Waveform::drum, "saucerdrum");
     sampleBrowserChecks();
     windowLayoutChecks();
     restoredDetachedLayoutChecks();

@@ -27,7 +27,7 @@ struct DeskBoard {
 };
 
 // ---- Values with their units --------------------------------------------------------------
-enum class Unit { seconds, hertz, percent, signedPercent, semitones, cents, octaves, ratio };
+enum class Unit { seconds, hertz, percent, signedPercent, semitones, cents, octaves, ratio, plain };
 template <typename Control> Unit unitOf(const Control& control) {   // the control's label says it: "Cutoff (Hz)"
     const juce::String label(control.label);
     if (label.contains("(s)")) return Unit::seconds;
@@ -36,6 +36,7 @@ template <typename Control> Unit unitOf(const Control& control) {   // the contr
     if (label.contains("(cents)")) return Unit::cents;
     if (label.contains("(octaves)")) return Unit::octaves;
     if (label.endsWith("ratio")) return Unit::ratio;
+    if (label.endsWith("index")) return Unit::plain;   // FM index is a number, not a part of one
     return control.min < 0.0 ? Unit::signedPercent : Unit::percent;
 }
 inline juce::String valueText(Unit unit, double value) {
@@ -164,6 +165,7 @@ public:
     // An amount, from the middle to both sides.
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float position, float, float, juce::Slider::SliderStyle, juce::Slider& slider) override {
         const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
+        if (slider.isVertical()) { paintStone(g, area, position, slider); return; }
         const float mid = area.getCentreY(), centre = area.getX() + area.getWidth() * static_cast<float>(slider.valueToProportionOfLength(0.0)), h = area.getHeight();
         const auto lamp = station::KnobLook::lampOf(slider);
         const auto track = area.withSizeKeepingCentre(area.getWidth(), juce::jmax(4.0f, h * 0.24f));
@@ -190,6 +192,21 @@ public:
         g.drawRoundedRectangle(cap, 2.5f, 1.0f);
         g.setColour(station::readable(station::mixed(lamp, juce::Colours::white, 0.35f), juce::Colour(0xff2a2f38)));
         g.fillRect(juce::Rectangle<float>(2.0f, cap.getHeight() - 6.0f).withCentre(cap.getCentre()));
+    }
+    // A level from the ground up: a standing stone as tall as the setting, lit in the page's lamp.
+    static void paintStone(juce::Graphics& g, juce::Rectangle<float> area, float top, juce::Slider& slider) {
+        const auto lamp = station::KnobLook::lampOf(slider);
+        const float width = area.getWidth() * 0.62f, x = area.getCentreX() - width * 0.5f, foot = area.getBottom();
+        g.setColour(station::sheen(0.1f));
+        g.drawRoundedRectangle(x, area.getY(), width, area.getHeight(), 6.0f, 1.0f);
+        const float peak = juce::jmin(top, foot - 4.0f), shoulder = juce::jmin(peak + width * 0.4f, foot);
+        juce::Path stone;
+        stone.startNewSubPath(x, foot); stone.lineTo(x, shoulder); stone.lineTo(area.getCentreX(), peak);
+        stone.lineTo(x + width, shoulder); stone.lineTo(x + width, foot); stone.closeSubPath();
+        station::glow(g, stone, lamp, slider.isMouseOverOrDragging() ? 0.09f : 0.04f, 12.0f);
+        g.setColour(lamp.withAlpha(0.85f));
+        g.fillPath(stone);
+        if (slider.hasKeyboardFocus(true)) { g.setColour(ui::colours::accent); g.strokePath(stone, juce::PathStrokeType(2.0f)); }
     }
     int getSliderThumbRadius(juce::Slider& slider) override { return juce::jmax(5, slider.getHeight() / 4); }
     juce::Label* createSliderTextBox(juce::Slider& slider) override { return station::KnobLook::dressValue(juce::LookAndFeel_V4::createSliderTextBox(slider), slider); }
@@ -284,7 +301,7 @@ public:
 };
 
 // ---- Pages -------------------------------------------------------------------------------------------
-enum class Kind { knob, core, amount, list };
+enum class Kind { knob, core, amount, list, bar };
 // One of the editor's controls on a page: which (its key in the saved preset), how it looks, its name there, where it is
 // in board units, and its lamp, asked for again when the theme changes.
 struct Part {
@@ -363,8 +380,9 @@ public:
             auto& control = *controls.at(p.key);
             if (auto* slider = dynamic_cast<juce::Slider*>(&control)) {
                 slider->getProperties().set("caption", p.caption);
-                slider->setSliderStyle(p.kind == Kind::amount ? juce::Slider::LinearHorizontal : juce::Slider::RotaryHorizontalVerticalDrag);
-                if (p.kind != Kind::amount) slider->setRotaryParameters(firstAngle, lastAngle, true);
+                slider->setSliderStyle(p.kind == Kind::amount ? juce::Slider::LinearHorizontal
+                                       : p.kind == Kind::bar ? juce::Slider::LinearVertical : juce::Slider::RotaryHorizontalVerticalDrag);
+                if (p.kind != Kind::amount && p.kind != Kind::bar) slider->setRotaryParameters(firstAngle, lastAngle, true);
                 slider->setLookAndFeel(p.kind == Kind::core ? static_cast<juce::LookAndFeel*>(&coreLook) : p.kind == Kind::knob ? static_cast<juce::LookAndFeel*>(&knobLook) : &partLook);
             } else {
                 control.setLookAndFeel(&partLook);
