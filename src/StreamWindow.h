@@ -30,12 +30,21 @@ public:
         return std::shared_ptr<StreamWindow>(new StreamWindow(std::move(file), std::move(reader)));
     }
 
-    // Audio thread: the frame the stretcher is about to read from.
-    void want(std::int64_t frame) noexcept { wanted.store(frame, std::memory_order_relaxed); }
+    // Audio thread: the frame the stretcher is about to read from, and whether it is working towards the file's start
+    // (a reversed clip), so the window keeps most of what it loads behind that frame.
+    void want(std::int64_t frame, bool towardsStart = false) noexcept {
+        backwards.store(towardsStart, std::memory_order_relaxed);
+        wanted.store(frame, std::memory_order_relaxed);
+    }
+
+    // Audio thread: read() for a reversed clip; the next reads will lie before this one.
+    void readBackwards(std::int64_t start, int count, float* left, float* right) noexcept {
+        read(start, count, left, right, true);
+    }
 
     // Audio thread: `count` frames from `start` into both outputs; what the window does not hold reads as silence.
-    void read(std::int64_t start, int count, float* left, float* right) noexcept {
-        want(start);
+    void read(std::int64_t start, int count, float* left, float* right, bool towardsStart = false) noexcept {
+        want(start, towardsStart);
         std::fill(left, left + count, 0.0f);
         std::fill(right, right + count, 0.0f);
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -64,16 +73,21 @@ public:
     // Service thread: reloads the window when the wanted position is not well inside it. True when it read the disk.
     bool service() {
         const auto at = wanted.load(std::memory_order_relaxed);
+        const bool reverse = backwards.load(std::memory_order_relaxed);
+        // What must lie each side of the wanted frame: a little on the side already played, more on the side coming.
+        const auto played = static_cast<std::int64_t>(0.1 * file->sampleRate), coming = static_cast<std::int64_t>(aheadSeconds * file->sampleRate);
+        const auto before = reverse ? coming : played, after = reverse ? played : coming;
         const int current = front.load(std::memory_order_seq_cst);
         if (current >= 0) {
             const auto& block = blocks[static_cast<std::size_t>(current)];
-            const auto behind = static_cast<std::int64_t>(0.1 * file->sampleRate), ahead = static_cast<std::int64_t>(aheadSeconds * file->sampleRate);
             const bool endOfFile = block.start + block.count >= file->frames;
-            if (at - behind >= block.start && (at + ahead <= block.start + block.count || endOfFile) && at <= block.start + block.count) return false;
+            if ((at - before >= block.start || block.start == 0) && at >= block.start
+                && (at + after <= block.start + block.count || endOfFile) && at <= block.start + block.count) return false;
             if (at < 0 && block.start == 0) return false;
         }
         const auto span = static_cast<std::int64_t>(seconds * file->sampleRate);
-        const auto start = std::clamp<std::int64_t>(at - static_cast<std::int64_t>(behindSeconds * file->sampleRate), 0, std::max<std::int64_t>(0, file->frames - 1));
+        const auto lead = static_cast<std::int64_t>((reverse ? seconds - behindSeconds : behindSeconds) * file->sampleRate);
+        const auto start = std::clamp<std::int64_t>(at - lead, 0, std::max<std::int64_t>(0, file->frames - 1));
         const auto count = static_cast<int>(std::min<std::int64_t>(span, file->frames - start));
         if (count <= 0) return false;
         int target = 0;
@@ -99,6 +113,7 @@ private:
     std::array<Block, 3> blocks;
     std::atomic<int> front{-1}, busy{-1};
     std::atomic<std::int64_t> wanted{0};
+    std::atomic<bool> backwards{false};
     std::atomic<std::uint64_t> misses{0};
 };
 

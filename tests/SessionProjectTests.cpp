@@ -835,8 +835,8 @@ static void warpFormatChecks() {
         require(!flavoured.timeline.playbackEquals(stretch.timeline), "the stretch flavour is part of what plays");
     }
     stretch.timeline.regions[0].reversed = true;
-    require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
-    require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");
+    require(stretch.timeline.valid(), "a reversed stretch region stays valid");
+    require(!stretch.timeline.regions[0].needsWarpCache() && stretch.timeline.regions[0].liveStretch(), "a reversed stretch region is read live");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
