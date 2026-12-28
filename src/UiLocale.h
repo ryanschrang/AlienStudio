@@ -480,6 +480,22 @@ enum class Id {
     wakeFeedback,
     wakeMix,
     wakeCaption,
+    tractorFilter,
+    tractorBlend,
+    tractorCutoff,
+    tractorReso,
+    tractorRate,
+    tractorDepth,
+    tractorMix,
+    tractorOutput,
+    tractorLowPass,
+    tractorHighPass,
+    tractorBandPass,
+    tractorNotch,
+    tractorSlope12,
+    tractorSlope24,
+    tractorSine,
+    tractorTriangle,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1453,6 +1469,22 @@ inline const char* english(Id id) {
         case Id::wakeFeedback: return "Feedback";
         case Id::wakeMix: return "Mix";
         case Id::wakeCaption: return "The comb behind the craft";
+        case Id::tractorFilter: return "Filter";
+        case Id::tractorBlend: return "Blend";
+        case Id::tractorCutoff: return "Cutoff";
+        case Id::tractorReso: return "Reso";
+        case Id::tractorRate: return "Rate";
+        case Id::tractorDepth: return "Depth";
+        case Id::tractorMix: return "Mix";
+        case Id::tractorOutput: return "Output";
+        case Id::tractorLowPass: return "Low-pass";
+        case Id::tractorHighPass: return "High-pass";
+        case Id::tractorBandPass: return "Band-pass";
+        case Id::tractorNotch: return "Notch";
+        case Id::tractorSlope12: return "12 dB/oct";
+        case Id::tractorSlope24: return "24 dB/oct";
+        case Id::tractorSine: return "Sine";
+        case Id::tractorTriangle: return "Triangle";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1880,6 +1912,22 @@ inline const char* spanish(Id id) {
         case Id::wakeFeedback: return "Realim.";
         case Id::wakeMix: return "Mezcla";
         case Id::wakeCaption: return "El peine tras la nave";
+        case Id::tractorFilter: return "Filtro";
+        case Id::tractorBlend: return "Mezcla";
+        case Id::tractorCutoff: return "Corte";
+        case Id::tractorReso: return "Reso";
+        case Id::tractorRate: return "Velocidad";
+        case Id::tractorDepth: return "Profundidad";
+        case Id::tractorMix: return "Mezcla";
+        case Id::tractorOutput: return "Salida";
+        case Id::tractorLowPass: return "Paso bajo";
+        case Id::tractorHighPass: return "Paso alto";
+        case Id::tractorBandPass: return "Paso banda";
+        case Id::tractorNotch: return "Muesca";
+        case Id::tractorSlope12: return "12 dB/oct";
+        case Id::tractorSlope24: return "24 dB/oct";
+        case Id::tractorSine: return "Senoidal";
+        case Id::tractorTriangle: return "Triangular";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

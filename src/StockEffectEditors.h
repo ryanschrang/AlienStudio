@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "TractorSweepSkin.h"
 #include "JetWakeSkin.h"
 #include "PhaseRingsSkin.h"
 #include "SaucerBaySkin.h"
@@ -1454,6 +1455,27 @@ private:
     juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(flanger::feedback) * 100.0)) + " %"; }
 };
 
+// Tractor Sweep for the Auto Filter.
+class TractorSweepEditor final : public DrawnEditor {
+public:
+    explicit TractorSweepEditor(AutoFilterEffect& e)
+        : DrawnEditor(e, [] { return tractorsweep::colour(); }, "Tractor Sweep", locale::Id::tractorFilter, locale::Id::tractorBlend, locale::Id::tractorCutoff) {
+        addFaceKnob(autofilter::cutoff, locale::Id::tractorCutoff, {34.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::resonance, locale::Id::tractorReso, {158.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::rate, locale::Id::tractorRate, {34.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::depth, locale::Id::tractorDepth, {158.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::mix, locale::Id::tractorMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(autofilter::output, locale::Id::tractorOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        addCycle(autofilter::mode, std::vector<locale::Id>{locale::Id::tractorLowPass, locale::Id::tractorHighPass, locale::Id::tractorBandPass, locale::Id::tractorNotch});
+        addCycle(autofilter::slope, std::vector<locale::Id>{locale::Id::tractorSlope12, locale::Id::tractorSlope24});
+        addCycle(autofilter::shape, std::vector<locale::Id>{locale::Id::tractorSine, locale::Id::tractorTriangle});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { tractorsweep::paint(g, juce::roundToInt(setting(autofilter::mode)), juce::roundToInt(setting(autofilter::slope)), setting(autofilter::cutoff), setting(autofilter::resonance), setting(autofilter::depth)); }
+    locale::Id readoutName() const override { return locale::Id::tractorCutoff; }
+    juce::String readoutValue() const override { return juce::String(setting(autofilter::cutoff) >= 1000.0 ? setting(autofilter::cutoff) / 1000.0 : setting(autofilter::cutoff), setting(autofilter::cutoff) >= 1000.0 ? 2 : 0) + (setting(autofilter::cutoff) >= 1000.0 ? " kHz" : " Hz"); }
+};
 
 
 
@@ -3320,7 +3342,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new GoldenRecordEditor(static_cast<VinylEffect&>(effect));
         return new VinylEditor(static_cast<VinylEffect&>(effect));
     }
-    if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
+    if (id == catalog[25].id) {
+        if (ui::stationFaces) return new TractorSweepEditor(static_cast<AutoFilterEffect&>(effect));
+        return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
+    }
     if (id == catalog[26].id) {
         if (ui::stationFaces) return new MothershipPaEditor(static_cast<CabinetAmpEffect&>(effect));
         return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
