@@ -9,6 +9,7 @@
 #include "PluginLibraryView.h"
 #include "DeviceCommands.h"
 #include "PluginState.h"
+#include "UiLocale.h"
 #include "SessionCapacity.h"
 #include "StockEffects.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -31,60 +32,45 @@ public:
         impulse.setVisible(false);
         cancelScan.setVisible(false);
         // Instrument racks part 2 (T2-02): add the chosen instrument as a layer on the track, and set a layer's keys and level.
-        addAndMakeVisible(addMidiEffect); addMidiEffect.setButtonText("Use as MIDI effect"); addMidiEffect.setName("Use as MIDI effect");
-        addMidiEffect.setTooltip("Put the chosen plugin ahead of this track's plugin instrument. It must make MIDI; built-in sounds are not affected.");
+        addAndMakeVisible(addMidiEffect); addMidiEffect.setName("Use as MIDI effect");
         addMidiEffect.onClick=[this]{if(onAddMidiEffect)onAddMidiEffect(browser.selectedChoice());};
-        addAndMakeVisible(addLayer); addLayer.setButtonText("Add as layer"); addLayer.setName("Add instrument layer");
-        addLayer.setTooltip("Add the chosen instrument as a layer on this track: it plays the notes in its key range along with the track's instrument, before the FX. A track has up to three layers.");
+        addAndMakeVisible(addLayer); addLayer.setName("Add instrument layer");
         addLayer.onClick=[this]{if(onAddLayer)onAddLayer(browser.selectedChoice());};
-        addChildComponent(layerKeys); layerKeys.setButtonText("Layer keys..."); layerKeys.setName("Layer keys and level");
-        layerKeys.setTooltip("Choose which keys this layer plays and how loud it is. One Undo step.");
+        addChildComponent(layerKeys); layerKeys.setName("Layer keys and level");
         layerKeys.onClick=[this]{editLayer();};
-        addAndMakeVisible(presets); presets.setButtonText("Presets..."); presets.setName("Plugin presets");
-        presets.setTooltip("Browse and load the selected VST3 plugin's presets: its programs and .vstpreset files.");
+        addAndMakeVisible(presets); presets.setName("Plugin presets");
         presets.onClick=[this]{if(onPresets && slot.getSelectedId()>0 && selectedLayer()<0)onPresets(slot.getSelectedId()-2);};
         // RACK-01: save the shown rack's effects and macros to a file, or load one in their place.
-        addAndMakeVisible(rackPreset); rackPreset.setButtonText("Rack preset..."); rackPreset.setName("FX rack preset");
-        rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or a track's whole rack with its instrument and layers; load either in place, as one Undo step.");
+        addAndMakeVisible(rackPreset); rackPreset.setName("FX rack preset");
         rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
         // T2-02: keep the macros' values as named variations, recall one, or randomize the macros that move something.
-        addAndMakeVisible(macroVariations); macroVariations.setButtonText("Variations..."); macroVariations.setName("Macro variations");
-        macroVariations.setTooltip("Keep the eight macros' values as a named variation, recall one, or randomize the macros that move something. Each is one Undo step.");
+        addAndMakeVisible(macroVariations); macroVariations.setName("Macro variations");
         macroVariations.onClick=[this]{if(onMacroVariations)onMacroVariations();};
         // Parallel effect chains (ROADMAP 6.3): split the FX slots into chains that all hear the rack's input and sum.
-        addAndMakeVisible(parallel); parallel.setButtonText("Chains..."); parallel.setName("Parallel effect chains");
-        parallel.setTooltip("Split this rack's FX into up to four parallel chains (for example a dry path beside a saturated one). Set each chain's level, pan and mute, move the selected FX between chains, or crossfade the chains with a selector. Each change is one Undo step.");
+        addAndMakeVisible(parallel); parallel.setName("Parallel effect chains");
         parallel.onClick=[this]{showParallelMenu();};
         // T2-03: offered only while Master FX is the destination.
-        addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
-        mastering.setTooltip("Choose an editable EQ, compressor and limiter preset to append to Master FX. One Undo removes the chain.");
+        addChildComponent(mastering); mastering.setName("Add mastering chain");
         mastering.onClick=[this]{if(onMasteringChain)onMasteringChain();};
-        addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
-        assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");
+        addChildComponent(assistant); assistant.setName("Analyse and master");
         assistant.onClick=[this]{if(onMasteringAssistant)onMasteringAssistant();};
         // T2-03: the Master output's loudness while it plays, on Master FX.
         addChildComponent(loudness); loudness.setName("Master loudness");
-        loudness.setTooltip("The Master output's loudness (ITU-R BS.1770): momentary over 400 ms, short-term over 3 s, and integrated since the last reset. Streaming services aim for about -14 LUFS integrated.");
-        addChildComponent(resetLoudness); resetLoudness.setButtonText("Reset"); resetLoudness.setName("Reset loudness");
-        resetLoudness.setTooltip("Start the integrated loudness again, for example before playing the whole song.");
+        addChildComponent(resetLoudness); resetLoudness.setName("Reset loudness");
         resetLoudness.onClick=[this]{if(onResetLoudness)onResetLoudness();};
         addChildComponent(spectrumDisplay);
         addChildComponent(stereo); stereo.setName("Master stereo");
-        stereo.setTooltip("Correlation: +1 is mono, 0 unrelated, below 0 parts of the mix cancel when played in mono. Width: the side signal's share. Balance: how much louder the left is than the right.");
         setStereo(StereoValues{});
         setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
-        addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
-        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. The project remembers which file you chose.");
+        addChildComponent(reference); reference.setName("Reference track");
         reference.onClick=[this]{if(onReferenceMenu)onReferenceMenu();};
-        addChildComponent(hearReference); hearReference.setButtonText("Hear reference"); hearReference.setName("Hear reference");
+        addChildComponent(hearReference); hearReference.setName("Hear reference");
         hearReference.setClickingTogglesState(true);
-        hearReference.setTooltip("While the transport plays, hear the reference instead of your mix, at the same moment of the song. Click again to hear the mix.");
         hearReference.onClick=[this]{if(onReferenceListen)onReferenceListen(hearReference.getToggleState());};
         // T2-03: hear the mix before Master FX at the loudness after them, to judge the chain's sound, not its level.
-        addChildComponent(compareMaster); compareMaster.setButtonText("Compare without FX"); compareMaster.setName("Compare without Master FX");
+        addChildComponent(compareMaster); compareMaster.setName("Compare without Master FX");
         compareMaster.setClickingTogglesState(true);
-        compareMaster.setTooltip("While the transport plays, hear the mix before Master FX, turned to the same loudness as after them, so you hear what the chain does to the sound rather than to the level. Click again to hear Master FX.");
         compareMaster.onClick=[this]{if(onCompareMaster)onCompareMaster(compareMaster.getToggleState());};
         // The assistant's target (T2-03): a loudness and balance for the kind of music. Saved with the project.
         addChildComponent(masteringTarget); masteringTarget.setName("Mastering target");
@@ -92,7 +78,7 @@ public:
             const auto& t=alien::mastering::targets[i];
             masteringTarget.addItem(juce::String(t.name)+" ("+juce::String(t.lufs,0)+" LUFS)",static_cast<int>(i)+1);
         }
-        masteringTarget.addItem("Custom loudness...", editMasteringTargetId);
+        masteringTarget.addItem(locale::tr(locale::Id::plgCustomLoudness), editMasteringTargetId);
         // T2-03: the reference track's own loudness and balance, offered once a reference is loaded.
         masteringTarget.addItem(alien::mastering::referenceTargetName, referenceMasteringTargetId);
         masteringTarget.setItemEnabled(referenceMasteringTargetId, false);
@@ -113,22 +99,18 @@ public:
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         addChildComponent(strengthChoice); strengthChoice.setName("Assistant strength");
         for(std::size_t i=0;i<alien::mastering::strengths.size();++i)
-            strengthChoice.addItem(juce::String("Strength: ")+alien::mastering::strengths[i].name,static_cast<int>(i)+1);
+            strengthChoice.addItem(say(locale::Id::plgStrength,alien::mastering::strengths[i].name),static_cast<int>(i)+1);
         strengthChoice.setSelectedId(alien::mastering::defaultStrength+1,juce::dontSendNotification);
-        strengthChoice.setTooltip("How far Analyse and master moves toward the target. Light moves the EQ less and closes half of the loudness gap; Strong moves the EQ more.");
         strengthChoice.onChange=[this]{auto next=masteringSettings;next.strength=juce::jmax(0,strengthChoice.getSelectedId()-1);changeMasteringSettings(next);};
         addChildComponent(characterChoice); characterChoice.setName("Compressor character");
         characterChoice.onChange=[this]{auto next=masteringSettings;next.character=juce::jmax(0,characterChoice.getSelectedId()-1);changeMasteringSettings(next);};
         for(std::size_t i=0;i<alien::mastering::chainPresets.size();++i)
-            characterChoice.addItem(juce::String("Compressor: ")+alien::mastering::chainPresets[i].name,static_cast<int>(i)+1);
+            characterChoice.addItem(say(locale::Id::plgCompressor,alien::mastering::chainPresets[i].name),static_cast<int>(i)+1);
         characterChoice.setSelectedId(1,juce::dontSendNotification);
-        characterChoice.setTooltip("How the compressor Analyse and master adds behaves: gentle glue, barely there, or more punch.");
-        masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
-        scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
-        open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); rename.setButtonText("Rename..."); rename.setName("Rename plug-in"); rename.setTooltip("Give this plugin a name of your own, shown in this rack and in messages about it. Leave it empty to use the plugin's own name."); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
+        
+        rename.setName("Rename plug-in"); 
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
         liveInput.setName("Live MIDI destination");
-        liveInput.setTooltip("Hardware MIDI, typing keyboard and on-screen piano. Recording uses its armed track.");
         liveInput.onChange=[this]{
             const int id=liveInput.getSelectedId();
             if(id>=liveRackBase){if(onLiveRackInput)onLiveRackInput(id-liveRackBase);}
@@ -137,9 +119,8 @@ public:
         target.onChange=[this]{updateAddButtons();resized();if(onTarget)onTarget(target.getSelectedId()-1);};
         scan.onClick=[this]{showScanMenu();}; cancelScan.onClick=[this]{if(onCancelScan)onCancelScan();};
         // PLUGMAN-01: the Plugin Library covers the rest of the panel while it is open.
-        addAndMakeVisible(libraryButton); libraryButton.setButtonText("Library"); libraryButton.setName("Plugin library");
+        addAndMakeVisible(libraryButton); libraryButton.setName("Plugin library");
         libraryButton.setClickingTogglesState(false);
-        libraryButton.setTooltip("One list of every plugin file with its state, the folders that are searched for plugins, and what to do about each one.");
         libraryButton.onClick=[this]{showLibrary(!libraryMode);};
         addChildComponent(library);
         addInstrument.onClick=[this]{if(onAdd)onAdd(true,browser.selectedChoice());};
@@ -152,8 +133,8 @@ public:
         browser.onChoose=[this](int choice,bool instrument){
             if(!(instrument?addInstrument:addEffect).isEnabled()){
                 const auto* chosen=browser.selected();
-                setStatus(chosen!=nullptr && chosen->blocked?chosen->name+" is blocked because it crashed earlier. Allow it again from Scan plugins > Blocked plugins."
-                         :"Master FX, returns and buses take effects only. Choose a track to use an instrument.");
+                setStatus(chosen!=nullptr && chosen->blocked?say(locale::Id::plgBlockedPick,chosen->name)
+                         :locale::tr(locale::Id::plgFxOnly));
                 return;
             }
             if(const int layer=selectedLayerGroup();!instrument && layer>=0){if(onAddLayerEffect)onAddLayerEffect(layer,choice);return;}
@@ -161,21 +142,16 @@ public:
         };
         browser.onSelectionChanged=[this]{updateAddButtons();};
         open.onClick=[this]{action(0);}; bypass.onClick=[this]{action(1);}; remove.onClick=[this]{action(2);}; up.onClick=[this]{action(3);}; down.onClick=[this]{action(4);}; rename.onClick=[this]{action(5);};
-        sidechain.setButtonText("Sidechain..."); sidechain.setName("Sidechain source");
-        sidechain.setTooltip("Key this effect from another track: a compressor then ducks this sound whenever that track plays (for example a bass ducking to the kick).");
+        sidechain.setName("Sidechain source");
         sidechain.onClick=[this]{showSidechainMenu();};
-        impulse.setButtonText("Impulse response…");
         impulse.onClick=[this]{showImpulseMenu();};
         slot.onChange=[this]{updateSidechainButton();updateAddButtons();};
         addAndMakeVisible(wetMix); addAndMakeVisible(wetLabel);
         addAndMakeVisible(instrumentOutputs);
         instrumentOutputs.setName("Instrument auxiliary outputs");
-        instrumentOutputs.setTooltip("Route a plugin auxiliary output to a dedicated Session mixer track.");
         instrumentOutputs.onClick = [this] { if (onInstrumentOutputs) onInstrumentOutputs(instrumentOutputs); };
         status.setName("Plugin status");
-        wetLabel.setText("Dry/Wet", juce::dontSendNotification);
         wetMix.setName("Host dry wet mix");
-        wetMix.setTooltip("Blend the dry input with the effect output. The host delays the dry signal to keep them aligned.");
         wetMix.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         wetMix.setTextBoxStyle(juce::Slider::TextBoxRight, false, 52, 24);
         wetMix.setRange(0.0, 100.0, 1.0);
@@ -196,7 +172,74 @@ public:
             knob.onDragEnd=[this]{macroGesture.clear();};
             label.onClick=[this,m]{if(onMacroMenu)onMacroMenu(m);};
         }
-        setStatus("Pick a destination and add one of Alien Studio's stock effects (EQ, compressor, saturator, reverb, delay, limiter, filter), or scan a 64-bit .vst3 bundle for an instrument or FX. Choose a Live MIDI destination below to play an instrument with your MIDI controller or piano keyboard.");
+        applyLanguage();
+        setStatus(locale::tr(locale::Id::plgIntro));
+    }
+    // T1-11: the panel's own wordings. The rows of the target and slot lists and the meters are rewritten by their
+    // next refresh, so MainComponent refreshes the rack after calling this.
+    void applyLanguage() {
+        // The first status line, if it is still the one showing.
+        if (status.getText() == locale::english(locale::Id::plgIntro) || status.getText() == juce::String::fromUTF8(locale::spanish(locale::Id::plgIntro)))
+            setStatus(locale::tr(locale::Id::plgIntro));
+        addMidiEffect.setButtonText(locale::tr(locale::Id::plgMidiEffect));
+        addLayer.setButtonText(locale::tr(locale::Id::plgAddLayer));
+        layerKeys.setButtonText(locale::tr(locale::Id::plgLayerKeys));
+        presets.setButtonText(locale::tr(locale::Id::plgPresets));
+        rackPreset.setButtonText(locale::tr(locale::Id::plgRackPreset));
+        macroVariations.setButtonText(locale::tr(locale::Id::plgVariations));
+        parallel.setButtonText(locale::tr(locale::Id::plgChains));
+        mastering.setButtonText(locale::tr(locale::Id::plgMasteringChain));
+        assistant.setButtonText(locale::tr(locale::Id::plgAssistant));
+        resetLoudness.setButtonText(locale::tr(locale::Id::plgReset));
+        reference.setButtonText(locale::tr(locale::Id::plgReference));
+        hearReference.setButtonText(locale::tr(locale::Id::plgHearReference));
+        compareMaster.setButtonText(locale::tr(locale::Id::plgCompare));
+        scan.setButtonText(locale::tr(locale::Id::plgScan));
+        cancelScan.setButtonText(locale::tr(locale::Id::plgCancelScan));
+        addInstrument.setButtonText(locale::tr(locale::Id::plgUseInstrument));
+        addEffect.setButtonText(locale::tr(locale::Id::plgAddFx));
+        open.setButtonText(locale::tr(locale::Id::plgOpenEditor));
+        bypass.setButtonText(locale::tr(locale::Id::plgBypass));
+        rename.setButtonText(locale::tr(locale::Id::plgRename));
+        up.setButtonText(locale::tr(locale::Id::plgMoveUp));
+        down.setButtonText(locale::tr(locale::Id::plgMoveDown));
+        remove.setButtonText(locale::tr(locale::Id::plgRemove));
+        libraryButton.setButtonText(locale::tr(locale::Id::plgLibrary));
+        addMidiEffect.setTooltip(locale::tr(locale::Id::plgMidiEffectTip));
+        addLayer.setTooltip(locale::tr(locale::Id::plgAddLayerTip));
+        layerKeys.setTooltip(locale::tr(locale::Id::plgLayerKeysTip));
+        presets.setTooltip(locale::tr(locale::Id::plgPresetsTip));
+        rackPreset.setTooltip(locale::tr(locale::Id::plgRackPresetTip));
+        macroVariations.setTooltip(locale::tr(locale::Id::plgVariationsTip));
+        parallel.setTooltip(locale::tr(locale::Id::plgChainsTip));
+        mastering.setTooltip(locale::tr(locale::Id::plgMasteringChainTip));
+        assistant.setTooltip(locale::tr(locale::Id::plgAssistantTip));
+        resetLoudness.setTooltip(locale::tr(locale::Id::plgResetTip));
+        reference.setTooltip(locale::tr(locale::Id::plgReferenceTip));
+        hearReference.setTooltip(locale::tr(locale::Id::plgHearReferenceTip));
+        compareMaster.setTooltip(locale::tr(locale::Id::plgCompareTip));
+        rename.setTooltip(locale::tr(locale::Id::plgRenameTip));
+        liveInput.setTooltip(locale::tr(locale::Id::plgLiveInputTip));
+        libraryButton.setTooltip(locale::tr(locale::Id::plgLibraryTip));
+        wetMix.setTooltip(locale::tr(locale::Id::plgWetTip));
+        instrumentOutputs.setTooltip(locale::tr(locale::Id::plgOutputsTip));
+        sidechain.setTooltip(locale::tr(locale::Id::plgSidechainTip));
+        characterChoice.setTooltip(locale::tr(locale::Id::plgCharacterTip));
+        strengthChoice.setTooltip(locale::tr(locale::Id::plgStrengthTip));
+        masteringTarget.setTooltip(locale::tr(locale::Id::plgTargetTip));
+        loudness.setTooltip(locale::tr(locale::Id::plgLoudnessTip));
+        stereo.setTooltip(locale::tr(locale::Id::plgStereoTip));
+        sidechain.setButtonText(locale::tr(locale::Id::plgSidechain));
+        impulse.setButtonText(locale::tr(locale::Id::plgImpulse));
+        instrumentOutputs.setButtonText(locale::tr(locale::Id::plgOutputs));
+        wetLabel.setText(locale::tr(locale::Id::plgDryWet), juce::dontSendNotification);
+        masteringTarget.changeItemText(editMasteringTargetId, locale::tr(locale::Id::plgCustomLoudness));
+        for(std::size_t i=0;i<alien::mastering::strengths.size();++i) strengthChoice.changeItemText(static_cast<int>(i)+1,say(locale::Id::plgStrength,alien::mastering::strengths[i].name));
+        for(std::size_t i=0;i<alien::mastering::chainPresets.size();++i) characterChoice.changeItemText(static_cast<int>(i)+1,say(locale::Id::plgCompressor,alien::mastering::chainPresets[i].name));
+    }
+    // A catalogue wording with %1, %2 and %3 filled in.
+    static juce::String say(locale::Id id, const juce::String& a = {}, const juce::String& b = {}, const juce::String& c = {}) {
+        return locale::tr(id).replace("%1", a).replace("%2", b).replace("%3", c);
     }
     std::function<void(ScanCommand)> onScanCommand;
     std::function<void()> onCancelScan;
@@ -213,11 +256,11 @@ public:
     void refreshLiveInput(const juce::StringArray& names, int selected,
                           const std::vector<std::pair<int,juce::String>>& rackChannels={}, int selectedRack=-1) {
         liveInput.clear(juce::dontSendNotification);
-        liveInput.addItem("Live MIDI: standalone synth",1);
-        for(int i=0;i<names.size();++i) liveInput.addItem("Live MIDI: "+names[i],i+2);
+        liveInput.addItem(locale::tr(locale::Id::plgLiveSynth),1);
+        for(int i=0;i<names.size();++i) liveInput.addItem(say(locale::Id::plgLiveTrack,names[i]),i+2);
         bool rackChosen=false;
         for(const auto& [channel,name]:rackChannels) {
-            liveInput.addItem("Live MIDI: Channel Rack "+juce::String(channel+1)+": "+name,liveRackBase+channel);
+            liveInput.addItem(say(locale::Id::plgLiveRack,juce::String(channel+1),name),liveRackBase+channel);
             rackChosen=rackChosen||channel==selectedRack;
         }
         liveInput.setSelectedId(rackChosen?liveRackBase+selectedRack:selected>=0 && selected<names.size()?selected+2:1,juce::dontSendNotification);
@@ -264,22 +307,22 @@ public:
     std::function<void(int)> onPostFader;                    // how many of the last FX run after the fader (REQ-27)
     juce::Button& parallelButton() noexcept { return parallel; }
     static constexpr std::array<double,8> crossoverHz{100.0,200.0,400.0,800.0,1600.0,3200.0,6400.0,12000.0};
-    juce::String chainName(int chain) const { if(parallelRack.midSide&&chain<2)return chain==0?"Mid":"Side";
-        if(parallelRack.freqSplit){ static const char* const names[3][4]{{"Low","High","",""},{"Low","Mid","High",""},{"Low","Low-mid","High-mid","High"}}; return names[std::clamp(parallelRack.chains,2,4)-2][std::clamp(chain,0,3)]; } return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
+    juce::String chainName(int chain) const { if(parallelRack.midSide&&chain<2)return chain==0?locale::tr(locale::Id::plgMid):locale::tr(locale::Id::plgSide);
+        if(parallelRack.freqSplit){ using I=locale::Id; static constexpr I names[3][4]{{I::plgLow,I::plgHigh,I::plgHigh,I::plgHigh},{I::plgLow,I::plgMid,I::plgHigh,I::plgHigh},{I::plgLow,I::plgLowMid,I::plgHighMid,I::plgHigh}}; return locale::tr(names[std::clamp(parallelRack.chains,2,4)-2][std::clamp(chain,0,3)]); } return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
     static constexpr std::array<double,7> chainLevelsDb{-12.0, -6.0, -3.0, 0.0, 3.0, 6.0, 12.0};
     static constexpr std::array<double,5> chainPans{-1.0, -0.5, 0.0, 0.5, 1.0};
     // Menu choice ids: 1 to 4 set 1 (serial) to 4 chains; 10 switches the selector, 11 to 15 put it at 0 to 100%; 20 + c moves the
     // selected FX to chain c; 100 * (c + 1) + 0 to 6 sets chain c's level in dB (above), + 10 to 14 its pan, + 20 mutes it.
     // PARITY-37: the Patcher's items. 50 turns it on or off; 10000 + (from + 1) * 20 + (to + 2) connects or disconnects two
     // nodes (from -1 = input, to -2 = output); 20000 + edge * 10 + k sets an edge's level (k < 7) or removes it (k = 9).
-    static juce::String patchNodeName(int node){ return node==patcher::inputNode?juce::String("Input"):node==patcher::outputNode?juce::String("Output"):"FX "+juce::String(node+1); }
+    static juce::String patchNodeName(int node){ return node==patcher::inputNode?locale::tr(locale::Id::plgInput):node==patcher::outputNode?locale::tr(locale::Id::plgOutput):"FX "+juce::String(node+1); }
     juce::PopupMenu patcherMenu() const {
         juce::PopupMenu menu;
         const auto& g=parallelRack.patch;
         const int fx=static_cast<int>(effectChains.size());
-        menu.addItem(50,g.on?"Patcher on":"Patcher off (turn on)",true,g.on);
+        menu.addItem(50,g.on?locale::tr(locale::Id::plgPatcherOn):locale::tr(locale::Id::plgPatcherOff),true,g.on);
         if(!g.on)return menu;
-        menu.addItem(51,"Show the Patcher view...");
+        menu.addItem(51,locale::tr(locale::Id::plgPatcherShow));
         menu.addSeparator();
         for(int from=patcher::inputNode;from<fx;++from){
             juce::PopupMenu to;
@@ -288,7 +331,7 @@ public:
                 if(node==from)continue;
                 to.addItem(10000+(from+1)*20+(node+2),patchNodeName(node),true,g.find(from,node)>=0);
             }
-            menu.addSubMenu(patchNodeName(from)+" to",to);
+            menu.addSubMenu(say(locale::Id::plgPatchTo,patchNodeName(from)),to);
         }
         if(g.count>0)menu.addSeparator();
         for(int i=0;i<g.count;++i){
@@ -297,7 +340,7 @@ public:
             for(int k=0;k<7;++k)edge.addItem(20000+i*10+k,(chainLevelsDb[static_cast<std::size_t>(k)]>0?"+":"")+juce::String(chainLevelsDb[static_cast<std::size_t>(k)],0)+" dB",true,
                                              std::abs(e.gain-static_cast<float>(std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(k)]/20.0)))<0.01f);
             edge.addSeparator();
-            edge.addItem(20000+i*10+9,"Remove");
+            edge.addItem(20000+i*10+9,locale::tr(locale::Id::plgRemove));
             menu.addSubMenu(patchNodeName(e.from)+" > "+patchNodeName(e.to),edge);
         }
         return menu;
@@ -306,31 +349,31 @@ public:
         juce::PopupMenu menu;
         const auto& p=parallelRack;
         if(p.patch.on)return patcherMenu();
-        menu.addItem(1,"No parallel chains (series)",true,!p.active());
-        for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,juce::String(n)+" parallel chains",true,p.chains==n&&!p.midSide&&!p.freqSplit);
-        menu.addItem(40,"Mid / Side chains (2)",true,p.midSide);
-        for(int n=2;n<=maxParallelChains;++n)menu.addItem(39+n,"Frequency split, "+juce::String(n)+" bands",true,p.freqSplit&&p.chains==n);
+        menu.addItem(1,locale::tr(locale::Id::plgSeries),true,!p.active());
+        for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,say(locale::Id::plgNChains,juce::String(n)),true,p.chains==n&&!p.midSide&&!p.freqSplit);
+        menu.addItem(40,locale::tr(locale::Id::plgMidSide),true,p.midSide);
+        for(int n=2;n<=maxParallelChains;++n)menu.addItem(39+n,say(locale::Id::plgSplit,juce::String(n)),true,p.freqSplit&&p.chains==n);
         if(!p.active()){
             const int fx=selectedEffect();
             menu.addSeparator();
             menu.addSubMenu("Patcher",patcherMenu());
             if(!shownTrack)return menu;
             if(fx>=0||shownPostFader>0)menu.addSeparator();
-            if(fx>=0)menu.addItem(30,"Run FX "+juce::String(fx+1)+" and after post-fader",true,fx==static_cast<int>(effectChains.size())-shownPostFader);
-            if(shownPostFader>0)menu.addItem(31,"Run every FX pre-fader");
+            if(fx>=0)menu.addItem(30,say(locale::Id::plgPostFrom,juce::String(fx+1)),true,fx==static_cast<int>(effectChains.size())-shownPostFader);
+            if(shownPostFader>0)menu.addItem(31,locale::tr(locale::Id::plgAllPre));
             return menu;
         }
         menu.addSeparator();
-        if(!p.midSide&&!p.freqSplit)menu.addItem(10,"Chain selector",true,p.selectorOn);
+        if(!p.midSide&&!p.freqSplit)menu.addItem(10,locale::tr(locale::Id::plgSelector),true,p.selectorOn);
         if(p.selectorOn&&!p.midSide&&!p.freqSplit){
             juce::PopupMenu position;
             for(int k=0;k<5;++k)position.addItem(11+k,juce::String(k*25)+"%",true,std::abs(p.selector-static_cast<float>(k)*0.25f)<0.01f);
-            menu.addSubMenu("Selector position",position);
+            menu.addSubMenu(locale::tr(locale::Id::plgSelectorPos),position);
         }
         const int fx=selectedEffect();
         juce::PopupMenu move;
-        for(int c=0;c<p.chains;++c)move.addItem(20+c,"Chain "+chainName(c),fx>=0,fx>=0&&fx<static_cast<int>(effectChains.size())&&effectChains[static_cast<std::size_t>(fx)]==c);
-        menu.addSubMenu(fx>=0?"Move FX "+juce::String(fx+1)+" to chain":juce::String("Move the selected FX to chain"),move,fx>=0);
+        for(int c=0;c<p.chains;++c)move.addItem(20+c,say(locale::Id::plgChain,chainName(c)),fx>=0,fx>=0&&fx<static_cast<int>(effectChains.size())&&effectChains[static_cast<std::size_t>(fx)]==c);
+        menu.addSubMenu(fx>=0?say(locale::Id::plgMoveFx,juce::String(fx+1)):locale::tr(locale::Id::plgMoveSelected),move,fx>=0);
         menu.addSeparator();
         for(int c=0;c<p.chains;++c){
             const auto& m=p.mix[static_cast<std::size_t>(c)];
@@ -338,18 +381,18 @@ public:
             juce::PopupMenu level;
             for(int k=0;k<7;++k)level.addItem(100*(c+1)+k,(chainLevelsDb[static_cast<std::size_t>(k)]>0?"+":"")+juce::String(chainLevelsDb[static_cast<std::size_t>(k)],0)+" dB",true,
                                               std::abs(m.gain-static_cast<float>(std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(k)]/20.0)))<0.01f);
-            chain.addSubMenu("Level",level);
+            chain.addSubMenu(locale::tr(locale::Id::plgLevel),level);
             juce::PopupMenu pan;
-            static const char* const panNames[]{"Left","Half left","Centre","Half right","Right"};
-            for(int k=0;k<5;++k)pan.addItem(100*(c+1)+10+k,panNames[k],true,std::abs(m.pan-static_cast<float>(chainPans[static_cast<std::size_t>(k)]))<0.01f);
-            chain.addSubMenu("Pan",pan);
-            chain.addItem(100*(c+1)+20,"Mute",true,m.mute);
+            static constexpr locale::Id panNames[]{locale::Id::plgLeft,locale::Id::plgHalfLeft,locale::Id::plgCentre,locale::Id::plgHalfRight,locale::Id::plgRight};
+            for(int k=0;k<5;++k)pan.addItem(100*(c+1)+10+k,locale::tr(panNames[k]),true,std::abs(m.pan-static_cast<float>(chainPans[static_cast<std::size_t>(k)]))<0.01f);
+            chain.addSubMenu(locale::tr(locale::Id::plgPan),pan);
+            chain.addItem(100*(c+1)+20,locale::tr(locale::Id::plgMute),true,m.mute);
             if(p.freqSplit&&c<p.chains-1){
                 juce::PopupMenu cross;
                 for(int k=0;k<8;++k)cross.addItem(100*(c+1)+30+k,juce::String(crossoverHz[static_cast<std::size_t>(k)]>=1000?juce::String(crossoverHz[static_cast<std::size_t>(k)]/1000.0,1)+" kHz":juce::String(crossoverHz[static_cast<std::size_t>(k)],0)+" Hz"),true,std::abs(p.edge(c)-static_cast<float>(crossoverHz[static_cast<std::size_t>(k)]))<1.0f);
-                chain.addSubMenu("Upper edge",cross);
+                chain.addSubMenu(locale::tr(locale::Id::plgUpperEdge),cross);
             }
-            menu.addSubMenu("Chain "+chainName(c)+(m.mute?" (muted)":"")+" - "+juce::String(chainEffectCount(c))+" FX",chain);
+            menu.addSubMenu(say(locale::Id::plgChainRow,chainName(c)+(m.mute?locale::tr(locale::Id::plgMuted):juce::String()),juce::String(chainEffectCount(c))),chain);
         }
         return menu;
     }
@@ -431,7 +474,7 @@ public:
     std::function<void()> onResetLoudness;
     static juce::String lufsText(float value) { return std::isfinite(value) ? juce::String(value, 1) : juce::String("--"); }
     void setLoudness(const LiveLoudnessValues& v) {
-        loudness.setText("Loudness   M " + lufsText(v.momentary) + "   S " + lufsText(v.shortTerm) + "   I " + lufsText(v.integrated) + " LUFS",
+        loudness.setText(say(locale::Id::plgLoudness,lufsText(v.momentary),lufsText(v.shortTerm),lufsText(v.integrated)),
                          juce::dontSendNotification);
     }
     juce::String loudnessText() const { return loudness.getText(); }
@@ -440,10 +483,9 @@ public:
     void setStereo(const StereoValues& v) {
         const auto known = [](float x) { return std::isfinite(x); };
         juce::String balance = "--";
-        if (known(v.balanceDb)) balance = std::abs(v.balanceDb) < 0.05f ? juce::String("centre") : juce::String(std::abs(v.balanceDb), 1) + " dB " + (v.balanceDb > 0.0f ? "L" : "R");
-        stereo.setText("Stereo   correlation " + (known(v.correlation) ? (v.correlation >= 0.0f ? "+" : "") + juce::String(v.correlation, 2) : juce::String("--"))
-                       + "   width " + (known(v.width) ? juce::String(juce::roundToInt(v.width * 100.0f)) + "%" : juce::String("--"))
-                       + "   balance " + balance + (known(v.correlation) && v.correlation < 0.0f ? "   (cancels in mono)" : ""),
+        if (known(v.balanceDb)) balance = std::abs(v.balanceDb) < 0.05f ? locale::tr(locale::Id::plgBalanceCentre) : juce::String(std::abs(v.balanceDb), 1) + " dB " + (v.balanceDb > 0.0f ? "L" : "R");
+        stereo.setText(say(locale::Id::plgStereo,(known(v.correlation) ? (v.correlation >= 0.0f ? "+" : "") + juce::String(v.correlation, 2) : juce::String("--")),(known(v.width) ? juce::String(juce::roundToInt(v.width * 100.0f)) + "%" : juce::String("--")),balance)
+                       + (known(v.correlation) && v.correlation < 0.0f ? locale::tr(locale::Id::plgCancels) : juce::String()),
                        juce::dontSendNotification);
         stereo.setColour(juce::Label::textColourId, known(v.correlation) && v.correlation < 0.0f ? juce::Colours::orange : findColour(juce::Label::textColourId));
     }
@@ -461,7 +503,7 @@ public:
     // What the compare button shows: whether comparing, and the level change it applies.
     void setCompareMaster(bool on, float matchDb) {
         compareMaster.setToggleState(on, juce::dontSendNotification);
-        compareMaster.setButtonText(on ? "Comparing (" + juce::String(matchDb > 0 ? "+" : "") + juce::String(matchDb, 1) + " dB)" : juce::String("Compare without FX"));
+        compareMaster.setButtonText(on ? say(locale::Id::plgComparing,(matchDb > 0 ? "+" : "") + juce::String(matchDb, 1)) : locale::tr(locale::Id::plgCompare));
     }
     std::function<void()> onMasteringTargetChanged;   // the reference's matched level follows the target
     juce::Button& referenceButton() noexcept { return reference; }
@@ -497,9 +539,9 @@ public:
     void setReference(bool loaded, bool listening, const juce::String& description) {
         hearReference.setEnabled(loaded);
         hearReference.setToggleState(loaded && listening, juce::dontSendNotification);
-        reference.setButtonText(loaded ? "Reference (loaded)..." : "Reference...");
-        hearReference.setTooltip(loaded ? "Hearing " + juce::String(listening ? "the reference: " : "the mix. Reference: ") + description
-                                        : "Load a reference first, from Reference...");
+        reference.setButtonText(loaded ? locale::tr(locale::Id::plgReferenceLoaded) : locale::tr(locale::Id::plgReference));
+        hearReference.setTooltip(loaded ? (listening ? say(locale::Id::plgHearingRef,description) : say(locale::Id::plgHearingMix,description))
+                                        : locale::tr(locale::Id::plgLoadRefFirst));
     }
     juce::Component& masteringChainButton() noexcept { return mastering; }
     juce::Component& masteringAssistantButton() noexcept { return assistant; }
@@ -536,7 +578,7 @@ public:
             hiddenByLibrary.clear();
         }
         library.setVisible(on);
-        libraryButton.setButtonText(on?"Back to plugins":"Library");
+        libraryButton.setButtonText(on?locale::tr(locale::Id::plgBack):locale::tr(locale::Id::plgLibrary));
         libraryButton.setToggleState(on,juce::dontSendNotification);
         if(!on)updateAddButtons();
         resized();
@@ -581,35 +623,34 @@ public:
         for(int i=0;i<names.size();++i)target.addItem(names[i],i+1);
         // Ids are destination + 1: tracks, then Master FX (maxSessionTracks), then the returns right after it, then the buses.
         constexpr int busFirstId=maxSessionTracks+2+maxReturns;
-        for(int b=0;b<maxBuses;++b)if(busNames[static_cast<std::size_t>(b)].isNotEmpty())target.addItem(busNames[static_cast<std::size_t>(b)]+" FX (bus)",busFirstId+b);
+        for(int b=0;b<maxBuses;++b)if(busNames[static_cast<std::size_t>(b)].isNotEmpty())target.addItem(say(locale::Id::plgBusFx,busNames[static_cast<std::size_t>(b)]),busFirstId+b);
         for(int r=0;r<maxReturns;++r){
             const auto& returnName=returnNames[static_cast<std::size_t>(r)];
             if(returnName.isEmpty())continue;
             const auto letter=juce::String::charToString(static_cast<juce::juce_wchar>('A'+r));
-            target.addItem(returnName=="Return "+letter?returnName+" FX":returnName+" FX (return "+letter+")",maxSessionTracks+2+r);
+            target.addItem(returnName=="Return "+letter?say(locale::Id::plgReturnFx,returnName):say(locale::Id::plgReturnFxLetter,returnName,letter),maxSessionTracks+2+r);
         }
-        target.addItem("Master FX",maxSessionTracks+1);
+        target.addItem(locale::tr(locale::Id::plgMasterFx),maxSessionTracks+1);
         target.setSelectedId(t>maxSessionTracks&&target.indexOfItemId(t)>=0?t:t>maxSessionTracks?maxSessionTracks+1:juce::jlimit(1,names.size(),t),juce::dontSendNotification);
         browser.refresh(list,isBlocked);
         const int s=slot.getSelectedId(); slot.clear(juce::dontSendNotification);
         const int where=destination();
         // The master and the returns are effects only: no instrument row.
         const bool bus=where>=maxSessionTracks;
-        if(!bus)slot.addItem("Instrument: "+name(rack.instrument)+problem(where,-1),1);
+        if(!bus)slot.addItem(say(locale::Id::plgSlotInstrument,name(rack.instrument))+problem(where,-1),1);
         layers=bus?std::vector<InstrumentLayer>{}:rack.layers;
         if(!bus && !rack.midiEffect.empty())
-            slot.addItem("MIDI effect: "+name(rack.midiEffect.front())+problem(where,PluginRuntime::midiEffectSlot),midiEffectId);
+            slot.addItem(say(locale::Id::plgSlotMidi,name(rack.midiEffect.front()))+problem(where,PluginRuntime::midiEffectSlot),midiEffectId);
         for(std::size_t l=0;l<layers.size();++l){
             const auto& layer=layers[l];
-            slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
-                         +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)
-                         +(layer.lowVelocity!=1||layer.highVelocity!=127?", velocity "+juce::String(layer.lowVelocity)+" to "+juce::String(layer.highVelocity):juce::String())
+            slot.addItem(say(locale::Id::plgSlotLayer,juce::String(static_cast<int>(l+1)),juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3),juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3))
+                         +(layer.lowVelocity!=1||layer.highVelocity!=127?say(locale::Id::plgSlotVelocity,juce::String(layer.lowVelocity),juce::String(layer.highVelocity)):juce::String())
                          +(layer.transpose!=0?", "+(layer.transpose>0?juce::String("+"):juce::String())+juce::String(layer.transpose)+" st":juce::String())
-                         +", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
+                         +say(locale::Id::plgSlotLevel,juce::String(juce::roundToInt(layer.gain*100.0f)))
                          +name(layer.instrument)+problem(where,layerSlot+static_cast<int>(l)),layerIdBase+static_cast<int>(l));
             for(std::size_t e=0;e<layer.effects.size();++e){
                 const int index=static_cast<int>(l)*maxLayerEffects+static_cast<int>(e);
-                slot.addItem("    Layer "+juce::String(static_cast<int>(l+1))+" FX "+juce::String(static_cast<int>(e+1))+": "+name(layer.effects[e])
+                slot.addItem(say(locale::Id::plgSlotLayerFx,juce::String(static_cast<int>(l+1)),juce::String(static_cast<int>(e+1)),name(layer.effects[e]))
                              +problem(where,layerEffectSlot+index),layerEffectIdBase+index);
             }
         }
@@ -619,7 +660,7 @@ public:
         for(const auto& effect:rack.effects)effectChains.push_back(effect.chain);
         effectNames.clear(); for(const auto& effect:rack.effects)effectNames.add(name(effect));
         if(openPatcher!=nullptr)openPatcher->setGraph(parallelRack.patch,effectNames);
-        for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+(rack.parallel.active()?" ["+chainName(rack.effects[i].chain)+"]":juce::String())+(static_cast<int>(i)>=static_cast<int>(rack.effects.size())-shownPostFader?" (post-fader)":"")+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
+        for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+(rack.parallel.active()?" ["+chainName(rack.effects[i].chain)+"]":juce::String())+(static_cast<int>(i)>=static_cast<int>(rack.effects.size())-shownPostFader?locale::tr(locale::Id::plgPostFader):juce::String())+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
         const bool keptLayer=(s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size()))
             || (s>=layerEffectIdBase && slot.indexOfItemId(s)>=0);
@@ -646,9 +687,9 @@ public:
             if(!knob.isMouseButtonDown())knob.setValue(macro.value*100.0,juce::dontSendNotification);
             const int count=static_cast<int>(macro.targets.size());
             label.setButtonText(macroDisplayName(macro,m));
-            knob.setTooltip(count==0?"Not mapped yet: click its name to choose the parameters it moves."
-                                    :"Moves "+juce::String(count)+(count==1?" parameter":" parameters")+". Click its name to change them.");
-            label.setTooltip(macroDisplayName(macro,m)+": rename it, or choose which plugin parameters it moves.");
+            knob.setTooltip(count==0?locale::tr(locale::Id::plgUnmapped)
+                                    :count==1?locale::tr(locale::Id::plgMovesOne):say(locale::Id::plgMovesMany,juce::String(count)));
+            label.setTooltip(say(locale::Id::plgMacroTip,macroDisplayName(macro,m)));
             knob.setAlpha(count==0?0.55f:1.0f);
         }
     }
@@ -666,25 +707,25 @@ public:
         const int where=destination();
         const auto is=[&](KeySource from,int i){return current.second==i && current.first==from;};
         const auto here=stage();
-        menu.addItem(1,"Off",true,current.second<0);
-        if(here!=RackStage::track)menu.addSectionHeader("Tracks, before their FX");
-        for(int t=0;t<trackNames.size();++t)if(t!=where)menu.addItem(keyTrackBase+t,"Key from "+trackNames[t],true,is(KeySource::track,t));
+        menu.addItem(1,locale::tr(locale::Id::plgOff),true,current.second<0);
+        if(here!=RackStage::track)menu.addSectionHeader(locale::tr(locale::Id::plgKeyPre));
+        for(int t=0;t<trackNames.size();++t)if(t!=where)menu.addItem(keyTrackBase+t,say(locale::Id::plgKeyFrom,trackNames[t]),true,is(KeySource::track,t));
         if(keyReady(here,KeySource::trackPostFader)){
-            menu.addSectionHeader("Tracks, after their faders");
-            for(int t=0;t<trackNames.size();++t)menu.addItem(keyPostBase+t,"Key from "+trackNames[t]+" (after its fader)",true,is(KeySource::trackPostFader,t));
+            menu.addSectionHeader(locale::tr(locale::Id::plgKeyPost));
+            for(int t=0;t<trackNames.size();++t)menu.addItem(keyPostBase+t,say(locale::Id::plgKeyFromPost,trackNames[t]),true,is(KeySource::trackPostFader,t));
         }
         if(keyReady(here,KeySource::bus)){
             bool any=false;
             for(int b=0;b<maxBuses;++b)if(keyBusNames[static_cast<std::size_t>(b)].isNotEmpty()){
-                if(!any)menu.addSectionHeader("Group buses");
-                any=true; menu.addItem(keyBusBase+b,"Key from "+keyBusNames[static_cast<std::size_t>(b)],true,is(KeySource::bus,b));
+                if(!any)menu.addSectionHeader(locale::tr(locale::Id::plgGroupBuses));
+                any=true; menu.addItem(keyBusBase+b,say(locale::Id::plgKeyFrom,keyBusNames[static_cast<std::size_t>(b)]),true,is(KeySource::bus,b));
             }
         }
         if(keyReady(here,KeySource::returnTrack)){
             bool any=false;
             for(int r=0;r<maxReturns;++r)if(keyReturnNames[static_cast<std::size_t>(r)].isNotEmpty()){
-                if(!any)menu.addSectionHeader("Returns");
-                any=true; menu.addItem(keyReturnBase+r,"Key from "+keyReturnNames[static_cast<std::size_t>(r)],true,is(KeySource::returnTrack,r));
+                if(!any)menu.addSectionHeader(locale::tr(locale::Id::plgReturns));
+                any=true; menu.addItem(keyReturnBase+r,say(locale::Id::plgKeyFrom,keyReturnNames[static_cast<std::size_t>(r)]),true,is(KeySource::returnTrack,r));
             }
         }
         juce::Component::SafePointer<PluginPanel> safe(this);
@@ -729,10 +770,10 @@ public:
     juce::PopupMenu blockedMenu() const {
         juce::PopupMenu menu;
         const auto names=blockedPlugins?blockedPlugins():juce::StringArray();
-        if(names.isEmpty()){menu.addItem(allowAllBlocked,"No plugin is blocked",false);return menu;}
-        for(int i=0;i<names.size();++i)menu.addItem(blockedBase+i,"Allow "+names[i]+" to load again");
+        if(names.isEmpty()){menu.addItem(allowAllBlocked,locale::tr(locale::Id::plgNoneBlocked),false);return menu;}
+        for(int i=0;i<names.size();++i)menu.addItem(blockedBase+i,say(locale::Id::plgAllow,names[i]));
         menu.addSeparator();
-        menu.addItem(allowAllBlocked,"Allow all of them again");
+        menu.addItem(allowAllBlocked,locale::tr(locale::Id::plgAllowAll));
         return menu;
     }
     // A choice from the Scan menu, by item id (the menu calls this; tests do too).
@@ -744,21 +785,21 @@ public:
     }
     void showScanMenu(){
         juce::PopupMenu menu;
-        menu.addItem(1,"Scan the standard plugin folders",!scanning);
-        menu.addItem(2,"Scan a folder (including subfolders)...",!scanning);
-        menu.addItem(3,"Add a single plugin file...",!scanning);
+        menu.addItem(1,locale::tr(locale::Id::plgScanStandard),!scanning);
+        menu.addItem(2,locale::tr(locale::Id::plgScanFolder),!scanning);
+        menu.addItem(3,locale::tr(locale::Id::plgScanFile),!scanning);
         menu.addSeparator();
-        menu.addItem(4,"Retry plugins that failed",!scanning);
-        menu.addItem(5,"Rescan everything",!scanning);
-        menu.addItem(6,"Re-check plugins the safety check blocked",true);
-        menu.addSubMenu("Blocked plugins (crashed while playing)",blockedMenu());
+        menu.addItem(4,locale::tr(locale::Id::plgRetry),!scanning);
+        menu.addItem(5,locale::tr(locale::Id::plgRescan),!scanning);
+        menu.addItem(6,locale::tr(locale::Id::plgRecheck),true);
+        menu.addSubMenu(locale::tr(locale::Id::plgBlockedMenu),blockedMenu());
         menu.addSeparator();
-        menu.addItem(7,"Check plugins before loading them (recommended)",true,preflightEnabled);
-        menu.addItem(11,"Run effect plugins in a separate process (experimental)",true,sandboxEnabled);
-        menu.addItem(12,"Run instrument plugins in a separate process (experimental, stereo output only)",true,sandboxInstruments);
-        menu.addItem(10,"Look for new plugins when Alien Studio starts",true,startupScan);
-        menu.addItem(8,"Show the last scan log",true);
-        menu.addItem(9,"Show the plugin problem log",true);
+        menu.addItem(7,locale::tr(locale::Id::plgPreflight),true,preflightEnabled);
+        menu.addItem(11,locale::tr(locale::Id::plgSandbox),true,sandboxEnabled);
+        menu.addItem(12,locale::tr(locale::Id::plgSandboxInst),true,sandboxInstruments);
+        menu.addItem(10,locale::tr(locale::Id::plgStartupScan),true,startupScan);
+        menu.addItem(8,locale::tr(locale::Id::plgScanLog),true);
+        menu.addItem(9,locale::tr(locale::Id::plgProblemLog),true);
         juce::Component::SafePointer<PluginPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&scan),[safe](int id){if(safe&&id!=0)safe->chooseScanItem(id);});
     }
@@ -850,20 +891,20 @@ private:
     }
     void showCustomTarget(double lufs, double tilt, double low) {
         customMasteringTarget = {"Custom loudness", lufs, tilt, low};
-        const auto label = "Custom (" + juce::String(lufs, 2) + " LUFS)";
+        const auto label = say(locale::Id::plgCustom,juce::String(lufs, 2));
         if (!hasCustomMasteringTarget) masteringTarget.addItem(label, customMasteringTargetId);
         else masteringTarget.changeItemText(customMasteringTargetId, label);
         hasCustomMasteringTarget = true;
     }
 
     void editMasteringLoudness() {
-        auto* dialog = new juce::AlertWindow("Custom mastering loudness",
-            "Enter a target between -30 and -6 LUFS. The current tonal balance is kept.",
+        auto* dialog = new juce::AlertWindow(locale::tr(locale::Id::plgCustomTitle),
+            locale::tr(locale::Id::plgCustomText),
             juce::MessageBoxIconType::NoIcon, this);
         const auto balance = masteringAnalysisTarget();
-        dialog->addTextEditor("lufs", juce::String(balance.lufs, 1), "Integrated LUFS");
-        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->addTextEditor("lufs", juce::String(balance.lufs, 1), locale::tr(locale::Id::plgIntegrated));
+        dialog->addButton(locale::tr(locale::Id::plgApply), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton(locale::tr(locale::Id::plgCancel), 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<PluginPanel> panel(this);
         juce::Component::SafePointer<juce::AlertWindow> window(dialog);
         dialog->enterModalState(true, juce::ModalCallbackFunction::create([panel, window, balance](int result) {
@@ -873,7 +914,7 @@ private:
             const auto parsed = std::from_chars(input.data(), input.data() + input.size(), lufs);
             if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size()
                 || !std::isfinite(lufs) || lufs < -30.0 || lufs > -6.0) {
-                panel->setStatus("Enter a loudness target between -30 and -6 LUFS.");
+                panel->setStatus(locale::tr(locale::Id::plgBadLoudness));
                 return;
             }
             panel->showCustomTarget(lufs, balance.tiltDbPerOctave, balance.lowDb);
@@ -890,8 +931,8 @@ private:
     juce::String problem(int where,int index) const{if(!health)return {};const auto text=health(where,index);return text.isEmpty()?juce::String():"  ["+text+"]";}
     juce::String name(const PluginState& p) const {
         auto xml=juce::parseXML(p.descriptionXml);
-        auto own=xml?xml->getStringAttribute("name"):juce::String("Empty"); if(p.label.isNotEmpty()) own=p.label+" ("+own+")"; auto text=own+(p.bypass?" [bypassed]":"");   /* REQ-16 */
-        if(p.sidechain>=0) text+=" [keyed by "+keyName(p.sidechainFrom,p.sidechain)+"]";
+        auto own=xml?xml->getStringAttribute("name"):locale::tr(locale::Id::plgEmpty); if(p.label.isNotEmpty()) own=p.label+" ("+own+")"; auto text=own+(p.bypass?juce::String(" [")+locale::tr(locale::Id::plgBypassed)+"]":juce::String());   /* REQ-16 */
+        if(p.sidechain>=0) text+=" ["+say(locale::Id::plgKeyedBy,keyName(p.sidechainFrom,p.sidechain))+"]";
         return text;
     }
     void sendWetMix(bool commit) {
@@ -913,8 +954,8 @@ private:
         up.setEnabled(!layer); down.setEnabled(!layer);
         bypass.setEnabled(!layer); presets.setEnabled(!layer); rename.setEnabled(!layer && !layerRow && selectedLayerEffect().first<0 && slot.getSelectedId()>0);
         const int group=selectedLayerGroup();
-        addEffect.setTooltip(group>=0?"Add the chosen effect to layer "+juce::String(group+1)+"'s own FX, which only that layer plays through."
-                                     :"Add the chosen effect at the end of this rack's FX.");
+        addEffect.setTooltip(group>=0?say(locale::Id::plgAddLayerFx,juce::String(group+1))
+                                     :locale::tr(locale::Id::plgAddFxTip));
         const int index=layer?-1:slot.getSelectedId()-2;
         const bool convolution = index >= 0 && index < static_cast<int>(convolutionSlots.size()) && convolutionSlots[index] != 0;
         impulse.setVisible(convolution);
@@ -944,8 +985,8 @@ private:
         if (index < 0 || index >= static_cast<int>(convolutionSlots.size()) || !convolutionSlots[index]) return;
         const auto instance = convolutionSlots[index];
         juce::PopupMenu menu;
-        menu.addItem(1, "Load WAV impulse response…");
-        menu.addItem(2, "Use built-in chamber");
+        menu.addItem(1, locale::tr(locale::Id::plgLoadImpulse));
+        menu.addItem(2, locale::tr(locale::Id::plgChamber));
         juce::Component::SafePointer<PluginPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&impulse), [safe, where, index, instance](int choice) {
             if (safe && choice && safe->destination() == where && safe->onImpulseResponse)
@@ -979,25 +1020,25 @@ public:
         juce::Component::SafePointer<PluginPanel> safe(this);
         auto apply=[safe,layer](const LayerEdit& e){
             if(!safe)return;
-            if(e.lowKey<0||e.highKey>127||e.lowKey>e.highKey){safe->setStatus("A layer plays MIDI notes 0 to 127, its lowest key first.");return;}
-            if(e.lowVelocity<1||e.highVelocity>127||e.lowVelocity>e.highVelocity){safe->setStatus("A layer plays velocities 1 to 127, its lowest first.");return;}
-            if(!(e.gain>=0.0&&e.gain<=InstrumentLayer::maxGain)){safe->setStatus("A layer's level is from 0 to 400%.");return;}
-            if(e.transpose<-InstrumentLayer::maxTranspose||e.transpose>InstrumentLayer::maxTranspose){safe->setStatus("A layer is transposed by -24 to +24 semitones.");return;}
+            if(e.lowKey<0||e.highKey>127||e.lowKey>e.highKey){safe->setStatus(locale::tr(locale::Id::plgBadKeys));return;}
+            if(e.lowVelocity<1||e.highVelocity>127||e.lowVelocity>e.highVelocity){safe->setStatus(locale::tr(locale::Id::plgBadVelocity));return;}
+            if(!(e.gain>=0.0&&e.gain<=InstrumentLayer::maxGain)){safe->setStatus(locale::tr(locale::Id::plgBadLevel));return;}
+            if(e.transpose<-InstrumentLayer::maxTranspose||e.transpose>InstrumentLayer::maxTranspose){safe->setStatus(locale::tr(locale::Id::plgBadTranspose));return;}
             if(safe->onLayerSettings)safe->onLayerSettings(layer,e);
         };
         const auto& current=layers[static_cast<std::size_t>(layer)];
         if(layerPrompt){layerPrompt(layer,current,apply);return;}
-        auto* dialog=new juce::AlertWindow("Layer "+juce::String(layer+1)+" keys, velocities and level",
-            "Which MIDI notes this layer plays (0 to 127; middle C is 60), how hard they must be struck (velocity 1 to 127) and its level (100% is as loud as it plays alone).",
+        auto* dialog=new juce::AlertWindow(say(locale::Id::plgLayerTitle,juce::String(layer+1)),
+            locale::tr(locale::Id::plgLayerHelp),
             juce::MessageBoxIconType::NoIcon,this);
-        dialog->addTextEditor("low",juce::String(current.lowKey),"Lowest key");
-        dialog->addTextEditor("high",juce::String(current.highKey),"Highest key");
-        dialog->addTextEditor("velocityLow",juce::String(current.lowVelocity),"Lowest velocity");
-        dialog->addTextEditor("velocityHigh",juce::String(current.highVelocity),"Highest velocity");
-        dialog->addTextEditor("level",juce::String(juce::roundToInt(current.gain*100.0f)),"Level (%)");
-        dialog->addTextEditor("transpose",juce::String(current.transpose),"Transpose (semitones, -24 to +24)");
-        dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
-        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->addTextEditor("low",juce::String(current.lowKey),locale::tr(locale::Id::plgLowKey));
+        dialog->addTextEditor("high",juce::String(current.highKey),locale::tr(locale::Id::plgHighKey));
+        dialog->addTextEditor("velocityLow",juce::String(current.lowVelocity),locale::tr(locale::Id::plgLowVel));
+        dialog->addTextEditor("velocityHigh",juce::String(current.highVelocity),locale::tr(locale::Id::plgHighVel));
+        dialog->addTextEditor("level",juce::String(juce::roundToInt(current.gain*100.0f)),locale::tr(locale::Id::plgLevelPercent));
+        dialog->addTextEditor("transpose",juce::String(current.transpose),locale::tr(locale::Id::plgTranspose));
+        dialog->addButton(locale::tr(locale::Id::plgApply),1,juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton(locale::tr(locale::Id::plgCancel),0,juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<juce::AlertWindow> window(dialog);
         dialog->enterModalState(true,juce::ModalCallbackFunction::create([window,apply](int result){
             if(result!=1||!window)return;
@@ -1057,7 +1098,7 @@ private:
     juce::TextButton addLayer,addMidiEffect,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     std::vector<PluginState> mixEffects;
-    juce::TextButton instrumentOutputs{"Outputs..."};
+    juce::TextButton instrumentOutputs;
     juce::Slider wetMix;
     juce::Label wetLabel;
     bool mixDragging{};
@@ -1081,13 +1122,13 @@ private:
         const auto slotName=[&](const auto& names,const juce::String& fallback){
             const auto& n=names[static_cast<std::size_t>(i)]; return n.isNotEmpty()?n:fallback; };
         switch(from){
-        case KeySource::bus: return i<maxBuses?slotName(keyBusNames,"a bus"):juce::String("a bus");
-        case KeySource::returnTrack: return i<maxReturns?slotName(keyReturnNames,"a return"):juce::String("a return");
+        case KeySource::bus: return i<maxBuses?slotName(keyBusNames,locale::tr(locale::Id::plgABus)):locale::tr(locale::Id::plgABus);
+        case KeySource::returnTrack: return i<maxReturns?slotName(keyReturnNames,locale::tr(locale::Id::plgAReturn)):locale::tr(locale::Id::plgAReturn);
         case KeySource::trackPostFader:
         case KeySource::track: break;
         }
-        const auto track=i<trackNames.size()?trackNames[i]:"Track "+juce::String(i+1);
-        return from==KeySource::trackPostFader?track+" after its fader":track;
+        const auto track=i<trackNames.size()?trackNames[i]:say(locale::Id::plgTrackN,juce::String(i+1));
+        return from==KeySource::trackPostFader?say(locale::Id::plgAfterFader,track):track;
     }
     juce::StringArray trackNames;
     std::array<juce::String,maxBuses> keyBusNames{};
