@@ -3147,6 +3147,73 @@ static void saucerBayTests() {
     ui::applyPalette(ui::graphitePalette());
 }
 
+// Roswell Bench, the Limiter's face: the bars show what leaves the Limiter, and the door hangs at the ceiling.
+static void roswellLimiterTests() {
+    namespace skin = stock::roswellbench;
+    namespace id = stock::limiter;
+    check(skin::levelToY(0.0) < skin::levelToY(-12.0) && skin::levelToY(skin::floorDb) == skin::floorY, "a louder bar is taller");
+    check(skin::levelToY(-90.0) == skin::floorY && skin::levelToY(6.0) == skin::zeroY, "bars stay on the screen");
+    skin::History history;
+    history.push(0.5f, 3.0f);
+    check(history.level.back() == 0.5f && history.newestHeld() == 3.0f, "the newest column is on the right");
+    for (int i = 0; i < skin::columns; ++i) history.push(0.0f, 0.0f);
+    check(history == skin::History{}, "old columns leave on the left");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("limiter");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::LimiterEditor*>(standard.get()) != nullptr, "the Limiter's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::RoswellLimiterEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 4, "a knob each for Ceiling, Gain and Release, and a switch for True peak");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        const auto toggle = panel->truePeakButton().getBounds();
+        check(panel->getLocalBounds().contains(toggle) && toggle.getHeight() >= 18, "the True peak switch is inside the window");
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(toggle), "no knob covers the switch");
+    }
+    panel->truePeakButton().setToggleState(true, juce::sendNotificationSync);
+    check(getParam(*e, id::truePeak) == 1.0, "the switch turns True peak on");
+    setParam(*e, id::truePeak, 0); panel->refreshFromParameters();
+    check(!panel->truePeakButton().getToggleState(), "and follows automation");
+
+    setParam(*e, id::gain, 12); setParam(*e, id::ceiling, -6);
+    for (int tick = 0; tick < 30; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    checkNear(skin::peakDb(panel->bars().level.back()), -6.0, 0.3, "the newest bar is the level going out, at the ceiling");
+    check(panel->bars().newestHeld() > 4.0f, "and shows how much was held back");
+    for (int tick = 0; tick < skin::columns * skin::ticksPerColumn + 6; ++tick) panel->refreshFromParameters();
+    check(panel->bars() == skin::History{}, "the bars empty when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, 0.05 + 0.45 * std::abs(std::sin(tick * 0.11)), 1600), r = l; process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("limiter-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void saucerBayWindowTests() {
     namespace skin = stock::saucerbay;
     namespace id = stock::filter;
@@ -3860,6 +3927,7 @@ int main() {
     firstContactWindowTests();
     saucerBayTests();
     saucerBayWindowTests();
+    roswellLimiterTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

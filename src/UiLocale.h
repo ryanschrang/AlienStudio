@@ -292,6 +292,16 @@ enum class Id {
     orbitVoices,
     orbitTrip,
     orbitHint,
+    limiterDoor,
+    limiterHeld,
+    limiterGain,
+    limiterCeiling,
+    limiterRelease,
+    limiterTruePeak,
+    limiterTruePeakHint,
+    limiterSampleNote,
+    limiterTrueNote,
+    limiterFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -752,6 +762,16 @@ inline const char* english(Id id) {
         case Id::orbitVoices: return "Voices";
         case Id::orbitTrip: return "One trip round takes";
         case Id::orbitHint: return "The further out a craft flies, the later its voice sounds.";
+        case Id::limiterDoor: return "Hangar door";
+        case Id::limiterHeld: return "Held back";
+        case Id::limiterGain: return "Gain";
+        case Id::limiterCeiling: return "Ceiling";
+        case Id::limiterRelease: return "Release";
+        case Id::limiterTruePeak: return "True peak";
+        case Id::limiterTruePeakHint: return "Holds the ceiling between samples too. Use it for the last limiter before export.";
+        case Id::limiterSampleNote: return "Sample peaks stay under the ceiling.";
+        case Id::limiterTrueNote: return "The level between samples is held too.";
+        case Id::limiterFoot: return "Nothing gets above";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -991,6 +1011,16 @@ inline const char* spanish(Id id) {
         case Id::orbitVoices: return "Voces";
         case Id::orbitTrip: return "Una vuelta dura";
         case Id::orbitHint: return "Cuanto más lejos vuela una nave, más tarde suena su voz.";
+        case Id::limiterDoor: return "Puerta del hangar";
+        case Id::limiterHeld: return "Frenado";
+        case Id::limiterGain: return "Ganancia";
+        case Id::limiterCeiling: return "Techo";
+        case Id::limiterRelease: return "Relajación";
+        case Id::limiterTruePeak: return "Pico real";
+        case Id::limiterTruePeakHint: return "Frena también entre muestras. Úsalo en el último limitador antes de exportar.";
+        case Id::limiterSampleNote: return "Los picos de muestra quedan bajo el techo.";
+        case Id::limiterTrueNote: return "También frena el nivel entre muestras.";
+        case Id::limiterFoot: return "Nada pasa de";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
