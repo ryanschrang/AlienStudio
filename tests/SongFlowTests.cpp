@@ -285,6 +285,7 @@ int main(int argc,char** argv) {
     debristest::checks();
     beamskin::checks();
     synthskin::soundSkinChecks(alien::Waveform::pulse, "beacon");
+    synthskin::soundSkinChecks(alien::Waveform::unison, "formation");
     sampleBrowserChecks();
     windowLayoutChecks();
     restoredDetachedLayoutChecks();
