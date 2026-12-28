@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "WhisperTrapSkin.h"
 #include "ThreeMoonsSkin.h"
 #include "TreeLineSkin.h"
 #include "TractorSweepSkin.h"
@@ -1536,6 +1537,41 @@ private:
     int stale{};
 };
 
+// Whisper Trap for the De-Esser.
+class WhisperTrapEditor final : public DrawnEditor {
+public:
+    explicit WhisperTrapEditor(DeEsserEffect& e)
+        : DrawnEditor(e, [] { return whispertrap::colour(); }, "Whisper Trap", locale::Id::whisperCatch, locale::Id::whisperTame, locale::Id::whisperHeld) {
+        addFaceKnob(deesser::frequency, locale::Id::whisperFrequency, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::threshold, locale::Id::whisperThreshold, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::reduction, locale::Id::whisperReduction, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::mix, locale::Id::whisperMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+    float heldShown() const noexcept { return *std::max_element(held.begin(), held.end()); }
+private:
+    void paintArt(juce::Graphics& g) override { whispertrap::paint(g, setting(deesser::frequency), held[0]); }
+    locale::Id readoutName() const override { return locale::Id::whisperHeld; }
+    juce::String readoutValue() const override { return (held[0] < 0.05f ? juce::String("0.0") : "-" + juce::String(held[0], 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const float value : held) key.push_back(juce::roundToInt(value * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<DeEsserEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        bool moved = false;
+        for (std::size_t b = 0; b < held.size(); ++b) {
+            const float next = static_cast<float>(settle(held[b], now.fresh ? now.heldDb[b] : stale > patience ? 0.0 : held[b]));
+            moved = moved || next != held[b];
+            held[b] = next;
+        }
+        return moved;
+    }
+    std::array<float, 1> held{};
+    int stale{};
+};
 
 
 
@@ -3370,7 +3406,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
         return new FlangerEditor(static_cast<FlangerEffect&>(effect));
     }
-    if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
+    if (id == catalog[14].id) {
+        if (ui::stationFaces) return new WhisperTrapEditor(static_cast<DeEsserEffect&>(effect));
+        return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
+    }
     if (id == catalog[15].id) {
         if (ui::stationFaces) return new ThreeMoonsEditor(static_cast<MultibandEffect&>(effect));
         return new MultibandEditor(static_cast<MultibandEffect&>(effect));

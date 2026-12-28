@@ -514,6 +514,13 @@ enum class Id {
     moonsMix,
     moonsHeld,
     moonsCaption,
+    whisperCatch,
+    whisperTame,
+    whisperFrequency,
+    whisperThreshold,
+    whisperReduction,
+    whisperMix,
+    whisperHeld,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1521,6 +1528,13 @@ inline const char* english(Id id) {
         case Id::moonsMix: return "Mix";
         case Id::moonsHeld: return "Held back";
         case Id::moonsCaption: return "Splits at 250 Hz and 2.5 kHz";
+        case Id::whisperCatch: return "Catch";
+        case Id::whisperTame: return "Tame";
+        case Id::whisperFrequency: return "Frequency";
+        case Id::whisperThreshold: return "Threshold";
+        case Id::whisperReduction: return "Reduction";
+        case Id::whisperMix: return "Mix";
+        case Id::whisperHeld: return "Held back";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1982,6 +1996,13 @@ inline const char* spanish(Id id) {
         case Id::moonsMix: return "Mezcla";
         case Id::moonsHeld: return "Retenido";
         case Id::moonsCaption: return "Cortes en 250 Hz y 2,5 kHz";
+        case Id::whisperCatch: return "Atrapar";
+        case Id::whisperTame: return "Domar";
+        case Id::whisperFrequency: return "Frecuencia";
+        case Id::whisperThreshold: return "Umbral";
+        case Id::whisperReduction: return "Reducción";
+        case Id::whisperMix: return "Mezcla";
+        case Id::whisperHeld: return "Retenido";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
