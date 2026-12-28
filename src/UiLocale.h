@@ -436,6 +436,18 @@ enum class Id {
     forgeBoom,
     forgeMix,
     forgeOutput,
+    sweepListen,
+    sweepOut,
+    sweepAmount,
+    sweepReduction,
+    sweepMix,
+    sweepLearn,
+    sweepNoiseOnly,
+    sweepForget,
+    sweepNoise,
+    sweepKnown,
+    sweepNothing,
+    sweepLearning,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1365,6 +1377,18 @@ inline const char* english(Id id) {
         case Id::forgeBoom: return "Boom";
         case Id::forgeMix: return "Mix";
         case Id::forgeOutput: return "Output";
+        case Id::sweepListen: return "Listen";
+        case Id::sweepOut: return "Output";
+        case Id::sweepAmount: return "Amount";
+        case Id::sweepReduction: return "Reduction";
+        case Id::sweepMix: return "Mix";
+        case Id::sweepLearn: return "Learn";
+        case Id::sweepNoiseOnly: return "Noise only";
+        case Id::sweepForget: return "Forget";
+        case Id::sweepNoise: return "Noise";
+        case Id::sweepKnown: return "Learned noise";
+        case Id::sweepNothing: return "Press Learn on noise alone first";
+        case Id::sweepLearning: return "Learning: play only the noise";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1748,6 +1772,18 @@ inline const char* spanish(Id id) {
         case Id::forgeBoom: return "Boom";
         case Id::forgeMix: return "Mezcla";
         case Id::forgeOutput: return "Salida";
+        case Id::sweepListen: return "Escucha";
+        case Id::sweepOut: return "Salida";
+        case Id::sweepAmount: return "Cantidad";
+        case Id::sweepReduction: return "Reducción";
+        case Id::sweepMix: return "Mezcla";
+        case Id::sweepLearn: return "Aprender";
+        case Id::sweepNoiseOnly: return "Solo ruido";
+        case Id::sweepForget: return "Olvidar";
+        case Id::sweepNoise: return "Ruido";
+        case Id::sweepKnown: return "Ruido aprendido";
+        case Id::sweepNothing: return "Pulsa Aprender con solo ruido";
+        case Id::sweepLearning: return "Aprendiendo: reproduce solo el ruido";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

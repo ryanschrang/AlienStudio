@@ -21,6 +21,7 @@
 #include "MothershipPaSkin.h"
 #include "MeteorShowerSkin.h"
 #include "CraterForgeSkin.h"
+#include "RadioSweepSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1257,6 +1258,42 @@ private:
     int stale{};
 };
 
+// Radio Sweep for Denoise.
+class RadioSweepEditor final : public DrawnEditor {
+public:
+    explicit RadioSweepEditor(DenoiseEffect& e)
+        : DrawnEditor(e, [] { return radiosweep::teal(); }, "Radio Sweep", locale::Id::sweepListen, locale::Id::sweepOut, locale::Id::sweepNoise) {
+        addFaceKnob(denoise::amount, locale::Id::sweepAmount, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(denoise::reduction, locale::Id::sweepReduction, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(denoise::mix, locale::Id::sweepMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addSwitch(denoise::learn, locale::Id::sweepLearn);
+        addSwitch(denoise::noiseOnly, locale::Id::sweepNoiseOnly);
+        addAction(locale::Id::sweepForget, [this] { source().forgetNoise(); refreshFromParameters(); });
+        open();
+    }
+private:
+    DenoiseEffect& source() const { return static_cast<DenoiseEffect&>(effect); }
+    bool learning() const { return setting(denoise::learn) >= 0.5; }
+    bool known() const { return source().denoiser().hasProfile(); }
+    locale::Id state() const { return learning() ? locale::Id::sweepLearning : known() ? locale::Id::sweepKnown : locale::Id::sweepNothing; }
+    void paintArt(juce::Graphics& g) override {
+        radiosweep::paint(g, noise, known(), learning(), setting(denoise::amount), setting(denoise::reduction), locale::tr(state()));
+    }
+    locale::Id readoutName() const override { return locale::Id::sweepReduction; }
+    juce::String readoutValue() const override { return juce::String(setting(denoise::reduction), 0) + " dB"; }
+    juce::String footValue() const override { return locale::tr(state()); }
+    std::vector<double> settingsKey() const override {   // learning changes the noise without moving a setting
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(static_cast<double>(source().denoiser().profileVersion()));
+        key.push_back(known() ? 1.0 : 0.0);
+        return key;
+    }
+    void settingsChanged() override {
+        noise = known() ? radiosweep::floor(source().denoiser().profile()) : std::array<float, radiosweep::bars>{};
+        switches[2]->button.setEnabled(known() && !learning());
+    }
+    std::array<float, radiosweep::bars> noise{};
+};
 
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -3138,7 +3175,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new FirstContactEditor(static_cast<VocoderEffect&>(effect));
         return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     }
-    if (id == catalog[34].id) return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
+    if (id == catalog[34].id) {
+        if (ui::stationFaces) return new RadioSweepEditor(static_cast<DenoiseEffect&>(effect));
+        return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
+    }
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
