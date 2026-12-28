@@ -3592,6 +3592,7 @@ static void sheetTwoTests() {
         check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
     });
     drawnFaceTest<stock::ImpactEditor, stock::TransientEditor>("transient", "impact", 4, 0, [](stock::Effect&, stock::ImpactEditor&) {});
+    drawnFaceTest<stock::DopplerEditor, stock::FrequencyShifterEditor>("freqshift", "doppler", 4, 0, [](stock::Effect&, stock::DopplerEditor&) {});
 }
 
 static void roswellUtilityTests() {

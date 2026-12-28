@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "DopplerSkin.h"
 #include "ImpactSkin.h"
 #include "WhisperTrapSkin.h"
 #include "ThreeMoonsSkin.h"
@@ -1591,6 +1592,22 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(transient::attack), 1) + " dB"; }
 };
 
+// Doppler for the Frequency Shifter.
+class DopplerEditor final : public DrawnEditor {
+public:
+    explicit DopplerEditor(FrequencyShifterEffect& e)
+        : DrawnEditor(e, [] { return doppler::colour(); }, "Doppler", locale::Id::dopplerMove, locale::Id::dopplerBlend, locale::Id::dopplerShift) {
+        addFaceKnob(freqshift::shift, locale::Id::dopplerShift, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::fine, locale::Id::dopplerFine, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::spread, locale::Id::dopplerSpread, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::mix, locale::Id::dopplerMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { doppler::paint(g, setting(freqshift::shift) + setting(freqshift::fine)); }
+    locale::Id readoutName() const override { return locale::Id::dopplerShift; }
+    juce::String readoutValue() const override { return juce::String(setting(freqshift::shift) + setting(freqshift::fine), 1) + " Hz"; }
+};
 
 
 
@@ -3488,7 +3505,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));
         return new EchoEditor(static_cast<EchoEffect&>(effect));
     }
-    if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    if (id == catalog[31].id) {
+        if (ui::stationFaces) return new DopplerEditor(static_cast<FrequencyShifterEffect&>(effect));
+        return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    }
     if (id == catalog[32].id) {
         if (ui::stationFaces) return new OrbitDeckEditor(static_cast<LooperEffect&>(effect));
         return new LooperEditor(static_cast<LooperEffect&>(effect));

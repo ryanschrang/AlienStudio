@@ -528,6 +528,13 @@ enum class Id {
     impactMix,
     impactOutput,
     impactCaption,
+    dopplerMove,
+    dopplerBlend,
+    dopplerShift,
+    dopplerFine,
+    dopplerSpread,
+    dopplerMix,
+    dopplerCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1549,6 +1556,13 @@ inline const char* english(Id id) {
         case Id::impactMix: return "Mix";
         case Id::impactOutput: return "Output";
         case Id::impactCaption: return "An example hit, shaped";
+        case Id::dopplerMove: return "Move";
+        case Id::dopplerBlend: return "Blend";
+        case Id::dopplerShift: return "Shift";
+        case Id::dopplerFine: return "Fine";
+        case Id::dopplerSpread: return "Spread";
+        case Id::dopplerMix: return "Mix";
+        case Id::dopplerCaption: return "Every tone moves by the same Hz";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2024,6 +2038,13 @@ inline const char* spanish(Id id) {
         case Id::impactMix: return "Mezcla";
         case Id::impactOutput: return "Salida";
         case Id::impactCaption: return "Un golpe de ejemplo";
+        case Id::dopplerMove: return "Mover";
+        case Id::dopplerBlend: return "Mezcla";
+        case Id::dopplerShift: return "Despl.";
+        case Id::dopplerFine: return "Fino";
+        case Id::dopplerSpread: return "Apertura";
+        case Id::dopplerMix: return "Mezcla";
+        case Id::dopplerCaption: return "Cada tono se mueve los mismos Hz";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
