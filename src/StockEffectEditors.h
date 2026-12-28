@@ -10,6 +10,7 @@
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SaucerBayChorusSkin.h"
+#include "NightWatchSkin.h"
 #include "RoswellBenchSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
@@ -689,6 +690,77 @@ public:
 private:
     ReductionMeter meter;
     juce::Rectangle<int> noteArea;
+};
+
+// Night Watch for the Gate: the level coming in on a night camera, with lock lights that are green while it is open.
+class NightWatchGateEditor final : public StationEditor {
+public:
+    explicit NightWatchGateEditor(GateEffect& e) : StationEditor(e, [] { return nightwatch::night(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        shownThreshold = e.settings().thresholdDb;
+        finishSetup();
+    }
+    const nightwatch::History& screenHistory() const noexcept { return history; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    bool gateOpen() const noexcept { return open; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { nightwatch::paintStill(still, effect.getName()); });
+        nightwatch::paintLive(g, board, history, meter, open, shownThreshold);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 35.0f, 364.0f, 118.0f, 168.0f, 22.0f); placeKnob(4, 153.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        auto& source = static_cast<GateEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto nextHistory = history;
+        auto nextMeter = meter;
+        bool nextOpen = open;
+        if (now.fresh) {
+            nextOpen = now.input > 0.0f && std::abs(now.attenuationDb) < nightwatch::openBelowDb;
+            nextHistory.push(now.input, nextOpen);
+        } else if (stale > 3) {   // no sound is running, not just a tick between two blocks
+            nextOpen = false;
+            nextHistory.push(0.0f, false);
+        }
+        const std::array<float, 2> heard{now.fresh ? now.input : 0.0f, now.fresh ? now.output : 0.0f};
+        for (std::size_t side = 0; side < 2; ++side) {
+            nextMeter[side] = std::max(heard[side], meter[side] * 0.86f);
+            if (nextMeter[side] < 0.001f) nextMeter[side] = 0.0f;
+        }
+        const double threshold = source.settings().thresholdDb;
+        if (!(nextHistory == history) || threshold != shownThreshold) redraw(nightwatch::display);
+        if (nextMeter != meter || threshold != shownThreshold) redraw(nightwatch::meterScreen);
+        if (nextOpen != open) { redraw(nightwatch::display); redraw(nightwatch::stateReadout); }
+        if (threshold != shownThreshold) redraw(nightwatch::footArea);
+        history = nextHistory; meter = nextMeter; open = nextOpen; shownThreshold = threshold;
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 5> knobNames{{{gate::threshold, locale::Id::gateThreshold},
+                                                                                  {gate::range, locale::Id::gateRange},
+                                                                                  {gate::attack, locale::Id::gateAttack},
+                                                                                  {gate::hold, locale::Id::gateHold},
+                                                                                  {gate::release, locale::Id::gateRelease}}};
+    nightwatch::History history;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    double shownThreshold{};
+    int stale{};
+    bool open{};
 };
 
 // ---- Saturator ---------------------------------------------------------------------
@@ -2440,7 +2512,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new FilterEditor(static_cast<FilterEffect&>(effect));
     }
     if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
-    if (id == catalog[7].id) return new GateEditor(static_cast<GateEffect&>(effect));
+    if (id == catalog[7].id) {
+        if (ui::stationFaces) return new NightWatchGateEditor(static_cast<GateEffect&>(effect));
+        return new GateEditor(static_cast<GateEffect&>(effect));
+    }
     if (id == catalog[8].id) {
         if (ui::stationFaces) return new SaucerBayChorusEditor(static_cast<ChorusEffect&>(effect));
         return new ChorusEditor(static_cast<ChorusEffect&>(effect));

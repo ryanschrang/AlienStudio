@@ -3214,6 +3214,73 @@ static void roswellLimiterTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void nightWatchGateTests() {
+    namespace skin = stock::nightwatch;
+    namespace id = stock::gate;
+    check(skin::litSegments(-200.0) == 0 && skin::litSegments(0.0) == skin::segments && skin::litSegments(-40.0) < skin::litSegments(-10.0),
+          "a louder level lights more of its meter");
+    check(skin::levelToY(0.0) == skin::topY && skin::levelToY(-200.0) == skin::floorY, "the screen runs from silence to full scale");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("gate");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::GateEditor*>(standard.get()) != nullptr, "the Gate's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::NightWatchGateEditor*>(editor.get());
+    check(panel != nullptr, "Night Watch opens for the Gate when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 5 && e->getParameters().size() == 5, "a knob for each of the Gate's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    const auto run = [&](double amplitude) {
+        for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, amplitude, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    };
+    setParam(*e, id::threshold, -30);
+    run(0.5);
+    check(panel->gateOpen() && panel->screenHistory().open.back() && panel->meters()[0] > 0.4f && panel->meters()[1] > 0.4f,
+          "a loud sound opens the gate and comes out");
+    {
+        panel->setSize(1200, 720);
+        const auto picture = panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f);
+        const auto lamp = picture.getPixelAt(1000, 584);   // the bottom lock light of the meter for the level coming in
+        check(lamp.getGreen() > 150, "and the meter for it is drawn");
+    }
+    run(0.002);
+    check(!panel->gateOpen() && !panel->screenHistory().open.back() && panel->screenHistory().level.back() > 0.0f,
+          "a sound under the threshold shuts it and is still drawn");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(!panel->gateOpen() && panel->meters()[0] == 0.0f && panel->screenHistory().level.back() == 0.0f, "the screen empties when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, (tick / 12) % 2 == 0 ? 0.05 + 0.4 * (tick % 12) / 12.0 : 0.004, 1600), r = l;
+                process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("night-watch-gate-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -3993,6 +4060,7 @@ int main() {
     saucerBayWindowTests();
     roswellLimiterTests();
     roswellUtilityTests();
+    nightWatchGateTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();
