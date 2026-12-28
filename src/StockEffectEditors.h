@@ -67,7 +67,10 @@ public:
     static constexpr int headerHeight = 46, margin = 18;
     EffectEditor(Effect& e, juce::Colour accentColour, int width, int height)
         : juce::AudioProcessorEditor(e), effect(e), accent(accentColour), desiredWidth(width), desiredHeight(height) {}
-    ~EffectEditor() override { stopTimer(); }
+    ~EffectEditor() override {
+        stopTimer();
+        processor.editorBeingDeleted(this);   // or the processor keeps a dead editor and never makes another
+    }
     void paint(juce::Graphics& g) override {
         using namespace ui::colours;
         g.fillAll(surface);

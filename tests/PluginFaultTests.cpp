@@ -80,7 +80,7 @@ public:
         if (!plan->realEditor) return nullptr;
         struct Editor final : juce::AudioProcessorEditor {
             Editor(juce::AudioProcessor& p, int& count) : juce::AudioProcessorEditor(p), alive(count) { ++alive; setSize(420, 240); }
-            ~Editor() override { --alive; }
+            ~Editor() override { processor.editorBeingDeleted(this); --alive; }
             int& alive;
         };
         return new Editor(*this, plan->editorsAlive);
