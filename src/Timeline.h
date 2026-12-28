@@ -331,9 +331,8 @@ struct Region {
     WarpMode warpMode{WarpMode::pitchPreserving};
     int transpose{}, detune{}; // semitones and cents
     bool liveRepitch() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
-    // Live Stretch plays forward and untransposed only (the stretcher reads the source ahead of the playhead); a stretch
-    // region that is reversed or transposed falls back to the cached pitch-preserving warp, so it still plays.
-    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty() && !reversed; }
+    // Live Stretch reads the source ahead of the playhead; a reversed region is read through a mirrored source (LiveStretch.h).
+    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty(); }
     // Read from the source in the audio callback (either way) instead of from a worker's cache.
     bool liveWarp() const noexcept { return liveRepitch() || liveStretch(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
