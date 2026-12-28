@@ -1733,7 +1733,7 @@ public:
         help.setText(tr(routingShown ? (sidechainsShown ? Id::mixHelpSidechains
                                         : routingGraph.showsSends() ? Id::mixHelpSends : Id::mixHelpOutputs)
                                      : routingToggled ? Id::mixHelpStrips : Id::mixHelp), juce::dontSendNotification);
-        if (routingToggled) help.setTooltip(help.getText());
+        help.setTooltip(help.getText());   // a narrow panel clips the line
     }
     TrackSidechainView& trackSidechainView() { return sidechainGraph; }
     bool chooseSend(int track, int r, double level) {
