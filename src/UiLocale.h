@@ -496,6 +496,12 @@ enum class Id {
     tractorSlope24,
     tractorSine,
     tractorTriangle,
+    treePush,
+    treeOut,
+    treeDrive,
+    treeCeiling,
+    treeMix,
+    treeOutput,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1485,6 +1491,12 @@ inline const char* english(Id id) {
         case Id::tractorSlope24: return "24 dB/oct";
         case Id::tractorSine: return "Sine";
         case Id::tractorTriangle: return "Triangle";
+        case Id::treePush: return "Push";
+        case Id::treeOut: return "Output";
+        case Id::treeDrive: return "Drive";
+        case Id::treeCeiling: return "Ceiling";
+        case Id::treeMix: return "Mix";
+        case Id::treeOutput: return "Output";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1928,6 +1940,12 @@ inline const char* spanish(Id id) {
         case Id::tractorSlope24: return "24 dB/oct";
         case Id::tractorSine: return "Senoidal";
         case Id::tractorTriangle: return "Triangular";
+        case Id::treePush: return "Empuje";
+        case Id::treeOut: return "Salida";
+        case Id::treeDrive: return "Saturación";
+        case Id::treeCeiling: return "Techo";
+        case Id::treeMix: return "Mezcla";
+        case Id::treeOutput: return "Salida";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

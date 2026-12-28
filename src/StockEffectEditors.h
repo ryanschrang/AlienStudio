@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "TreeLineSkin.h"
 #include "TractorSweepSkin.h"
 #include "JetWakeSkin.h"
 #include "PhaseRingsSkin.h"
@@ -1477,6 +1478,22 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(autofilter::cutoff) >= 1000.0 ? setting(autofilter::cutoff) / 1000.0 : setting(autofilter::cutoff), setting(autofilter::cutoff) >= 1000.0 ? 2 : 0) + (setting(autofilter::cutoff) >= 1000.0 ? " kHz" : " Hz"); }
 };
 
+// Tree Line for the Soft Clipper.
+class TreeLineEditor final : public DrawnEditor {
+public:
+    explicit TreeLineEditor(SoftClipEffect& e)
+        : DrawnEditor(e, [] { return treeline::colour(); }, "Tree Line", locale::Id::treePush, locale::Id::treeOut, locale::Id::treeCeiling) {
+        addFaceKnob(softclip::drive, locale::Id::treeDrive, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::ceiling, locale::Id::treeCeiling, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::mix, locale::Id::treeMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::output, locale::Id::treeOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { treeline::paint(g, setting(softclip::drive), setting(softclip::ceiling)); }
+    locale::Id readoutName() const override { return locale::Id::treeCeiling; }
+    juce::String readoutValue() const override { return juce::String(setting(softclip::ceiling), 1) + " dB"; }
+};
 
 
 
@@ -3337,7 +3354,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new NightWatchRingEditor(static_cast<RingModEffect&>(effect));
         return new RingModEditor(static_cast<RingModEffect&>(effect));
     }
-    if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    if (id == catalog[23].id) {
+        if (ui::stationFaces) return new TreeLineEditor(static_cast<SoftClipEffect&>(effect));
+        return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    }
     if (id == catalog[24].id) {
         if (ui::stationFaces) return new GoldenRecordEditor(static_cast<VinylEffect&>(effect));
         return new VinylEditor(static_cast<VinylEffect&>(effect));
