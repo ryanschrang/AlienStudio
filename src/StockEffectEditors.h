@@ -20,6 +20,7 @@
 #include "LandingLockSkin.h"
 #include "MothershipPaSkin.h"
 #include "MeteorShowerSkin.h"
+#include "CraterForgeSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -986,6 +987,12 @@ protected:
         switches.back()->choiceNames = std::move(names);
         for (const auto name : switches.back()->choiceNames) switches.back()->choices.add(locale::tr(name));
     }
+    // A button that does something once.
+    void addAction(locale::Id name, std::function<void()> act) {
+        auto& s = newSwitch();
+        s.name = name;
+        s.button.onClick = std::move(act);
+    }
     // Call once, after the knobs and switches.
     void open() {
         speak();
@@ -1210,6 +1217,47 @@ private:
     locale::Id readoutName() const override { return locale::Id::meteorEach; }
     juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(graindelay::size))) + " ms"; }
 };
+
+// Crater Forge for the Drum Bus.
+class CraterForgeEditor final : public DrawnEditor {
+public:
+    explicit CraterForgeEditor(DrumBusEffect& e)
+        : DrawnEditor(e, [] { return craterforge::red(); }, "Crater Forge", locale::Id::forgeHit, locale::Id::forgeLow, locale::Id::forgeRings) {
+        const auto left = [](int column, int row) { return juce::Rectangle<float>(34.0f + 124.0f * static_cast<float>(column), 142.0f + 164.0f * static_cast<float>(row), 114.0f, 152.0f); };
+        const auto right = [&](int column, int row) { return left(column, row).translated(894.0f, 0.0f); };
+        addFaceKnob(drumbus::drive, locale::Id::forgeDrive, left(0, 0)); addFaceKnob(drumbus::crunch, locale::Id::forgeCrunch, left(1, 0));
+        addFaceKnob(drumbus::threshold, locale::Id::forgeThreshold, left(0, 1)); addFaceKnob(drumbus::ratio, locale::Id::forgeRatio, left(1, 1));
+        addFaceKnob(drumbus::attack, locale::Id::forgeAttack, left(0, 2)); addFaceKnob(drumbus::release, locale::Id::forgeRelease, left(1, 2));
+        addFaceKnob(drumbus::transients, locale::Id::forgeTransients, right(0, 0)); addFaceKnob(drumbus::boomHz, locale::Id::forgeBoomHz, right(1, 0));
+        addFaceKnob(drumbus::boomDb, locale::Id::forgeBoom, right(0, 1)); addFaceKnob(drumbus::mix, locale::Id::forgeMix, right(1, 1));
+        addFaceKnob(drumbus::output, locale::Id::forgeOutput, right(0, 2));
+        open();
+    }
+    float heldShown() const noexcept { return held; }
+private:
+    void paintArt(juce::Graphics& g) override {
+        craterforge::paint(g, setting(drumbus::boomHz), setting(drumbus::boomDb), setting(drumbus::drive), held);
+    }
+    locale::Id readoutName() const override { return locale::Id::forgeRings; }
+    juce::String readoutValue() const override { return "-" + juce::String(held, 1) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(juce::roundToInt(held * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<DrumBusEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        const float next = static_cast<float>(settle(held, now.fresh ? now.heldDb : stale > patience ? 0.0 : held));
+        const bool moved = next != held;
+        held = next;
+        return moved;
+    }
+    float held{};
+    int stale{};
+};
+
+
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3076,7 +3124,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new MeteorShowerEditor(static_cast<GrainDelayEffect&>(effect));
         return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     }
-    if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
+    if (id == catalog[29].id) {
+        if (ui::stationFaces) return new CraterForgeEditor(static_cast<DrumBusEffect&>(effect));
+        return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
+    }
     if (id == catalog[30].id) {
         if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));
         return new EchoEditor(static_cast<EchoEffect&>(effect));

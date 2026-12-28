@@ -1622,6 +1622,14 @@ public:
         if (!prepared || buffer.getNumChannels() < 2) return;
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        heldBack.store(static_cast<float>(engine.heldBackDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
+    }
+    // The gain held back after the last block, for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { float heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {heldBack.load(std::memory_order_relaxed), fresh};
     }
     dsp::DrumBus::Settings settings() const noexcept {
         return {drive->get(), crunch->get(), threshold->get(), ratio->get(),
@@ -1650,6 +1658,8 @@ private:
     }
     juce::AudioParameterFloat *drive{}, *crunch{}, *threshold{}, *ratio{}, *attack{}, *release{},
         *transients{}, *boomHz{}, *boomDb{}, *mix{}, *output{};
+    std::atomic<float> heldBack{0.0f};
+    std::atomic<bool> heard{false};
     dsp::DrumBus engine;
 };
 

@@ -422,6 +422,20 @@ enum class Id {
     meteorCaption,
     meteorEach,
     meteorShower,
+    forgeHit,
+    forgeLow,
+    forgeRings,
+    forgeDrive,
+    forgeCrunch,
+    forgeThreshold,
+    forgeRatio,
+    forgeAttack,
+    forgeRelease,
+    forgeTransients,
+    forgeBoomHz,
+    forgeBoom,
+    forgeMix,
+    forgeOutput,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1337,6 +1351,20 @@ inline const char* english(Id id) {
         case Id::meteorCaption: return "Longer streaks are bigger grains";
         case Id::meteorEach: return "Grain size";
         case Id::meteorShower: return "Shower";
+        case Id::forgeHit: return "Hit";
+        case Id::forgeLow: return "Low end";
+        case Id::forgeRings: return "Held back";
+        case Id::forgeDrive: return "Drive";
+        case Id::forgeCrunch: return "Crunch";
+        case Id::forgeThreshold: return "Thresh";
+        case Id::forgeRatio: return "Ratio";
+        case Id::forgeAttack: return "Attack";
+        case Id::forgeRelease: return "Release";
+        case Id::forgeTransients: return "Snap";
+        case Id::forgeBoomHz: return "Boom Hz";
+        case Id::forgeBoom: return "Boom";
+        case Id::forgeMix: return "Mix";
+        case Id::forgeOutput: return "Output";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1706,6 +1734,20 @@ inline const char* spanish(Id id) {
         case Id::meteorCaption: return "Los trazos largos son granos grandes";
         case Id::meteorEach: return "Tamaño del grano";
         case Id::meteorShower: return "Lluvia";
+        case Id::forgeHit: return "Golpe";
+        case Id::forgeLow: return "Graves";
+        case Id::forgeRings: return "Retenido";
+        case Id::forgeDrive: return "Saturación";
+        case Id::forgeCrunch: return "Crunch";
+        case Id::forgeThreshold: return "Umbral";
+        case Id::forgeRatio: return "Razón";
+        case Id::forgeAttack: return "Ataque";
+        case Id::forgeRelease: return "Relajar";
+        case Id::forgeTransients: return "Pegada";
+        case Id::forgeBoomHz: return "Boom Hz";
+        case Id::forgeBoom: return "Boom";
+        case Id::forgeMix: return "Mezcla";
+        case Id::forgeOutput: return "Salida";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
