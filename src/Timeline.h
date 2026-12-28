@@ -333,12 +333,12 @@ struct Region {
     bool liveRepitch() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
     // Live Stretch plays forward and untransposed only (the stretcher reads the source ahead of the playhead); a stretch
     // region that is reversed or transposed falls back to the cached pitch-preserving warp, so it still plays.
-    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty() && !reversed && !pitchShifted(); }
+    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty() && !reversed; }
     // Read from the source in the audio callback (either way) instead of from a worker's cache.
     bool liveWarp() const noexcept { return liveRepitch() || liveStretch(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
     // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
-    bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && !liveWarp()); }
+    bool needsWarpCache() const noexcept { return (pitchShifted() && !liveStretch()) || (!warp.empty() && !liveWarp()); }   // a live stretcher shifts pitch itself
     bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || liveRepitch(); }
     bool muted{};
     // Set on the playback snapshot, never saved: an ARA plug-in renders this region, so the engine's own player leaves it
