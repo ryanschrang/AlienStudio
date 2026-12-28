@@ -1330,7 +1330,7 @@ public:
             g.addTransform(board.transform());
             for (int l = 0; l < 4; ++l) orbitdeck::paintLane(g, l, lanes[static_cast<std::size_t>(l)]);
         }
-        station::paintWords(g, board, "Orbit Deck", orbitdeck::lane(0), locale::tr(locale::Id::deckFoot), {}, {});
+        station::paintWords(g, board, "Orbit Deck", orbitdeck::lane(0), locale::tr(locale::Id::deckFoot), {}, locale::tr(locale::Id::stationStockEffect));
     }
     void resized() override {
         board = station::Board::fit(getLocalBounds());
