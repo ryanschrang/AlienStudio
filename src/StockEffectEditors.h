@@ -1241,7 +1241,7 @@ private:
         craterforge::paint(g, setting(drumbus::boomHz), setting(drumbus::boomDb), setting(drumbus::drive), held);
     }
     locale::Id readoutName() const override { return locale::Id::forgeRings; }
-    juce::String readoutValue() const override { return "-" + juce::String(held, 1) + " dB"; }
+    juce::String readoutValue() const override { return (held < 0.05f ? juce::String("0.0") : "-" + juce::String(held, 1)) + " dB"; }
     std::vector<double> settingsKey() const override {
         auto key = DrawnEditor::settingsKey();
         key.push_back(juce::roundToInt(held * 10.0f));
@@ -1292,6 +1292,7 @@ private:
     void settingsChanged() override {
         noise = known() ? radiosweep::floor(source().denoiser().profile()) : std::array<float, radiosweep::bars>{};
         switches[2]->button.setEnabled(known() && !learning());
+        switches[2]->button.setAlpha(switches[2]->button.isEnabled() ? 1.0f : 0.45f);
     }
     std::array<float, radiosweep::bars> noise{};
 };

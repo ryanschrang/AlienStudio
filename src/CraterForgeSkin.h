@@ -23,7 +23,7 @@ inline void paint(juce::Graphics& g, double boomHz, double boomDb, double drive,
         g.drawEllipse(juce::Rectangle<float>(w, w * 0.28f).withCentre({600.0f, 420.0f}), 2.4f);
     }
     station::write(g, "BOOM  " + juce::String(juce::roundToInt(boomHz)) + " Hz", {330.0f, 494.0f, 540.0f, 24.0f}, 18.0f, ui::colours::text, juce::Justification::centred, true);
-    station::write(g, station::capitals(locale::tr(locale::Id::forgeRings)) + "  -" + juce::String(heldDb, 1) + " dB", {330.0f, 524.0f, 540.0f, 24.0f}, 16.0f, red(),
+    station::write(g, station::capitals(locale::tr(locale::Id::forgeRings)) + (heldDb < 0.05f ? juce::String("  0.0") : "  -" + juce::String(heldDb, 1)) + " dB", {330.0f, 524.0f, 540.0f, 24.0f}, 16.0f, red(),
                    juce::Justification::centred, true);
 }
 
