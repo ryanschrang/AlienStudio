@@ -3163,11 +3163,11 @@ static void roswellLimiterTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("limiter");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::LimiterEditor*>(standard.get()) != nullptr, "the Limiter's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::RoswellLimiterEditor*>(editor.get());
     check(panel != nullptr, "Roswell Bench opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3225,11 +3225,11 @@ static void nightWatchGateTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("gate");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::GateEditor*>(standard.get()) != nullptr, "the Gate's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::NightWatchGateEditor*>(editor.get());
     check(panel != nullptr, "Night Watch opens for the Gate when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3287,11 +3287,11 @@ static void nightWatchRingTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("ringmod");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::RingModEditor*>(standard.get()) != nullptr, "the Ring Modulator's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::NightWatchRingEditor*>(editor.get());
     check(panel != nullptr, "Night Watch opens for the Ring Modulator when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3344,11 +3344,11 @@ static void timberlineTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("saturator");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::SaturatorEditor*>(standard.get()) != nullptr, "the Saturator's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::TimberlineEditor*>(editor.get());
     check(panel != nullptr, "Timberline opens for the Saturator when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3408,11 +3408,11 @@ static void cryptidCamTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("beatrepeat");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::BeatRepeatEditor*>(standard.get()) != nullptr, "Beat Repeat's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::CryptidCamEditor*>(editor.get());
     check(panel != nullptr, "Cryptid Cam opens for Beat Repeat when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3462,11 +3462,11 @@ static void drawnFaceTest(const char* effectId, const char* snapshot, std::size_
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make(effectId);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<Standard*>(standard.get()) != nullptr, std::string(effectId) + ": the standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<Face*>(editor.get());
     check(panel != nullptr, std::string(effectId) + ": its face opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3607,11 +3607,11 @@ static void roswellUtilityTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("utility");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::UtilityEditor*>(standard.get()) != nullptr, "the Utility's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::RoswellUtilityEditor*>(editor.get());
     check(panel != nullptr, "Roswell Bench opens for the Utility when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }

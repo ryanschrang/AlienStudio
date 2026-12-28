@@ -1221,7 +1221,7 @@ static void fieldStationFaces() {
     };
     {
         Loopback loop(1000); auto e = external(loop, -1, -1);
-        std::unique_ptr<juce::AudioProcessorEditor> made(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> made(e->createEditorAndMakeActive());
         auto* face = dynamic_cast<stock::UmbilicalEditor*>(made.get());
         check(face != nullptr, "the External Audio Effect opens as Umbilical");
         if (face != nullptr) {
@@ -1242,7 +1242,7 @@ static void fieldStationFaces() {
     }
     {
         Loopback loop(1000); auto d = instrumentDevice(loop);
-        std::unique_ptr<juce::AudioProcessorEditor> made(d->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> made(d->createEditorAndMakeActive());
         auto* face = dynamic_cast<stock::RemoteCraftEditor*>(made.get());
         check(face != nullptr, "the External Instrument opens as Remote Craft");
         if (face != nullptr) {
