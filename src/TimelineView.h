@@ -2853,7 +2853,7 @@ private:
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
             const auto mode = id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : timeline::WarpMode::texture;
-            return shownItem(source.audio != nullptr && !r->reversed && !r->pitchShifted(), r->liveStretch() && r->warpMode == mode);
+            return shownItem(source.audio != nullptr && !r->reversed, r->liveStretch() && r->warpMode == mode);
         }
         case cmdAddWarp: return when(audioClip && t.clicked, audioClip && !r->warp.empty());   // "here" is where the pointer was
         case cmdRemoveWarp: return when(audioClip && t.clicked, audioClip && t.warp > 0 && t.warp + 1 < static_cast<int>(r->warp.size()));
