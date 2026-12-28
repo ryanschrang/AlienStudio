@@ -1117,8 +1117,20 @@ public:
     void reset() override { engine.reset(); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
-        if (prepared && buffer.getNumChannels() >= 2)
-            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        const float* left = buffer.getReadPointer(0);
+        const float* right = buffer.getReadPointer(1);
+        raise(leftPeak, blockPeak(left, left, buffer.getNumSamples()));
+        raise(rightPeak, blockPeak(right, right, buffer.getNumSamples()));
+        heard.store(true, std::memory_order_release);
+    }
+    // The highest peak (linear) leaving on each side since the last call, for the Field Station window.
+    // Not fresh: no block has run since then.
+    struct Activity { float left{}, right{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {leftPeak.exchange(0.0f, std::memory_order_relaxed), rightPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
     }
     dsp::Utility::Settings settings() const noexcept {
         return {gain->get(), balance->get(), width->get(), mono->getValue() >= 0.5f, invertLeft->getValue() >= 0.5f,
@@ -1139,6 +1151,8 @@ private:
     }
     juce::AudioParameterFloat *gain{}, *balance{}, *width{};
     juce::RangedAudioParameter *mono{}, *invertLeft{}, *invertRight{};
+    std::atomic<float> leftPeak{0.0f}, rightPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Utility engine;
 };
 

@@ -3214,6 +3214,70 @@ static void roswellLimiterTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void roswellUtilityTests() {
+    namespace skin = stock::roswellbench::utility_bench;
+    namespace id = stock::utility;
+    check(skin::litSegments(0.0f) == 0 && skin::litSegments(1.0f) == skin::segments && skin::litSegments(0.25f) < skin::litSegments(0.5f),
+          "a louder side lights more of its meter");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("utility");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::UtilityEditor*>(standard.get()) != nullptr, "the Utility's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::RoswellUtilityEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens for the Utility when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 6, "knobs for Gain, Balance and Width, switches for the other three");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto button = panel->switchButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, "each switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+            for (std::size_t j = 0; j < i; ++j) check(!panel->switchButton(j).getBounds().intersects(button), "no switch covers another");
+        }
+    }
+    const std::array<const char*, 3> ids{id::invertLeft, id::invertRight, id::mono};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        panel->switchButton(i).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(*e, ids[i]) == 1.0, "each switch turns its setting on");
+        setParam(*e, ids[i], 0); panel->refreshFromParameters();
+        check(!panel->switchButton(i).getToggleState(), "and follows automation");
+    }
+    setParam(*e, id::balance, 1);
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    check(panel->meters()[1] > 0.3f && panel->meters()[0] < 0.05f, "with the balance hard right only the right meter moves");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(panel->meters()[0] == 0.0f && panel->meters()[1] == 0.0f, "the meters fall when no sound arrives");
+    setParam(*e, id::balance, 0);
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 6; ++tick) { auto l = sine(1000, 0.5, 1600), r = sine(1000, 0.2, 1600); process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("utility-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void saucerBayWindowTests() {
     namespace skin = stock::saucerbay;
     namespace id = stock::filter;
@@ -3928,6 +3992,7 @@ int main() {
     saucerBayTests();
     saucerBayWindowTests();
     roswellLimiterTests();
+    roswellUtilityTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();
