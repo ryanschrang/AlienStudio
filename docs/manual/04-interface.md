@@ -171,6 +171,7 @@ The **Appearance** settings change how Alien Studio looks and responds. The sett
   - **Pulse sounds: Beacon.** A signal lamp over a row of pulses, lit for as long as each pulse is high. The fainter pulses are as narrow as **PWM depth** takes it. **Width**, **PWM depth** and **PWM rate** are on the left.
   - **Unison sounds: Formation.** Seven craft for the seven detuned voices, over their seven waves. The fleet spreads as **Detune** goes up.
   - **Two-operator FM sounds: Binary Pulsar.** A small star shakes a big one, with rings as wide as **Index**, over the wave the two make with the current **Ratio** and Index. **Ratio**, **Index** and **FM decay** are on the left.
+  - **Additive sounds: Monolith Array.** Eight standing stones, one for each harmonic; drag a stone to set its level. **Harmonic fade** is on the left. The drawing showed sixteen stones; the synth has eight harmonics.
 - **Language** sets the language of the user interface, English or Español.
 - An option to colour tracks automatically when you rename them (see Section 8.7).
 - **Note colours** gives each note name its own colour on MIDI note blocks; **Default note colours** puts them back (see Section 6.3).
