@@ -105,15 +105,6 @@ inline std::vector<int> filter(const std::vector<Preset>& presets, const juce::S
     return rows;
 }
 
-namespace detail {
-struct PresetSetter final : juce::ExtensionsVisitor {
-    explicit PresetSetter(const juce::MemoryBlock& data) : data(data) {}
-    void visitVST3Client(const VST3Client& client) override { vst3 = true; accepted = client.setPreset(data); }
-    const juce::MemoryBlock& data;
-    bool vst3{}, accepted{};
-};
-}
-
 // Loads `preset` into `plugin`. Empty on success, otherwise why not. Plugin code: guard it.
 inline juce::String load(juce::AudioProcessor& plugin, const Preset& preset) {
     if (preset.isProgram()) {
@@ -127,10 +118,9 @@ inline juce::String load(juce::AudioProcessor& plugin, const Preset& preset) {
     if (!preset.file.loadFileAsData(data) || data.isEmpty()) return "\"" + preset.file.getFileName() + "\" could not be read.";
     auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin);
     if (instance == nullptr) return "Only VST3 plugins load .vstpreset files.";
-    detail::PresetSetter setter(data);
-    instance->getExtensions(setter);
-    if (!setter.vst3) return "Only VST3 plugins load .vstpreset files.";
-    if (!setter.accepted) return plugin.getName() + " did not accept \"" + preset.name + "\". It may be for another plugin.";
+    auto* vst3 = instance->getVST3Client();
+    if (vst3 == nullptr) return "Only VST3 plugins load .vstpreset files.";
+    if (!vst3->setPreset(data)) return plugin.getName() + " did not accept \"" + preset.name + "\". It may be for another plugin.";
     return {};
 }
 } // namespace alien::plugin_presets

@@ -8,7 +8,7 @@ set(ALIEN_SESSION_TRACKS 32 CACHE STRING "Compiled Session track capacity (16-64
 set(ALIEN_SESSION_SCENES 128 CACHE STRING "Compiled Session scene capacity (32-256; default 128)")
 add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_MAX_SESSION_SCENES=${ALIEN_SESSION_SCENES})
 include(FetchContent)
-FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
+FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 9.0.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 # CLAP (MIT, header-only): the C headers the CLAP host and the test CLAP plugin are written against (PARITY-38).
 FetchContent_Declare(Clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.7 GIT_SHALLOW TRUE)

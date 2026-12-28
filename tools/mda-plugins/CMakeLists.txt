@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
+    GIT_TAG 9.0.7 GIT_SHALLOW TRUE)
 FetchContent_Declare(Mda
     GIT_REPOSITORY https://github.com/hollance/mda-plugins-juce.git
     GIT_TAG 552702479a9eac534f3abbf6e878a5eab473e0cb)

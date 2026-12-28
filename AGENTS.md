@@ -1,6 +1,6 @@
 # Alien Studio coding agent instructions
 
-Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 with JUCE 8 and CMake.
+Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 with JUCE 9 and CMake.
 
 ## Multi-agent coordination
 - Before starting a workstream, load `.agents/skills/cross-agent-coordination/SKILL.md` (also symlinked under `.claude/skills/` and `.opencode/skills/`).
