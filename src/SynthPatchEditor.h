@@ -2,6 +2,7 @@
 #include "BeaconSkin.h"
 #include "BinaryPulsarSkin.h"
 #include "CropCircleSkin.h"
+#include "SaucerDrumSkin.h"
 #include "CropLineSkin.h"
 #include "MonolithSkin.h"
 #include "FormationSkin.h"
@@ -309,6 +310,7 @@ private:
             case Waveform::fm: return std::make_unique<binarypulsar::Page>();
             case Waveform::additive: return std::make_unique<monolith::Page>();
             case Waveform::string: return std::make_unique<cropline::Page>(patch.stringBow != 0);
+            case Waveform::drum: return std::make_unique<saucerdrum::Page>();
             default: return nullptr;
         }
     }
@@ -323,6 +325,7 @@ private:
             case Waveform::fm: return std::make_unique<mothership::Page>("TWO-OPERATOR FM");
             case Waveform::additive: return std::make_unique<mothership::Page>("ADDITIVE");
             case Waveform::string: return std::make_unique<mothership::Page>("STRING");
+            case Waveform::drum: return std::make_unique<mothership::Page>("DRUM");
             default: return nullptr;
         }
     }

@@ -173,6 +173,7 @@ The **Appearance** settings change how Alien Studio looks and responds. The sett
   - **Two-operator FM sounds: Binary Pulsar.** A small star shakes a big one, with rings as wide as **Index**, over the wave the two make with the current **Ratio** and Index. **Ratio**, **Index** and **FM decay** are on the left.
   - **Additive sounds: Monolith Array.** Eight standing stones, one for each harmonic; drag a stone to set its level. **Harmonic fade** is on the left. The drawing showed sixteen stones; the synth has eight harmonics.
   - **String sounds: Crop Line.** A string between two posts in a field. A plucked string is lifted where **Pluck position** says, with **Stiffness**, **Ring time** and **Hardness** beside it; a bowed string has **Bow pressure** and **Bow speed** instead.
+  - **Drum sounds: Saucer Skin.** The hull of a saucer is the drum head, and the trace under it fades as long as **Decay** says. **Drive** and **Bit crush** are on the left.
 - **Language** sets the language of the user interface, English or Español.
 - An option to colour tracks automatically when you rename them (see Section 8.7).
 - **Note colours** gives each note name its own colour on MIDI note blocks; **Default note colours** puts them back (see Section 6.3).

@@ -289,6 +289,7 @@ int main(int argc,char** argv) {
     synthskin::soundSkinChecks(alien::Waveform::fm, "binarypulsar");
     synthskin::soundSkinChecks(alien::Waveform::additive, "monolith");
     synthskin::soundSkinChecks(alien::Waveform::string, "cropline");
+    synthskin::soundSkinChecks(alien::Waveform::drum, "saucerdrum");
     sampleBrowserChecks();
     windowLayoutChecks();
     restoredDetachedLayoutChecks();
