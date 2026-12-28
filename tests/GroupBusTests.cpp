@@ -789,6 +789,21 @@ static void panels() {
         require(c.redo() && engine.tracks[1].output.load() == 0, "Redo routes it again");
         panel.refreshSettings();
     }
+    {   // T1-11: the strips read in Spanish after a language change, and back again. Names that tests find stay.
+        namespace locale = alien::locale;
+        const auto spanish = [](locale::Id id) { locale::setLanguage(locale::Language::spanish); auto t = locale::tr(id); locale::setLanguage(locale::Language::english); return t; };
+        locale::setLanguage(locale::Language::spanish);
+        panel.applyLanguage();
+        locale::setLanguage(locale::Language::english);
+        require(panel.addBusControl().getButtonText() == spanish(locale::Id::mixAddBus)
+                    && panel.addBusControl().getButtonText() != "Add bus", "the panel's buttons read in Spanish");
+        require(panel.busStrip(0)->balance().getTooltip().startsWith("Balance est") && panel.busStrip(0)->balance().getName() == "Bus 1 balance",
+                "a bus strip's tooltip is in Spanish and its name is unchanged");
+        require(panel.trackStrip(1)->outputBox().getTooltip() == spanish(locale::Id::mixOutputTip), "and so is a track strip's");
+        panel.applyLanguage();
+        require(panel.addBusControl().getButtonText() == "Add bus" && panel.busStrip(0)->balance().getTooltip() == "Bus 1 stereo balance. Double-click to centre.",
+                "English comes back");
+    }
     auto* busStrip = panel.busStrip(0);
     require(busStrip != nullptr && busStrip->isVisible() && busStrip->getWidth() > 60, "the bus strip is laid out");
     require(busStrip->getX() > panel.trackStrip(3)->getRight(), "after the track strips");

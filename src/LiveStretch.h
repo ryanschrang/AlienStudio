@@ -38,6 +38,7 @@ enum class StretchFlavour { tones, beats, texture };
 // for anything it does not hold (outside the clip, or a streamed window that is not ready), and allocates nothing.
 struct PointerSource {
     const float* left{}; const float* right{}; std::int64_t frames{};
+    void readBackwards(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept { read(start, count, outLeft, outRight); }
     void read(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept {
         for (int n = 0; n < count; ++n) {
             const auto at = start + n;
@@ -45,6 +46,18 @@ struct PointerSource {
             outLeft[n] = inside && std::isfinite(left[at]) ? left[at] : 0.0f;
             outRight[n] = inside && std::isfinite(right[at]) ? right[at] : 0.0f;
         }
+    }
+};
+
+// A reversed clip: the stretcher and its map work in the clip's own forward order, and this turns each read round,
+// so frame 0 here is the source's last frame. It wraps a PointerSource or a streamed window.
+template<class Source>
+struct ReversedSource {
+    Source& source; std::int64_t frames{};
+    void read(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept {
+        source.readBackwards(frames - start - count, count, outLeft, outRight);
+        std::reverse(outLeft, outLeft + count);
+        std::reverse(outRight, outRight + count);
     }
 };
 

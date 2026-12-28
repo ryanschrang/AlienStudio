@@ -84,15 +84,23 @@ std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const 
     if (clip.frames == 0 || track >= sessionTracks) return {};
     auto* stretcher = (tail ? tailStretch : laneStretch)[stretchFlavourOf(region.warpMode)][track].load(std::memory_order_acquire);
     if (stretcher == nullptr) return {};
+    stretcher->setSemitones(static_cast<float>(region.transpose + region.detune / 100.0));   // WARP-04; allocates nothing
     if (clip.streamed()) {
         auto* window = song->windowFor(region.id);
         if (window == nullptr) return {};
-        return stretcher->pullFrom(*window, tick, [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); });
+        const auto map = [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); };
+        if (region.reversed) return stretcher->pullFrom(alien::ReversedSource<alien::StreamWindow>{*window, static_cast<std::int64_t>(clip.frames)}, tick, map);
+        return stretcher->pullFrom(*window, tick, map);
     }
     const float* left = clip.left.data();
     const float* right = clip.channels == 2 ? clip.right.data() : left;
-    return stretcher->pull(left, right, static_cast<std::int64_t>(clip.frames), tick,
-                           [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); });
+    const auto map = [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); };
+    const auto frames = static_cast<std::int64_t>(clip.frames);
+    if (region.reversed) {   // WARP-04
+        alien::PointerSource forward{left, right, frames};
+        return stretcher->pullFrom(alien::ReversedSource<alien::PointerSource>{forward, frames}, tick, map);
+    }
+    return stretcher->pull(left, right, frames, tick, map);
 }
 
 void ToneEngine::resetLiveStretch(std::size_t track, bool tail) noexcept {

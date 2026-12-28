@@ -347,7 +347,9 @@ int main() {
     }
     for (const Id id : {Id::undo, Id::redo, Id::viewPianoRoll})
         require(alien::locale::spanish(id) != nullptr, "the shared ids the Piano Roll toolbar shows have Spanish text");
-    require(static_cast<int>(Id::count) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");
+    require(static_cast<int>(Id::mixNoVca) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");
+    for (int i = static_cast<int>(Id::mixNoVca); i < static_cast<int>(Id::count); ++i)   // T1-11: every Mixer wording has both languages
+        require(alien::locale::english(static_cast<Id>(i))[0] != 0 && alien::locale::spanish(static_cast<Id>(i)) != nullptr, "a Mixer wording is missing a language");
     alien::locale::setLanguage(alien::locale::Language::spanish);
     require(alien::locale::tr(Id::rollArticulation) == utf8("Articulación") && alien::locale::tr(Id::rollEdit) == "Editar"
                 && alien::locale::tr(Id::rollVelocityPercent) == "Velocidad (%)", "the added wordings read in Spanish");

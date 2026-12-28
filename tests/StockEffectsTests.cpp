@@ -3147,6 +3147,204 @@ static void saucerBayTests() {
     ui::applyPalette(ui::graphitePalette());
 }
 
+// Roswell Bench, the Limiter's face: the bars show what leaves the Limiter, and the door hangs at the ceiling.
+static void roswellLimiterTests() {
+    namespace skin = stock::roswellbench;
+    namespace id = stock::limiter;
+    check(skin::levelToY(0.0) < skin::levelToY(-12.0) && skin::levelToY(skin::floorDb) == skin::floorY, "a louder bar is taller");
+    check(skin::levelToY(-90.0) == skin::floorY && skin::levelToY(6.0) == skin::zeroY, "bars stay on the screen");
+    skin::History history;
+    history.push(0.5f, 3.0f);
+    check(history.level.back() == 0.5f && history.newestHeld() == 3.0f, "the newest column is on the right");
+    for (int i = 0; i < skin::columns; ++i) history.push(0.0f, 0.0f);
+    check(history == skin::History{}, "old columns leave on the left");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("limiter");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::LimiterEditor*>(standard.get()) != nullptr, "the Limiter's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::RoswellLimiterEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 4, "a knob each for Ceiling, Gain and Release, and a switch for True peak");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        const auto toggle = panel->truePeakButton().getBounds();
+        check(panel->getLocalBounds().contains(toggle) && toggle.getHeight() >= 18, "the True peak switch is inside the window");
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(toggle), "no knob covers the switch");
+    }
+    panel->truePeakButton().setToggleState(true, juce::sendNotificationSync);
+    check(getParam(*e, id::truePeak) == 1.0, "the switch turns True peak on");
+    setParam(*e, id::truePeak, 0); panel->refreshFromParameters();
+    check(!panel->truePeakButton().getToggleState(), "and follows automation");
+
+    setParam(*e, id::gain, 12); setParam(*e, id::ceiling, -6);
+    for (int tick = 0; tick < 30; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    checkNear(skin::peakDb(panel->bars().level.back()), -6.0, 0.3, "the newest bar is the level going out, at the ceiling");
+    check(panel->bars().newestHeld() > 4.0f, "and shows how much was held back");
+    for (int tick = 0; tick < skin::columns * skin::ticksPerColumn + 6; ++tick) panel->refreshFromParameters();
+    check(panel->bars() == skin::History{}, "the bars empty when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, 0.05 + 0.45 * std::abs(std::sin(tick * 0.11)), 1600), r = l; process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("limiter-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void nightWatchGateTests() {
+    namespace skin = stock::nightwatch;
+    namespace id = stock::gate;
+    check(skin::litSegments(-200.0) == 0 && skin::litSegments(0.0) == skin::segments && skin::litSegments(-40.0) < skin::litSegments(-10.0),
+          "a louder level lights more of its meter");
+    check(skin::levelToY(0.0) == skin::topY && skin::levelToY(-200.0) == skin::floorY, "the screen runs from silence to full scale");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("gate");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::GateEditor*>(standard.get()) != nullptr, "the Gate's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::NightWatchGateEditor*>(editor.get());
+    check(panel != nullptr, "Night Watch opens for the Gate when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 5 && e->getParameters().size() == 5, "a knob for each of the Gate's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    const auto run = [&](double amplitude) {
+        for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, amplitude, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    };
+    setParam(*e, id::threshold, -30);
+    run(0.5);
+    check(panel->gateOpen() && panel->screenHistory().open.back() && panel->meters()[0] > 0.4f && panel->meters()[1] > 0.4f,
+          "a loud sound opens the gate and comes out");
+    {
+        panel->setSize(1200, 720);
+        const auto picture = panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f);
+        const auto lamp = picture.getPixelAt(1000, 584);   // the bottom lock light of the meter for the level coming in
+        check(lamp.getGreen() > 150, "and the meter for it is drawn");
+    }
+    run(0.002);
+    check(!panel->gateOpen() && !panel->screenHistory().open.back() && panel->screenHistory().level.back() > 0.0f,
+          "a sound under the threshold shuts it and is still drawn");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(!panel->gateOpen() && panel->meters()[0] == 0.0f && panel->screenHistory().level.back() == 0.0f, "the screen empties when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, (tick / 12) % 2 == 0 ? 0.05 + 0.4 * (tick % 12) / 12.0 : 0.004, 1600), r = l;
+                process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("night-watch-gate-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void roswellUtilityTests() {
+    namespace skin = stock::roswellbench::utility_bench;
+    namespace id = stock::utility;
+    check(skin::litSegments(0.0f) == 0 && skin::litSegments(1.0f) == skin::segments && skin::litSegments(0.25f) < skin::litSegments(0.5f),
+          "a louder side lights more of its meter");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("utility");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::UtilityEditor*>(standard.get()) != nullptr, "the Utility's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::RoswellUtilityEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens for the Utility when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 6, "knobs for Gain, Balance and Width, switches for the other three");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto button = panel->switchButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, "each switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+            for (std::size_t j = 0; j < i; ++j) check(!panel->switchButton(j).getBounds().intersects(button), "no switch covers another");
+        }
+    }
+    const std::array<const char*, 3> ids{id::invertLeft, id::invertRight, id::mono};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        panel->switchButton(i).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(*e, ids[i]) == 1.0, "each switch turns its setting on");
+        setParam(*e, ids[i], 0); panel->refreshFromParameters();
+        check(!panel->switchButton(i).getToggleState(), "and follows automation");
+    }
+    setParam(*e, id::balance, 1);
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    check(panel->meters()[1] > 0.3f && panel->meters()[0] < 0.05f, "with the balance hard right only the right meter moves");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(panel->meters()[0] == 0.0f && panel->meters()[1] == 0.0f, "the meters fall when no sound arrives");
+    setParam(*e, id::balance, 0);
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 6; ++tick) { auto l = sine(1000, 0.5, 1600), r = sine(1000, 0.2, 1600); process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("utility-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void saucerBayWindowTests() {
     namespace skin = stock::saucerbay;
     namespace id = stock::filter;
@@ -3860,6 +4058,9 @@ int main() {
     firstContactWindowTests();
     saucerBayTests();
     saucerBayWindowTests();
+    roswellLimiterTests();
+    roswellUtilityTests();
+    nightWatchGateTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

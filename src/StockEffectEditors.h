@@ -10,6 +10,8 @@
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SaucerBayChorusSkin.h"
+#include "NightWatchSkin.h"
+#include "RoswellBenchSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -690,6 +692,77 @@ private:
     juce::Rectangle<int> noteArea;
 };
 
+// Night Watch for the Gate: the level coming in on a night camera, with lock lights that are green while it is open.
+class NightWatchGateEditor final : public StationEditor {
+public:
+    explicit NightWatchGateEditor(GateEffect& e) : StationEditor(e, [] { return nightwatch::night(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        shownThreshold = e.settings().thresholdDb;
+        finishSetup();
+    }
+    const nightwatch::History& screenHistory() const noexcept { return history; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    bool gateOpen() const noexcept { return open; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { nightwatch::paintStill(still, effect.getName()); });
+        nightwatch::paintLive(g, board, history, meter, open, shownThreshold);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 35.0f, 364.0f, 118.0f, 168.0f, 22.0f); placeKnob(4, 153.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        auto& source = static_cast<GateEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto nextHistory = history;
+        auto nextMeter = meter;
+        bool nextOpen = open;
+        if (now.fresh) {
+            nextOpen = now.input > 0.0f && std::abs(now.attenuationDb) < nightwatch::openBelowDb;
+            nextHistory.push(now.input, nextOpen);
+        } else if (stale > 3) {   // no sound is running, not just a tick between two blocks
+            nextOpen = false;
+            nextHistory.push(0.0f, false);
+        }
+        const std::array<float, 2> heard{now.fresh ? now.input : 0.0f, now.fresh ? now.output : 0.0f};
+        for (std::size_t side = 0; side < 2; ++side) {
+            nextMeter[side] = std::max(heard[side], meter[side] * 0.86f);
+            if (nextMeter[side] < 0.001f) nextMeter[side] = 0.0f;
+        }
+        const double threshold = source.settings().thresholdDb;
+        if (!(nextHistory == history) || threshold != shownThreshold) redraw(nightwatch::display);
+        if (nextMeter != meter || threshold != shownThreshold) redraw(nightwatch::meterScreen);
+        if (nextOpen != open) { redraw(nightwatch::display); redraw(nightwatch::stateReadout); }
+        if (threshold != shownThreshold) redraw(nightwatch::footArea);
+        history = nextHistory; meter = nextMeter; open = nextOpen; shownThreshold = threshold;
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 5> knobNames{{{gate::threshold, locale::Id::gateThreshold},
+                                                                                  {gate::range, locale::Id::gateRange},
+                                                                                  {gate::attack, locale::Id::gateAttack},
+                                                                                  {gate::hold, locale::Id::gateHold},
+                                                                                  {gate::release, locale::Id::gateRelease}}};
+    nightwatch::History history;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    double shownThreshold{};
+    int stale{};
+    bool open{};
+};
+
 // ---- Saturator ---------------------------------------------------------------------
 
 // The curve as heard: input level (-1..1) against output for the current drive and character.
@@ -804,6 +877,77 @@ private:
     juce::ToggleButton truePeak;
     std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
     juce::Rectangle<int> noteArea;
+};
+
+// The Limiter's Field Station face (RoswellBenchSkin.h): the ceiling is a hangar door over the level going out.
+class RoswellLimiterEditor final : public StationEditor {
+public:
+    explicit RoswellLimiterEditor(LimiterEffect& e) : StationEditor(e, [] { return ui::colours::danger; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        truePeak.setTitle(locale::tr(locale::Id::limiterTruePeak));
+        addAndMakeVisible(truePeak);
+        truePeakAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, limiter::truePeak, truePeak);
+        follow(truePeak, limiter::truePeak);
+        speak();
+        shownCeiling = e.settings().ceilingDb;
+        finishSetup();
+    }
+    juce::ToggleButton& truePeakButton() { return truePeak; }
+    const roswellbench::History& bars() const noexcept { return history; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::paintStill(still, effect.getName()); });
+        roswellbench::paintLive(g, board, history, shownCeiling, shownTruePeak);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        const auto& t = roswellbench::truePeakArea;
+        truePeak.setBounds(board.place(t.getX(), t.getY(), t.getWidth(), t.getHeight()));
+    }
+    void tick() override {
+        auto& source = static_cast<LimiterEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        if (const auto now = source.takeActivity(); now.fresh) {
+            peak = std::max(peak, now.output);
+            held = std::max(held, now.heldDb);
+        }
+        const auto settings = source.settings();
+        if (settings.ceilingDb != shownCeiling) {
+            shownCeiling = settings.ceilingDb;
+            redraw(roswellbench::display); redraw(roswellbench::footArea);
+        }
+        if (settings.truePeak != shownTruePeak) { shownTruePeak = settings.truePeak; redraw(roswellbench::noteArea); }
+        if (++ticks >= roswellbench::ticksPerColumn) {
+            const auto before = history;
+            history.push(peak, held);
+            ticks = 0; peak = 0.0f; held = 0.0f;
+            if (!(before == history))
+                for (const auto& part : {roswellbench::display, roswellbench::heldGraph, roswellbench::heldReadout}) redraw(part);
+        }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        truePeak.setButtonText(locale::tr(locale::Id::limiterTruePeak));
+        truePeak.setTooltip(locale::tr(locale::Id::limiterTruePeakHint));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{limiter::ceiling, locale::Id::limiterCeiling},
+                                                                                  {limiter::gain, locale::Id::limiterGain},
+                                                                                  {limiter::release, locale::Id::limiterRelease}}};
+    juce::ToggleButton truePeak;
+    std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
+    roswellbench::History history;
+    locale::Language spoken{};
+    double shownCeiling{};
+    bool shownTruePeak{};
+    float peak{}, held{};
+    int ticks{};
 };
 
 // ---- Time-based -----------------------------------------------------------------------
@@ -1541,6 +1685,79 @@ public:
 private:
     juce::ToggleButton mono, invertLeft, invertRight;
     std::unique_ptr<Attachments::ButtonAttachment> monoAttachment, leftAttachment, rightAttachment;
+};
+
+// The Utility's Field Station face (RoswellBenchSkin.h): a patch bay cabled to a parked craft.
+class RoswellUtilityEditor final : public StationEditor {
+public:
+    explicit RoswellUtilityEditor(UtilityEffect& e) : StationEditor(e, [] { return ui::colours::warning; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setLookAndFeel(&switchLook);
+            switches[i].setClickingTogglesState(true);
+            addAndMakeVisible(switches[i]);
+            attachments[i] = std::make_unique<Attachments::ButtonAttachment>(e.parameters, switchNames[i].first, switches[i]);
+            follow(switches[i], switchNames[i].first);
+        }
+        speak();
+        shownMono = e.settings().mono;
+        finishSetup();
+    }
+    ~RoswellUtilityEditor() override { for (auto& b : switches) b.setLookAndFeel(nullptr); }
+    juce::ToggleButton& switchButton(std::size_t i) { return switches[i]; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::utility_bench::paintStill(still, effect.getName()); });
+        roswellbench::utility_bench::paintLive(g, board, meter, shownMono);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto area = roswellbench::utility_bench::switchArea(i);
+            switches[i].setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        namespace skin = roswellbench::utility_bench;
+        auto& source = static_cast<UtilityEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        const std::array<float, 2> heard{now.fresh ? now.left : 0.0f, now.fresh ? now.right : 0.0f};
+        auto next = meter;
+        for (std::size_t side = 0; side < 2; ++side) {
+            next[side] = std::max(heard[side], meter[side] * 0.86f);   // falls back at its own pace
+            if (next[side] < 0.001f) next[side] = 0.0f;
+        }
+        if (next != meter) { meter = next; redraw(skin::meterScreen); redraw(skin::levelReadout); }
+        if (const bool mono = source.settings().mono; mono != shownMono) { shownMono = mono; redraw(skin::footArea); }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setButtonText(locale::tr(switchNames[i].second));
+            switches[i].setTitle(locale::tr(switchNames[i].second));
+        }
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{utility::gain, locale::Id::utilityGain},
+                                                                                  {utility::balance, locale::Id::utilityBalance},
+                                                                                  {utility::width, locale::Id::utilityWidth}}};
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> switchNames{{{utility::invertLeft, locale::Id::utilityFlipLeft},
+                                                                                    {utility::invertRight, locale::Id::utilityFlipRight},
+                                                                                    {utility::mono, locale::Id::utilityMono}}};
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 3> switches;
+    std::array<std::unique_ptr<Attachments::ButtonAttachment>, 3> attachments;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    bool shownMono{};
 };
 
 class AutoPanEditor final : public EffectEditor {
@@ -2286,13 +2503,19 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new ReverbEditor(static_cast<ReverbEffect&>(effect));
     }
     if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
-    if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    if (id == catalog[4].id) {
+        if (ui::stationFaces) return new RoswellLimiterEditor(static_cast<LimiterEffect&>(effect));
+        return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    }
     if (id == catalog[5].id) {
         if (ui::stationFaces) return new SaucerBayEditor(static_cast<FilterEffect&>(effect));
         return new FilterEditor(static_cast<FilterEffect&>(effect));
     }
     if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
-    if (id == catalog[7].id) return new GateEditor(static_cast<GateEffect&>(effect));
+    if (id == catalog[7].id) {
+        if (ui::stationFaces) return new NightWatchGateEditor(static_cast<GateEffect&>(effect));
+        return new GateEditor(static_cast<GateEffect&>(effect));
+    }
     if (id == catalog[8].id) {
         if (ui::stationFaces) return new SaucerBayChorusEditor(static_cast<ChorusEffect&>(effect));
         return new ChorusEditor(static_cast<ChorusEffect&>(effect));
@@ -2310,7 +2533,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
-    if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    if (id == catalog[19].id) {
+        if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));
+        return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    }
     if (id == catalog[20].id) {
         if (ui::stationFaces) return new ErraticFlightEditor(static_cast<AutoPanEffect&>(effect));
         return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));

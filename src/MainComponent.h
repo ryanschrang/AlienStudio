@@ -118,6 +118,8 @@ public:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        mixerPanel.applyLanguage();
+        pluginPanel.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -2728,6 +2730,9 @@ private:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        mixerPanel.applyLanguage();
+        pluginPanel.applyLanguage();
+        refreshPlugins();   // the target and slot lists and the macro knobs take the new language
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
     }

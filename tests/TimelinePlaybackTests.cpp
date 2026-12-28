@@ -1767,9 +1767,26 @@ static void liveStretchChecks(WarpMode mode = WarpMode::stretch) {   // WARP-04,
     const auto id = place(*song, region);
     require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveStretch() && !song->timeline.find(id)->needsWarpCache(),
             "a Live Stretch region publishes without a cache");
-    auto reversed = *song; reversed.timeline.regions[0].reversed = true;
-    require(reversed.timeline.valid() && reversed.timeline.regions[0].needsWarpCache() && !reversed.timeline.regions[0].liveWarp(),
-            "a reversed Live Stretch region falls back to the cached warp");
+    {   // WARP-04: a reversed clip is read backwards by the stretcher. Its first half is 400 Hz and its second 800 Hz, and
+        // the region's 2 seconds are the first 2 in playing order, so forwards plays 400 Hz and reversed plays 800 Hz.
+        auto halves = makeSine(4, 400);
+        const auto second = makeSine(2, 800);
+        std::copy(second.left.begin(), second.left.end(), halves.left.begin() + 2 * 48000);
+        halves.buildWaveform();
+        const auto pitched = [&](bool backwards) {
+            auto made = std::make_shared<alien::ArrangementPlayback>(*song);
+            made->clips[0][0].audio = &halves;
+            made->timeline.regions[0].reversed = backwards;
+            require(made->timeline.valid() && made->timeline.regions[0].liveStretch() && !made->timeline.regions[0].needsWarpCache()
+                        && alien::ArrangementMailbox::validSnapshot(*made), "a reversed Live Stretch region publishes without a cache");
+            Rig rig; rig.publish(made); rig.seek(0); rig.play(); rig.render(9600);
+            int count = 0;
+            for (int i = 4800 + 1; i < 9600; ++i) if (rig.out[static_cast<std::size_t>(i - 1)] <= 0 && rig.out[static_cast<std::size_t>(i)] > 0) ++count;
+            return count;
+        };
+        require(std::abs(pitched(false) - 40) <= 3, "forwards, the clip starts with its first half");
+        require(std::abs(pitched(true) - 80) <= 4, "reversed, the clip starts with its end");
+    }
 
     const auto play = [&](int block) {
         Rig rig; rig.block = block; rig.publish(song); rig.seek(0); rig.play(); rig.render(9600);
@@ -1786,6 +1803,16 @@ static void liveStretchChecks(WarpMode mode = WarpMode::stretch) {   // WARP-04,
     };
     const auto before = crossings(4800);
     require(before.second > 0.1, "Live Stretch plays the clip");
+    {   // WARP-04: a transposed clip is shifted by the stretcher, not by a prepared cache.
+        auto shifted = std::make_shared<alien::ArrangementPlayback>(*song);
+        shifted->timeline.regions[0].transpose = 12;
+        require(shifted->timeline.valid() && shifted->timeline.regions[0].liveStretch() && !shifted->timeline.regions[0].needsWarpCache()
+                    && alien::ArrangementMailbox::validSnapshot(*shifted), "a transposed Live Stretch region publishes without a cache");
+        Rig up; up.publish(shifted); up.seek(0); up.play(); up.render(9600);
+        int count = 0;
+        for (int i = 4800 + 1; i < 9600; ++i) if (up.out[i - 1] <= 0 && up.out[i] > 0) ++count;
+        require(std::abs(count - 2 * before.first) <= 4, "a clip transposed an octave up plays at twice the pitch");
+    }
     const auto beforeTempo = rig.position();
     rig.engine.bpm.store(240);   // twice as fast: the source now runs at 2x, and a stretch must keep its pitch
     rig.render(9600);
@@ -1847,6 +1874,25 @@ static void streamedLiveStretchChecks() {
     const auto allocations = allocationCount;
     rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
     require(allocationCount == allocations, "streamed Live Stretch does not allocate on the callback");
+
+    // WARP-04: reversed, the window is loaded towards the start of the file.
+    auto backwards = std::make_shared<alien::ArrangementPlayback>(*song);
+    backwards->timeline.regions[0].reversed = true;
+    Rig back;
+    back.publish(backwards);
+    auto* window = backwards->windowFor(id);
+    require(window != nullptr, "a reversed streamed region has a disk window");
+    bool loaded = false;
+    for (int i = 0; i < 400 && !loaded; ++i) {
+        window->readBackwards(static_cast<std::int64_t>(streamed.frames) - 64, 64, left.data(), right.data());
+        for (const float v : left) loaded = loaded || v != 0.0f;
+        if (!loaded) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(loaded, "the window loads the end of the file");
+    back.seek(0); back.play(); back.render(9600);
+    int turned = 0;
+    for (int i = 4801; i < 9600; ++i) if (back.out[static_cast<std::size_t>(i - 1)] <= 0 && back.out[static_cast<std::size_t>(i)] > 0) ++turned;
+    require(std::abs(turned - 40) <= 3, "a reversed streamed Live Stretch region plays at its pitch");
 }
 
 static void warpedPlaybackChecks() {
