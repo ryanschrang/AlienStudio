@@ -14,6 +14,8 @@
 #include "RoswellBenchSkin.h"
 #include "TimberlineSkin.h"
 #include "CryptidCamSkin.h"
+#include "DrawnFace.h"
+#include "SignalReturnSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -897,6 +899,173 @@ private:
                                                                                   {beatrepeat::mix, locale::Id::camMix}}};
     locale::Language spoken{};
     int caught{}, current{-1}, stale{};
+};
+
+// The shared half of the later faces (see DrawnFace.h): knobs placed once, switches, a read-out, and a picture that
+// is drawn again when a setting it shows changes. A face gives its words and its picture.
+class DrawnEditor : public StationEditor {
+public:
+    ~DrawnEditor() override { for (auto& s : switches) s->button.setLookAndFeel(nullptr); }
+    std::size_t switchCount() const noexcept { return switches.size(); }
+    juce::ToggleButton& switchButton(std::size_t i) { return switches[i]->button; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) {
+            drawn::paintStill(still, effect.getName(), faceName, lamp(), secondColour(), locale::tr(leftHeading), locale::tr(rightHeading));
+        });
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            g.reduceClipRegion(drawn::art.getSmallestIntegerContainer());
+            paintArt(g);
+        }
+        const float s = board.scale;
+        const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
+        station::write(g, station::capitals(locale::tr(readoutName())), at(932.0f, 28.0f, 100.0f, 46.0f), 14.0f * s,
+                       station::readable(ui::colours::textDim, station::screen()), juce::Justification::centredLeft);
+        station::write(g, readoutValue(), at(1034.0f, 28.0f, 118.0f, 46.0f), 23.0f * s, lamp(), juce::Justification::centredRight, true, 0.0f);
+        station::paintWords(g, board, faceName, lamp(), locale::tr(footName), footValue(), locale::tr(locale::Id::stationStockEffect));
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t k = 0; k < places.size(); ++k)
+            placeKnob(k, places[k].getX(), places[k].getY(), places[k].getWidth(), places[k].getHeight(), 22.0f);
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto area = drawn::switchArea(i, switches.size());
+            switches[i]->button.setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        const bool moved = advance();
+        const auto key = settingsKey();
+        if (key != shownKey) {
+            shownKey = key;
+            settingsChanged();
+            redraw(drawn::art); redraw(drawn::readout); redraw(drawn::footArea);
+        } else if (moved) {
+            redraw(drawn::art);
+        }
+        followTheme();
+    }
+protected:
+    DrawnEditor(Effect& e, Lamp lampColour, const char* face, locale::Id left, locale::Id right, locale::Id foot)
+        : StationEditor(e, lampColour), faceName(face), leftHeading(left), rightHeading(right), footName(foot) {}
+    void addFaceKnob(const char* id, locale::Id name, juce::Rectangle<float> place) {
+        addStationKnob(id, locale::tr(name));
+        knobNames.push_back(name);
+        places.push_back(place);
+    }
+    // A switch for an on/off setting.
+    void addSwitch(const char* id, locale::Id name) {
+        auto& s = newSwitch();
+        s.name = name;
+        s.button.setClickingTogglesState(true);
+        s.attachment = std::make_unique<Attachments::ButtonAttachment>(effect.parameters, id, s.button);
+        follow(s.button, id);
+    }
+    // A button showing a choice setting's value; a click goes to the next one.
+    void addCycle(const char* id, juce::StringArray names) {
+        auto& s = newSwitch();
+        s.choice = effect.parameters.getParameter(id);
+        s.choices = std::move(names);
+        s.button.onClick = [this, &s] {
+            const int next = (juce::roundToInt(plainValue(*s.choice)) + 1) % s.choices.size();
+            s.choice->beginChangeGesture();
+            s.choice->setValueNotifyingHost(s.choice->convertTo0to1(static_cast<float>(next)));
+            s.choice->endChangeGesture();
+        };
+    }
+    // Call once, after the knobs and switches.
+    void open() {
+        speak();
+        shownKey = settingsKey();
+        settingsChanged();
+        finishSetup();
+    }
+    double setting(const char* id) const { return plainValue(*effect.parameters.getParameter(id)); }
+    virtual void paintArt(juce::Graphics&) = 0;                  // in board coordinates
+    virtual juce::Colour secondColour() const { return lamp(); }
+    virtual locale::Id readoutName() const = 0;
+    virtual juce::String readoutValue() const = 0;
+    virtual juce::String footValue() const { return readoutValue(); }
+    virtual std::vector<double> settingsKey() const {           // what the picture is drawn from
+        std::vector<double> key;
+        for (auto* p : effect.getParameters()) key.push_back(p->getValue());
+        return key;
+    }
+    virtual void settingsChanged() {}
+    virtual bool advance() { return false; }                     // true when sound moved the picture
+    juce::Colour lamp() const { return accent; }
+    struct Switch {
+        juce::ToggleButton button;
+        locale::Id name{};
+        juce::RangedAudioParameter* choice{};
+        juce::StringArray choices;
+        std::unique_ptr<Attachments::ButtonAttachment> attachment;
+    };
+    std::vector<std::unique_ptr<Switch>> switches;
+private:
+    Switch& newSwitch() {
+        switches.push_back(std::make_unique<Switch>());
+        switches.back()->button.setLookAndFeel(&switchLook);
+        addAndMakeVisible(switches.back()->button);
+        return *switches.back();
+    }
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k]));
+        for (auto& s : switches) {
+            const auto words = s->choice ? s->choices[juce::roundToInt(plainValue(*s->choice))] : locale::tr(s->name);
+            s->button.setButtonText(words);
+            s->button.setTitle(words);
+        }
+        shownKey.clear();
+        picture.redrawNext();
+        repaint();
+    }
+    juce::String faceName;
+    locale::Id leftHeading, rightHeading, footName;
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::vector<locale::Id> knobNames;
+    std::vector<juce::Rectangle<float>> places;
+    std::vector<double> shownKey;
+    locale::Language spoken{};
+};
+
+// Signal Return for the Delay.
+class SignalReturnEditor final : public DrawnEditor {
+public:
+    explicit SignalReturnEditor(DelayEffect& e)
+        : DrawnEditor(e, [] { return signalreturn::teal(); }, "Signal Return", locale::Id::delaySend, locale::Id::delayReturn, locale::Id::drawnEchoes) {
+        addFaceKnob(delay::time, locale::Id::delayTime, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::feedback, locale::Id::delayFeedback, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::tone, locale::Id::delayTone, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::mix, locale::Id::delayMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        addSwitch(delay::sync, locale::Id::delaySync);
+        addCycle(delay::division, {"1/16", "1/8 triplet", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "1 bar"});
+        addSwitch(delay::pingPong, locale::Id::delayPingPong);
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { signalreturn::paint(g, setting(delay::feedback), setting(delay::pingPong) > 0.5); }
+    juce::Colour secondColour() const override { return signalreturn::violet(); }
+    locale::Id readoutName() const override { return locale::Id::delayEvery; }
+    // The set time, or the note value while the tempo sets it.
+    juce::String readoutValue() const override {
+        if (setting(delay::sync) > 0.5) return switches[1]->choices[juce::roundToInt(setting(delay::division))];
+        return juce::String(juce::roundToInt(setting(delay::time))) + " ms";
+    }
+    juce::String footValue() const override { return locale::tr(setting(delay::pingPong) > 0.5 ? locale::Id::delayPingPong : locale::Id::delayStraight); }
+    void settingsChanged() override {
+        const bool synced = setting(delay::sync) > 0.5;
+        knobs[0]->setEnabledLook(!synced);
+        auto& division = *switches[1];
+        division.button.setEnabled(synced);
+        division.button.setAlpha(synced ? 1.0f : 0.45f);
+        division.button.setButtonText(readoutDivision());
+    }
+    juce::String readoutDivision() const { return switches[1]->choices[juce::roundToInt(setting(delay::division))]; }
 };
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -2690,7 +2859,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new HollowMoonEditor(static_cast<ReverbEffect&>(effect));
         return new ReverbEditor(static_cast<ReverbEffect&>(effect));
     }
-    if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
+    if (id == catalog[3].id) {
+        if (ui::stationFaces) return new SignalReturnEditor(static_cast<DelayEffect&>(effect));
+        return new DelayEditor(static_cast<DelayEffect&>(effect));
+    }
     if (id == catalog[4].id) {
         if (ui::stationFaces) return new RoswellLimiterEditor(static_cast<LimiterEffect&>(effect));
         return new LimiterEditor(static_cast<LimiterEffect&>(effect));
