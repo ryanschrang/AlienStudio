@@ -93,7 +93,7 @@ always sounds the same. Names are proposals; the values are chosen during implem
 
 ### Drum kits (Starter Pack)
 
-Proposed kits; the names and pad layout below have not been approved yet. Pads 1 to 4 are always kick,
+Five kits, approved by the owner (2026-12-28). Pads 1 to 4 are always kick,
 snare, closed hat, open hat, so the existing hat choke pair (pads 3 and 4) keeps working.
 
 | Kit | Made from |
@@ -185,7 +185,7 @@ unacceptable gap: the existing preset path briefly detaches the audio callback.
 | F. Optional: scripts | `LoadFactoryPreset` command so scripts and the assistant can load one | A | Command Engine |
 | **G. Later: user presets** | Save and delete per-effect presets | A, E | `MidiFxPresets`-style store |
 | **H. Translate existing names** | Synth and MIDI effect names, display only | A | `PresetBrowser.h`, `MidiFxPanel.h`, `UiLocale.h` |
-| **I. Drum kits** | The kits above, loaded from the drum panel | A; kit list approved | `DrumSamplerPanel.h`, new kit table, `UiLocale.h`, tests |
+| **I. Drum kits** | The kits above, loaded from the drum panel | A | `DrumSamplerPanel.h`, new kit table, `UiLocale.h`, tests |
 
 H and I also add strings to `UiLocale.h`, so run them one after the other, not at the same time.
 B, C and D can run at the same time: item A puts all strings in `UiLocale.h` up front, so each later
@@ -204,4 +204,4 @@ item only adds its own table file (and its line in the list of tables, which A c
 | Mix when loading on a return track | 20% |
 | Listening check by the owner | Yes |
 
-Still open: the drum kit names and pad contents in section 3.
+The five drum kits in section 3 are approved as listed. No questions remain open.
