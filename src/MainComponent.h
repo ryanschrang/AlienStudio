@@ -118,6 +118,7 @@ public:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        mixerPanel.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -2728,6 +2729,7 @@ private:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        mixerPanel.applyLanguage();
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
     }

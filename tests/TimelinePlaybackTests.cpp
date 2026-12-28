@@ -1786,6 +1786,16 @@ static void liveStretchChecks(WarpMode mode = WarpMode::stretch) {   // WARP-04,
     };
     const auto before = crossings(4800);
     require(before.second > 0.1, "Live Stretch plays the clip");
+    {   // WARP-04: a transposed clip is shifted by the stretcher, not by a prepared cache.
+        auto shifted = std::make_shared<alien::ArrangementPlayback>(*song);
+        shifted->timeline.regions[0].transpose = 12;
+        require(shifted->timeline.valid() && shifted->timeline.regions[0].liveStretch() && !shifted->timeline.regions[0].needsWarpCache()
+                    && alien::ArrangementMailbox::validSnapshot(*shifted), "a transposed Live Stretch region publishes without a cache");
+        Rig up; up.publish(shifted); up.seek(0); up.play(); up.render(9600);
+        int count = 0;
+        for (int i = 4800 + 1; i < 9600; ++i) if (up.out[i - 1] <= 0 && up.out[i] > 0) ++count;
+        require(std::abs(count - 2 * before.first) <= 4, "a clip transposed an octave up plays at twice the pitch");
+    }
     const auto beforeTempo = rig.position();
     rig.engine.bpm.store(240);   // twice as fast: the source now runs at 2x, and a stretch must keep its pitch
     rig.render(9600);
