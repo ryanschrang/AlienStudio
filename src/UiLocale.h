@@ -561,6 +561,15 @@ enum class Id {
     umbilSend,
     umbilReturn,
     umbilLatency,
+    remoteBack,
+    remoteTiming,
+    remoteReturnGain,
+    remoteOffset,
+    remotePing,
+    remoteMidiOut,
+    remoteAudioBack,
+    remoteReturn,
+    remoteLatency,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1615,6 +1624,15 @@ inline const char* english(Id id) {
         case Id::umbilSend: return "Send";
         case Id::umbilReturn: return "Return";
         case Id::umbilLatency: return "Latency";
+        case Id::remoteBack: return "Coming back";
+        case Id::remoteTiming: return "Timing";
+        case Id::remoteReturnGain: return "Return gain";
+        case Id::remoteOffset: return "Offset";
+        case Id::remotePing: return "Ping";
+        case Id::remoteMidiOut: return "MIDI out";
+        case Id::remoteAudioBack: return "Audio back";
+        case Id::remoteReturn: return "Return";
+        case Id::remoteLatency: return "Latency";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2123,6 +2141,15 @@ inline const char* spanish(Id id) {
         case Id::umbilSend: return "Envío";
         case Id::umbilReturn: return "Retorno";
         case Id::umbilLatency: return "Latencia";
+        case Id::remoteBack: return "Regreso";
+        case Id::remoteTiming: return "Tiempo";
+        case Id::remoteReturnGain: return "Retorno";
+        case Id::remoteOffset: return "Desfase";
+        case Id::remotePing: return "Ping";
+        case Id::remoteMidiOut: return "Salida MIDI";
+        case Id::remoteAudioBack: return "Audio de vuelta";
+        case Id::remoteReturn: return "Retorno";
+        case Id::remoteLatency: return "Latencia";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

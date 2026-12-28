@@ -1240,6 +1240,19 @@ static void fieldStationFaces() {
             shoot(*face, "umbilical");
         }
     }
+    {
+        Loopback loop(1000); auto d = instrumentDevice(loop);
+        std::unique_ptr<juce::AudioProcessorEditor> made(d->createEditorIfNeeded());
+        auto* face = dynamic_cast<stock::RemoteCraftEditor*>(made.get());
+        check(face != nullptr, "the External Instrument opens as Remote Craft");
+        if (face != nullptr) {
+            face->returnMenu().setSelectedItemIndex(0, juce::sendNotificationSync);
+            check(d->returnPort().first < 0 && !face->pingButton().isEnabled(), "None clears the return and Ping waits");
+            face->returnMenu().setSelectedItemIndex(1, juce::sendNotificationSync);
+            check(face->pingButton().isEnabled(), "Ping with a return channel");
+            shoot(*face, "remote-craft");
+        }
+    }
     ui::stationFaces = false;
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }

@@ -3393,6 +3393,57 @@ private:
     juce::String shown;
 };
 
+// Remote Craft for the External Instrument.
+class RemoteCraftEditor final : public DrawnEditor {
+public:
+    explicit RemoteCraftEditor(ExternalInstrument& e)
+        : DrawnEditor(e, [] { return umbilical::violet(); }, "Remote Craft", locale::Id::remoteBack, locale::Id::remoteTiming, locale::Id::remoteLatency), device(e) {
+        addFaceKnob(external::returnGain, locale::Id::remoteReturnGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::remoteOffset, {972.0f, 160.0f, 150.0f, 168.0f});
+        addAction(locale::Id::remotePing, [this] { device.startPing(); });
+        addAndMakeVisible(returns);
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    const juce::String& midiLine() const noexcept { return midi; }
+    void resized() override {
+        DrawnEditor::resized();
+        returns.setBounds(board.place(420.0f, 576.0f, 220.0f, 34.0f));
+        pingButton().setBounds(board.place(660.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        returns.setTitle(locale::tr(locale::Id::remoteReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+        midi = device.midiOutLine();
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto from = device.returnPort();
+        const auto back = locale::tr(locale::Id::remoteAudioBack) + (from.first < 0 ? juce::String() : " " + externalmenu::label(from));
+        umbilical::paintRemote(g, locale::tr(locale::Id::remoteMidiOut), back, from.first >= 0, midi, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::remoteLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(midi.hashCode64()),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalInstrument& device;
+    juce::ComboBox returns;
+    std::pair<int, int> returnKey{-1, -1};
+    juce::String shown, midi;
+};
 
 // ---- Looper ----------------------------------------------------------------------
 
@@ -3625,7 +3676,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new RadioSweepEditor(static_cast<DenoiseEffect&>(effect));
         return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
     }
-    if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    if (id == instrumentCatalog[0].id) {
+        if (ui::stationFaces) return new RemoteCraftEditor(static_cast<ExternalInstrument&>(effect));
+        return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    }
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.
