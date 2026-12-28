@@ -466,6 +466,13 @@ enum class Id {
     deckStopped,
     deckTooLong,
     deckFoot,
+    ringsSweep,
+    ringsBlend,
+    ringsRate,
+    ringsDepth,
+    ringsFeedback,
+    ringsMix,
+    ringsCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1425,6 +1432,13 @@ inline const char* english(Id id) {
         case Id::deckStopped: return "stopped";
         case Id::deckTooLong: return "not saved: too long";
         case Id::deckFoot: return "Four orbits, one per lane";
+        case Id::ringsSweep: return "Sweep";
+        case Id::ringsBlend: return "Blend";
+        case Id::ringsRate: return "Rate";
+        case Id::ringsDepth: return "Depth";
+        case Id::ringsFeedback: return "Feedback";
+        case Id::ringsMix: return "Mix";
+        case Id::ringsCaption: return "Six stages, three notches";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1838,6 +1852,13 @@ inline const char* spanish(Id id) {
         case Id::deckStopped: return "parado";
         case Id::deckTooLong: return "no se guarda: muy largo";
         case Id::deckFoot: return "Cuatro órbitas, una por pista";
+        case Id::ringsSweep: return "Barrido";
+        case Id::ringsBlend: return "Mezcla";
+        case Id::ringsRate: return "Velocidad";
+        case Id::ringsDepth: return "Profundidad";
+        case Id::ringsFeedback: return "Realim.";
+        case Id::ringsMix: return "Mezcla";
+        case Id::ringsCaption: return "Seis etapas, tres muescas";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "PhaseRingsSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1417,6 +1418,32 @@ private:
     std::array<orbitdeck::Lane, 4> lanes;
     locale::Language spoken{};
 };
+
+// Phase Rings for the Phaser.
+class PhaseRingsEditor final : public DrawnEditor {
+public:
+    explicit PhaseRingsEditor(PhaserEffect& e)
+        : DrawnEditor(e, [] { return phaserings::colour(); }, "Phase Rings", locale::Id::ringsSweep, locale::Id::ringsBlend, locale::Id::ringsRate) {
+        addFaceKnob(phaser::rate, locale::Id::ringsRate, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::depth, locale::Id::ringsDepth, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::feedback, locale::Id::ringsFeedback, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::mix, locale::Id::ringsMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { phaserings::paint(g, setting(phaser::depth), setting(phaser::feedback), setting(phaser::mix)); }
+    locale::Id readoutName() const override { return locale::Id::ringsRate; }
+    juce::String readoutValue() const override { return juce::String(setting(phaser::rate), 2) + " Hz"; }
+};
+
+
+
+
+
+
+
+
+
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3233,7 +3260,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new SaucerBayChorusEditor(static_cast<ChorusEffect&>(effect));
         return new ChorusEditor(static_cast<ChorusEffect&>(effect));
     }
-    if (id == catalog[9].id) return new PhaserEditor(static_cast<PhaserEffect&>(effect));
+    if (id == catalog[9].id) {
+        if (ui::stationFaces) return new PhaseRingsEditor(static_cast<PhaserEffect&>(effect));
+        return new PhaserEditor(static_cast<PhaserEffect&>(effect));
+    }
     if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
     if (id == catalog[11].id) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));

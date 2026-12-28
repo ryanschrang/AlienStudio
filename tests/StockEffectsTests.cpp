@@ -3570,6 +3570,10 @@ static void lastOfSheetOneTests() {
     });
 }
 
+static void sheetTwoTests() {
+    drawnFaceTest<stock::PhaseRingsEditor, stock::PhaserEditor>("phaser", "phase-rings", 4, 0, [](stock::Effect&, stock::PhaseRingsEditor&) {});
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4356,6 +4360,7 @@ int main() {
     signalReturnTests();
     sheetOneTests();
     lastOfSheetOneTests();
+    sheetTwoTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();
