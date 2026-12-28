@@ -18,6 +18,7 @@
 #include "SignalReturnSkin.h"
 #include "ChamberSkin.h"
 #include "LandingLockSkin.h"
+#include "MothershipPaSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1165,6 +1166,29 @@ private:
     int stale{};
 };
 
+// Mothership PA for the Cabinet/Amp.
+class MothershipPaEditor final : public DrawnEditor {
+public:
+    explicit MothershipPaEditor(CabinetAmpEffect& e)
+        : DrawnEditor(e, [] { return mothershippa::amber(); }, "Mothership PA", locale::Id::paAmp, locale::Id::paCabinet, locale::Id::paRig) {
+        addFaceKnob(cabinet::drive, locale::Id::paDrive, {94.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::character, locale::Id::paCharacter, {94.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::tone, locale::Id::paTone, {94.0f, 470.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::cab, locale::Id::paCab, {988.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::mix, locale::Id::paMix, {988.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::output, locale::Id::paOutput, {988.0f, 470.0f, 118.0f, 152.0f});
+        open();
+    }
+private:
+    int cab() const { return juce::roundToInt(setting(cabinet::cab)); }
+    void paintArt(juce::Graphics& g) override {
+        mothershippa::paint(g, cab(), setting(cabinet::drive),
+                            cabinet::characterNames()[juce::roundToInt(setting(cabinet::character))] + " " + locale::tr(locale::Id::paInto) + " " + cabinet::cabNames()[cab()]);
+    }
+    locale::Id readoutName() const override { return locale::Id::paCab; }
+    juce::String readoutValue() const override { return cabinet::cabNames()[cab()].upToFirstOccurrenceOf(" Closed", false, false); }
+    juce::String footValue() const override { return cabinet::cabNames()[cab()]; }
+};
 
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -3020,7 +3044,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new VinylEditor(static_cast<VinylEffect&>(effect));
     }
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
-    if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
+    if (id == catalog[26].id) {
+        if (ui::stationFaces) return new MothershipPaEditor(static_cast<CabinetAmpEffect&>(effect));
+        return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
+    }
     if (id == catalog[27].id) {
         if (ui::stationFaces) return new CryptidCamEditor(static_cast<BeatRepeatEffect&>(effect));
         return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));

@@ -403,6 +403,16 @@ enum class Id {
     lockHeard,
     lockLanding,
     lockQuiet,
+    paAmp,
+    paCabinet,
+    paDrive,
+    paCharacter,
+    paTone,
+    paCab,
+    paMix,
+    paOutput,
+    paInto,
+    paRig,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1299,6 +1309,16 @@ inline const char* english(Id id) {
         case Id::lockHeard: return "Heard";
         case Id::lockLanding: return "Red is the voice, white is where it lands";
         case Id::lockQuiet: return "no clear note";
+        case Id::paAmp: return "Amp";
+        case Id::paCabinet: return "Cabinet";
+        case Id::paDrive: return "Drive";
+        case Id::paCharacter: return "Character";
+        case Id::paTone: return "Tone";
+        case Id::paCab: return "Cab";
+        case Id::paMix: return "Mix";
+        case Id::paOutput: return "Output";
+        case Id::paInto: return "into";
+        case Id::paRig: return "Rig";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1649,6 +1669,16 @@ inline const char* spanish(Id id) {
         case Id::lockHeard: return "Oído";
         case Id::lockLanding: return "Rojo es la voz, blanco es donde aterriza";
         case Id::lockQuiet: return "sin nota clara";
+        case Id::paAmp: return "Ampli";
+        case Id::paCabinet: return "Caja";
+        case Id::paDrive: return "Saturación";
+        case Id::paCharacter: return "Carácter";
+        case Id::paTone: return "Tono";
+        case Id::paCab: return "Caja";
+        case Id::paMix: return "Mezcla";
+        case Id::paOutput: return "Salida";
+        case Id::paInto: return "hacia";
+        case Id::paRig: return "Equipo";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
