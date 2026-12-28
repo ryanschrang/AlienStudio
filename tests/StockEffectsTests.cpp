@@ -3454,6 +3454,73 @@ static void cryptidCamTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// The checks every face of the shared layout gets: it opens only when Field Station is on, its knobs and switches fit
+// at both window sizes, and its picture is saved when asked for.
+template <typename Face, typename Standard, typename Checks>
+static void drawnFaceTest(const char* effectId, const char* snapshot, std::size_t knobCount, std::size_t switchCount, Checks checks) {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make(effectId);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<Standard*>(standard.get()) != nullptr, std::string(effectId) + ": the standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<Face*>(editor.get());
+    check(panel != nullptr, std::string(effectId) + ": its face opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == knobCount && panel->switchCount() == switchCount, std::string(effectId) + ": its knobs and switches");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < panel->switchCount(); ++i) {
+            const auto button = panel->switchButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, std::string(effectId) + ": each switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+            for (std::size_t j = 0; j < i; ++j) check(!panel->switchButton(j).getBounds().intersects(button), "no switch covers another");
+        }
+    }
+    panel->setSize(1200, 720);
+    checks(*e, *panel);
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            panel->refreshFromParameters();
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile(juce::String(snapshot) + "-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void signalReturnTests() {
+    namespace id = stock::delay;
+    check(stock::signalreturn::echoes(0.0).size() == 1 && stock::signalreturn::echoes(0.5).size() > 3
+              && stock::signalreturn::echoes(0.95).size() == stock::signalreturn::mostEchoes, "more feedback draws more repeats");
+    drawnFaceTest<stock::SignalReturnEditor, stock::DelayEditor>("delay", "signal-return", 4, 3, [](stock::Effect& e, stock::SignalReturnEditor& panel) {
+        namespace id = stock::delay;
+        panel.switchButton(2).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(e, id::pingPong) == 1.0, "the Ping-pong switch turns it on");
+        panel.switchButton(0).setToggleState(true, juce::sendNotificationSync);
+        panel.refreshFromParameters();
+        check(getParam(e, id::sync) == 1.0 && panel.switchButton(1).isEnabled(), "Sync hands the time to the tempo");
+        const double before = getParam(e, id::division);
+        panel.switchButton(1).onClick();
+        panel.refreshFromParameters();
+        check(getParam(e, id::division) == before + 1.0, "the note value button goes to the next value");
+    });
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4237,6 +4304,7 @@ int main() {
     nightWatchRingTests();
     timberlineTests();
     cryptidCamTests();
+    signalReturnTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

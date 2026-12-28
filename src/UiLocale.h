@@ -371,6 +371,18 @@ enum class Id {
     camOfSixteen,
     camNone,
     camFoot,
+    drawnEchoes,
+    delaySend,
+    delayReturn,
+    delayTime,
+    delayFeedback,
+    delayTone,
+    delayMix,
+    delaySync,
+    delayPingPong,
+    delayStraight,
+    delayCaption,
+    delayEvery,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1235,6 +1247,18 @@ inline const char* english(Id id) {
         case Id::camOfSixteen: return "of 16 frames";
         case Id::camNone: return "nothing repeats";
         case Id::camFoot: return "Frames caught again";
+        case Id::drawnEchoes: return "Echoes";
+        case Id::delaySend: return "Send";
+        case Id::delayReturn: return "Return";
+        case Id::delayTime: return "Time";
+        case Id::delayFeedback: return "Feedback";
+        case Id::delayTone: return "Tone";
+        case Id::delayMix: return "Mix";
+        case Id::delaySync: return "Sync";
+        case Id::delayPingPong: return "Ping-pong";
+        case Id::delayStraight: return "Straight";
+        case Id::delayCaption: return "A ping sent out comes back smaller";
+        case Id::delayEvery: return "Echo every";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1553,6 +1577,18 @@ inline const char* spanish(Id id) {
         case Id::camOfSixteen: return "de 16 fotogramas";
         case Id::camNone: return "nada se repite";
         case Id::camFoot: return "Fotogramas captados de nuevo";
+        case Id::drawnEchoes: return "Ecos";
+        case Id::delaySend: return "Envío";
+        case Id::delayReturn: return "Retorno";
+        case Id::delayTime: return "Tiempo";
+        case Id::delayFeedback: return "Realimentación";
+        case Id::delayTone: return "Tono";
+        case Id::delayMix: return "Mezcla";
+        case Id::delaySync: return "Sincronía";
+        case Id::delayPingPong: return "Ping-pong";
+        case Id::delayStraight: return "En línea";
+        case Id::delayCaption: return "Un pulso enviado vuelve cada vez más débil";
+        case Id::delayEvery: return "Eco cada";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
