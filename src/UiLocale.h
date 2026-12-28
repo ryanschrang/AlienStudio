@@ -413,6 +413,15 @@ enum class Id {
     paOutput,
     paInto,
     paRig,
+    meteorGrain,
+    meteorCloud,
+    meteorSize,
+    meteorPitch,
+    meteorDensity,
+    meteorMix,
+    meteorCaption,
+    meteorEach,
+    meteorShower,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1319,6 +1328,15 @@ inline const char* english(Id id) {
         case Id::paOutput: return "Output";
         case Id::paInto: return "into";
         case Id::paRig: return "Rig";
+        case Id::meteorGrain: return "Grain";
+        case Id::meteorCloud: return "Cloud";
+        case Id::meteorSize: return "Size";
+        case Id::meteorPitch: return "Pitch";
+        case Id::meteorDensity: return "Density";
+        case Id::meteorMix: return "Mix";
+        case Id::meteorCaption: return "Longer streaks are bigger grains";
+        case Id::meteorEach: return "Grain size";
+        case Id::meteorShower: return "Shower";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1679,6 +1697,15 @@ inline const char* spanish(Id id) {
         case Id::paOutput: return "Salida";
         case Id::paInto: return "hacia";
         case Id::paRig: return "Equipo";
+        case Id::meteorGrain: return "Grano";
+        case Id::meteorCloud: return "Nube";
+        case Id::meteorSize: return "Tamaño";
+        case Id::meteorPitch: return "Tono";
+        case Id::meteorDensity: return "Densidad";
+        case Id::meteorMix: return "Mezcla";
+        case Id::meteorCaption: return "Los trazos largos son granos grandes";
+        case Id::meteorEach: return "Tamaño del grano";
+        case Id::meteorShower: return "Lluvia";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
