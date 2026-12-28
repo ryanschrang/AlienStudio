@@ -10,6 +10,7 @@
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
 #include "SaucerBayChorusSkin.h"
+#include "RoswellBenchSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -804,6 +805,77 @@ private:
     juce::ToggleButton truePeak;
     std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
     juce::Rectangle<int> noteArea;
+};
+
+// The Limiter's Field Station face (RoswellBenchSkin.h): the ceiling is a hangar door over the level going out.
+class RoswellLimiterEditor final : public StationEditor {
+public:
+    explicit RoswellLimiterEditor(LimiterEffect& e) : StationEditor(e, [] { return ui::colours::danger; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        truePeak.setTitle(locale::tr(locale::Id::limiterTruePeak));
+        addAndMakeVisible(truePeak);
+        truePeakAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, limiter::truePeak, truePeak);
+        follow(truePeak, limiter::truePeak);
+        speak();
+        shownCeiling = e.settings().ceilingDb;
+        finishSetup();
+    }
+    juce::ToggleButton& truePeakButton() { return truePeak; }
+    const roswellbench::History& bars() const noexcept { return history; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::paintStill(still, effect.getName()); });
+        roswellbench::paintLive(g, board, history, shownCeiling, shownTruePeak);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        const auto& t = roswellbench::truePeakArea;
+        truePeak.setBounds(board.place(t.getX(), t.getY(), t.getWidth(), t.getHeight()));
+    }
+    void tick() override {
+        auto& source = static_cast<LimiterEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        if (const auto now = source.takeActivity(); now.fresh) {
+            peak = std::max(peak, now.output);
+            held = std::max(held, now.heldDb);
+        }
+        const auto settings = source.settings();
+        if (settings.ceilingDb != shownCeiling) {
+            shownCeiling = settings.ceilingDb;
+            redraw(roswellbench::display); redraw(roswellbench::footArea);
+        }
+        if (settings.truePeak != shownTruePeak) { shownTruePeak = settings.truePeak; redraw(roswellbench::noteArea); }
+        if (++ticks >= roswellbench::ticksPerColumn) {
+            const auto before = history;
+            history.push(peak, held);
+            ticks = 0; peak = 0.0f; held = 0.0f;
+            if (!(before == history))
+                for (const auto& part : {roswellbench::display, roswellbench::heldGraph, roswellbench::heldReadout}) redraw(part);
+        }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        truePeak.setButtonText(locale::tr(locale::Id::limiterTruePeak));
+        truePeak.setTooltip(locale::tr(locale::Id::limiterTruePeakHint));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{limiter::ceiling, locale::Id::limiterCeiling},
+                                                                                  {limiter::gain, locale::Id::limiterGain},
+                                                                                  {limiter::release, locale::Id::limiterRelease}}};
+    juce::ToggleButton truePeak;
+    std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
+    roswellbench::History history;
+    locale::Language spoken{};
+    double shownCeiling{};
+    bool shownTruePeak{};
+    float peak{}, held{};
+    int ticks{};
 };
 
 // ---- Time-based -----------------------------------------------------------------------
@@ -2286,7 +2358,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new ReverbEditor(static_cast<ReverbEffect&>(effect));
     }
     if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
-    if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    if (id == catalog[4].id) {
+        if (ui::stationFaces) return new RoswellLimiterEditor(static_cast<LimiterEffect&>(effect));
+        return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    }
     if (id == catalog[5].id) {
         if (ui::stationFaces) return new SaucerBayEditor(static_cast<FilterEffect&>(effect));
         return new FilterEditor(static_cast<FilterEffect&>(effect));

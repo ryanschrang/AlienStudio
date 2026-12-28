@@ -84,6 +84,7 @@ std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const 
     if (clip.frames == 0 || track >= sessionTracks) return {};
     auto* stretcher = (tail ? tailStretch : laneStretch)[stretchFlavourOf(region.warpMode)][track].load(std::memory_order_acquire);
     if (stretcher == nullptr) return {};
+    stretcher->setSemitones(static_cast<float>(region.transpose + region.detune / 100.0));   // WARP-04; allocates nothing
     if (clip.streamed()) {
         auto* window = song->windowFor(region.id);
         if (window == nullptr) return {};

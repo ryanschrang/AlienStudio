@@ -12,6 +12,7 @@
 #include "CueOutput.h"
 #include "Talkback.h"
 #include "MidiControllerMappings.h"
+#include "UiLocale.h"
 #include <array>
 #include <cmath>
 #include <functional>
@@ -24,6 +25,10 @@ namespace alien {
 // Fader text helpers shared by the track strips and the master strip. Faders store a
 // percentage of unity (100 = 0 dB); the display and text entry use dB.
 namespace mixer_text {
+// T1-11: a catalogue wording with %1 and %2 filled in.
+inline juce::String say(locale::Id id, const juce::String& a = {}, const juce::String& b = {}, const juce::String& c = {}) {
+    return locale::tr(id).replace("%1", a).replace("%2", b).replace("%3", c);
+}
 inline juce::String gainToText(double percent) {
     if (percent <= 0.0) return "-inf dB";
     const double db = 20.0 * std::log10(percent / 100.0);
@@ -45,10 +50,10 @@ inline juce::String returnLetter(int r) { return juce::String::charToString(stat
 // The VCA fader menu on a track or bus strip: item 1 is none, then VCA 1 to maxVcas (ROADMAP 7.2).
 inline void fillVcaBox(juce::ComboBox& box, int current) {
     box.clear(juce::dontSendNotification);
-    box.addItem("No VCA", 1);
+    box.addItem(locale::tr(locale::Id::mixNoVca), 1);
     for (int v = 0; v < maxVcas; ++v) box.addItem("VCA " + juce::String(v + 1), v + 2);
     box.setSelectedId(current >= 0 && current < maxVcas ? current + 2 : 1, juce::dontSendNotification);
-    box.setTooltip("A VCA fader scales (and can mute) the faders of every track and bus assigned to it, keeping their balance");
+    box.setTooltip(locale::tr(locale::Id::mixVcaTip));
 }
 
 class MixerChannelStrip final : public juce::Component {
@@ -65,7 +70,6 @@ public:
         title.setColour(juce::Label::textColourId, ui::colours::accentInk);
         title.setInterceptsMouseClicks(false, false);
         for (std::size_t p = 0; p < presetNames.size(); ++p) preset.addItem(presetNames[p], static_cast<int>(p) + 1);
-        preset.setTooltip("Changes new notes on this track; held notes finish with their original sound");
         preset.addItem("Drum kit", 100);
         preset.onChange = [this] {
             // A refused change (a busy project) puts the box back on the track's sound.
@@ -73,15 +77,12 @@ public:
             executeMix(command::SetTrackSound{track, drumKit ? 0 : preset.getSelectedId() - 1, drumKit});
         };
 
-        gainLabel.setText("VOLUME", juce::dontSendNotification);
         gain.setSliderStyle(juce::Slider::LinearVertical);
         gain.setRange(0, 200, 1);
         gain.setSkewFactorFromMidPoint(50.0);
-        gain.setTooltip("Track volume. Double-click to reset to 0 dB.");
         loadLabel.setFont(ui::font(10.0f));
         loadLabel.setJustificationType(juce::Justification::centred);
         loadLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
-        loadLabel.setTooltip("CPU: how much of each audio block this track's plugins use (smoothed). The time is the delay they add; every track is held back to match the slowest.");
         loadLabel.setInterceptsMouseClicks(true, false);
         loadLabel.addMouseListener(this, false);
         for (auto* c : {static_cast<juce::Component*>(&gain), static_cast<juce::Component*>(&pan), static_cast<juce::Component*>(&mute), static_cast<juce::Component*>(&solo)})
@@ -95,13 +96,10 @@ public:
         gain.onDragEnd = [this] { gainGesture.clear(); };
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 20);
 
-        panMode.setButtonText("Balance");
         panMode.setClickingTogglesState(true);
-        panMode.setTooltip("Switch between stereo balance and independent left and right panning. Balance automation applies in both modes.");
         panMode.onClick = [this] { splitPanValue({}); };
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setRange(-100, 100, 1);
-        pan.setTooltip("Stereo balance. Double-click to centre.");
         pan.setDoubleClickReturnValue(true, 0.0);
         pan.textFromValueFunction = [](double v) {
             const int p = juce::roundToInt(v);
@@ -131,28 +129,22 @@ public:
         }
         splitLeft.setDoubleClickReturnValue(true, -100);
         splitRight.setDoubleClickReturnValue(true, 100);
-        splitLeft.setTooltip("Pan the left input channel. Double-click to reset to hard left.");
-        splitRight.setTooltip("Pan the right input channel. Double-click to reset to hard right.");
 
-        widthLabel.setText("WIDTH", juce::dontSendNotification);
         width.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         width.setRange(0, 200, 1);
         width.setTextValueSuffix("%");
         width.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 40, 18);
         width.setDoubleClickReturnValue(true, 100);
-        width.setTooltip("Stereo width. 0% sums to mono, 100% restores the original width. Double-click to reset.");
         width.onDragStart = [this] { widthGesture = "mixer-width-drag-" + juce::String(++nextMixGesture); };
         width.onValueChange = [this] { stereoValue(widthGesture); };
         width.onDragEnd = [this] { widthGesture.clear(); };
         polarity.setButtonText(juce::String::fromUTF8("\xc3\x98"));
         polarity.setClickingTogglesState(true);
-        polarity.setTooltip("Invert polarity on both channels.");
         polarity.onClick = [this] { stereoValue({}); };
 
         delay.setSliderStyle(juce::Slider::LinearBar);
         delay.setRange(-maxTrackDelayMs, maxTrackDelayMs, 0.01);
         delay.setDoubleClickReturnValue(true, 0.0);
-        delay.setTooltip("Track delay. Positive plays the track late; negative plays it early by holding every other track back. Double-click to reset.");
         delay.textFromValueFunction = [this](double v) {
             if (delayInSamples) return juce::String(juce::roundToInt(v * 0.001 * rate())) + " smp";
             return juce::String(v, 2) + " ms";
@@ -167,7 +159,6 @@ public:
         delay.onDragEnd = [this] { delayGesture.clear(); };
         delayUnit.setButtonText("ms");
         delayUnit.setClickingTogglesState(true);
-        delayUnit.setTooltip("Show and type the delay in milliseconds or samples.");
         delayUnit.onClick = [this] {
             delayInSamples = delayUnit.getToggleState();
             delayUnit.setButtonText(delayInSamples ? "smp" : "ms");
@@ -180,7 +171,6 @@ public:
             label->setJustificationType(juce::Justification::centred);
         }
         mute.setButtonText("M"); solo.setButtonText("S");
-        mute.setTooltip("Mute"); solo.setTooltip("Solo");
         mute.setColour(juce::TextButton::buttonOnColourId, ui::colours::mute);
         solo.setColour(juce::TextButton::buttonOnColourId, ui::colours::solo);
         mute.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
@@ -190,7 +180,6 @@ public:
         solo.onClick = [this] { executeMix(command::SetTrackSolo{track, solo.getToggleState()}); };
 
         // One knob per return track (off to 0 dB) and, under it, its pre/post switch.
-        sendsLabel.setText("SENDS", juce::dontSendNotification);
         sendsLabel.setFont(ui::font(10.0f, true));
         sendsLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
         sendsLabel.setJustificationType(juce::Justification::centred);
@@ -220,7 +209,6 @@ public:
         }
 
         // Post-fader destination: Master, a group bus, or a physical pair.
-        outputLabel.setText("OUTPUT", juce::dontSendNotification);
         outputLabel.setFont(ui::font(10.0f, true));
         outputLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
         outputLabel.setJustificationType(juce::Justification::centred);
@@ -229,10 +217,46 @@ public:
         addAndMakeVisible(vcaBox);
         fillVcaBox(vcaBox, -1);
         vcaBox.onChange = [this] { if (onVcaChosen && vcaBox.getSelectedId() > 0) onVcaChosen(vcaBox.getSelectedId() - 2); };
-        output.setTooltip("Where this track goes after its fader: Master, a group bus, or an enabled hardware output pair");
         output.onChange = [this] {
             if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(trackOutputFromMenuId(output.getSelectedId()));
         };
+        applyLanguage();
+    }
+
+    // T1-11: every fixed wording of the strip, again after a language change. What refreshSettings() and
+    // setOutputs() write follows on the next refresh.
+    void applyLanguage() {
+        using Id = locale::Id;
+        const auto tr = [](Id id) { return locale::tr(id); };
+        preset.setTooltip(tr(Id::mixPresetTip));
+        preset.changeItemText(100, tr(Id::mixDrumKit));
+        preset.setSelectedId(preset.getSelectedId(), juce::dontSendNotification);
+        gainLabel.setText(tr(Id::mixVolume), juce::dontSendNotification);
+        gain.setTooltip(tr(Id::mixTrackVolumeTip));
+        loadLabel.setTooltip(tr(Id::mixLoadTip));
+        panMode.setButtonText(tr(panMode.getToggleState() ? Id::mixSplitLR : Id::mixBalance));
+        panMode.setTooltip(tr(Id::mixPanModeTip));
+        pan.setTooltip(tr(Id::mixBalanceTip));
+        splitLeft.setTooltip(tr(Id::mixSplitLeftTip));
+        splitRight.setTooltip(tr(Id::mixSplitRightTip));
+        widthLabel.setText(tr(Id::mixWidth), juce::dontSendNotification);
+        width.setTooltip(tr(Id::mixWidthTip));
+        polarity.setTooltip(tr(Id::mixPolarityTip));
+        delay.setTooltip(tr(Id::mixDelayTip));
+        delayUnit.setTooltip(tr(Id::mixDelayUnitTip));
+        mute.setTooltip(tr(Id::mixMute));
+        solo.setTooltip(tr(Id::mixSolo));
+        sendsLabel.setText(tr(Id::mixSends), juce::dontSendNotification);
+        outputLabel.setText(tr(Id::mixOutput), juce::dontSendNotification);
+        output.setTooltip(tr(Id::mixOutputTip));
+        cueButton.setTooltip(tr(Id::mixCueTip));
+        crossfade.setTooltip(tr(Id::mixCrossfadeTip));
+        if (crossfade.getNumItems() > 0) {
+            const int chosen = crossfade.getSelectedId();
+            crossfade.changeItemText(1, tr(Id::mixCrossfadeOff));
+            crossfade.setSelectedId(chosen, juce::dontSendNotification);
+        }
+        for (std::size_t r = 0; r < sends.size(); ++r) updateSendTooltip(static_cast<int>(r));
     }
 
     std::function<void()> onMixCommandExecuted;
@@ -246,7 +270,7 @@ public:
         cueButton.setButtonText("Cue");
         cueButton.setClickingTogglesState(true);
         cueButton.setToggleState(cued, juce::dontSendNotification);
-        cueButton.setTooltip("Listen before the fader, mute and solo. Choose a physical Cue pair on the Master strip.");
+        cueButton.setTooltip(locale::tr(locale::Id::mixCueTip));
         cueButton.onClick = [this, changed = std::move(changed)] { changed(cueButton.getToggleState()); };
     }
     juce::ComboBox& vcaChoice() { return vcaBox; }
@@ -261,7 +285,7 @@ public:
             const bool available = hardwareCallbackChannel(activeOutputs, pair) >= 0;
             if (!available && current != -pair) continue;
             const int menuId = trackOutputMenuId(-pair);
-            output.addItem(hardwareOutputName(pair) + (available ? "" : " (unavailable)"), menuId);
+            output.addItem(available ? hardwareOutputName(pair) : mixer_text::say(locale::Id::mixOutputUnavailable, hardwareOutputName(pair)), menuId);
             output.setItemEnabled(menuId, available);
         }
         const int selected = trackOutputMenuId(current);
@@ -319,7 +343,7 @@ public:
         pan.setValue(s.pan * 100, juce::dontSendNotification);
         const bool relayout = splitLeft.isVisible() != s.splitPan.enabled;
         panMode.setToggleState(s.splitPan.enabled, juce::dontSendNotification);
-        panMode.setButtonText(s.splitPan.enabled ? "Split L/R" : "Balance");
+        panMode.setButtonText(locale::tr(s.splitPan.enabled ? locale::Id::mixSplitLR : locale::Id::mixBalance));
         pan.setVisible(!s.splitPan.enabled);
         splitLeft.setVisible(s.splitPan.enabled);
         splitRight.setVisible(s.splitPan.enabled);
@@ -360,9 +384,9 @@ public:
     void mouseUp(const juce::MouseEvent& e) override {
         if (e.eventComponent != &loadLabel || e.mouseWasDraggedSinceMouseDown() || !pluginCosts) return;
         juce::PopupMenu menu;
-        menu.addSectionHeader("CPU by plugin");
+        menu.addSectionHeader(locale::tr(locale::Id::mixCpuByPlugin));
         const auto costs = pluginCosts(track);
-        if (costs.empty()) menu.addItem(1, "No plugin is running", false);
+        if (costs.empty()) menu.addItem(1, locale::tr(locale::Id::mixNoPlugin), false);
         for (const auto& cost : costs) menu.addItem(1, track_load::costLine(cost), false);
         menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&loadLabel));
     }
@@ -485,9 +509,9 @@ public:
     void configureCrossfade(CrossfadeSide side, std::function<void(CrossfadeSide)> changed) {
         addAndMakeVisible(crossfade);
         crossfade.setName("Track crossfader assignment");
-        crossfade.setTooltip("Assign this Session track to crossfader side A or B.");
+        crossfade.setTooltip(locale::tr(locale::Id::mixCrossfadeTip));
         crossfade.clear(juce::dontSendNotification);
-        crossfade.addItem("XF: Off", 1);
+        crossfade.addItem(locale::tr(locale::Id::mixCrossfadeOff), 1);
         crossfade.addItem("XF: A", 2);
         crossfade.addItem("XF: B", 3);
         setCrossfade(side);
@@ -555,12 +579,12 @@ private:
         const auto i = static_cast<std::size_t>(r);
         const auto letter = mixer_text::returnLetter(r);
         const auto destination = returnNames[i].isNotEmpty() && returnNames[i] != defaultReturnName(r)
-            ? returnNames[i] + " (return " + letter + ")" : "return " + letter;
+            ? mixer_text::say(locale::Id::mixReturnDestination, returnNames[i], letter) : mixer_text::say(locale::Id::mixReturnLetter, letter);
         const bool pre = sendModes[i].getToggleState();
-        sends[i].setTooltip("Send to " + destination + ": " + (sends[i].getValue() <= 0 ? juce::String("off") : mixer_text::gainToText(sends[i].getValue()))
-                            + (pre ? " (pre-fader)" : " (post-fader)") + ". Double-click to turn it off.");
-        sendModes[i].setTooltip(pre ? "Send " + letter + " is pre-fader: it ignores this track's fader and pan. Click for post-fader."
-                                    : "Send " + letter + " is post-fader: it follows this track's fader and pan. Click for pre-fader.");
+        sends[i].setTooltip(mixer_text::say(locale::Id::mixSendTip, destination,
+            sends[i].getValue() <= 0 ? locale::tr(locale::Id::mixOff) : mixer_text::gainToText(sends[i].getValue()),
+            locale::tr(pre ? locale::Id::mixPreFader : locale::Id::mixPostFader)));
+        sendModes[i].setTooltip(mixer_text::say(pre ? locale::Id::mixSendPreTip : locale::Id::mixSendPostTip, letter));
     }
 
     TrackControls& controls;
@@ -632,7 +656,6 @@ public:
         title.setColour(juce::TextButton::buttonColourId, ui::colours::accent.withAlpha(0.75f));
         title.setColour(juce::TextButton::textColourOffId, ui::colours::accentInk);
         title.onClick = [this] { if (onMenu) onMenu(); };
-        slotLabel.setText("SEND " + letter, juce::dontSendNotification);
         slotLabel.setFont(ui::font(10.0f, true));
         slotLabel.setColour(juce::Label::textColourId, ui::colours::accent);
         slotLabel.setJustificationType(juce::Justification::centred);
@@ -641,20 +664,17 @@ public:
             label->setColour(juce::Label::textColourId, ui::colours::textFaint);
             label->setJustificationType(juce::Justification::centred);
         }
-        panLabel.setText("PAN", juce::dontSendNotification);
-        gainLabel.setText("VOLUME", juce::dontSendNotification);
         pan.setName("Return " + letter + " balance");
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setRange(-100, 100, 1);
         pan.setDoubleClickReturnValue(true, 0.0);
         pan.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        pan.setTooltip("Return " + letter + " stereo balance. Double-click to centre.");
         pan.setColour(juce::Slider::rotarySliderFillColourId, ui::colours::accent);
         pan.onDragStart = [this] { editor.beginDrag(); };
         pan.onValueChange = [this] { editor.edit(command::SetReturnPan{index, pan.getValue() / 100.0}, "return-pan-" + juce::String(index)); };
         pan.onDragEnd = [this] { editor.endDrag(); };
         mute.setName("Return " + letter + " mute");
-        mute.setButtonText("M"); mute.setTooltip("Mute return " + letter);
+        mute.setButtonText("M");
         mute.setClickingTogglesState(true);
         mute.setColour(juce::TextButton::buttonOnColourId, ui::colours::mute);
         mute.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
@@ -663,7 +683,6 @@ public:
         gain.setSliderStyle(juce::Slider::LinearVertical);
         gain.setRange(0, 200, 1);
         gain.setSkewFactorFromMidPoint(50.0);
-        gain.setTooltip("Return " + letter + " volume, after its FX. Double-click to reset to 0 dB.");
         gain.setDoubleClickReturnValue(true, 100.0);
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
         gain.valueFromTextFunction = [](const juce::String& t) { return mixer_text::textToGain(t, 200.0); };
@@ -673,13 +692,25 @@ public:
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
         gain.setColour(juce::Slider::trackColourId, ui::colours::accent);
         setReturnName(defaultReturnName(index));
+        applyLanguage();
+    }
+
+    void applyLanguage() {
+        const auto letter = mixer_text::returnLetter(index);
+        slotLabel.setText(mixer_text::say(locale::Id::mixSendLabel, letter), juce::dontSendNotification);
+        panLabel.setText(locale::tr(locale::Id::mixPan), juce::dontSendNotification);
+        gainLabel.setText(locale::tr(locale::Id::mixVolume), juce::dontSendNotification);
+        pan.setTooltip(mixer_text::say(locale::Id::mixReturnBalanceTip, letter));
+        mute.setTooltip(mixer_text::say(locale::Id::mixReturnMuteTip, letter));
+        gain.setTooltip(mixer_text::say(locale::Id::mixReturnVolumeTip, letter));
+        title.setTooltip(mixer_text::say(locale::Id::mixReturnNameTip, title.getButtonText(), letter));
     }
 
     std::function<void()> onMenu;   // the name button: rename or remove
 
     void setReturnName(const juce::String& name) {
         title.setButtonText(name);
-        title.setTooltip(name + " (send " + mixer_text::returnLetter(index) + "): click to rename or remove this return");
+        title.setTooltip(mixer_text::say(locale::Id::mixReturnNameTip, name, mixer_text::returnLetter(index)));
     }
     void refreshSettings() {
         const auto s = controls.snapshot();
@@ -742,15 +773,12 @@ public:
         title.setColour(juce::TextButton::buttonColourId, ui::colours::accent.withAlpha(0.45f));
         title.setColour(juce::TextButton::textColourOffId, ui::colours::accentInk);
         title.onClick = [this] { if (onMenu) onMenu(); };
-        output.setTooltip("Where this bus goes after its fader: Master, or another bus so submixes nest. A bus that would loop back is greyed out.");
         output.onChange = [this] { if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(output.getSelectedId() - 2); };   // item 1 is the master (-1), then bus slot + 2
         for (auto* label : {&gainLabel, &panLabel}) {
             label->setFont(ui::font(10.0f, true));
             label->setColour(juce::Label::textColourId, ui::colours::textFaint);
             label->setJustificationType(juce::Justification::centred);
         }
-        panLabel.setText("PAN", juce::dontSendNotification);
-        gainLabel.setText("VOLUME", juce::dontSendNotification);
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setRange(-100, 100, 1);
         pan.setDoubleClickReturnValue(true, 0.0);
@@ -778,6 +806,14 @@ public:
         gain.onDragEnd = [this] { editor.endDrag(); };
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
         gain.setColour(juce::Slider::trackColourId, ui::colours::accent);
+        applyLanguage();
+    }
+
+    void applyLanguage() {
+        panLabel.setText(locale::tr(locale::Id::mixPan), juce::dontSendNotification);
+        gainLabel.setText(locale::tr(locale::Id::mixVolume), juce::dontSendNotification);
+        output.setTooltip(locale::tr(locale::Id::mixBusOutputTip));
+        if (title.getButtonText().isNotEmpty()) setBusName(title.getButtonText());
     }
 
     std::function<void()> onMenu;   // the name button: rename or delete
@@ -802,11 +838,11 @@ public:
 
     void setBusName(const juce::String& name) {
         title.setButtonText(name);
-        title.setTooltip(name + ": click to rename or delete this bus");
-        pan.setName(name + " balance"); pan.setTooltip(name + " stereo balance. Double-click to centre.");
-        mute.setName(name + " mute"); mute.setTooltip("Mute " + name);
-        solo.setName(name + " solo"); solo.setTooltip("Solo " + name + " (and the tracks that feed it)");
-        gain.setName(name + " volume"); gain.setTooltip(name + " volume, after its FX. Double-click to reset to 0 dB.");
+        title.setTooltip(mixer_text::say(locale::Id::mixBusNameTip, name));
+        pan.setName(name + " balance"); pan.setTooltip(mixer_text::say(locale::Id::mixNameBalanceTip, name));
+        mute.setName(name + " mute"); mute.setTooltip(mixer_text::say(locale::Id::mixNameMuteTip, name));
+        solo.setName(name + " solo"); solo.setTooltip(mixer_text::say(locale::Id::mixNameSoloTip, name));
+        gain.setName(name + " volume"); gain.setTooltip(mixer_text::say(locale::Id::mixNameVolumeTip, name));
     }
     void refreshSettings() {
         const auto s = controls.snapshot();
@@ -884,7 +920,6 @@ public:
         mute.setClickingTogglesState(true);
         mute.setColour(juce::TextButton::buttonOnColourId, ui::colours::mute);
         mute.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
-        mute.setTooltip("Mute everything assigned to VCA " + juce::String(index + 1));
         mute.onClick = [this] { send(); };
         gain.setSliderStyle(juce::Slider::LinearVertical);
         gain.setRange(0, 200, 1);
@@ -893,12 +928,16 @@ public:
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
         gain.valueFromTextFunction = [](const juce::String& t) { return mixer_text::textToGain(t, 200.0); };
         gain.setName("VCA " + juce::String(index + 1) + " level");
-        gain.setTooltip("VCA " + juce::String(index + 1) + " level: scales the faders of its members without moving them. Double-click to reset to 0 dB.");
         gain.onDragStart = [this] { editor.beginDrag(); };
         gain.onValueChange = [this] { if (!refreshing) send(); };
         gain.onDragEnd = [this] { editor.endDrag(); };
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
         gain.setColour(juce::Slider::trackColourId, ui::colours::accent);
+        applyLanguage();
+    }
+    void applyLanguage() {
+        mute.setTooltip(mixer_text::say(locale::Id::mixVcaMuteTip, juce::String(index + 1)));
+        gain.setTooltip(mixer_text::say(locale::Id::mixVcaLevelTip, juce::String(index + 1)));
     }
     void refreshSettings() {
         const auto& v = controller.document().vcas[static_cast<std::size_t>(index)];
@@ -968,14 +1007,11 @@ public:
           cueControls(cue), talkback(talkbackControls), availableInputs(std::move(inputCount)),
           onTalkbackPrefsChanged(std::move(talkbackPrefsChanged)) {
         if (cueControls != nullptr) {
-            cueLabel.setText("CUE OUTPUT", juce::dontSendNotification);
             cueLabel.setFont(ui::font(10.0f, true));
             cueLabel.setJustificationType(juce::Justification::centred);
             addAndMakeVisible(cueLabel);
             addAndMakeVisible(cueSelector);
             cueSelector.setName("Cue output");
-            cueSelector.setTooltip("Output for track Cue, metronome, and previews. Enable extra channels in Audio settings.");
-            cueSelector.setTextWhenNothingSelected("Unavailable");
             cueSelector.onChange = [this] {
                 const int id = cueSelector.getSelectedId();
                 if (id == 0) return;
@@ -986,9 +1022,7 @@ public:
             };
             refreshCueOutput();
             dimSelector.setName("Solo dim");
-            dimSelector.setTooltip("What solo does to the other tracks: silence them, or play them quieter. Exports are not affected.");
-            const char* labels[]{"Solo: mute", "Solo: -12 dB", "Solo: -18 dB", "Solo: -24 dB"};
-            for (int i = 0; i < 4; ++i) dimSelector.addItem(labels[i], i + 1);
+            for (int i = 0; i < 4; ++i) dimSelector.addItem(soloDimLabel(i), i + 1);
             const float dim = cueControls->soloDim.load();
             dimSelector.setSelectedId(dim <= 0.0f ? 1 : dim > 0.2f ? 2 : dim > 0.09f ? 3 : 4, juce::dontSendNotification);
             dimSelector.onChange = [this] {
@@ -997,13 +1031,11 @@ public:
                 if (id >= 1 && id <= 4) cueControls->soloDim.store(juce::Decibels::decibelsToGain(decibels[id - 1], -100.0f));
             };
             addAndMakeVisible(dimSelector);
-            struct Key { juce::TextButton& button; const char* text; const char* name; const char* tooltip; std::atomic<bool>& flag; };
-            for (const auto& key : {Key{monoKey, "Mono", "Monitor mono", "Hear the main speakers in mono. Exports and meters are not affected.", cueControls->monitorMono},
-                                    Key{dimKey, "Dim", "Monitor dim", "Turn the main speakers down 20 dB. Exports and meters are not affected.", cueControls->monitorDim},
-                                    Key{muteKey, "Mute", "Monitor mute", "Silence the main speakers; Cue still plays. Exports and meters are not affected.", cueControls->monitorMute}}) {
-                key.button.setButtonText(key.text);
+            struct Key { juce::TextButton& button; const char* name; std::atomic<bool>& flag; };
+            for (const auto& key : {Key{monoKey, "Monitor mono", cueControls->monitorMono},
+                                    Key{dimKey, "Monitor dim", cueControls->monitorDim},
+                                    Key{muteKey, "Monitor mute", cueControls->monitorMute}}) {
                 key.button.setName(key.name);
-                key.button.setTooltip(key.tooltip);
                 key.button.setColour(juce::TextButton::buttonColourId, ui::colours::control);
                 key.button.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
                 key.button.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
@@ -1014,15 +1046,12 @@ public:
             }
             altKey.setButtonText("Alt");
             altKey.setName("Alternate speakers");
-            altKey.setTooltip("Hear the mix on the second pair of speakers instead of the main pair. Exports and meters are not affected.");
             altKey.setColour(juce::TextButton::buttonColourId, ui::colours::control);
             altKey.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
             altKey.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
             altKey.setClickingTogglesState(true);
             altKey.onClick = [this] { cueControls->altSpeakers.store(altKey.getToggleState()); refreshAltSpeakers(); };
             altSelector.setName("Alternate speaker outputs");
-            altSelector.setTooltip("Which outputs the second pair of speakers is on. Saved on this machine. Enable extra channels in Audio settings.");
-            altSelector.setTextWhenNothingSelected("Speakers B");
             altSelector.onChange = [this] {
                 const int id = altSelector.getSelectedId();
                 if (id == 0) return;
@@ -1037,26 +1066,22 @@ public:
         if (talkback != nullptr) {
             talkbackButton.setButtonText("TB");
             talkbackButton.setName("Talkback");
-            talkbackButton.setTooltip("Hold to send the audio input to Cue (or Main) and dim the mix. Right-click to MIDI Learn.");
             talkbackButton.setColour(juce::TextButton::buttonColourId, ui::colours::control);
             talkbackButton.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
             talkbackButton.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
             talkbackButton.setClickingTogglesState(false);
             talkbackButton.onHold = [this](bool on) {
                 const int inputs = availableInputs ? availableInputs() : 0;
-                if (!talkback->setEngaged(on, inputs) && on)
-                    talkbackButton.setTooltip("Talkback needs an audio input device. Enable input in Audio settings.");
-                else
-                    talkbackButton.setTooltip("Hold to send the audio input to Cue (or Main) and dim the mix. Right-click to MIDI Learn.");
+                const bool refused = !talkback->setEngaged(on, inputs) && on;
+                talkbackButton.setTooltip(locale::tr(refused ? locale::Id::mixTalkbackNoInput : locale::Id::mixTalkbackTip));
                 talkbackButton.setToggleState(talkback->engaged.load(), juce::dontSendNotification);
             };
             talkbackButton.onMenu = [this] { showTalkbackMenu(); };
             addAndMakeVisible(talkbackButton);
             talkbackDim.setName("Talkback dim");
-            talkbackDim.setTooltip("How far the mix is turned down while talkback is held. Saved on this machine.");
             constexpr float dimChoices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
             for (int i = 0; i < 5; ++i)
-                talkbackDim.addItem("TB dim: " + juce::String(static_cast<int>(dimChoices[i])) + " dB", i + 1);
+                talkbackDim.addItem(mixer_text::say(locale::Id::mixTalkbackDimItem, juce::String(static_cast<int>(dimChoices[i]))), i + 1);
             refreshTalkbackDim();
             talkbackDim.onChange = [this] {
                 constexpr float dimChoices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
@@ -1068,12 +1093,10 @@ public:
             addAndMakeVisible(talkbackDim);
         }
         for (auto* c : std::array<juce::Component*, 4>{&title, &gainLabel, &gain, &meter}) addAndMakeVisible(c);
-        title.setText("MASTER", juce::dontSendNotification);
         title.setFont(ui::font(13.0f, true));
         title.setJustificationType(juce::Justification::centred);
         title.setColour(juce::Label::textColourId, ui::colours::accentInk);
         title.setInterceptsMouseClicks(false, false);
-        gainLabel.setText("VOLUME", juce::dontSendNotification);
         gainLabel.setFont(ui::font(10.0f, true));
         gainLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
         gainLabel.setJustificationType(juce::Justification::centred);
@@ -1081,7 +1104,6 @@ public:
         gain.setSliderStyle(juce::Slider::LinearVertical);
         gain.setRange(0, maxMasterGain * 100.0, 1);
         gain.setSkewFactorFromMidPoint(50.0);
-        gain.setTooltip("Master volume for the whole mix, after master FX. Double-click to reset to 0 dB.");
         gain.setDoubleClickReturnValue(true, 100.0);
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
         gain.valueFromTextFunction = [](const juce::String& t) { return mixer_text::textToGain(t, maxMasterGain * 100.0); };
@@ -1098,6 +1120,52 @@ public:
         gain.onDragEnd = [this] { dragging=false;gesture.clear(); };
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 20);
         gain.setColour(juce::Slider::trackColourId, ui::colours::accent);
+        applyLanguage();
+    }
+
+    void applyLanguage() {
+        using Id = locale::Id;
+        const auto tr = [](Id id) { return locale::tr(id); };
+        title.setText(tr(Id::mixMaster), juce::dontSendNotification);
+        gainLabel.setText(tr(Id::mixVolume), juce::dontSendNotification);
+        gain.setTooltip(tr(Id::mixMasterVolumeTip));
+        if (cueControls != nullptr) {
+            cueLabel.setText(tr(Id::mixCueOutput), juce::dontSendNotification);
+            cueSelector.setTooltip(tr(Id::mixCueSelectorTip));
+            cueSelector.setTextWhenNothingSelected(tr(Id::mixUnavailable));
+            dimSelector.setTooltip(tr(Id::mixDimTip));
+            const int chosen = dimSelector.getSelectedId();
+            for (int i = 0; i < 4; ++i) dimSelector.changeItemText(i + 1, soloDimLabel(i));
+            dimSelector.setSelectedId(chosen, juce::dontSendNotification);
+            monoKey.setButtonText(tr(Id::mixMonoKey));
+            monoKey.setTooltip(tr(Id::mixMonoTip));
+            dimKey.setButtonText(tr(Id::mixDimKey));
+            dimKey.setTooltip(tr(Id::mixDimKeyTip));
+            muteKey.setButtonText(tr(Id::mixMuteKey));
+            muteKey.setTooltip(tr(Id::mixMuteKeyTip));
+            altKey.setTooltip(tr(Id::mixAltTip));
+            altSelector.setTooltip(tr(Id::mixAltSelectorTip));
+            altSelector.setTextWhenNothingSelected(tr(Id::mixSpeakersB));
+            // The output lists are rebuilt so their items read in the new language.
+            cueSelector.clear(juce::dontSendNotification);
+            shownAltPair = noAltSpeakers - 1;
+            refreshCueOutput();
+            refreshAltSpeakers();
+        }
+        if (talkback != nullptr) {
+            talkbackButton.setTooltip(tr(Id::mixTalkbackTip));
+            talkbackDim.setTooltip(tr(Id::mixTalkbackDimTip));
+            constexpr float dimChoices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
+            const int chosen = talkbackDim.getSelectedId();
+            for (int i = 0; i < 5; ++i)
+                talkbackDim.changeItemText(i + 1, mixer_text::say(Id::mixTalkbackDimItem, juce::String(static_cast<int>(dimChoices[i]))));
+            talkbackDim.setSelectedId(chosen, juce::dontSendNotification);
+        }
+    }
+
+    static juce::String soloDimLabel(int i) {
+        constexpr const char* depths[]{"", "-12", "-18", "-24"};
+        return i == 0 ? locale::tr(locale::Id::mixSoloMute) : mixer_text::say(locale::Id::mixSoloDb, depths[i]);
     }
 
     void refreshSettings() {
@@ -1213,11 +1281,11 @@ private:
         shownOutputs = outputs;
         shownCueTarget = target;
         cueSelector.clear(juce::dontSendNotification);
-        cueSelector.addItem("Main", 1);
-        cueSelector.addItem("Off", 2);
+        cueSelector.addItem(locale::tr(locale::Id::mixMainOutput), 1);
+        cueSelector.addItem(locale::tr(locale::Id::mixOutOff), 2);
         for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2)
             if (hardwareCallbackChannel(outputs, pair) >= 0)
-                cueSelector.addItem("Out " + juce::String(pair + 1) + "-" + juce::String(pair + 2), pair + 3);
+                cueSelector.addItem(mixer_text::say(locale::Id::mixOutPair, juce::String(pair + 1), juce::String(pair + 2)), pair + 3);
         const int id = target == cueOnMain ? 1 : target == cueMuted ? 2 : target + 3;
         cueSelector.setSelectedId(id, juce::dontSendNotification);
     }
@@ -1237,7 +1305,7 @@ private:
         altSelector.clear(juce::dontSendNotification);
         for (int first = 2; first < physicalOutputLimit - 1; first += 2)
             if (hardwareCallbackChannel(outputs, first) >= 0)
-                altSelector.addItem("Out " + juce::String(first + 1) + "-" + juce::String(first + 2), first + 1);
+                altSelector.addItem(mixer_text::say(locale::Id::mixOutPair, juce::String(first + 1), juce::String(first + 2)), first + 1);
         altSelector.setSelectedId(available ? pair + 1 : 0, juce::dontSendNotification);
         const bool any = altSelector.getNumItems() > 0;
         if (any != altKey.isVisible()) { altKey.setVisible(any); altSelector.setVisible(any); resized(); }
@@ -1261,8 +1329,8 @@ private:
         if (talkback == nullptr) return;
         juce::PopupMenu menu;
         const bool bound = talkback->midiSource.load() >= 0;
-        menu.addItem(1, learningTalkback ? "Cancel MIDI Learn" : "MIDI Learn…", true, learningTalkback);
-        menu.addItem(2, "Clear MIDI", bound);
+        menu.addItem(1, locale::tr(learningTalkback ? locale::Id::mixCancelLearn : locale::Id::mixMidiLearn), true, learningTalkback);
+        menu.addItem(2, locale::tr(locale::Id::mixClearMidi), bound);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&talkbackButton),
             [this](int result) {
                 if (result == 1) {
@@ -1333,14 +1401,12 @@ public:
         };
         if (crossfadePosition) {
             addAndMakeVisible(crossfadeLabel);
-            crossfadeLabel.setText("Crossfader", juce::dontSendNotification);
             addAndMakeVisible(crossfadeA);
             crossfadeA.setText("A", juce::dontSendNotification);
             addAndMakeVisible(crossfadeB);
             crossfadeB.setText("B", juce::dontSendNotification);
             addAndMakeVisible(crossfader);
             crossfader.setName("Session crossfader");
-            crossfader.setTooltip("Blend Session tracks assigned to A and B. Double-click to centre.");
             crossfader.setRange(-1, 1, 0.01);
             crossfader.setSliderStyle(juce::Slider::LinearHorizontal);
             crossfader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -1357,36 +1423,23 @@ public:
         }
         addAndMakeVisible(masterStrip);
         addAndMakeVisible(help);
-        help.setText("Output routes the track to Master, a group bus, or an enabled hardware pair. "
-                     "Sends feed the matching returns. Set bus and return FX in Plugins.",
-            juce::dontSendNotification);
         help.setColour(juce::Label::textColourId, ui::colours::textFaint);
         help.setFont(ui::font(12.5f));
         addAndMakeVisible(addBusButton);
-        addBusButton.setButtonText("Add bus");
-        addBusButton.setTooltip("Add a group bus: route tracks to it with their Output menu, then mix them together");
         addBusButton.onClick = [this] { addBus(); };
         addAndMakeVisible(addReturnButton);
-        addReturnButton.setButtonText("Add return");
-        addReturnButton.setTooltip("Add a return track: every track gets a send knob for it, and it has its own FX in Plugins");
         addReturnButton.onClick = [this] { addReturn(); };
         addAndMakeVisible(hoverMapButton);
-        hoverMapButton.setButtonText("Map MIDI");
         hoverMapButton.setClickingTogglesState(true);
-        hoverMapButton.setTooltip("Hover-to-map: point at a track's volume, pan, mute or solo, then move a knob, fader or pad on your controller to link them. Click again to stop.");
         hoverMapButton.onClick = [this] { if (onHoverMapToggled) onHoverMapToggled(hoverMapButton.getToggleState()); };
         addChildComponent(hoverMapLabel);
         hoverMapLabel.setJustificationType(juce::Justification::centredRight);
         hoverMapLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
         addAndMakeVisible(routingButton);
-        routingButton.setButtonText("Routing");
-        routingButton.setTooltip("Switch between mixer strips and the track output routing graph");
         routingButton.onClick = [this] { showRouting(!routingShown); };
         addChildComponent(routingModeButton);
-        routingModeButton.setButtonText("Show sends");
         routingModeButton.onClick = [this] { showSendRouting(!routingGraph.showsSends()); };
         addChildComponent(sidechainButton);
-        sidechainButton.setButtonText("Sidechains");
         sidechainButton.onClick = [this] { showSidechains(!sidechainsShown); };
         addChildComponent(sidechainViewport);
         sidechainViewport.setViewedComponent(&sidechainGraph,false);
@@ -1403,10 +1456,34 @@ public:
         viewport.setScrollBarsShown(false, true);
         viewport.setScrollBarThickness(10);
         rebuild();
+        applyLanguage();
         controller.addChangeListener(this);
         startTimerHz(20);   // UISCALE-07: the panel's own tick (meters, load, the hardware outputs)
     }
     ~TrackMixerPanel() override { stopTimer(); controller.removeChangeListener(this); }
+
+    // T1-11: the panel's own wording and every strip's, again after a language change.
+    void applyLanguage() {
+        using Id = locale::Id;
+        const auto tr = [](Id id) { return locale::tr(id); };
+        crossfadeLabel.setText(tr(Id::mixCrossfader), juce::dontSendNotification);
+        crossfader.setTooltip(tr(Id::mixCrossfaderTip));
+        addBusButton.setButtonText(tr(Id::mixAddBus));
+        addBusButton.setTooltip(tr(Id::mixAddBusTip));
+        addReturnButton.setButtonText(tr(Id::mixAddReturn));
+        addReturnButton.setTooltip(tr(Id::mixAddReturnTip));
+        hoverMapButton.setButtonText(tr(Id::mixMapMidi));
+        hoverMapButton.setTooltip(tr(Id::mixMapMidiTip));
+        routingButton.setTooltip(tr(Id::mixRoutingTip));
+        routingModeButton.setButtonText(tr(routingGraph.showsSends() ? Id::mixShowOutputs : Id::mixShowSends));
+        masterStrip.applyLanguage();
+        for (auto& strip : strips) strip->applyLanguage();
+        for (auto& [slot, strip] : returnStrips) strip->applyLanguage();
+        for (auto& [slot, strip] : busStrips) strip->applyLanguage();
+        for (auto& [v, strip] : vcaStrips) strip->applyLanguage();
+        applyHeaderText();
+        refreshSettings();   // the menus and read-outs that a refresh writes
+    }
 
     // UISCALE-07: the project changed. The strips are recreated when another project was loaded or when the
     // tracks are no longer the ones the strips were made for (added, removed, reordered). A renamed or
@@ -1642,17 +1719,22 @@ public:
     }
     void showRouting(bool shown) {
         routingShown = shown;
-        routingButton.setButtonText(shown ? "Strips" : "Routing");
-        sidechainButton.setButtonText(sidechainsShown ? "Show routing" : "Sidechains");
-        help.setText(shown ? (sidechainsShown ? "FX sidechains: click for pre-FX or post-fader track keys. Track FX accept pre-FX only. Return/master FX accept buses; master FX also accept returns."
-                          : routingGraph.showsSends() ? "Sends: click a track for level and pre/post-fader choices."
-                                                                     : "Outputs: click a track to route it. Show sends for return connections.")
-                           : "Mixer strips: instruments, levels, sends and outputs. Bus and return FX are set in Plugins.", juce::dontSendNotification);
-        help.setTooltip(help.getText());
+        routingToggled = true;
+        applyHeaderText();
         if (sidechainsShown) sidechainGraph.refresh(); else routingGraph.refresh();
         resized();
     }
     void showSidechains(bool shown) { sidechainsShown = shown; showRouting(true); }
+    void applyHeaderText() {
+        using Id = locale::Id;
+        const auto tr = [](Id id) { return locale::tr(id); };
+        routingButton.setButtonText(tr(routingShown ? Id::mixStrips : Id::mixRouting));
+        sidechainButton.setButtonText(tr(sidechainsShown ? Id::mixShowRouting : Id::mixSidechains));
+        help.setText(tr(routingShown ? (sidechainsShown ? Id::mixHelpSidechains
+                                        : routingGraph.showsSends() ? Id::mixHelpSends : Id::mixHelpOutputs)
+                                     : routingToggled ? Id::mixHelpStrips : Id::mixHelp), juce::dontSendNotification);
+        help.setTooltip(help.getText());   // a narrow panel clips the line
+    }
     TrackSidechainView& trackSidechainView() { return sidechainGraph; }
     bool chooseSend(int track, int r, double level) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackSend{track, r, level});
@@ -1671,7 +1753,7 @@ public:
     void showSendRouting(bool shown) {
         sidechainsShown = false;
         routingGraph.showSends(shown);
-        routingModeButton.setButtonText(shown ? "Show outputs" : "Show sends");
+        routingModeButton.setButtonText(locale::tr(shown ? locale::Id::mixShowOutputs : locale::Id::mixShowSends));
         showRouting(true);
     }
     juce::TextButton& routingModeControl() { return routingModeButton; }
@@ -1855,8 +1937,8 @@ private:
         auto* strip = returnStrip(r);
         if (strip == nullptr) return;
         juce::PopupMenu menu;
-        menu.addItem(1, "Rename...");
-        menu.addItem(2, "Remove return (its sends and FX go with it)");
+        menu.addItem(1, locale::tr(locale::Id::mixRename));
+        menu.addItem(2, locale::tr(locale::Id::mixRemoveReturn));
         juce::Component::SafePointer<TrackMixerPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(strip), [safe, r](int result) {
             if (safe == nullptr) return;
@@ -1866,10 +1948,10 @@ private:
     }
     void askReturnName(int r) {
         if (r < 0 || r >= maxReturns || !controller.document().returns[static_cast<std::size_t>(r)].used) return;
-        auto* window = new juce::AlertWindow("Rename return", {}, juce::MessageBoxIconType::NoIcon, this);
+        auto* window = new juce::AlertWindow(locale::tr(locale::Id::mixRenameReturn), {}, juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("name", controller.document().returns[static_cast<std::size_t>(r)].name);
-        window->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->addButton(locale::tr(locale::Id::mixRenameButton), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton(locale::tr(locale::Id::mixCancel), 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<TrackMixerPanel> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create(
             [safe, window, r](int result) {
@@ -1903,8 +1985,8 @@ private:
         auto* strip = busStrip(b);
         if (strip == nullptr) return;
         juce::PopupMenu menu;
-        menu.addItem(1, "Rename...");
-        menu.addItem(2, "Delete bus (its tracks go to the master)");
+        menu.addItem(1, locale::tr(locale::Id::mixRename));
+        menu.addItem(2, locale::tr(locale::Id::mixDeleteBus));
         juce::Component::SafePointer<TrackMixerPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(strip), [safe, b](int result) {
             if (safe == nullptr) return;
@@ -1914,10 +1996,10 @@ private:
     }
     void askBusName(int b) {
         if (b < 0 || b >= maxBuses || !controller.document().buses[static_cast<std::size_t>(b)].used) return;
-        auto* window = new juce::AlertWindow("Rename bus", {}, juce::MessageBoxIconType::NoIcon, this);
+        auto* window = new juce::AlertWindow(locale::tr(locale::Id::mixRenameBus), {}, juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("name", controller.document().buses[static_cast<std::size_t>(b)].name);
-        window->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->addButton(locale::tr(locale::Id::mixRenameButton), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton(locale::tr(locale::Id::mixCancel), 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<TrackMixerPanel> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create(
             [safe, window, b](int result) {
@@ -1947,7 +2029,7 @@ private:
     juce::Viewport sidechainViewport;
     juce::TextButton routingButton, routingModeButton, sidechainButton, hoverMapButton;
     juce::Label hoverMapLabel;
-    bool routingShown{}, sidechainsShown{};
+    bool routingShown{}, sidechainsShown{}, routingToggled{};
     std::vector<std::pair<int, std::unique_ptr<ReturnChannelStrip>>> returnStrips;   // (slot, strip), in slot order
     juce::Label help;
     juce::TextButton addBusButton, addReturnButton;

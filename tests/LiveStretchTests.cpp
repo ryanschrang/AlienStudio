@@ -81,6 +81,24 @@ int main() {
         check(share > 0.8, "the pitch is kept");
     }
 
+    // Transpose: an octave up at the same speed, then back to the source pitch. Measured by zero crossings: a shifted
+    // tone drifts in phase, so a long single-frequency correlation would understate it.
+    {
+        const std::size_t frames = 3 * static_cast<std::size_t>(rate);
+        const auto hertz = [&](const std::vector<float>& v) {
+            int count = 0;
+            for (std::size_t i = frames / 4 + 1; i < frames * 3 / 4; ++i) if (v[i - 1] <= 0 && v[i] > 0) ++count;
+            return count / (static_cast<double>(frames / 2) / rate);
+        };
+        stretcher.reset(); stretcher.setSemitones(12.0f);
+        const auto up = render(stretcher, source, frames, [](double t) { return t; });
+        std::cout << "transposed +12: " << hertz(up) << " Hz, share at 880 " << toneShare(up, frames / 4, frames * 3 / 4, 880.0) << "\n";
+        check(std::abs(hertz(up) - 880.0) < 20.0, "a transposed clip plays an octave up without changing speed");
+        stretcher.reset(); stretcher.setSemitones(0.0f);
+        const auto back = render(stretcher, source, frames, [](double t) { return t; });
+        check(std::abs(hertz(back) - 440.0) < 10.0, "and at 0 it keeps the source pitch again");
+    }
+
     // A rate change in the middle (a tempo change while playing): no click, and the pitch stays.
     {
         stretcher.reset();
