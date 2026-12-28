@@ -3584,6 +3584,15 @@ static void sheetTwoTests() {
         panel.refreshFromParameters();
         check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
     });
+    drawnFaceTest<stock::WhisperTrapEditor, stock::DeEsserEditor>("deesser", "whisper-trap", 4, 0, [](stock::Effect& e, stock::WhisperTrapEditor& panel) {
+        setParam(e, stock::deesser::threshold, -40.0f);
+        auto l = sine(8000, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
+    });
+    drawnFaceTest<stock::ImpactEditor, stock::TransientEditor>("transient", "impact", 4, 0, [](stock::Effect&, stock::ImpactEditor&) {});
+    drawnFaceTest<stock::DopplerEditor, stock::FrequencyShifterEditor>("freqshift", "doppler", 4, 0, [](stock::Effect&, stock::DopplerEditor&) {});
 }
 
 static void roswellUtilityTests() {

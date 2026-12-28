@@ -23,6 +23,9 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "DopplerSkin.h"
+#include "ImpactSkin.h"
+#include "WhisperTrapSkin.h"
 #include "ThreeMoonsSkin.h"
 #include "TreeLineSkin.h"
 #include "TractorSweepSkin.h"
@@ -1536,8 +1539,75 @@ private:
     int stale{};
 };
 
+// Whisper Trap for the De-Esser.
+class WhisperTrapEditor final : public DrawnEditor {
+public:
+    explicit WhisperTrapEditor(DeEsserEffect& e)
+        : DrawnEditor(e, [] { return whispertrap::colour(); }, "Whisper Trap", locale::Id::whisperCatch, locale::Id::whisperTame, locale::Id::whisperHeld) {
+        addFaceKnob(deesser::frequency, locale::Id::whisperFrequency, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::threshold, locale::Id::whisperThreshold, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::reduction, locale::Id::whisperReduction, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::mix, locale::Id::whisperMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+    float heldShown() const noexcept { return *std::max_element(held.begin(), held.end()); }
+private:
+    void paintArt(juce::Graphics& g) override { whispertrap::paint(g, setting(deesser::frequency), held[0]); }
+    locale::Id readoutName() const override { return locale::Id::whisperHeld; }
+    juce::String readoutValue() const override { return (held[0] < 0.05f ? juce::String("0.0") : "-" + juce::String(held[0], 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const float value : held) key.push_back(juce::roundToInt(value * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<DeEsserEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        bool moved = false;
+        for (std::size_t b = 0; b < held.size(); ++b) {
+            const float next = static_cast<float>(settle(held[b], now.fresh ? now.heldDb[b] : stale > patience ? 0.0 : held[b]));
+            moved = moved || next != held[b];
+            held[b] = next;
+        }
+        return moved;
+    }
+    std::array<float, 1> held{};
+    int stale{};
+};
 
+// Impact for the Transient Shaper.
+class ImpactEditor final : public DrawnEditor {
+public:
+    explicit ImpactEditor(TransientEffect& e)
+        : DrawnEditor(e, [] { return impact::colour(); }, "Impact", locale::Id::impactShape, locale::Id::impactOut, locale::Id::impactAttack) {
+        addFaceKnob(transient::attack, locale::Id::impactAttack, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::sustain, locale::Id::impactSustain, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::mix, locale::Id::impactMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::output, locale::Id::impactOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { impact::paint(g, setting(transient::attack), setting(transient::sustain)); }
+    locale::Id readoutName() const override { return locale::Id::impactAttack; }
+    juce::String readoutValue() const override { return juce::String(setting(transient::attack), 1) + " dB"; }
+};
 
+// Doppler for the Frequency Shifter.
+class DopplerEditor final : public DrawnEditor {
+public:
+    explicit DopplerEditor(FrequencyShifterEffect& e)
+        : DrawnEditor(e, [] { return doppler::colour(); }, "Doppler", locale::Id::dopplerMove, locale::Id::dopplerBlend, locale::Id::dopplerShift) {
+        addFaceKnob(freqshift::shift, locale::Id::dopplerShift, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::fine, locale::Id::dopplerFine, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::spread, locale::Id::dopplerSpread, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::mix, locale::Id::dopplerMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { doppler::paint(g, setting(freqshift::shift) + setting(freqshift::fine)); }
+    locale::Id readoutName() const override { return locale::Id::dopplerShift; }
+    juce::String readoutValue() const override { return juce::String(setting(freqshift::shift) + setting(freqshift::fine), 1) + " Hz"; }
+};
 
 
 
@@ -3360,7 +3430,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new PhaseRingsEditor(static_cast<PhaserEffect&>(effect));
         return new PhaserEditor(static_cast<PhaserEffect&>(effect));
     }
-    if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
+    if (id == catalog[10].id) {
+        if (ui::stationFaces) return new ImpactEditor(static_cast<TransientEffect&>(effect));
+        return new TransientEditor(static_cast<TransientEffect&>(effect));
+    }
     if (id == catalog[11].id) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
@@ -3370,7 +3443,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
         return new FlangerEditor(static_cast<FlangerEffect&>(effect));
     }
-    if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
+    if (id == catalog[14].id) {
+        if (ui::stationFaces) return new WhisperTrapEditor(static_cast<DeEsserEffect&>(effect));
+        return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
+    }
     if (id == catalog[15].id) {
         if (ui::stationFaces) return new ThreeMoonsEditor(static_cast<MultibandEffect&>(effect));
         return new MultibandEditor(static_cast<MultibandEffect&>(effect));
@@ -3429,7 +3505,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));
         return new EchoEditor(static_cast<EchoEffect&>(effect));
     }
-    if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    if (id == catalog[31].id) {
+        if (ui::stationFaces) return new DopplerEditor(static_cast<FrequencyShifterEffect&>(effect));
+        return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    }
     if (id == catalog[32].id) {
         if (ui::stationFaces) return new OrbitDeckEditor(static_cast<LooperEffect&>(effect));
         return new LooperEditor(static_cast<LooperEffect&>(effect));

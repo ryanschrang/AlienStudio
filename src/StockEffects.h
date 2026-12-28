@@ -989,6 +989,16 @@ public:
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (prepared && buffer.getNumChannels() >= 2) engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {frequency->get(), threshold->get(), reduction->get(), mix->get()});
+        heldBack[0].store(static_cast<float>(engine.reductionDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
+    }
+    // The gain held back after the last block, for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { std::array<float, 1> heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        Activity now;
+        now.fresh = heard.exchange(false, std::memory_order_acquire);
+        for (std::size_t i = 0; i < heldBack.size(); ++i) now.heldDb[i] = heldBack[i].load(std::memory_order_relaxed);
+        return now;
     }
     double getTailLengthSeconds() const override { return dsp::DeEsser::tailSeconds; }
 private:
@@ -1002,6 +1012,8 @@ private:
         return l;
     }
     juce::AudioParameterFloat *frequency{}, *threshold{}, *reduction{}, *mix{};
+    std::array<std::atomic<float>, 1> heldBack{};
+    std::atomic<bool> heard{false};
     dsp::DeEsser engine;
 };
 

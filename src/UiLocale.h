@@ -514,6 +514,27 @@ enum class Id {
     moonsMix,
     moonsHeld,
     moonsCaption,
+    whisperCatch,
+    whisperTame,
+    whisperFrequency,
+    whisperThreshold,
+    whisperReduction,
+    whisperMix,
+    whisperHeld,
+    impactShape,
+    impactOut,
+    impactAttack,
+    impactSustain,
+    impactMix,
+    impactOutput,
+    impactCaption,
+    dopplerMove,
+    dopplerBlend,
+    dopplerShift,
+    dopplerFine,
+    dopplerSpread,
+    dopplerMix,
+    dopplerCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1521,6 +1542,27 @@ inline const char* english(Id id) {
         case Id::moonsMix: return "Mix";
         case Id::moonsHeld: return "Held back";
         case Id::moonsCaption: return "Splits at 250 Hz and 2.5 kHz";
+        case Id::whisperCatch: return "Catch";
+        case Id::whisperTame: return "Tame";
+        case Id::whisperFrequency: return "Frequency";
+        case Id::whisperThreshold: return "Threshold";
+        case Id::whisperReduction: return "Reduction";
+        case Id::whisperMix: return "Mix";
+        case Id::whisperHeld: return "Held back";
+        case Id::impactShape: return "Shape";
+        case Id::impactOut: return "Output";
+        case Id::impactAttack: return "Attack";
+        case Id::impactSustain: return "Sustain";
+        case Id::impactMix: return "Mix";
+        case Id::impactOutput: return "Output";
+        case Id::impactCaption: return "An example hit, shaped";
+        case Id::dopplerMove: return "Move";
+        case Id::dopplerBlend: return "Blend";
+        case Id::dopplerShift: return "Shift";
+        case Id::dopplerFine: return "Fine";
+        case Id::dopplerSpread: return "Spread";
+        case Id::dopplerMix: return "Mix";
+        case Id::dopplerCaption: return "Every tone moves by the same Hz";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1982,6 +2024,27 @@ inline const char* spanish(Id id) {
         case Id::moonsMix: return "Mezcla";
         case Id::moonsHeld: return "Retenido";
         case Id::moonsCaption: return "Cortes en 250 Hz y 2,5 kHz";
+        case Id::whisperCatch: return "Atrapar";
+        case Id::whisperTame: return "Domar";
+        case Id::whisperFrequency: return "Frecuencia";
+        case Id::whisperThreshold: return "Umbral";
+        case Id::whisperReduction: return "Reducción";
+        case Id::whisperMix: return "Mezcla";
+        case Id::whisperHeld: return "Retenido";
+        case Id::impactShape: return "Forma";
+        case Id::impactOut: return "Salida";
+        case Id::impactAttack: return "Ataque";
+        case Id::impactSustain: return "Cola";
+        case Id::impactMix: return "Mezcla";
+        case Id::impactOutput: return "Salida";
+        case Id::impactCaption: return "Un golpe de ejemplo";
+        case Id::dopplerMove: return "Mover";
+        case Id::dopplerBlend: return "Mezcla";
+        case Id::dopplerShift: return "Despl.";
+        case Id::dopplerFine: return "Fino";
+        case Id::dopplerSpread: return "Apertura";
+        case Id::dopplerMix: return "Mezcla";
+        case Id::dopplerCaption: return "Cada tono se mueve los mismos Hz";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
