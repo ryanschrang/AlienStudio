@@ -490,8 +490,11 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
         const auto key = sidechainKey(buffer);   // another track's, bus's or return's signal, when the host keys it
+        raise(inputPeak, blockPeak(left, right, buffer.getNumSamples()));
         engine.process(left, right, buffer.getNumSamples(), settings(), key.first, key.second);
+        raise(outputPeak, blockPeak(left, right, buffer.getNumSamples()));
         attenuation.store(static_cast<float>(engine.lastBlockAttenuationDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0.0; }
     dsp::Gate::Settings settings() const noexcept {
@@ -499,6 +502,13 @@ public:
     }
     // How far the gate turned the sound down in the most recent block, for the editor's meter.
     float attenuationDb() const noexcept { return attenuation.load(std::memory_order_relaxed); }
+    // The highest peaks (linear, louder side) coming in and leaving since the last call, and how far the latest
+    // block was turned down, for the Field Station window. Not fresh: no block has run since then.
+    struct Activity { float input{}, output{}, attenuationDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), outputPeak.exchange(0.0f, std::memory_order_relaxed), attenuationDb(), fresh};
+    }
 
 private:
     static Layout layout() {
@@ -511,7 +521,8 @@ private:
         return l;
     }
     Source threshold, range, attack, hold, release;
-    std::atomic<float> attenuation{0.0f};
+    std::atomic<float> attenuation{0.0f}, inputPeak{0.0f}, outputPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Gate engine;
 };
 

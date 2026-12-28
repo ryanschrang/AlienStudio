@@ -314,6 +314,24 @@ enum class Id {
     utilityFlipLeft,
     utilityFlipRight,
     utilityFoot,
+    gatePerimeter,
+    gateLock,
+    gateInOut,
+    gateThreshold,
+    gateRange,
+    gateAttack,
+    gateHold,
+    gateRelease,
+    gateCamera,
+    gateLockLights,
+    gateOpenWords,
+    gateShutWords,
+    gateNow,
+    gateOpen,
+    gateShut,
+    gateIn,
+    gateOut,
+    gateFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1121,6 +1139,24 @@ inline const char* english(Id id) {
         case Id::utilityFlipLeft: return "Flip L";
         case Id::utilityFlipRight: return "Flip R";
         case Id::utilityFoot: return "Both lines connected";
+        case Id::gatePerimeter: return "Perimeter";
+        case Id::gateLock: return "Lock";
+        case Id::gateInOut: return "Infrared";
+        case Id::gateThreshold: return "Threshold";
+        case Id::gateRange: return "Range";
+        case Id::gateAttack: return "Attack";
+        case Id::gateHold: return "Hold";
+        case Id::gateRelease: return "Release";
+        case Id::gateCamera: return "Rec";
+        case Id::gateLockLights: return "Lock lights";
+        case Id::gateOpenWords: return "Gate open";
+        case Id::gateShutWords: return "Gate shut";
+        case Id::gateNow: return "Gate now";
+        case Id::gateOpen: return "Open";
+        case Id::gateShut: return "Shut";
+        case Id::gateIn: return "In";
+        case Id::gateOut: return "Out";
+        case Id::gateFoot: return "Opens for anything above";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1382,6 +1418,24 @@ inline const char* spanish(Id id) {
         case Id::utilityFlipLeft: return "Inv. L";
         case Id::utilityFlipRight: return "Inv. R";
         case Id::utilityFoot: return "Las dos líneas conectadas";
+        case Id::gatePerimeter: return "Perímetro";
+        case Id::gateLock: return "Cerrojo";
+        case Id::gateInOut: return "Infrarrojo";
+        case Id::gateThreshold: return "Umbral";
+        case Id::gateRange: return "Rango";
+        case Id::gateAttack: return "Ataque";
+        case Id::gateHold: return "Sostén";
+        case Id::gateRelease: return "Relajación";
+        case Id::gateCamera: return "Grab.";
+        case Id::gateLockLights: return "Luces del cerrojo";
+        case Id::gateOpenWords: return "Puerta abierta";
+        case Id::gateShutWords: return "Puerta cerrada";
+        case Id::gateNow: return "Puerta";
+        case Id::gateOpen: return "Abierta";
+        case Id::gateShut: return "Cerrada";
+        case Id::gateIn: return "Ent.";
+        case Id::gateOut: return "Sal.";
+        case Id::gateFoot: return "Se abre con todo lo que pase de";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
