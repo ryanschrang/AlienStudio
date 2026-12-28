@@ -640,7 +640,7 @@ static juce::StringArray items(const juce::ComboBox& box) {
     return out;
 }
 static std::unique_ptr<stock::ExternalEditor> editorFor(stock::ExternalEffect& e) {
-    return std::unique_ptr<stock::ExternalEditor>(dynamic_cast<stock::ExternalEditor*>(e.createEditorIfNeeded()));
+    return std::unique_ptr<stock::ExternalEditor>(dynamic_cast<stock::ExternalEditor*>(e.createEditorAndMakeActive()));
 }
 
 static void editorListsNoMainOutputsAsSends() {
@@ -1106,7 +1106,7 @@ static void playedNoteReachesThePortOnce() {
 }
 
 static std::unique_ptr<stock::ExternalInstrumentEditor> instrumentEditorFor(stock::ExternalInstrument& d) {
-    return std::unique_ptr<stock::ExternalInstrumentEditor>(dynamic_cast<stock::ExternalInstrumentEditor*>(d.createEditorIfNeeded()));
+    return std::unique_ptr<stock::ExternalInstrumentEditor>(dynamic_cast<stock::ExternalInstrumentEditor*>(d.createEditorAndMakeActive()));
 }
 
 static void instrumentWindow() {

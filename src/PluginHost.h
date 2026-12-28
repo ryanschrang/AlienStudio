@@ -806,7 +806,7 @@ public:
         auto window=tabbed?nullptr:std::make_unique<EditorWindow>(processor->getName());
         juce::AudioProcessorEditor* editor=nullptr; fault::Fault fault;
         const bool created=fault::guarded([&]{
-            editor=processor->createEditorIfNeeded();
+            editor=processor->createEditorAndMakeActive();
             if (editor==nullptr) editor=new juce::GenericAudioProcessorEditor(*processor);
         },fault);
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }

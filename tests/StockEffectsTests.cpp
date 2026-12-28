@@ -636,7 +636,7 @@ static void phaserHostTests() {
     for (const char* id : {stock::phaser::rate, stock::phaser::depth, stock::phaser::feedback, stock::phaser::mix}) checkNear(effect->parameters.getParameter(id)->getValue(), .75, 1e-6, "phaser receives runtime automation");
     checkNear(effect->settings().depth, .75, 1e-6, "phaser DSP sees automated depth rather than stale APVTS cache");
     checkNear(effect->settings().feedback, .75 * .85, 1e-6, "phaser DSP sees automated feedback");
-    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::PhaserEditor*>(editor.get()); check(panel != nullptr, "phaser custom editor available");
     if (panel) { panel->refreshFromParameters(); checkNear(panel->knob(1).slider.getValue(), .75, 1e-6, "phaser editor follows host automation on message thread"); }
     editor.reset();
@@ -705,7 +705,7 @@ static void silentAutomationTests() {
         if (name != "pitchcorrect") check(difference(expected, plain) > 1e-3, name + " test settings are audibly different from the defaults");
         checkNear(difference(heard, expected), 0.0, 1e-6, name + " plays automated settings rather than a stale parameter cache");
 
-        std::unique_ptr<juce::AudioProcessorEditor> editor(automated->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(automated->createEditorAndMakeActive());
         if (auto* panel = dynamic_cast<stock::EffectEditor*>(editor.get())) {
             panel->refreshFromParameters();
             for (std::size_t k = 0; k < panel->knobCount(); ++k) {
@@ -884,7 +884,7 @@ static void editorTests() {
     const char* snapshotDirectory = std::getenv("ALIEN_SNAPSHOT_DIR");
     for (const auto& info : stock::catalog) {
         auto e = make(info.id);
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         check(editor != nullptr && editor->getWidth() >= 300 && editor->getHeight() >= 200, std::string(info.id) + ": editor opens at a sensible size");
         if (!editor) continue;
         auto* base = dynamic_cast<stock::EffectEditor*>(editor.get());
@@ -918,7 +918,7 @@ static void editorTests() {
     // Moving a knob moves the parameter.
     {
         auto e = make("compressor");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* base = dynamic_cast<stock::EffectEditor*>(editor.get());
         auto& threshold = base->knob(0).slider;
         threshold.setValue(-40.0, juce::sendNotificationSync);
@@ -932,7 +932,7 @@ static void editorTests() {
         for (double hz : {20.0, 100.0, 1000.0, 20000.0}) checkNear(stock::eqmap::xToFrequency(stock::eqmap::frequencyToX(hz, 600.0f), 600.0f), hz, hz * 1e-4, "frequency to x and back");
         for (double db : {-18.0, -5.0, 0.0, 7.5, 18.0}) checkNear(stock::eqmap::yToGain(stock::eqmap::gainToY(db, 200.0f), 200.0f), db, 1e-4, "gain to y and back");
         auto e = make("eq");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* eqEditor = dynamic_cast<stock::EqEditor*>(editor.get());
         check(eqEditor != nullptr, "EQ editor type");
         auto& curve = eqEditor->response();
@@ -947,7 +947,7 @@ static void editorTests() {
     // Filter curve and mode controls.
     {
         auto e = make("filter");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* filterEditor = dynamic_cast<stock::FilterEditor*>(editor.get());
         check(filterEditor != nullptr, "filter editor type");
         auto& curve = filterEditor->response();
@@ -969,7 +969,7 @@ static void editorTests() {
     // Saturator shape display and character menu.
     {
         auto e = make("saturator");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* satEditor = dynamic_cast<stock::SaturatorEditor*>(editor.get());
         check(satEditor != nullptr, "saturator editor type");
         auto& shape = satEditor->display();
@@ -993,7 +993,7 @@ static void transientHostTests() {
     auto* parameter = effect->parameters.getParameter(stock::transient::attack);
     parameter->setValue(.875f); // Host automation does not notify APVTS listeners.
     checkNear(processor->settings().attackDb, 9, 1e-6, "transient DSP reads host-automated attack directly");
-    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::TransientEditor*>(editor.get()); check(panel != nullptr, "transient custom editor available");
     if (panel) {
         panel->refreshFromParameters(); checkNear(panel->knob(0).slider.getValue(), 9, 1e-6, "transient editor follows automation");
@@ -1242,7 +1242,7 @@ static void looperTriggerTests() {
 
 static void looperButtonTests() {
     Loop loop;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorAndMakeActive());
     juce::Button* record = nullptr;
     for (auto* child : editor->getChildren())
         if (child->getTitle() == "Record 1") record = dynamic_cast<juce::Button*>(child);
@@ -1456,7 +1456,7 @@ static void denoiseTests() {
 
     // The editor says what to do next.
     auto fresh = make("denoise");
-    std::unique_ptr<juce::AudioProcessorEditor> window(fresh->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> window(fresh->createEditorAndMakeActive());
     auto* editor = dynamic_cast<stock::DenoiseEditor*>(window.get());
     check(editor != nullptr, "the denoiser has its own editor");
     if (!editor) return;
@@ -1551,11 +1551,11 @@ static void compressorSkinTests() {
     auto e = make("compressor");
     setParam(*e, stock::comp::threshold, -30); setParam(*e, stock::comp::ratio, 10);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::CompressorEditor*>(standard.get()) != nullptr, "the standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SilencersEditor*>(editor.get());
     check(panel != nullptr, "The Silencers opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1653,12 +1653,12 @@ static void missingTimeWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("echo");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::EchoEditor*>(standard.get()) != nullptr, "the Echo's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
     { auto l = sine(1000, 0.5, 96000), r = l; process(*e, l, r); }                           // music was playing before the window opened
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::MissingTimeEditor*>(editor.get());
     check(panel != nullptr, "Missing Time opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1766,11 +1766,11 @@ static void sixEquj5WindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("eq");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::EqEditor*>(standard.get()) != nullptr, "the EQ's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SixEquj5Editor*>(editor.get());
     check(panel != nullptr, "6EQUJ5 opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1951,11 +1951,11 @@ static void hollowMoonWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("reverb");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::ReverbEditor*>(standard.get()) != nullptr, "the Reverb's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::HollowMoonEditor*>(editor.get());
     check(panel != nullptr, "Hollow Moon opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2172,11 +2172,11 @@ static void blurryEvidenceWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("bitcrusher");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::BitCrusherEditor*>(standard.get()) != nullptr, "the Bit Crusher's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::BlurryEvidenceEditor*>(editor.get());
     check(panel != nullptr, "Blurry Evidence opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2373,11 +2373,11 @@ static void erraticFlightWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("autopan");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::AutoPanEditor*>(standard.get()) != nullptr, "the Auto Pan's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::ErraticFlightEditor*>(editor.get());
     check(panel != nullptr, "Erratic Flight opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2627,11 +2627,11 @@ static void goldenRecordWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("vinyl");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::VinylEditor*>(standard.get()) != nullptr, "Vinyl's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::GoldenRecordEditor*>(editor.get());
     check(panel != nullptr, "Golden Record opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2902,11 +2902,11 @@ static void firstContactWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("vocoder");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::VocoderEditor*>(standard.get()) != nullptr, "the Vocoder's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::FirstContactEditor*>(editor.get());
     check(panel != nullptr, "First Contact opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3155,7 +3155,7 @@ static void saucerBayWindowTests() {
     auto e = make("filter");
     auto& effect = static_cast<stock::FilterEffect&>(*e);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::FilterEditor*>(standard.get()) != nullptr, "the Filter's standard window opens unless Field Station is on");
     }
     {
@@ -3163,13 +3163,13 @@ static void saucerBayWindowTests() {
         chosen.stationFaces = true;
         chosen.theme = prefs::ThemeId::highContrast;
         ui::stationFaces = prefs::showsStationFaces(chosen);
-        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::FilterEditor*>(plain.get()) != nullptr, "High contrast keeps the Filter's standard window, also with Field Station on");
         chosen.theme = prefs::ThemeId::graphite;
         ui::stationFaces = prefs::showsStationFaces(chosen);
         check(ui::stationFaces, "any other theme shows the face once Field Station is on");
     }
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SaucerBayEditor*>(editor.get());
     check(panel != nullptr, "Saucer Bay opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3215,7 +3215,7 @@ static void saucerBayWindowTests() {
     // The standard window's curve, to compare the drag with.
     auto other = make("filter");
     ui::stationFaces = false;
-    std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorAndMakeActive());
     ui::stationFaces = true;
     auto* standard = dynamic_cast<stock::FilterEditor*>(standardEditor.get());
     check(standard != nullptr, "a second Filter opens the standard window for comparison");
@@ -3616,7 +3616,7 @@ static void bayOrbitWindowTests() {
     auto e = make("chorus");
     auto& effect = static_cast<stock::ChorusEffect&>(*e);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::ChorusEditor*>(standard.get()) != nullptr, "the Chorus's standard window opens unless Field Station is on");
     }
     {
@@ -3624,13 +3624,13 @@ static void bayOrbitWindowTests() {
         chosen.stationFaces = true;
         chosen.theme = prefs::ThemeId::highContrast;
         ui::stationFaces = prefs::showsStationFaces(chosen);
-        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::ChorusEditor*>(plain.get()) != nullptr, "High contrast keeps the Chorus's standard window, also with Field Station on");
         chosen.theme = prefs::ThemeId::graphite;
         ui::stationFaces = prefs::showsStationFaces(chosen);
         check(ui::stationFaces, "any other theme shows the face once Field Station is on");
     }
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SaucerBayChorusEditor*>(editor.get());
     check(panel != nullptr, "Saucer Bay opens for the Chorus when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3648,7 +3648,7 @@ static void bayOrbitWindowTests() {
     {
         auto other = make("chorus");
         ui::stationFaces = false;
-        std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorAndMakeActive());
         ui::stationFaces = true;
         auto* standard = dynamic_cast<stock::ChorusEditor*>(standardEditor.get());
         check(standard != nullptr && standard->knobCount() == panel->knobCount(), "the standard window has the same number of knobs");
