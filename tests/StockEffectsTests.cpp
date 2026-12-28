@@ -3521,6 +3521,12 @@ static void signalReturnTests() {
     });
 }
 
+static void sheetOneTests() {
+    check(stock::chamber::tail({}).front() > stock::chamber::tail({}).back(), "the chamber's tail dies away");
+    check(stock::chamber::tail(std::vector<float>(240, 0.25f)).back() == 1.0f, "a loaded response is drawn from its own samples");
+    drawnFaceTest<stock::ChamberEditor, stock::ConvolutionEditor>("convolution", "chamber", 3, 0, [](stock::Effect&, stock::ChamberEditor&) {});
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4305,6 +4311,7 @@ int main() {
     timberlineTests();
     cryptidCamTests();
     signalReturnTests();
+    sheetOneTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

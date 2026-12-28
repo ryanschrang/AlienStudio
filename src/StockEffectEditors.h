@@ -16,6 +16,7 @@
 #include "CryptidCamSkin.h"
 #include "DrawnFace.h"
 #include "SignalReturnSkin.h"
+#include "ChamberSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -940,6 +941,7 @@ public:
         const auto key = settingsKey();
         if (key != shownKey) {
             shownKey = key;
+            nameCycles();
             settingsChanged();
             redraw(drawn::art); redraw(drawn::readout); redraw(drawn::footArea);
         } else if (moved) {
@@ -969,11 +971,17 @@ protected:
         s.choice = effect.parameters.getParameter(id);
         s.choices = std::move(names);
         s.button.onClick = [this, &s] {
-            const int next = (juce::roundToInt(plainValue(*s.choice)) + 1) % s.choices.size();
+            const int next = (juce::roundToInt(plainValue(*s.choice)) + 1) % juce::jmax(1, s.choices.size());
             s.choice->beginChangeGesture();
             s.choice->setValueNotifyingHost(s.choice->convertTo0to1(static_cast<float>(next)));
             s.choice->endChangeGesture();
         };
+    }
+    // The same, with its names in the language in use.
+    void addCycle(const char* id, std::vector<locale::Id> names) {
+        addCycle(id, juce::StringArray{});
+        switches.back()->choiceNames = std::move(names);
+        for (const auto name : switches.back()->choiceNames) switches.back()->choices.add(locale::tr(name));
     }
     // Call once, after the knobs and switches.
     void open() {
@@ -1001,6 +1009,7 @@ protected:
         locale::Id name{};
         juce::RangedAudioParameter* choice{};
         juce::StringArray choices;
+        std::vector<locale::Id> choiceNames;
         std::unique_ptr<Attachments::ButtonAttachment> attachment;
     };
     std::vector<std::unique_ptr<Switch>> switches;
@@ -1016,13 +1025,24 @@ private:
         spoken = locale::language();
         for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k]));
         for (auto& s : switches) {
-            const auto words = s->choice ? s->choices[juce::roundToInt(plainValue(*s->choice))] : locale::tr(s->name);
-            s->button.setButtonText(words);
-            s->button.setTitle(words);
+            if (!s->choiceNames.empty()) {
+                s->choices.clear();
+                for (const auto name : s->choiceNames) s->choices.add(locale::tr(name));
+            }
+            if (!s->choice) { s->button.setButtonText(locale::tr(s->name)); s->button.setTitle(locale::tr(s->name)); }
         }
+        nameCycles();
         shownKey.clear();
         picture.redrawNext();
         repaint();
+    }
+    void nameCycles() {
+        for (auto& s : switches)
+            if (s->choice) {
+                const auto words = s->choices[juce::roundToInt(plainValue(*s->choice))];
+                s->button.setButtonText(words);
+                s->button.setTitle(words);
+            }
     }
     juce::String faceName;
     locale::Id leftHeading, rightHeading, footName;
@@ -1067,6 +1087,40 @@ private:
     }
     juce::String readoutDivision() const { return switches[1]->choices[juce::roundToInt(setting(delay::division))]; }
 };
+
+// The Chamber for the Convolution Reverb.
+class ChamberEditor final : public DrawnEditor {
+public:
+    explicit ChamberEditor(ConvolutionEffect& e)
+        : DrawnEditor(e, [] { return chamber::violet(); }, "The Chamber", locale::Id::chamberSpace, locale::Id::chamberOut, locale::Id::chamberTail) {
+        addFaceKnob(convolution::tone, locale::Id::chamberTone, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(convolution::output, locale::Id::chamberOutput, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(convolution::mix, locale::Id::chamberMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    ConvolutionEffect& source() const { return static_cast<ConvolutionEffect&>(effect); }
+    void paintArt(juce::Graphics& g) override {
+        chamber::paint(g, shape, setting(convolution::tone), setting(convolution::mix), !source().customResponse().empty());
+    }
+    locale::Id readoutName() const override { return locale::Id::chamberTone; }
+    juce::String readoutValue() const override { return juce::String(setting(convolution::tone) / 1000.0, 1) + " kHz"; }
+    juce::String footValue() const override {
+        return locale::tr(source().customResponse().empty() ? locale::Id::chamberBuiltIn : locale::Id::chamberOwn);
+    }
+    std::vector<double> settingsKey() const override {   // a loaded response changes the picture without moving a setting
+        auto key = DrawnEditor::settingsKey();
+        const auto& response = source().customResponse();
+        key.push_back(static_cast<double>(response.size()));
+        key.push_back(response.empty() ? 0.0 : static_cast<double>(response[response.size() / 2]));
+        return key;
+    }
+    void settingsChanged() override { shape = chamber::tail(source().customResponse()); }
+    std::array<float, chamber::bars> shape{};
+};
+
+
+
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -2893,7 +2947,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[13].id) return new FlangerEditor(static_cast<FlangerEffect&>(effect));
     if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
     if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
-    if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
+    if (id == catalog[16].id) {
+        if (ui::stationFaces) return new ChamberEditor(static_cast<ConvolutionEffect&>(effect));
+        return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
+    }
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
     if (id == catalog[19].id) {
