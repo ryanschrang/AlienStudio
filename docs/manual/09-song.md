@@ -155,7 +155,7 @@ In the menu of an audio clip, open **Warp mode** to choose how the clip follows 
 - **Live Stretch: Texture** gives a smoother result for pads and ambience.
 - **Pitch-preserving** renders the stretched audio in advance.
 
-The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on long files that stream from disk. They are not available for a reversed or transposed clip, which uses its cached warp. Live Re-Pitch needs audio that is loaded into memory. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
+The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on long files that stream from disk, and on reversed, transposed and detuned clips. Live Re-Pitch needs audio that is loaded into memory. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
 
 ### Quantizing audio
 

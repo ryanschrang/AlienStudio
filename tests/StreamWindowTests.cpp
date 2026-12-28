@@ -121,6 +121,37 @@ int main() {
         check(static_cast<double>(close) / static_cast<double>(compared) > 0.97, "the streamed stretch matches the in-memory one");
     }
 
+    // WARP-04: reversed, the window loads towards the file's start, and the sound matches a reversed copy in memory.
+    {
+        std::vector<float> turned(static_cast<std::size_t>(file->frames));
+        for (std::size_t n = 0; n < turned.size(); ++n) turned[n] = FakeFile::sample(file->frames - 1 - static_cast<std::int64_t>(n));
+        auto streamed = service.open(file);
+        bool loaded = false;
+        for (int i = 0; i < 400 && !loaded; ++i) {
+            streamed->readBackwards(file->frames - 64, 64, l, r);
+            for (float v : l) loaded = loaded || v != 0.0f;
+            if (!loaded) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(loaded, "a backwards read loads the end of the file");
+        alien::LiveStretcher fromMemory, fromDisk;
+        fromMemory.prepare(rate);
+        fromDisk.prepare(rate);
+        alien::ReversedSource<alien::StreamWindow> source{*streamed, file->frames};
+        const std::size_t frames = static_cast<std::size_t>(10 * rate);   // past several reloads
+        std::size_t compared = 0, close = 0;
+        for (std::size_t n = 0; n < frames; ++n) {
+            auto map = [](double t) noexcept { return 0.8 * t; };
+            const float a = fromMemory.pull(turned.data(), turned.data(), file->frames, static_cast<double>(n), map)[0];
+            const float b = fromDisk.pullFrom(source, static_cast<double>(n), map)[0];
+            if (n % 2048 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (n < static_cast<std::size_t>(rate)) continue;
+            ++compared;
+            if (std::abs(a - b) < 1.0e-3f) ++close;
+        }
+        std::cout << "reversed: " << 100.0 * static_cast<double>(close) / static_cast<double>(compared) << "% identical to memory, missed reads " << streamed->missedReads() << '\n';
+        check(static_cast<double>(close) / static_cast<double>(compared) > 0.97, "the reversed streamed stretch matches the in-memory one");
+    }
+
     // The flavours differ: a short click is spread wider by Texture than by Beats.
     {
         std::vector<float> clicks(static_cast<std::size_t>(4 * rate), 0.0f);
