@@ -632,7 +632,7 @@ int main() {
         PluginRackState effects;
         effects.effects = {{stock::describe(stock::catalog[16]).createXml()->toString(), {}}, vst3("Other")};
         responsePanel.refresh({"Track 1"}, effects, known);
-        auto* impulse = button(responsePanel, "Impulse response…");
+        auto* impulse = button(responsePanel, juce::String::fromUTF8("Impulse response…"));
         auto* sidechain = button(responsePanel, "Sidechain...");
         auto* selection = combos(responsePanel)[1];
         selection->setSelectedId(2, juce::dontSendNotification); selection->onChange();
