@@ -22,6 +22,7 @@
 #include "MeteorShowerSkin.h"
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
+#include "OrbitDeckSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1295,6 +1296,126 @@ private:
     std::array<float, radiosweep::bars> noise{};
 };
 
+// Orbit Deck for the Looper.
+class OrbitDeckEditor final : public StationEditor {
+public:
+    explicit OrbitDeckEditor(LooperEffect& e) : StationEditor(e, [] { return orbitdeck::lane(0); }) {
+        for (std::size_t l = 0; l < 4; ++l) {
+            addStationKnob(looper::level[l], locale::tr(locale::Id::deckLevel));
+            bind(buttons[l * 4], looper::record[l]); bind(buttons[l * 4 + 1], looper::mute[l]);
+            bind(buttons[l * 4 + 2], looper::undo[l]); bind(buttons[l * 4 + 3], looper::clear[l]);
+        }
+        addStationKnob(looper::feedback, locale::tr(locale::Id::deckFeedback));
+        addStationKnob(looper::dry, locale::tr(locale::Id::deckDry));
+        bind(buttons[16], looper::stop);
+        buttons[17].setLookAndFeel(&switchLook);
+        addAndMakeVisible(buttons[17]);
+        buttons[17].onClick = [this] {
+            auto* p = effect.parameters.getParameter(looper::snap);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(plainValue(*p) >= 0.5 ? 0.0f : 1.0f);
+            p->endChangeGesture();
+        };
+        speak();
+        finishSetup();
+    }
+    ~OrbitDeckEditor() override { for (auto& b : buttons) b.setLookAndFeel(nullptr); }
+    std::size_t switchCount() const noexcept { return buttons.size(); }
+    juce::ToggleButton& switchButton(std::size_t i) { return buttons[i]; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { orbitdeck::paintStill(still, effect.getName()); });
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            for (int l = 0; l < 4; ++l) orbitdeck::paintLane(g, l, lanes[static_cast<std::size_t>(l)]);
+        }
+        station::paintWords(g, board, "Orbit Deck", orbitdeck::lane(0), locale::tr(locale::Id::deckFoot), {}, {});
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t l = 0; l < 4; ++l) {
+            const auto card = orbitdeck::card(static_cast<int>(l));
+            placeKnob(l, card.getCentreX() - 59.0f, 420.0f, 118.0f, 176.0f, 22.0f);
+            for (std::size_t i = 0; i < 4; ++i) {
+                const float x = card.getX() + (i % 2 == 0 ? 17.0f : 147.0f), y = i < 2 ? 320.0f : 366.0f;
+                buttons[l * 4 + i].setBounds(board.place(x, y, 118.0f, 38.0f));
+            }
+        }
+        placeKnob(4, 888.0f, 606.0f, 118.0f, 104.0f, 20.0f);
+        placeKnob(5, 1024.0f, 606.0f, 118.0f, 104.0f, 20.0f);
+        buttons[16].setBounds(board.place(60.0f, 616.0f, 150.0f, 34.0f));
+        buttons[17].setBounds(board.place(226.0f, 616.0f, 180.0f, 34.0f));
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        refreshLanes();
+        followTheme();
+    }
+    juce::Colour knobColour(std::size_t i) const override { return orbitdeck::lane(i < 4 ? static_cast<int>(i) : 0); }
+private:
+    LooperEffect& source() const { return static_cast<LooperEffect&>(effect); }
+    void refreshLanes() {
+        const auto& engine = source().engine();
+        for (int l = 0; l < 4; ++l) {
+            const auto at = static_cast<std::size_t>(l);
+            const auto state = engine.state(l);
+            const int length = engine.length(l);
+            orbitdeck::Lane next;
+            next.filled = state != dsp::Looper::State::empty;
+            next.writing = state == dsp::Looper::State::recording || state == dsp::Looper::State::overdubbing;
+            next.muted = engine.muted(l);
+            next.progress = state == dsp::Looper::State::recording ? 1.0f : length > 0 ? static_cast<float>(engine.position(l)) / static_cast<float>(length) : 0.0f;
+            next.words = locale::tr(state == dsp::Looper::State::empty ? locale::Id::deckEmpty : state == dsp::Looper::State::recording ? locale::Id::deckRecording
+                : state == dsp::Looper::State::overdubbing ? locale::Id::deckOverdub : next.muted ? locale::Id::deckMuted
+                : engine.stopped() ? locale::Id::deckStopped : locale::Id::deckPlaying);
+            if (next.filled && engine.sampleRate() > 0)
+                next.words << "  " << juce::String((state == dsp::Looper::State::recording ? engine.position(l) : length) / engine.sampleRate(), 1) << " s";
+            if (source().notSaved(l)) next.words = locale::tr(locale::Id::deckTooLong);
+            auto& old = lanes[at];
+            if (next.progress != old.progress || next.filled != old.filled || next.writing != old.writing || next.muted != old.muted || next.words != old.words) {
+                redraw(orbitdeck::orbit(l)); redraw(orbitdeck::status(l));
+                old = next;
+            }
+            buttons[at * 4].setToggleState(next.writing, juce::dontSendNotification);
+            buttons[at * 4 + 1].setToggleState(next.muted, juce::dontSendNotification);
+        }
+        const auto words = locale::tr(plainValue(*effect.parameters.getParameter(looper::snap)) >= 0.5 ? locale::Id::deckSnapBar : locale::Id::deckSnapOff);
+        if (buttons[17].getButtonText() != words) { buttons[17].setButtonText(words); buttons[17].setTitle(words); }
+    }
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k)
+            knobs[k]->slider.setName(locale::tr(k < 4 ? locale::Id::deckLevel : k == 4 ? locale::Id::deckFeedback : locale::Id::deckDry));
+        const locale::Id names[] = {locale::Id::deckRecord, locale::Id::deckMute, locale::Id::deckUndo, locale::Id::deckClear};
+        for (std::size_t i = 0; i < 16; ++i) {
+            buttons[i].setButtonText(locale::tr(names[i % 4]));
+            buttons[i].setTitle(locale::tr(names[i % 4]) + " " + juce::String(static_cast<int>(i / 4) + 1));
+        }
+        buttons[16].setButtonText(locale::tr(locale::Id::deckStop));
+        buttons[16].setTitle(locale::tr(locale::Id::deckStop));
+        refreshLanes();
+        picture.redrawNext();
+        repaint();
+    }
+    // The setting is high while the button is held, so the effect sees one press.
+    void bind(juce::ToggleButton& button, const char* id) {
+        auto* p = effect.parameters.getParameter(id);
+        button.setClickingTogglesState(false);
+        button.setLookAndFeel(&switchLook);
+        button.onStateChange = [&button, p, down = false]() mutable {
+            if (button.isDown() == down) return;
+            down = button.isDown();
+            if (down) p->beginChangeGesture();
+            p->setValueNotifyingHost(down ? 1.0f : 0.0f);
+            if (!down) p->endChangeGesture();
+        };
+        addAndMakeVisible(button);
+    }
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 18> buttons;
+    std::array<orbitdeck::Lane, 4> lanes;
+    locale::Language spoken{};
+};
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3170,7 +3291,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new EchoEditor(static_cast<EchoEffect&>(effect));
     }
     if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
-    if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
+    if (id == catalog[32].id) {
+        if (ui::stationFaces) return new OrbitDeckEditor(static_cast<LooperEffect&>(effect));
+        return new LooperEditor(static_cast<LooperEffect&>(effect));
+    }
     if (id == catalog[33].id) {
         if (ui::stationFaces) return new FirstContactEditor(static_cast<VocoderEffect&>(effect));
         return new VocoderEditor(static_cast<VocoderEffect&>(effect));

@@ -448,6 +448,24 @@ enum class Id {
     sweepKnown,
     sweepNothing,
     sweepLearning,
+    deckRecord,
+    deckMute,
+    deckUndo,
+    deckClear,
+    deckStop,
+    deckSnapOff,
+    deckSnapBar,
+    deckLevel,
+    deckFeedback,
+    deckDry,
+    deckEmpty,
+    deckRecording,
+    deckOverdub,
+    deckPlaying,
+    deckMuted,
+    deckStopped,
+    deckTooLong,
+    deckFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1389,6 +1407,24 @@ inline const char* english(Id id) {
         case Id::sweepKnown: return "Learned noise";
         case Id::sweepNothing: return "Press Learn on noise alone first";
         case Id::sweepLearning: return "Learning: play only the noise";
+        case Id::deckRecord: return "Record";
+        case Id::deckMute: return "Mute";
+        case Id::deckUndo: return "Undo";
+        case Id::deckClear: return "Clear";
+        case Id::deckStop: return "Stop all";
+        case Id::deckSnapOff: return "Snap off";
+        case Id::deckSnapBar: return "Snap to bar";
+        case Id::deckLevel: return "Level";
+        case Id::deckFeedback: return "Feedback";
+        case Id::deckDry: return "Dry";
+        case Id::deckEmpty: return "empty";
+        case Id::deckRecording: return "recording";
+        case Id::deckOverdub: return "overdubbing";
+        case Id::deckPlaying: return "playing";
+        case Id::deckMuted: return "muted";
+        case Id::deckStopped: return "stopped";
+        case Id::deckTooLong: return "not saved: too long";
+        case Id::deckFoot: return "Four orbits, one per lane";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1784,6 +1820,24 @@ inline const char* spanish(Id id) {
         case Id::sweepKnown: return "Ruido aprendido";
         case Id::sweepNothing: return "Pulsa Aprender con solo ruido";
         case Id::sweepLearning: return "Aprendiendo: reproduce solo el ruido";
+        case Id::deckRecord: return "Grabar";
+        case Id::deckMute: return "Silenciar";
+        case Id::deckUndo: return "Deshacer";
+        case Id::deckClear: return "Borrar";
+        case Id::deckStop: return "Parar todo";
+        case Id::deckSnapOff: return "Sin ajuste";
+        case Id::deckSnapBar: return "Ajustar al compás";
+        case Id::deckLevel: return "Nivel";
+        case Id::deckFeedback: return "Realim.";
+        case Id::deckDry: return "Seco";
+        case Id::deckEmpty: return "vacío";
+        case Id::deckRecording: return "grabando";
+        case Id::deckOverdub: return "sobregrabando";
+        case Id::deckPlaying: return "sonando";
+        case Id::deckMuted: return "silenciado";
+        case Id::deckStopped: return "parado";
+        case Id::deckTooLong: return "no se guarda: muy largo";
+        case Id::deckFoot: return "Cuatro órbitas, una por pista";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

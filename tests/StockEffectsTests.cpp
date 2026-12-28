@@ -3559,6 +3559,15 @@ static void lastOfSheetOneTests() {
         panel.switchButton(1).setToggleState(false, juce::sendNotificationSync);
         check(!panel.switchButton(2).isEnabled(), "there is nothing to forget before anything is learned");
     });
+    drawnFaceTest<stock::OrbitDeckEditor, stock::LooperEditor>("looper", "orbit-deck", 6, 18, [](stock::Effect& e, stock::OrbitDeckEditor& panel) {
+        panel.switchButton(0).setState(juce::Button::buttonDown);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() > 0.5f, "Record is pressed while the button is held");
+        panel.switchButton(0).setState(juce::Button::buttonNormal);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() < 0.5f, "and released with it");
+        const auto before = e.parameters.getParameter(stock::looper::snap)->getValue();
+        panel.switchButton(17).onClick();
+        check(e.parameters.getParameter(stock::looper::snap)->getValue() != before, "the snap button changes the snap");
+    });
 }
 
 static void roswellUtilityTests() {
