@@ -27,7 +27,7 @@ struct DeskBoard {
 };
 
 // ---- Values with their units --------------------------------------------------------------
-enum class Unit { seconds, hertz, percent, signedPercent, semitones, cents, octaves, ratio };
+enum class Unit { seconds, hertz, percent, signedPercent, semitones, cents, octaves, ratio, plain };
 template <typename Control> Unit unitOf(const Control& control) {   // the control's label says it: "Cutoff (Hz)"
     const juce::String label(control.label);
     if (label.contains("(s)")) return Unit::seconds;
@@ -36,6 +36,7 @@ template <typename Control> Unit unitOf(const Control& control) {   // the contr
     if (label.contains("(cents)")) return Unit::cents;
     if (label.contains("(octaves)")) return Unit::octaves;
     if (label.endsWith("ratio")) return Unit::ratio;
+    if (label.endsWith("index")) return Unit::plain;   // FM index is a number, not a part of one
     return control.min < 0.0 ? Unit::signedPercent : Unit::percent;
 }
 inline juce::String valueText(Unit unit, double value) {

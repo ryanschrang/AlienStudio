@@ -1,5 +1,6 @@
 #pragma once
 #include "BeaconSkin.h"
+#include "BinaryPulsarSkin.h"
 #include "CropCircleSkin.h"
 #include "FormationSkin.h"
 #include "DebrisFieldSkin.h"
@@ -303,6 +304,7 @@ private:
             case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
             case Waveform::pulse: return std::make_unique<beacon::Page>();
             case Waveform::unison: return std::make_unique<formation::Page>();
+            case Waveform::fm: return std::make_unique<binarypulsar::Page>();
             default: return nullptr;
         }
     }
@@ -314,6 +316,7 @@ private:
             case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
             case Waveform::pulse: return std::make_unique<mothership::Page>("PULSE");
             case Waveform::unison: return std::make_unique<mothership::Page>("UNISON");
+            case Waveform::fm: return std::make_unique<mothership::Page>("TWO-OPERATOR FM");
             default: return nullptr;
         }
     }

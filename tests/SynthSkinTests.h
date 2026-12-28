@@ -231,7 +231,7 @@ static void windowChecks() {
     }
     for (const auto wave : {Waveform::sine, Waveform::saw, Waveform::square}) sameControls(factory(firstOf(wave), "Test"));
     ui::stationFaces = true;
-    for (const auto wave : {Waveform::fm, Waveform::additive, Waveform::string, Waveform::drum}) {
+    for (const auto wave : {Waveform::additive, Waveform::string, Waveform::drum}) {
         alien::SynthPatchEditor other(factory(firstOf(wave)), {}, {}, {});
         require(other.desk() == nullptr, "a sound without a skin keeps the standard window");
     }
@@ -436,7 +436,7 @@ static void dialogChecks() {
             if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText() == "Edit synth...") edit = button;
         }
         require(search != nullptr && edit != nullptr, "the browser can search and edit");
-        for (const auto wave : {Waveform::saw, Waveform::fm}) {
+        for (const auto wave : {Waveform::saw, Waveform::drum}) {
             search->setText(alien::presetNames[static_cast<std::size_t>(firstOf(wave))], false);
             search->onTextChange();
             clickButton(*edit);
