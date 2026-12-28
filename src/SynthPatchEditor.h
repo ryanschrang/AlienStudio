@@ -2,6 +2,7 @@
 #include "BeaconSkin.h"
 #include "BinaryPulsarSkin.h"
 #include "CropCircleSkin.h"
+#include "MonolithSkin.h"
 #include "FormationSkin.h"
 #include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
@@ -305,6 +306,7 @@ private:
             case Waveform::pulse: return std::make_unique<beacon::Page>();
             case Waveform::unison: return std::make_unique<formation::Page>();
             case Waveform::fm: return std::make_unique<binarypulsar::Page>();
+            case Waveform::additive: return std::make_unique<monolith::Page>();
             default: return nullptr;
         }
     }
@@ -317,6 +319,7 @@ private:
             case Waveform::pulse: return std::make_unique<mothership::Page>("PULSE");
             case Waveform::unison: return std::make_unique<mothership::Page>("UNISON");
             case Waveform::fm: return std::make_unique<mothership::Page>("TWO-OPERATOR FM");
+            case Waveform::additive: return std::make_unique<mothership::Page>("ADDITIVE");
             default: return nullptr;
         }
     }
@@ -339,6 +342,14 @@ private:
             face->add("cow", *cow); face->add("tableBars", bars); face->add("tableFrame", frameSlider);
             face->add("tableImport", importButton); face->add("tableBuiltIn", builtInButton); face->add("tableAdd", addFrameButton); face->add("tableRemove", removeFrameButton);
             tableLabel.setVisible(false);
+        }
+        if (user_synth::usesLevels(preset.patch)) {
+            for (std::size_t k = 0; k < levelSliders.size(); ++k) {
+                face->add("level" + juce::String(k), levelSliders[k]);
+                levelSliders[k].textFromValueFunction = [](double value) { return synthstation::valueText(synthstation::Unit::percent, value); };
+                levelSliders[k].valueFromTextFunction = [](const juce::String& text) { return juce::jlimit(0.0, 1.0, text.getDoubleValue() / 100.0); };
+                levelLabels[k].setVisible(false);
+            }
         }
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);
