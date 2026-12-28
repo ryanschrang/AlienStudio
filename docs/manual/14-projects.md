@@ -105,7 +105,7 @@ The import does not include Channel Rack patterns, returns, VCAs, automation, tr
 
 ## Exchanging projects with other DAWs
 
-Alien Studio can open projects from other music software and export its own projects as an Ableton Live set or in the DAWproject format.
+Alien Studio can open projects from other music software and export its own projects as an Ableton Live set, an FL Studio project or in the DAWproject format.
 
 ### Importing a project
 
@@ -127,17 +127,20 @@ The built-in instruments and effects of the other program are not imported. Thir
 ### Exporting a project
 
 1. Choose **File › Export project for another DAW...**.
-2. Pick the format in the file type list, or type the extension after the name: `.dawproject` or `.als`. A name without one of them is saved as a DAWproject file.
+2. Pick the format in the file type list, or type the extension after the name: `.dawproject`, `.als` or `.flp`. A name without one of them is saved as a DAWproject file.
 3. Read the message. It lists what was left out.
 
 | Format | What is exported |
 | --- | --- |
 | DAWproject | Tracks, clips, notes, audio, plugins, and automation of volume, pan and sends |
 | Ableton Live | Tracks, groups and returns, Session and Arrangement clips, warping, tempo and time signature changes, markers, volume, pan and send automation, and VST3 plugins with their settings. Live 11 and later open the set. |
+| FL Studio | A channel and a mixer insert for each track, a pattern for each clip with notes, the playlist, audio clips, mixer names, levels, routing and sends, tempo and markers |
 
 Built-in instruments and effects are not exported: those tracks arrive with their notes and need an instrument in the other program. Channel Rack clips on the Song are not exported either.
 
 An Ableton Live set refers to your audio files where they are; it does not copy them. Keep them in place, or use Live's **Collect All and Save** after you open the set. Live has no track that holds both notes and audio, so such a track becomes a MIDI track without its audio clips. Controller data in clips, mute automation and CLAP plugins are left out, and curved automation becomes straight lines.
+
+An FL Studio project also refers to your audio files where they are. Plugins and automation are not exported to FL Studio: each channel arrives with its notes and needs an instrument there. A looped clip becomes one playlist clip for each pass, because a pattern does not repeat inside a playlist clip. Warped, looped or transposed audio plays at its own speed and pitch, and tempo and time signature changes along the song are left out.
 
 ## File names and previews
 
