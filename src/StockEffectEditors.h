@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "ReactorCoreSkin.h"
 #include "DopplerSkin.h"
 #include "ImpactSkin.h"
 #include "WhisperTrapSkin.h"
@@ -1609,6 +1610,23 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(freqshift::shift) + setting(freqshift::fine), 1) + " Hz"; }
 };
 
+// Reactor Core for the Overdrive.
+class ReactorCoreEditor final : public DrawnEditor {
+public:
+    explicit ReactorCoreEditor(OverdriveEffect& e)
+        : DrawnEditor(e, [] { return reactorcore::colour(); }, "Reactor Core", locale::Id::reactorCore, locale::Id::reactorOut, locale::Id::reactorDrive) {
+        addFaceKnob(overdrive::drive, locale::Id::reactorDrive, {94.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::tone, locale::Id::reactorTone, {94.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::dynamics, locale::Id::reactorDynamics, {94.0f, 470.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::mix, locale::Id::reactorMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(overdrive::output, locale::Id::reactorOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { reactorcore::paint(g, setting(overdrive::drive)); }
+    locale::Id readoutName() const override { return locale::Id::reactorDrive; }
+    juce::String readoutValue() const override { return juce::String(setting(overdrive::drive), 1) + " dB"; }
+};
 
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -3468,7 +3486,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new ErraticFlightEditor(static_cast<AutoPanEffect&>(effect));
         return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
     }
-    if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
+    if (id == catalog[21].id) {
+        if (ui::stationFaces) return new ReactorCoreEditor(static_cast<OverdriveEffect&>(effect));
+        return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
+    }
     if (id == catalog[22].id) {
         if (ui::stationFaces) return new NightWatchRingEditor(static_cast<RingModEffect&>(effect));
         return new RingModEditor(static_cast<RingModEffect&>(effect));
