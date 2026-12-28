@@ -3572,6 +3572,7 @@ static void lastOfSheetOneTests() {
 
 static void sheetTwoTests() {
     drawnFaceTest<stock::PhaseRingsEditor, stock::PhaserEditor>("phaser", "phase-rings", 4, 0, [](stock::Effect&, stock::PhaseRingsEditor&) {});
+    drawnFaceTest<stock::JetWakeEditor, stock::FlangerEditor>("flanger", "jet-wake", 4, 0, [](stock::Effect&, stock::JetWakeEditor&) {});
 }
 
 static void roswellUtilityTests() {

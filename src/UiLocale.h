@@ -473,6 +473,13 @@ enum class Id {
     ringsFeedback,
     ringsMix,
     ringsCaption,
+    wakeSweep,
+    wakeBlend,
+    wakeRate,
+    wakeDepth,
+    wakeFeedback,
+    wakeMix,
+    wakeCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1439,6 +1446,13 @@ inline const char* english(Id id) {
         case Id::ringsFeedback: return "Feedback";
         case Id::ringsMix: return "Mix";
         case Id::ringsCaption: return "Six stages, three notches";
+        case Id::wakeSweep: return "Sweep";
+        case Id::wakeBlend: return "Blend";
+        case Id::wakeRate: return "Rate";
+        case Id::wakeDepth: return "Depth";
+        case Id::wakeFeedback: return "Feedback";
+        case Id::wakeMix: return "Mix";
+        case Id::wakeCaption: return "The comb behind the craft";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1859,6 +1873,13 @@ inline const char* spanish(Id id) {
         case Id::ringsFeedback: return "Realim.";
         case Id::ringsMix: return "Mezcla";
         case Id::ringsCaption: return "Seis etapas, tres muescas";
+        case Id::wakeSweep: return "Barrido";
+        case Id::wakeBlend: return "Mezcla";
+        case Id::wakeRate: return "Velocidad";
+        case Id::wakeDepth: return "Profundidad";
+        case Id::wakeFeedback: return "Realim.";
+        case Id::wakeMix: return "Mezcla";
+        case Id::wakeCaption: return "El peine tras la nave";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

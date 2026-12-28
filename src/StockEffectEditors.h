@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "JetWakeSkin.h"
 #include "PhaseRingsSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
@@ -1436,6 +1437,22 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(phaser::rate), 2) + " Hz"; }
 };
 
+// Jet Wake for the Flanger.
+class JetWakeEditor final : public DrawnEditor {
+public:
+    explicit JetWakeEditor(FlangerEffect& e)
+        : DrawnEditor(e, [] { return jetwake::colour(); }, "Jet Wake", locale::Id::wakeSweep, locale::Id::wakeBlend, locale::Id::wakeFeedback) {
+        addFaceKnob(flanger::rate, locale::Id::wakeRate, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::depth, locale::Id::wakeDepth, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::feedback, locale::Id::wakeFeedback, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::mix, locale::Id::wakeMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { jetwake::paint(g, setting(flanger::depth), setting(flanger::feedback)); }
+    locale::Id readoutName() const override { return locale::Id::wakeFeedback; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(flanger::feedback) * 100.0)) + " %"; }
+};
 
 
 
@@ -3270,7 +3287,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
     }
     if (id == catalog[12].id) return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
-    if (id == catalog[13].id) return new FlangerEditor(static_cast<FlangerEffect&>(effect));
+    if (id == catalog[13].id) {
+        if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
+        return new FlangerEditor(static_cast<FlangerEffect&>(effect));
+    }
     if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
     if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
     if (id == catalog[16].id) {
