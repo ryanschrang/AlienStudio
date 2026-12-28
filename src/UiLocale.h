@@ -302,6 +302,18 @@ enum class Id {
     limiterSampleNote,
     limiterTrueNote,
     limiterFoot,
+    utilityUmbilicals,
+    utilityMeters,
+    utilityCraft,
+    utilityLevelOut,
+    utilityGain,
+    utilityBalance,
+    utilityWidth,
+    utilityMono,
+    utilityStereo,
+    utilityFlipLeft,
+    utilityFlipRight,
+    utilityFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -898,6 +910,18 @@ inline const char* english(Id id) {
         case Id::limiterSampleNote: return "Sample peaks stay under the ceiling.";
         case Id::limiterTrueNote: return "The level between samples is held too.";
         case Id::limiterFoot: return "Nothing gets above";
+        case Id::utilityUmbilicals: return "Umbilicals";
+        case Id::utilityMeters: return "Left and right";
+        case Id::utilityCraft: return "Craft on the line";
+        case Id::utilityLevelOut: return "Level out";
+        case Id::utilityGain: return "Gain";
+        case Id::utilityBalance: return "Balance";
+        case Id::utilityWidth: return "Width";
+        case Id::utilityMono: return "Mono";
+        case Id::utilityStereo: return "Stereo";
+        case Id::utilityFlipLeft: return "Flip L";
+        case Id::utilityFlipRight: return "Flip R";
+        case Id::utilityFoot: return "Both lines connected";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1147,6 +1171,18 @@ inline const char* spanish(Id id) {
         case Id::limiterSampleNote: return "Los picos de muestra quedan bajo el techo.";
         case Id::limiterTrueNote: return "También frena el nivel entre muestras.";
         case Id::limiterFoot: return "Nada pasa de";
+        case Id::utilityUmbilicals: return "Cables";
+        case Id::utilityMeters: return "Izquierda y derecha";
+        case Id::utilityCraft: return "Nave conectada";
+        case Id::utilityLevelOut: return "Salida";
+        case Id::utilityGain: return "Ganancia";
+        case Id::utilityBalance: return "Balance";
+        case Id::utilityWidth: return "Amplitud";
+        case Id::utilityMono: return "Mono";
+        case Id::utilityStereo: return "Estéreo";
+        case Id::utilityFlipLeft: return "Inv. L";
+        case Id::utilityFlipRight: return "Inv. R";
+        case Id::utilityFoot: return "Las dos líneas conectadas";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

@@ -1615,6 +1615,79 @@ private:
     std::unique_ptr<Attachments::ButtonAttachment> monoAttachment, leftAttachment, rightAttachment;
 };
 
+// The Utility's Field Station face (RoswellBenchSkin.h): a patch bay cabled to a parked craft.
+class RoswellUtilityEditor final : public StationEditor {
+public:
+    explicit RoswellUtilityEditor(UtilityEffect& e) : StationEditor(e, [] { return ui::colours::warning; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setLookAndFeel(&switchLook);
+            switches[i].setClickingTogglesState(true);
+            addAndMakeVisible(switches[i]);
+            attachments[i] = std::make_unique<Attachments::ButtonAttachment>(e.parameters, switchNames[i].first, switches[i]);
+            follow(switches[i], switchNames[i].first);
+        }
+        speak();
+        shownMono = e.settings().mono;
+        finishSetup();
+    }
+    ~RoswellUtilityEditor() override { for (auto& b : switches) b.setLookAndFeel(nullptr); }
+    juce::ToggleButton& switchButton(std::size_t i) { return switches[i]; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::utility_bench::paintStill(still, effect.getName()); });
+        roswellbench::utility_bench::paintLive(g, board, meter, shownMono);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto area = roswellbench::utility_bench::switchArea(i);
+            switches[i].setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        namespace skin = roswellbench::utility_bench;
+        auto& source = static_cast<UtilityEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        const std::array<float, 2> heard{now.fresh ? now.left : 0.0f, now.fresh ? now.right : 0.0f};
+        auto next = meter;
+        for (std::size_t side = 0; side < 2; ++side) {
+            next[side] = std::max(heard[side], meter[side] * 0.86f);   // falls back at its own pace
+            if (next[side] < 0.001f) next[side] = 0.0f;
+        }
+        if (next != meter) { meter = next; redraw(skin::meterScreen); redraw(skin::levelReadout); }
+        if (const bool mono = source.settings().mono; mono != shownMono) { shownMono = mono; redraw(skin::footArea); }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setButtonText(locale::tr(switchNames[i].second));
+            switches[i].setTitle(locale::tr(switchNames[i].second));
+        }
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{utility::gain, locale::Id::utilityGain},
+                                                                                  {utility::balance, locale::Id::utilityBalance},
+                                                                                  {utility::width, locale::Id::utilityWidth}}};
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> switchNames{{{utility::invertLeft, locale::Id::utilityFlipLeft},
+                                                                                    {utility::invertRight, locale::Id::utilityFlipRight},
+                                                                                    {utility::mono, locale::Id::utilityMono}}};
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 3> switches;
+    std::array<std::unique_ptr<Attachments::ButtonAttachment>, 3> attachments;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    bool shownMono{};
+};
+
 class AutoPanEditor final : public EffectEditor {
 public:
     explicit AutoPanEditor(AutoPanEffect& e) : EffectEditor(e, ui::colours::accent, 560, 260) {
@@ -2385,7 +2458,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
-    if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    if (id == catalog[19].id) {
+        if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));
+        return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    }
     if (id == catalog[20].id) {
         if (ui::stationFaces) return new ErraticFlightEditor(static_cast<AutoPanEffect&>(effect));
         return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
