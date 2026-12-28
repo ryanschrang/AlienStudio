@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "WideArraySkin.h"
 #include "ReactorCoreSkin.h"
 #include "DopplerSkin.h"
 #include "ImpactSkin.h"
@@ -1628,6 +1629,21 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(overdrive::drive), 1) + " dB"; }
 };
 
+// Wide Array for the Stereo Imager.
+class WideArrayEditor final : public DrawnEditor {
+public:
+    explicit WideArrayEditor(StereoImagerEffect& e)
+        : DrawnEditor(e, [] { return widearray::colour(); }, "Wide Array", locale::Id::arrayWidth, locale::Id::arrayOut, locale::Id::arrayWidth) {
+        addFaceKnob(imager::width, locale::Id::arrayWidth, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::mix, locale::Id::arrayMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::output, locale::Id::arrayOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { widearray::paint(g, setting(imager::width)); }
+    locale::Id readoutName() const override { return locale::Id::arrayWidth; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(imager::width) * 100.0)) + " %"; }
+};
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3456,7 +3472,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
     }
-    if (id == catalog[12].id) return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
+    if (id == catalog[12].id) {
+        if (ui::stationFaces) return new WideArrayEditor(static_cast<StereoImagerEffect&>(effect));
+        return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
+    }
     if (id == catalog[13].id) {
         if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
         return new FlangerEditor(static_cast<FlangerEffect&>(effect));

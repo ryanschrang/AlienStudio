@@ -543,6 +543,14 @@ enum class Id {
     reactorMix,
     reactorOutput,
     reactorCaption,
+    arrayWidth,
+    arrayOut,
+    arrayMix,
+    arrayOutput,
+    arrayMono,
+    arrayWider,
+    arrayNarrower,
+    arraySame,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1579,6 +1587,14 @@ inline const char* english(Id id) {
         case Id::reactorMix: return "Mix";
         case Id::reactorOutput: return "Output";
         case Id::reactorCaption: return "The two halves clip unevenly";
+        case Id::arrayWidth: return "Width";
+        case Id::arrayOut: return "Output";
+        case Id::arrayMix: return "Mix";
+        case Id::arrayOutput: return "Output";
+        case Id::arrayMono: return "Mono";
+        case Id::arrayWider: return "Wider than it came in";
+        case Id::arrayNarrower: return "Narrower than it came in";
+        case Id::arraySame: return "As it came in";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2069,6 +2085,14 @@ inline const char* spanish(Id id) {
         case Id::reactorMix: return "Mezcla";
         case Id::reactorOutput: return "Salida";
         case Id::reactorCaption: return "Las dos mitades recortan distinto";
+        case Id::arrayWidth: return "Anchura";
+        case Id::arrayOut: return "Salida";
+        case Id::arrayMix: return "Mezcla";
+        case Id::arrayOutput: return "Salida";
+        case Id::arrayMono: return "Mono";
+        case Id::arrayWider: return "Más ancho que al entrar";
+        case Id::arrayNarrower: return "Más estrecho que al entrar";
+        case Id::arraySame: return "Como entró";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
