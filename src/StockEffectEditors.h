@@ -19,6 +19,7 @@
 #include "ChamberSkin.h"
 #include "LandingLockSkin.h"
 #include "MothershipPaSkin.h"
+#include "MeteorShowerSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1190,6 +1191,25 @@ private:
     juce::String footValue() const override { return cabinet::cabNames()[cab()]; }
 };
 
+// Meteor Shower for the Grain Delay.
+class MeteorShowerEditor final : public DrawnEditor {
+public:
+    explicit MeteorShowerEditor(GrainDelayEffect& e)
+        : DrawnEditor(e, [] { return meteorshower::violet(); }, "Meteor Shower", locale::Id::meteorGrain, locale::Id::meteorCloud, locale::Id::meteorEach) {
+        addFaceKnob(graindelay::size, locale::Id::meteorSize, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::pitch, locale::Id::meteorPitch, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::density, locale::Id::meteorDensity, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::mix, locale::Id::meteorMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override {
+        meteorshower::paint(g, setting(graindelay::size), setting(graindelay::pitch), setting(graindelay::density), setting(graindelay::mix),
+                            locale::tr(locale::Id::meteorCaption));
+    }
+    locale::Id readoutName() const override { return locale::Id::meteorEach; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(graindelay::size))) + " ms"; }
+};
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3052,7 +3072,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new CryptidCamEditor(static_cast<BeatRepeatEffect&>(effect));
         return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     }
-    if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
+    if (id == catalog[28].id) {
+        if (ui::stationFaces) return new MeteorShowerEditor(static_cast<GrainDelayEffect&>(effect));
+        return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
+    }
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
     if (id == catalog[30].id) {
         if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));

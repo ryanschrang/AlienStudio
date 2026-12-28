@@ -3525,9 +3525,11 @@ static void sheetOneTests() {
     check(stock::chamber::tail({}).front() > stock::chamber::tail({}).back(), "the chamber's tail dies away");
     check(stock::chamber::tail(std::vector<float>(240, 0.25f)).back() == 1.0f, "a loaded response is drawn from its own samples");
     check(stock::mothershippa::speakers(0) == 1 && stock::mothershippa::speakers(2) == 4 && stock::mothershippa::speakers(3) == 2, "a speaker drawn for each in the cabinet");
+    check(stock::meteorshower::streaks(1.0) > stock::meteorshower::streaks(0.0), "more density draws more streaks");
     check(stock::landinglock::classes(9, 1, 0) == stock::landinglock::classes(0, 0, 0), "A minor allows the notes of C major");
     drawnFaceTest<stock::ChamberEditor, stock::ConvolutionEditor>("convolution", "chamber", 3, 0, [](stock::Effect&, stock::ChamberEditor&) {});
     drawnFaceTest<stock::MothershipPaEditor, stock::CabinetAmpEditor>("cabinet", "mothership-pa", 6, 0, [](stock::Effect&, stock::MothershipPaEditor&) {});
+    drawnFaceTest<stock::MeteorShowerEditor, stock::GrainDelayEditor>("graindelay", "meteor-shower", 4, 0, [](stock::Effect&, stock::MeteorShowerEditor&) {});
     drawnFaceTest<stock::LandingLockEditor, stock::PitchCorrectEditor>("pitchcorrect", "landing-lock", 4, 1, [](stock::Effect& e, stock::LandingLockEditor& panel) {
         panel.switchButton(0).onClick();
         check(getParam(e, stock::pitchcorrect::source) == 1.0, "the source button switches to the project scale");
