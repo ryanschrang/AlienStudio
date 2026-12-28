@@ -1974,6 +1974,8 @@ public:
         ready = true; reset();
     }
 
+    // The gain the compressor is holding back now, in dB. Audio thread.
+    double heldBackDb() const noexcept { return reductionDb; }
     void reset() noexcept {
         envelope = 0; reductionDb = 0;
         fast = slow = 0;

@@ -3539,6 +3539,53 @@ static void sheetOneTests() {
     });
 }
 
+static void lastOfSheetOneTests() {
+    check(stock::craterforge::rings(12.0) > stock::craterforge::rings(-12.0), "more boom spreads more rings");
+    dsp::LiveDenoiser::Profile quiet;
+    quiet.magnitudes[0].fill(0.0f);
+    check(stock::radiosweep::floor(quiet)[10] == 0.0f, "no noise learned draws no noise");
+    quiet.magnitudes[0].fill(0.5f);
+    check(stock::radiosweep::floor(quiet)[10] == 1.0f, "learned noise is drawn from its own bins");
+    drawnFaceTest<stock::CraterForgeEditor, stock::DrumBusEditor>("drumbus", "crater-forge", 11, 0, [](stock::Effect& e, stock::CraterForgeEditor& panel) {
+        setParam(e, stock::drumbus::threshold, -30.0f);
+        auto l = sine(200, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud hit shows gain held back");
+    });
+    drawnFaceTest<stock::RadioSweepEditor, stock::DenoiseEditor>("denoise", "radio-sweep", 3, 3, [](stock::Effect& e, stock::RadioSweepEditor& panel) {
+        panel.switchButton(1).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(e, stock::denoise::noiseOnly) == 1.0, "the Noise only switch turns it on");
+        panel.switchButton(1).setToggleState(false, juce::sendNotificationSync);
+        check(!panel.switchButton(2).isEnabled(), "there is nothing to forget before anything is learned");
+    });
+    drawnFaceTest<stock::OrbitDeckEditor, stock::LooperEditor>("looper", "orbit-deck", 6, 18, [](stock::Effect& e, stock::OrbitDeckEditor& panel) {
+        panel.switchButton(0).setState(juce::Button::buttonDown);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() > 0.5f, "Record is pressed while the button is held");
+        panel.switchButton(0).setState(juce::Button::buttonNormal);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() < 0.5f, "and released with it");
+        const auto before = e.parameters.getParameter(stock::looper::snap)->getValue();
+        panel.switchButton(17).onClick();
+        check(e.parameters.getParameter(stock::looper::snap)->getValue() != before, "the snap button changes the snap");
+    });
+}
+
+static void sheetTwoTests() {
+    drawnFaceTest<stock::PhaseRingsEditor, stock::PhaserEditor>("phaser", "phase-rings", 4, 0, [](stock::Effect&, stock::PhaseRingsEditor&) {});
+    drawnFaceTest<stock::JetWakeEditor, stock::FlangerEditor>("flanger", "jet-wake", 4, 0, [](stock::Effect&, stock::JetWakeEditor&) {});
+    drawnFaceTest<stock::TractorSweepEditor, stock::AutoFilterEditor>("autofilter", "tractor-sweep", 6, 3, [](stock::Effect&, stock::TractorSweepEditor&) {});
+    drawnFaceTest<stock::TreeLineEditor, stock::SoftClipEditor>("softclip", "tree-line", 4, 0, [](stock::Effect&, stock::TreeLineEditor&) {});
+    drawnFaceTest<stock::ThreeMoonsEditor, stock::MultibandEditor>("multiband", "three-moons", 8, 0, [](stock::Effect& e, stock::ThreeMoonsEditor& panel) {
+        setParam(e, stock::multiband::low, -40.0f);
+        setParam(e, stock::multiband::mid, -40.0f);
+        setParam(e, stock::multiband::high, -40.0f);
+        auto l = sine(200, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
+    });
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4324,6 +4371,8 @@ int main() {
     cryptidCamTests();
     signalReturnTests();
     sheetOneTests();
+    lastOfSheetOneTests();
+    sheetTwoTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

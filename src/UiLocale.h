@@ -422,6 +422,98 @@ enum class Id {
     meteorCaption,
     meteorEach,
     meteorShower,
+    forgeHit,
+    forgeLow,
+    forgeRings,
+    forgeDrive,
+    forgeCrunch,
+    forgeThreshold,
+    forgeRatio,
+    forgeAttack,
+    forgeRelease,
+    forgeTransients,
+    forgeBoomHz,
+    forgeBoom,
+    forgeMix,
+    forgeOutput,
+    sweepListen,
+    sweepOut,
+    sweepAmount,
+    sweepReduction,
+    sweepMix,
+    sweepLearn,
+    sweepNoiseOnly,
+    sweepForget,
+    sweepNoise,
+    sweepKnown,
+    sweepNothing,
+    sweepLearning,
+    deckRecord,
+    deckMute,
+    deckUndo,
+    deckClear,
+    deckStop,
+    deckSnapOff,
+    deckSnapBar,
+    deckLevel,
+    deckFeedback,
+    deckDry,
+    deckEmpty,
+    deckRecording,
+    deckOverdub,
+    deckPlaying,
+    deckMuted,
+    deckStopped,
+    deckTooLong,
+    deckFoot,
+    ringsSweep,
+    ringsBlend,
+    ringsRate,
+    ringsDepth,
+    ringsFeedback,
+    ringsMix,
+    ringsCaption,
+    wakeSweep,
+    wakeBlend,
+    wakeRate,
+    wakeDepth,
+    wakeFeedback,
+    wakeMix,
+    wakeCaption,
+    tractorFilter,
+    tractorBlend,
+    tractorCutoff,
+    tractorReso,
+    tractorRate,
+    tractorDepth,
+    tractorMix,
+    tractorOutput,
+    tractorLowPass,
+    tractorHighPass,
+    tractorBandPass,
+    tractorNotch,
+    tractorSlope12,
+    tractorSlope24,
+    tractorSine,
+    tractorTriangle,
+    treePush,
+    treeOut,
+    treeDrive,
+    treeCeiling,
+    treeMix,
+    treeOutput,
+    moonsBands,
+    moonsShape,
+    moonsLow,
+    moonsMid,
+    moonsHigh,
+    moonsRatio,
+    moonsAttack,
+    moonsRelease,
+    moonsOutput,
+    moonsMix,
+    moonsHeld,
+    moonsCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1337,6 +1429,98 @@ inline const char* english(Id id) {
         case Id::meteorCaption: return "Longer streaks are bigger grains";
         case Id::meteorEach: return "Grain size";
         case Id::meteorShower: return "Shower";
+        case Id::forgeHit: return "Hit";
+        case Id::forgeLow: return "Low end";
+        case Id::forgeRings: return "Held back";
+        case Id::forgeDrive: return "Drive";
+        case Id::forgeCrunch: return "Crunch";
+        case Id::forgeThreshold: return "Thresh";
+        case Id::forgeRatio: return "Ratio";
+        case Id::forgeAttack: return "Attack";
+        case Id::forgeRelease: return "Release";
+        case Id::forgeTransients: return "Snap";
+        case Id::forgeBoomHz: return "Boom Hz";
+        case Id::forgeBoom: return "Boom";
+        case Id::forgeMix: return "Mix";
+        case Id::forgeOutput: return "Output";
+        case Id::sweepListen: return "Listen";
+        case Id::sweepOut: return "Output";
+        case Id::sweepAmount: return "Amount";
+        case Id::sweepReduction: return "Reduction";
+        case Id::sweepMix: return "Mix";
+        case Id::sweepLearn: return "Learn";
+        case Id::sweepNoiseOnly: return "Noise only";
+        case Id::sweepForget: return "Forget";
+        case Id::sweepNoise: return "Noise";
+        case Id::sweepKnown: return "Learned noise";
+        case Id::sweepNothing: return "Press Learn on noise alone first";
+        case Id::sweepLearning: return "Learning: play only the noise";
+        case Id::deckRecord: return "Record";
+        case Id::deckMute: return "Mute";
+        case Id::deckUndo: return "Undo";
+        case Id::deckClear: return "Clear";
+        case Id::deckStop: return "Stop all";
+        case Id::deckSnapOff: return "Snap off";
+        case Id::deckSnapBar: return "Snap to bar";
+        case Id::deckLevel: return "Level";
+        case Id::deckFeedback: return "Feedback";
+        case Id::deckDry: return "Dry";
+        case Id::deckEmpty: return "empty";
+        case Id::deckRecording: return "recording";
+        case Id::deckOverdub: return "overdubbing";
+        case Id::deckPlaying: return "playing";
+        case Id::deckMuted: return "muted";
+        case Id::deckStopped: return "stopped";
+        case Id::deckTooLong: return "not saved: too long";
+        case Id::deckFoot: return "Four orbits, one per lane";
+        case Id::ringsSweep: return "Sweep";
+        case Id::ringsBlend: return "Blend";
+        case Id::ringsRate: return "Rate";
+        case Id::ringsDepth: return "Depth";
+        case Id::ringsFeedback: return "Feedback";
+        case Id::ringsMix: return "Mix";
+        case Id::ringsCaption: return "Six stages, three notches";
+        case Id::wakeSweep: return "Sweep";
+        case Id::wakeBlend: return "Blend";
+        case Id::wakeRate: return "Rate";
+        case Id::wakeDepth: return "Depth";
+        case Id::wakeFeedback: return "Feedback";
+        case Id::wakeMix: return "Mix";
+        case Id::wakeCaption: return "The comb behind the craft";
+        case Id::tractorFilter: return "Filter";
+        case Id::tractorBlend: return "Blend";
+        case Id::tractorCutoff: return "Cutoff";
+        case Id::tractorReso: return "Reso";
+        case Id::tractorRate: return "Rate";
+        case Id::tractorDepth: return "Depth";
+        case Id::tractorMix: return "Mix";
+        case Id::tractorOutput: return "Output";
+        case Id::tractorLowPass: return "Low-pass";
+        case Id::tractorHighPass: return "High-pass";
+        case Id::tractorBandPass: return "Band-pass";
+        case Id::tractorNotch: return "Notch";
+        case Id::tractorSlope12: return "12 dB/oct";
+        case Id::tractorSlope24: return "24 dB/oct";
+        case Id::tractorSine: return "Sine";
+        case Id::tractorTriangle: return "Triangle";
+        case Id::treePush: return "Push";
+        case Id::treeOut: return "Output";
+        case Id::treeDrive: return "Drive";
+        case Id::treeCeiling: return "Ceiling";
+        case Id::treeMix: return "Mix";
+        case Id::treeOutput: return "Output";
+        case Id::moonsBands: return "Bands";
+        case Id::moonsShape: return "Shape";
+        case Id::moonsLow: return "Low";
+        case Id::moonsMid: return "Mid";
+        case Id::moonsHigh: return "High";
+        case Id::moonsRatio: return "Ratio";
+        case Id::moonsAttack: return "Attack";
+        case Id::moonsRelease: return "Release";
+        case Id::moonsOutput: return "Output";
+        case Id::moonsMix: return "Mix";
+        case Id::moonsHeld: return "Held back";
+        case Id::moonsCaption: return "Splits at 250 Hz and 2.5 kHz";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1706,6 +1890,98 @@ inline const char* spanish(Id id) {
         case Id::meteorCaption: return "Los trazos largos son granos grandes";
         case Id::meteorEach: return "Tamaño del grano";
         case Id::meteorShower: return "Lluvia";
+        case Id::forgeHit: return "Golpe";
+        case Id::forgeLow: return "Graves";
+        case Id::forgeRings: return "Retenido";
+        case Id::forgeDrive: return "Saturación";
+        case Id::forgeCrunch: return "Crunch";
+        case Id::forgeThreshold: return "Umbral";
+        case Id::forgeRatio: return "Razón";
+        case Id::forgeAttack: return "Ataque";
+        case Id::forgeRelease: return "Relajar";
+        case Id::forgeTransients: return "Pegada";
+        case Id::forgeBoomHz: return "Boom Hz";
+        case Id::forgeBoom: return "Boom";
+        case Id::forgeMix: return "Mezcla";
+        case Id::forgeOutput: return "Salida";
+        case Id::sweepListen: return "Escucha";
+        case Id::sweepOut: return "Salida";
+        case Id::sweepAmount: return "Cantidad";
+        case Id::sweepReduction: return "Reducción";
+        case Id::sweepMix: return "Mezcla";
+        case Id::sweepLearn: return "Aprender";
+        case Id::sweepNoiseOnly: return "Solo ruido";
+        case Id::sweepForget: return "Olvidar";
+        case Id::sweepNoise: return "Ruido";
+        case Id::sweepKnown: return "Ruido aprendido";
+        case Id::sweepNothing: return "Pulsa Aprender con solo ruido";
+        case Id::sweepLearning: return "Aprendiendo: reproduce solo el ruido";
+        case Id::deckRecord: return "Grabar";
+        case Id::deckMute: return "Silenciar";
+        case Id::deckUndo: return "Deshacer";
+        case Id::deckClear: return "Borrar";
+        case Id::deckStop: return "Parar todo";
+        case Id::deckSnapOff: return "Sin ajuste";
+        case Id::deckSnapBar: return "Ajustar al compás";
+        case Id::deckLevel: return "Nivel";
+        case Id::deckFeedback: return "Realim.";
+        case Id::deckDry: return "Seco";
+        case Id::deckEmpty: return "vacío";
+        case Id::deckRecording: return "grabando";
+        case Id::deckOverdub: return "sobregrabando";
+        case Id::deckPlaying: return "sonando";
+        case Id::deckMuted: return "silenciado";
+        case Id::deckStopped: return "parado";
+        case Id::deckTooLong: return "no se guarda: muy largo";
+        case Id::deckFoot: return "Cuatro órbitas, una por pista";
+        case Id::ringsSweep: return "Barrido";
+        case Id::ringsBlend: return "Mezcla";
+        case Id::ringsRate: return "Velocidad";
+        case Id::ringsDepth: return "Profundidad";
+        case Id::ringsFeedback: return "Realim.";
+        case Id::ringsMix: return "Mezcla";
+        case Id::ringsCaption: return "Seis etapas, tres muescas";
+        case Id::wakeSweep: return "Barrido";
+        case Id::wakeBlend: return "Mezcla";
+        case Id::wakeRate: return "Velocidad";
+        case Id::wakeDepth: return "Profundidad";
+        case Id::wakeFeedback: return "Realim.";
+        case Id::wakeMix: return "Mezcla";
+        case Id::wakeCaption: return "El peine tras la nave";
+        case Id::tractorFilter: return "Filtro";
+        case Id::tractorBlend: return "Mezcla";
+        case Id::tractorCutoff: return "Corte";
+        case Id::tractorReso: return "Reso";
+        case Id::tractorRate: return "Velocidad";
+        case Id::tractorDepth: return "Profundidad";
+        case Id::tractorMix: return "Mezcla";
+        case Id::tractorOutput: return "Salida";
+        case Id::tractorLowPass: return "Paso bajo";
+        case Id::tractorHighPass: return "Paso alto";
+        case Id::tractorBandPass: return "Paso banda";
+        case Id::tractorNotch: return "Muesca";
+        case Id::tractorSlope12: return "12 dB/oct";
+        case Id::tractorSlope24: return "24 dB/oct";
+        case Id::tractorSine: return "Senoidal";
+        case Id::tractorTriangle: return "Triangular";
+        case Id::treePush: return "Empuje";
+        case Id::treeOut: return "Salida";
+        case Id::treeDrive: return "Saturación";
+        case Id::treeCeiling: return "Techo";
+        case Id::treeMix: return "Mezcla";
+        case Id::treeOutput: return "Salida";
+        case Id::moonsBands: return "Bandas";
+        case Id::moonsShape: return "Forma";
+        case Id::moonsLow: return "Graves";
+        case Id::moonsMid: return "Medios";
+        case Id::moonsHigh: return "Agudos";
+        case Id::moonsRatio: return "Razón";
+        case Id::moonsAttack: return "Ataque";
+        case Id::moonsRelease: return "Relajar";
+        case Id::moonsOutput: return "Salida";
+        case Id::moonsMix: return "Mezcla";
+        case Id::moonsHeld: return "Retenido";
+        case Id::moonsCaption: return "Cortes en 250 Hz y 2,5 kHz";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
