@@ -535,6 +535,14 @@ enum class Id {
     dopplerSpread,
     dopplerMix,
     dopplerCaption,
+    reactorCore,
+    reactorOut,
+    reactorDrive,
+    reactorTone,
+    reactorDynamics,
+    reactorMix,
+    reactorOutput,
+    reactorCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1563,6 +1571,14 @@ inline const char* english(Id id) {
         case Id::dopplerSpread: return "Spread";
         case Id::dopplerMix: return "Mix";
         case Id::dopplerCaption: return "Every tone moves by the same Hz";
+        case Id::reactorCore: return "Core";
+        case Id::reactorOut: return "Output";
+        case Id::reactorDrive: return "Drive";
+        case Id::reactorTone: return "Tone";
+        case Id::reactorDynamics: return "Dynamics";
+        case Id::reactorMix: return "Mix";
+        case Id::reactorOutput: return "Output";
+        case Id::reactorCaption: return "The two halves clip unevenly";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2045,6 +2061,14 @@ inline const char* spanish(Id id) {
         case Id::dopplerSpread: return "Apertura";
         case Id::dopplerMix: return "Mezcla";
         case Id::dopplerCaption: return "Cada tono se mueve los mismos Hz";
+        case Id::reactorCore: return "Núcleo";
+        case Id::reactorOut: return "Salida";
+        case Id::reactorDrive: return "Saturación";
+        case Id::reactorTone: return "Tono";
+        case Id::reactorDynamics: return "Dinámica";
+        case Id::reactorMix: return "Mezcla";
+        case Id::reactorOutput: return "Salida";
+        case Id::reactorCaption: return "Las dos mitades recortan distinto";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
