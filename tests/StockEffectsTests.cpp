@@ -3594,6 +3594,7 @@ static void sheetTwoTests() {
     drawnFaceTest<stock::ImpactEditor, stock::TransientEditor>("transient", "impact", 4, 0, [](stock::Effect&, stock::ImpactEditor&) {});
     drawnFaceTest<stock::DopplerEditor, stock::FrequencyShifterEditor>("freqshift", "doppler", 4, 0, [](stock::Effect&, stock::DopplerEditor&) {});
     drawnFaceTest<stock::ReactorCoreEditor, stock::OverdriveEditor>("overdrive", "reactor-core", 5, 0, [](stock::Effect&, stock::ReactorCoreEditor&) {});
+    drawnFaceTest<stock::WideArrayEditor, stock::StereoImagerEditor>("imager", "wide-array", 3, 0, [](stock::Effect&, stock::WideArrayEditor&) {});
 }
 
 static void roswellUtilityTests() {

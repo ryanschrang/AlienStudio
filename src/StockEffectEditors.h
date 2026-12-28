@@ -23,6 +23,8 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "WideArraySkin.h"
+#include "UmbilicalSkin.h"
 #include "ReactorCoreSkin.h"
 #include "DopplerSkin.h"
 #include "ImpactSkin.h"
@@ -1628,6 +1630,21 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(overdrive::drive), 1) + " dB"; }
 };
 
+// Wide Array for the Stereo Imager.
+class WideArrayEditor final : public DrawnEditor {
+public:
+    explicit WideArrayEditor(StereoImagerEffect& e)
+        : DrawnEditor(e, [] { return widearray::colour(); }, "Wide Array", locale::Id::arrayWidth, locale::Id::arrayOut, locale::Id::arrayWidth) {
+        addFaceKnob(imager::width, locale::Id::arrayWidth, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::mix, locale::Id::arrayMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::output, locale::Id::arrayOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { widearray::paint(g, setting(imager::width)); }
+    locale::Id readoutName() const override { return locale::Id::arrayWidth; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(imager::width) * 100.0)) + " %"; }
+};
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
 class NightWatchRingEditor final : public StationEditor {
@@ -3317,6 +3334,117 @@ private:
     juce::String shown, midi;
 };
 
+// Umbilical for the External Audio Effect.
+class UmbilicalEditor final : public DrawnEditor {
+public:
+    explicit UmbilicalEditor(ExternalEffect& e)
+        : DrawnEditor(e, [] { return umbilical::teal(); }, "Umbilical", locale::Id::umbilLevels, locale::Id::umbilBlend, locale::Id::umbilLatency), device(e) {
+        addFaceKnob(external::sendGain, locale::Id::umbilSendGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::returnGain, locale::Id::umbilReturnGain, {78.0f, 364.0f, 150.0f, 168.0f});
+        addFaceKnob(external::mix, locale::Id::umbilMix, {972.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::umbilOffset, {972.0f, 364.0f, 150.0f, 168.0f});
+        addAction(locale::Id::umbilPing, [this] { device.startPing(); });
+        addAndMakeVisible(sends); addAndMakeVisible(returns);
+        sends.onChange = [this] { device.setSendPort(externalmenu::port(sends.getSelectedId())); tick(); };
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& sendMenu() noexcept { return sends; }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    void resized() override {
+        DrawnEditor::resized();
+        sends.setBounds(board.place(330.0f, 576.0f, 196.0f, 34.0f));
+        returns.setBounds(board.place(538.0f, 576.0f, 196.0f, 34.0f));
+        pingButton().setBounds(board.place(750.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(sends, sendKey, device.sendPort(), 2, device.availableOutputs());
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        sends.setTitle(locale::tr(locale::Id::umbilSend));
+        returns.setTitle(locale::tr(locale::Id::umbilReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.sendPort().first >= 0 && device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+    }
+    static juce::String named(locale::Id id, ExternalLink::Port p) {
+        return locale::tr(id) + (p.first < 0 ? juce::String() : " " + externalmenu::label(p));
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto to = device.sendPort(), from = device.returnPort();
+        umbilical::paintLoop(g, named(locale::Id::umbilSend, to), named(locale::Id::umbilReturn, from), to.first >= 0, from.first >= 0, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::umbilLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(externalmenu::id(device.sendPort())),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalEffect& device;
+    juce::ComboBox sends, returns;
+    std::pair<int, int> sendKey{-1, -1}, returnKey{-1, -1};
+    juce::String shown;
+};
+
+// Remote Craft for the External Instrument.
+class RemoteCraftEditor final : public DrawnEditor {
+public:
+    explicit RemoteCraftEditor(ExternalInstrument& e)
+        : DrawnEditor(e, [] { return umbilical::violet(); }, "Remote Craft", locale::Id::remoteBack, locale::Id::remoteTiming, locale::Id::remoteLatency), device(e) {
+        addFaceKnob(external::returnGain, locale::Id::remoteReturnGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::remoteOffset, {972.0f, 160.0f, 150.0f, 168.0f});
+        addAction(locale::Id::remotePing, [this] { device.startPing(); });
+        addAndMakeVisible(returns);
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    const juce::String& midiLine() const noexcept { return midi; }
+    void resized() override {
+        DrawnEditor::resized();
+        returns.setBounds(board.place(420.0f, 576.0f, 220.0f, 34.0f));
+        pingButton().setBounds(board.place(660.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        returns.setTitle(locale::tr(locale::Id::remoteReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+        midi = device.midiOutLine();
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto from = device.returnPort();
+        const auto back = locale::tr(locale::Id::remoteAudioBack) + (from.first < 0 ? juce::String() : " " + externalmenu::label(from));
+        umbilical::paintRemote(g, locale::tr(locale::Id::remoteMidiOut), back, from.first >= 0, midi, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::remoteLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(midi.hashCode64()),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalInstrument& device;
+    juce::ComboBox returns;
+    std::pair<int, int> returnKey{-1, -1};
+    juce::String shown, midi;
+};
+
 // ---- Looper ----------------------------------------------------------------------
 
 class LooperEditor final : public EffectEditor {
@@ -3456,7 +3584,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
     }
-    if (id == catalog[12].id) return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
+    if (id == catalog[12].id) {
+        if (ui::stationFaces) return new WideArrayEditor(static_cast<StereoImagerEffect&>(effect));
+        return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
+    }
     if (id == catalog[13].id) {
         if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
         return new FlangerEditor(static_cast<FlangerEffect&>(effect));
@@ -3477,7 +3608,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new LandingLockEditor(static_cast<PitchCorrectEffect&>(effect));
         return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     }
-    if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    if (id == catalog[18].id) {
+        if (ui::stationFaces) return new UmbilicalEditor(static_cast<ExternalEffect&>(effect));
+        return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    }
     if (id == catalog[19].id) {
         if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));
         return new UtilityEditor(static_cast<UtilityEffect&>(effect));
@@ -3542,7 +3676,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new RadioSweepEditor(static_cast<DenoiseEffect&>(effect));
         return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
     }
-    if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    if (id == instrumentCatalog[0].id) {
+        if (ui::stationFaces) return new RemoteCraftEditor(static_cast<ExternalInstrument&>(effect));
+        return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    }
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.
