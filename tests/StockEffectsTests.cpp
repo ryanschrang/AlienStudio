@@ -3332,6 +3332,72 @@ static void nightWatchRingTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void timberlineTests() {
+    namespace skin = stock::timberline;
+    namespace id = stock::saturator;
+    namespace dsp = alien::dsp;
+    check(skin::timberlineDb(dsp::SaturationCurve::soft, 24.0) < skin::timberlineDb(dsp::SaturationCurve::soft, 6.0),
+          "more drive brings the timberline down");
+    check(skin::levelToY(0.0) == skin::topY && skin::levelToY(-200.0) == skin::groundY, "the trees run from silence to full scale");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("saturator");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::SaturatorEditor*>(standard.get()) != nullptr, "the Saturator's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::TimberlineEditor*>(editor.get());
+    check(panel != nullptr, "Timberline opens for the Saturator when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 5, "four knobs and the Character switches cover the Saturator's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto button = panel->characterButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, "each Character switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        panel->characterButton(static_cast<std::size_t>(i)).onClick();
+        check(getParam(*e, id::character) == i && panel->characterButton(static_cast<std::size_t>(i)).getToggleState(), "each switch picks its curve");
+    }
+    setParam(*e, id::character, 1); panel->refreshFromParameters();
+    check(panel->characterButton(1).getToggleState() && !panel->characterButton(2).getToggleState(), "and follows automation");
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    check(panel->stand().peak.back() > 0.4f, "a tree grows for the sound coming in");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(panel->stand().peak.front() == 0.0f && panel->stand().peak.back() == 0.0f, "the stand empties when no sound arrives");
+    setParam(*e, id::character, 0);
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 45; ++tick) {
+                auto l = sine(1000, 0.04 + 0.7 * std::abs(std::sin(tick * 0.23)), 1600), r = l;
+                process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("timberline-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4113,6 +4179,7 @@ int main() {
     roswellUtilityTests();
     nightWatchGateTests();
     nightWatchRingTests();
+    timberlineTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();
