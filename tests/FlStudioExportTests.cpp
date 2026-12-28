@@ -29,13 +29,18 @@ static Counts wellFormed(const juce::MemoryBlock& block) {
     c.headerChannels = u16(10);
     c.ticks = u16(12);
     std::set<int> channels, patterns;
+    int tracks = 0, early = 0;
     std::size_t at = 22;
     bool first = true;
     while (at < size) {
         const int id = d[at++];
         require(!first || id == 199, "the version comes first");
         first = false;
-        if (id < 64) { at += 1; continue; }
+        if (id < 64) {
+            if (id == 28 && d[at] == 1) ++early;
+            at += 1;
+            continue;
+        }
         if (id < 128) {
             require(at + 2 <= size, "a word event fits");
             if (id == 64) channels.insert(u16(at));
@@ -43,7 +48,12 @@ static Counts wellFormed(const juce::MemoryBlock& block) {
             at += 2;
             continue;
         }
-        if (id < 192) { if (id == 147) ++c.outputs; at += 4; continue; }
+        if (id < 192) {
+            if (id == 147) ++c.outputs;
+            if (id == 169 && u32(at) == 15) ++early;
+            at += 4;
+            continue;
+        }
         std::size_t length = 0;
         for (int shift = 0;; shift += 7) {
             require(at < size && shift < 35, "a block's length fits");
@@ -61,13 +71,22 @@ static Counts wellFormed(const juce::MemoryBlock& block) {
             }
             c.items = static_cast<int>(length / 88);
         }
-        if (id == 225) require(length % 12 == 0, "mixer settings are 12 bytes each");
+        if (id == 225) {
+            require(length % 12 == 0, "mixer settings are 12 bytes each");
+            for (std::size_t record = at; record < at + length; record += 12) require(d[record + 5] == 0x1f, "FL Studio takes a mixer setting");
+        }
+        if (id == 238) {
+            require(length == 70 && u32(at) == static_cast<std::size_t>(++tracks), "the playlist tracks in order");
+            require(at + length + 2 <= size && d[at + length] == 43 && d[at + length + 1] == 0, "each track record is closed");
+        }
         if (id == 235) ++c.inserts;
         if (id == 193 || id == 203 || id == 204 || id == 205 || id == 196 || id == 241)
             require(length >= 2 && length % 2 == 0 && d[at + length - 1] == 0 && d[at + length - 2] == 0, "text is UTF-16 with its closing zero");
         at += length;
     }
     require(at == size, "the last event ends the file");
+    // FL Studio 2026 crashes drawing an audio clip without these.
+    require(early == 2 && tracks == 500, "the early events and all 500 playlist tracks");
     c.channels = static_cast<int>(channels.size());
     c.patterns = static_cast<int>(patterns.size());
     require(c.headerChannels == c.channels, "the header counts the channels");

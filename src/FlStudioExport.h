@@ -297,9 +297,27 @@ struct ProjectWriter {
     static void parameter(juce::MemoryOutputStream& out, int insert, int id, int value) {   // 12 bytes
         out.writeInt(0);
         out.writeByte(static_cast<char>(id));
-        out.writeByte(0);
+        out.writeByte(0x1f);        // without it FL Studio leaves the setting at its default
         out.writeShort(static_cast<short>(0x7000 + (insert << 6)));
         out.writeInt(value);
+    }
+
+    // What FL Studio writes about each playlist track; one the session says nothing about, at its defaults.
+    static void playlistTrack(juce::MemoryOutputStream& out, int number) {   // 70 bytes
+        out.writeInt(number);
+        out.writeInt(0x00565148);
+        out.writeInt(0);
+        out.writeByte(1);
+        out.writeFloat(1.0f);
+        out.writeInt(-1);
+        out.writeRepeatedByte(0, 9);
+        out.writeByte(5);
+        out.writeRepeatedByte(0, 7);
+        out.writeByte(1);
+        out.writeRepeatedByte(0, 14);
+        out.writeRepeatedByte(0xff, 8);
+        out.writeByte(1);
+        out.writeRepeatedByte(0, 8);
     }
 
     juce::MemoryBlock project() {
@@ -307,6 +325,8 @@ struct ProjectWriter {
         Stream s;
         s.block(199, "26.1.7.5419", 12);   // the version whose layouts are written here
         s.dword(159, 5419);
+        s.dword(169, 15);   // without these two FL Studio 2026 crashes when it draws an audio clip
+        s.byte(28, 1);
         const auto meter = data.timeline.meterMap();
         const auto first = meter.meterAtBar(0);
         s.dword(156, static_cast<std::uint32_t>(std::llround(std::clamp(data.bpm, 10.0, 522.0) * 1000.0)));
@@ -347,6 +367,12 @@ struct ProjectWriter {
         for (const auto& m : data.timeline.markers) {
             s.dword(148, static_cast<std::uint32_t>(std::min<std::int64_t>(ticks(m.tick), 0x07ffffff)));
             s.text(205, juce::String::fromUTF8(m.name.c_str()));
+        }
+        for (int track = 1; track <= playlistTracks; ++track) {
+            juce::MemoryOutputStream bytes;
+            playlistTrack(bytes, track);
+            s.block(238, bytes);
+            s.byte(43, 0);
         }
 
         juce::MemoryOutputStream parameters;
