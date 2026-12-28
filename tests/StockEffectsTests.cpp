@@ -3281,6 +3281,57 @@ static void nightWatchGateTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void nightWatchRingTests() {
+    namespace id = stock::ringmod;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("ringmod");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::RingModEditor*>(standard.get()) != nullptr, "the Ring Modulator's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::NightWatchRingEditor*>(editor.get());
+    check(panel != nullptr, "Night Watch opens for the Ring Modulator when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 4, "a knob for each of the Ring Modulator's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    setParam(*e, id::frequency, 30);
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    const auto& shown = panel->screen();
+    float loudest = 0;
+    for (const float v : shown.wave) loudest = std::max(loudest, std::abs(v));
+    check(loudest > 0.05f && shown.beat.back() > 0.05f, "the screens draw the sound that leaves");
+    for (int tick = 0; tick < 70; ++tick) panel->refreshFromParameters();
+    loudest = 0;
+    for (const float v : panel->screen().wave) loudest = std::max(loudest, std::abs(v));
+    check(loudest == 0.0f && panel->screen().beat.front() == 0.0f, "the screens empty when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 70; ++tick) { auto l = sine(400, 0.7, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("night-watch-ring-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4061,6 +4112,7 @@ int main() {
     roswellLimiterTests();
     roswellUtilityTests();
     nightWatchGateTests();
+    nightWatchRingTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

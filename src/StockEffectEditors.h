@@ -763,6 +763,58 @@ private:
     bool open{};
 };
 
+// Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
+class NightWatchRingEditor final : public StationEditor {
+public:
+    explicit NightWatchRingEditor(RingModEffect& e) : StationEditor(e, [] { return nightwatch::ring::pink(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        shownHz = e.carrierHz();
+        finishSetup();
+    }
+    const nightwatch::ring::Picture& screen() const noexcept { return shown; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { nightwatch::ring::paintStill(still, effect.getName()); });
+        nightwatch::ring::paintLive(g, board, shown, shownHz);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        namespace skin = nightwatch::ring;
+        auto& source = static_cast<RingModEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto next = shown;
+        if (now.fresh) { next.wave = now.wave; next.push(now.peak); }
+        else if (stale > 3) { next.wave.fill(0.0f); next.push(0.0f); }   // no sound is running
+        const double hz = source.carrierHz();
+        if (!(next == shown)) { shown = next; redraw(skin::display); redraw(skin::beatScreen); }
+        if (hz != shownHz) { shownHz = hz; redraw(skin::display); redraw(skin::toneReadout); redraw(skin::footArea); }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{ringmod::frequency, locale::Id::ringFrequency},
+                                                                                  {ringmod::fine, locale::Id::ringFine},
+                                                                                  {ringmod::width, locale::Id::ringWidth},
+                                                                                  {ringmod::mix, locale::Id::ringMix}}};
+    nightwatch::ring::Picture shown;
+    locale::Language spoken{};
+    double shownHz{};
+    int stale{};
+};
+
 // ---- Saturator ---------------------------------------------------------------------
 
 // The curve as heard: input level (-1..1) against output for the current drive and character.
@@ -2542,7 +2594,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
     }
     if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
-    if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
+    if (id == catalog[22].id) {
+        if (ui::stationFaces) return new NightWatchRingEditor(static_cast<RingModEffect&>(effect));
+        return new RingModEditor(static_cast<RingModEffect&>(effect));
+    }
     if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
     if (id == catalog[24].id) {
         if (ui::stationFaces) return new GoldenRecordEditor(static_cast<VinylEffect&>(effect));

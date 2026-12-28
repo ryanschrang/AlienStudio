@@ -1298,12 +1298,43 @@ public:
     void reset() override { engine.reset(); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
-        if (prepared && buffer.getNumChannels() >= 2)
-            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
-                           {frequency->get(), fine->get(), width->get(), mix->get()});
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                       {frequency->get(), fine->get(), width->get(), mix->get()});
+        const float* left = buffer.getReadPointer(0);
+        const int count = buffer.getNumSamples();
+        raise(peak, blockPeak(left, buffer.getReadPointer(1), count));
+        for (int i = 0; i < count; ++i) {
+            if (++skipped < scopeStep) continue;
+            skipped = 0;
+            scope[static_cast<std::size_t>(written % scopeSamples)].store(left[i], std::memory_order_relaxed);
+            written = (written + 1) % scopeSamples;
+        }
+        next.store(written % scopeSamples, std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0; }
+    // The carrier now, for the Field Station window.
+    double carrierHz() const noexcept { return std::max(0.0f, frequency->get() + fine->get()); }
+    // Every fourth of the last samples leaving on the left, oldest first (about 20 ms at 48 kHz), and the highest peak (linear, louder side) since the last
+    // call, for the Field Station window. Not fresh: no block has run since then.
+    static constexpr int scopeSamples = 256, scopeStep = 4;
+    struct Activity { std::array<float, scopeSamples> wave{}; float peak{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        Activity a;
+        a.fresh = heard.exchange(false, std::memory_order_acquire);
+        a.peak = peak.exchange(0.0f, std::memory_order_relaxed);
+        const int from = next.load(std::memory_order_relaxed);
+        for (int i = 0; i < scopeSamples; ++i)
+            a.wave[static_cast<std::size_t>(i)] = scope[static_cast<std::size_t>((from + i) % scopeSamples)].load(std::memory_order_relaxed);
+        return a;
+    }
 private:
+    std::array<std::atomic<float>, scopeSamples> scope{};
+    std::atomic<float> peak{0.0f};
+    std::atomic<int> next{0};
+    std::atomic<bool> heard{false};
+    int written{}, skipped{};   // the audio thread's own place in the scope
     juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
     static Layout layout() {
         Layout l;
