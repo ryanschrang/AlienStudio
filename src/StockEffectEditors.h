@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "ThreeMoonsSkin.h"
 #include "TreeLineSkin.h"
 #include "TractorSweepSkin.h"
 #include "JetWakeSkin.h"
@@ -1495,6 +1496,45 @@ private:
     juce::String readoutValue() const override { return juce::String(setting(softclip::ceiling), 1) + " dB"; }
 };
 
+// Three Moons for the Multiband Compressor.
+class ThreeMoonsEditor final : public DrawnEditor {
+public:
+    explicit ThreeMoonsEditor(MultibandEffect& e)
+        : DrawnEditor(e, [] { return threemoons::colour(); }, "Three Moons", locale::Id::moonsBands, locale::Id::moonsShape, locale::Id::moonsHeld) {
+        addFaceKnob(multiband::low, locale::Id::moonsLow, {34.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::mid, locale::Id::moonsMid, {158.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::high, locale::Id::moonsHigh, {34.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::ratio, locale::Id::moonsRatio, {158.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::attack, locale::Id::moonsAttack, {928.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::release, locale::Id::moonsRelease, {1052.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::output, locale::Id::moonsOutput, {928.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::mix, locale::Id::moonsMix, {1052.0f, 306.0f, 114.0f, 152.0f});
+        open();
+    }
+    float heldShown() const noexcept { return *std::max_element(held.begin(), held.end()); }
+private:
+    void paintArt(juce::Graphics& g) override { threemoons::paint(g, held); }
+    locale::Id readoutName() const override { return locale::Id::moonsHeld; }
+    juce::String readoutValue() const override { return (held[0] < 0.05f && held[1] < 0.05f && held[2] < 0.05f ? juce::String("0.0") : "-" + juce::String(std::max({held[0], held[1], held[2]}), 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const float value : held) key.push_back(juce::roundToInt(value * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<MultibandEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        bool moved = false;
+        for (std::size_t b = 0; b < held.size(); ++b) {
+            const float next = static_cast<float>(settle(held[b], now.fresh ? now.heldDb[b] : stale > patience ? 0.0 : held[b]));
+            moved = moved || next != held[b];
+            held[b] = next;
+        }
+        return moved;
+    }
+    std::array<float, 3> held{};
+    int stale{};
+};
 
 
 
@@ -3331,7 +3371,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new FlangerEditor(static_cast<FlangerEffect&>(effect));
     }
     if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
-    if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
+    if (id == catalog[15].id) {
+        if (ui::stationFaces) return new ThreeMoonsEditor(static_cast<MultibandEffect&>(effect));
+        return new MultibandEditor(static_cast<MultibandEffect&>(effect));
+    }
     if (id == catalog[16].id) {
         if (ui::stationFaces) return new ChamberEditor(static_cast<ConvolutionEffect&>(effect));
         return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));

@@ -3575,6 +3575,15 @@ static void sheetTwoTests() {
     drawnFaceTest<stock::JetWakeEditor, stock::FlangerEditor>("flanger", "jet-wake", 4, 0, [](stock::Effect&, stock::JetWakeEditor&) {});
     drawnFaceTest<stock::TractorSweepEditor, stock::AutoFilterEditor>("autofilter", "tractor-sweep", 6, 3, [](stock::Effect&, stock::TractorSweepEditor&) {});
     drawnFaceTest<stock::TreeLineEditor, stock::SoftClipEditor>("softclip", "tree-line", 4, 0, [](stock::Effect&, stock::TreeLineEditor&) {});
+    drawnFaceTest<stock::ThreeMoonsEditor, stock::MultibandEditor>("multiband", "three-moons", 8, 0, [](stock::Effect& e, stock::ThreeMoonsEditor& panel) {
+        setParam(e, stock::multiband::low, -40.0f);
+        setParam(e, stock::multiband::mid, -40.0f);
+        setParam(e, stock::multiband::high, -40.0f);
+        auto l = sine(200, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
+    });
 }
 
 static void roswellUtilityTests() {

@@ -502,6 +502,18 @@ enum class Id {
     treeCeiling,
     treeMix,
     treeOutput,
+    moonsBands,
+    moonsShape,
+    moonsLow,
+    moonsMid,
+    moonsHigh,
+    moonsRatio,
+    moonsAttack,
+    moonsRelease,
+    moonsOutput,
+    moonsMix,
+    moonsHeld,
+    moonsCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1497,6 +1509,18 @@ inline const char* english(Id id) {
         case Id::treeCeiling: return "Ceiling";
         case Id::treeMix: return "Mix";
         case Id::treeOutput: return "Output";
+        case Id::moonsBands: return "Bands";
+        case Id::moonsShape: return "Shape";
+        case Id::moonsLow: return "Low";
+        case Id::moonsMid: return "Mid";
+        case Id::moonsHigh: return "High";
+        case Id::moonsRatio: return "Ratio";
+        case Id::moonsAttack: return "Attack";
+        case Id::moonsRelease: return "Release";
+        case Id::moonsOutput: return "Output";
+        case Id::moonsMix: return "Mix";
+        case Id::moonsHeld: return "Held back";
+        case Id::moonsCaption: return "Splits at 250 Hz and 2.5 kHz";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1946,6 +1970,18 @@ inline const char* spanish(Id id) {
         case Id::treeCeiling: return "Techo";
         case Id::treeMix: return "Mezcla";
         case Id::treeOutput: return "Salida";
+        case Id::moonsBands: return "Bandas";
+        case Id::moonsShape: return "Forma";
+        case Id::moonsLow: return "Graves";
+        case Id::moonsMid: return "Medios";
+        case Id::moonsHigh: return "Agudos";
+        case Id::moonsRatio: return "Razón";
+        case Id::moonsAttack: return "Ataque";
+        case Id::moonsRelease: return "Relajar";
+        case Id::moonsOutput: return "Salida";
+        case Id::moonsMix: return "Mezcla";
+        case Id::moonsHeld: return "Retenido";
+        case Id::moonsCaption: return "Cortes en 250 Hz y 2,5 kHz";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
