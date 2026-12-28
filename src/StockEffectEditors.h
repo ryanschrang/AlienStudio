@@ -1239,7 +1239,7 @@ private:
         craterforge::paint(g, setting(drumbus::boomHz), setting(drumbus::boomDb), setting(drumbus::drive), held);
     }
     locale::Id readoutName() const override { return locale::Id::forgeRings; }
-    juce::String readoutValue() const override { return "-" + juce::String(held, 1) + " dB"; }
+    juce::String readoutValue() const override { return (held < 0.05f ? juce::String("0.0") : "-" + juce::String(held, 1)) + " dB"; }
     std::vector<double> settingsKey() const override {
         auto key = DrawnEditor::settingsKey();
         key.push_back(juce::roundToInt(held * 10.0f));
