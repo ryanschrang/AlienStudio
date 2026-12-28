@@ -13,6 +13,7 @@
 #include "NightWatchSkin.h"
 #include "RoswellBenchSkin.h"
 #include "TimberlineSkin.h"
+#include "CryptidCamSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -847,6 +848,55 @@ private:
     dsp::SaturationCurve shownCurve{};
     double shownDrive{-1000.0};
     int stale{};
+};
+
+// Cryptid Cam for Beat Repeat: sixteen trail camera frames are sixteen steps of the interval.
+class CryptidCamEditor final : public StationEditor {
+public:
+    explicit CryptidCamEditor(BeatRepeatEffect& e) : StationEditor(e, [] { return cryptidcam::lime(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        caught = cryptidcam::caughtFrames(e.settings(120.0).gate);
+        finishSetup();
+    }
+    int caughtShown() const noexcept { return caught; }
+    int frameNow() const noexcept { return current; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { cryptidcam::paintStill(still, effect.getName()); });
+        cryptidcam::paintLive(g, board, caught, current);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 94.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 920.0f, 132.0f, 118.0f, 138.0f, 22.0f); placeKnob(3, 1052.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        namespace skin = cryptidcam;
+        auto& source = static_cast<BeatRepeatEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        const int nextFrame = now.fresh ? skin::frameFor(now.progress) : stale > 3 ? -1 : current;
+        const int nextCaught = skin::caughtFrames(source.settings(120.0).gate);
+        if (nextFrame != current || nextCaught != caught) { redraw(skin::display); redraw(skin::repeatScreen); }
+        if (nextCaught != caught) { redraw(skin::caughtReadout); redraw(skin::footArea); }
+        current = nextFrame; caught = nextCaught;
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{beatrepeat::interval, locale::Id::camInterval},
+                                                                                  {beatrepeat::variation, locale::Id::camVariation},
+                                                                                  {beatrepeat::gate, locale::Id::camGate},
+                                                                                  {beatrepeat::mix, locale::Id::camMix}}};
+    locale::Language spoken{};
+    int caught{}, current{-1}, stale{};
 };
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -2694,7 +2744,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     }
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
-    if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
+    if (id == catalog[27].id) {
+        if (ui::stationFaces) return new CryptidCamEditor(static_cast<BeatRepeatEffect&>(effect));
+        return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
+    }
     if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
     if (id == catalog[30].id) {

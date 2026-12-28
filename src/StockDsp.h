@@ -1717,6 +1717,7 @@ public:
         s.bpm = bounded(s.bpm, 20, 400, 120);
         const int intervalLen = std::clamp(static_cast<int>(std::lround(beatRepeatIntervalSamples(s.interval, s.bpm, rate))),
                                            2, capacity);
+        intervalSize = intervalLen;
         if (snapNext) {
             mix.reset(s.mix);
             snapNext = false;
@@ -1765,6 +1766,8 @@ public:
             if (intervalPos >= intervalLen) intervalPos = 0;
         }
     }
+    // How far the sound has got through the current interval, 0..1 (on the audio thread, after process).
+    double intervalProgress() const noexcept { return intervalSize > 0 ? static_cast<double>(intervalPos) / intervalSize : 0.0; }
 private:
     void capture(int len) noexcept {
         sliceLen = std::clamp(len, 1, std::max(1, filled));
@@ -1794,7 +1797,7 @@ private:
         return 1.0 + variation * 0.12 * static_cast<double>(step);
     }
     double rate{44100};
-    int capacity{8}, write{}, filled{}, intervalPos{}, sliceLen{};
+    int capacity{8}, write{}, filled{}, intervalPos{}, sliceLen{}, intervalSize{};
     double playPos{}, playRate{1};
     std::uint32_t rng{0xA341316Cu};
     Smoother mix;

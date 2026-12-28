@@ -359,6 +359,18 @@ enum class Id {
     timberRecording,
     timberLine,
     timberFoot,
+    camTrigger,
+    camFilm,
+    camRepeats,
+    camInterval,
+    camVariation,
+    camGate,
+    camMix,
+    camCaught,
+    camCaughtAgain,
+    camOfSixteen,
+    camNone,
+    camFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1211,6 +1223,18 @@ inline const char* english(Id id) {
         case Id::timberRecording: return "Field recorder";
         case Id::timberLine: return "Timberline";
         case Id::timberFoot: return "Tops trimmed above";
+        case Id::camTrigger: return "Trigger";
+        case Id::camFilm: return "Film";
+        case Id::camRepeats: return "Repeats";
+        case Id::camInterval: return "Interval";
+        case Id::camVariation: return "Variation";
+        case Id::camGate: return "Gate";
+        case Id::camMix: return "Mix";
+        case Id::camCaught: return "Caught";
+        case Id::camCaughtAgain: return "Caught again";
+        case Id::camOfSixteen: return "of 16 frames";
+        case Id::camNone: return "nothing repeats";
+        case Id::camFoot: return "Frames caught again";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1517,6 +1541,18 @@ inline const char* spanish(Id id) {
         case Id::timberRecording: return "Grabadora de campo";
         case Id::timberLine: return "Límite arbóreo";
         case Id::timberFoot: return "Copas recortadas desde";
+        case Id::camTrigger: return "Disparador";
+        case Id::camFilm: return "Película";
+        case Id::camRepeats: return "Repeticiones";
+        case Id::camInterval: return "Intervalo";
+        case Id::camVariation: return "Variación";
+        case Id::camGate: return "Puerta";
+        case Id::camMix: return "Mezcla";
+        case Id::camCaught: return "Captado";
+        case Id::camCaughtAgain: return "Captado de nuevo";
+        case Id::camOfSixteen: return "de 16 fotogramas";
+        case Id::camNone: return "nada se repite";
+        case Id::camFoot: return "Fotogramas captados de nuevo";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
