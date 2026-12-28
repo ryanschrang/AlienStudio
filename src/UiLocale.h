@@ -392,6 +392,17 @@ enum class Id {
     chamberOwn,
     chamberSpace,
     chamberTail,
+    lockVoice,
+    lockTarget,
+    lockSpeed,
+    lockMix,
+    lockKey,
+    lockScale,
+    lockOwnKey,
+    lockProject,
+    lockHeard,
+    lockLanding,
+    lockQuiet,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1277,6 +1288,17 @@ inline const char* english(Id id) {
         case Id::chamberOwn: return "Your impulse response";
         case Id::chamberSpace: return "Space";
         case Id::chamberTail: return "Tail";
+        case Id::lockVoice: return "Voice";
+        case Id::lockTarget: return "Target";
+        case Id::lockSpeed: return "Speed";
+        case Id::lockMix: return "Mix";
+        case Id::lockKey: return "Key";
+        case Id::lockScale: return "Scale";
+        case Id::lockOwnKey: return "Own key";
+        case Id::lockProject: return "Project";
+        case Id::lockHeard: return "Heard";
+        case Id::lockLanding: return "Red is the voice, white is where it lands";
+        case Id::lockQuiet: return "no clear note";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1616,6 +1638,17 @@ inline const char* spanish(Id id) {
         case Id::chamberOwn: return "Tu respuesta al impulso";
         case Id::chamberSpace: return "Espacio";
         case Id::chamberTail: return "Cola";
+        case Id::lockVoice: return "Voz";
+        case Id::lockTarget: return "Objetivo";
+        case Id::lockSpeed: return "Velocidad";
+        case Id::lockMix: return "Mezcla";
+        case Id::lockKey: return "Tono";
+        case Id::lockScale: return "Escala";
+        case Id::lockOwnKey: return "Tono propio";
+        case Id::lockProject: return "Proyecto";
+        case Id::lockHeard: return "Oído";
+        case Id::lockLanding: return "Rojo es la voz, blanco es donde aterriza";
+        case Id::lockQuiet: return "sin nota clara";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

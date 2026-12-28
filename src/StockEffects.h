@@ -1275,8 +1275,17 @@ public:
         const dsp::PitchCorrector::Settings settings{juce::roundToInt(key->get()), static_cast<ScaleType>(juce::jlimit(0, 9, juce::roundToInt(scale->get()))),
                                                      speed->get(), mix->get(), project};
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings);
+        heardNote.store(static_cast<float>(engine.heardNote()), std::memory_order_relaxed);
+        landingNote.store(static_cast<float>(engine.landingNote()), std::memory_order_relaxed);
+        heardSound.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return dsp::PitchCorrector::windowSeconds; }
+    // The note heard and where it lands (MIDI, 0 for none), for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { float heard{}, landing{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heardSound.exchange(false, std::memory_order_acquire);
+        return {heardNote.load(std::memory_order_relaxed), landingNote.load(std::memory_order_relaxed), fresh};
+    }
     const dsp::PitchCorrector& corrector() const noexcept { return engine; }
 private:
     juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
@@ -1298,6 +1307,8 @@ private:
     }
     static constexpr std::array<const char*, 2> sourceNames{"Key and scale", "Project scale"};
     juce::AudioParameterFloat *key{}, *scale{}, *speed{}, *mix{}, *source{};
+    std::atomic<float> heardNote{0.0f}, landingNote{0.0f};
+    std::atomic<bool> heardSound{false};
     dsp::PitchCorrector engine;
 };
 
