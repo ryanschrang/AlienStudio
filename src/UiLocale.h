@@ -521,6 +521,13 @@ enum class Id {
     whisperReduction,
     whisperMix,
     whisperHeld,
+    impactShape,
+    impactOut,
+    impactAttack,
+    impactSustain,
+    impactMix,
+    impactOutput,
+    impactCaption,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1535,6 +1542,13 @@ inline const char* english(Id id) {
         case Id::whisperReduction: return "Reduction";
         case Id::whisperMix: return "Mix";
         case Id::whisperHeld: return "Held back";
+        case Id::impactShape: return "Shape";
+        case Id::impactOut: return "Output";
+        case Id::impactAttack: return "Attack";
+        case Id::impactSustain: return "Sustain";
+        case Id::impactMix: return "Mix";
+        case Id::impactOutput: return "Output";
+        case Id::impactCaption: return "An example hit, shaped";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2003,6 +2017,13 @@ inline const char* spanish(Id id) {
         case Id::whisperReduction: return "Reducción";
         case Id::whisperMix: return "Mezcla";
         case Id::whisperHeld: return "Retenido";
+        case Id::impactShape: return "Forma";
+        case Id::impactOut: return "Salida";
+        case Id::impactAttack: return "Ataque";
+        case Id::impactSustain: return "Cola";
+        case Id::impactMix: return "Mezcla";
+        case Id::impactOutput: return "Salida";
+        case Id::impactCaption: return "Un golpe de ejemplo";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

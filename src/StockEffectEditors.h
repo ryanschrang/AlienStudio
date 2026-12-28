@@ -23,6 +23,7 @@
 #include "CraterForgeSkin.h"
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
+#include "ImpactSkin.h"
 #include "WhisperTrapSkin.h"
 #include "ThreeMoonsSkin.h"
 #include "TreeLineSkin.h"
@@ -1573,6 +1574,22 @@ private:
     int stale{};
 };
 
+// Impact for the Transient Shaper.
+class ImpactEditor final : public DrawnEditor {
+public:
+    explicit ImpactEditor(TransientEffect& e)
+        : DrawnEditor(e, [] { return impact::colour(); }, "Impact", locale::Id::impactShape, locale::Id::impactOut, locale::Id::impactAttack) {
+        addFaceKnob(transient::attack, locale::Id::impactAttack, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::sustain, locale::Id::impactSustain, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::mix, locale::Id::impactMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::output, locale::Id::impactOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { impact::paint(g, setting(transient::attack), setting(transient::sustain)); }
+    locale::Id readoutName() const override { return locale::Id::impactAttack; }
+    juce::String readoutValue() const override { return juce::String(setting(transient::attack), 1) + " dB"; }
+};
 
 
 
@@ -3396,7 +3413,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new PhaseRingsEditor(static_cast<PhaserEffect&>(effect));
         return new PhaserEditor(static_cast<PhaserEffect&>(effect));
     }
-    if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
+    if (id == catalog[10].id) {
+        if (ui::stationFaces) return new ImpactEditor(static_cast<TransientEffect&>(effect));
+        return new TransientEditor(static_cast<TransientEffect&>(effect));
+    }
     if (id == catalog[11].id) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
