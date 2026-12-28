@@ -17,6 +17,7 @@
 #include "DrawnFace.h"
 #include "SignalReturnSkin.h"
 #include "ChamberSkin.h"
+#include "LandingLockSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -1119,6 +1120,50 @@ private:
     std::array<float, chamber::bars> shape{};
 };
 
+// Landing Lock for Pitch Correct.
+class LandingLockEditor final : public DrawnEditor {
+public:
+    explicit LandingLockEditor(PitchCorrectEffect& e)
+        : DrawnEditor(e, [] { return landinglock::green(); }, "Landing Lock", locale::Id::lockVoice, locale::Id::lockTarget, locale::Id::lockHeard) {
+        addFaceKnob(pitchcorrect::speed, locale::Id::lockSpeed, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::mix, locale::Id::lockMix, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::key, locale::Id::lockKey, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::scale, locale::Id::lockScale, {988.0f, 364.0f, 118.0f, 168.0f});
+        addCycle(pitchcorrect::source, std::vector<locale::Id>{locale::Id::lockOwnKey, locale::Id::lockProject});
+        open();
+    }
+    const landinglock::Trace& notes() const noexcept { return trace; }
+private:
+    void paintArt(juce::Graphics& g) override {
+        const auto project = setting(pitchcorrect::source) >= 0.5 ? projectScaleClasses.load(std::memory_order_relaxed) : std::uint16_t{0};
+        landinglock::paint(g, trace, landinglock::classes(juce::roundToInt(setting(pitchcorrect::key)), juce::roundToInt(setting(pitchcorrect::scale)), project));
+    }
+    locale::Id readoutName() const override { return locale::Id::lockHeard; }
+    juce::String readoutValue() const override {
+        if (trace.heard.back() <= 0.0f) return "-";
+        return landinglock::noteName(trace.heard.back()) + ui::utf8(" \xe2\x86\x92 ") + landinglock::noteName(trace.landing.back());
+    }
+    juce::String footValue() const override { return trace.heard.back() > 0.0f ? readoutValue() : locale::tr(locale::Id::lockQuiet); }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(static_cast<double>(juce::roundToInt(trace.heard.back())));
+        key.push_back(static_cast<double>(projectScaleClasses.load(std::memory_order_relaxed)));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<PitchCorrectEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        if (now.fresh) landinglock::push(trace, now.heard, now.landing);
+        else if (stale > patience) {
+            const bool shown = std::any_of(trace.heard.begin(), trace.heard.end(), [](float n) { return n > 0.0f; });
+            if (!shown) return false;
+            landinglock::push(trace, 0.0f, 0.0f);
+        } else return false;
+        return true;
+    }
+    landinglock::Trace trace;
+    int stale{};
+};
 
 
 
@@ -2951,7 +2996,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new ChamberEditor(static_cast<ConvolutionEffect&>(effect));
         return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     }
-    if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
+    if (id == catalog[17].id) {
+        if (ui::stationFaces) return new LandingLockEditor(static_cast<PitchCorrectEffect&>(effect));
+        return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
+    }
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
     if (id == catalog[19].id) {
         if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));

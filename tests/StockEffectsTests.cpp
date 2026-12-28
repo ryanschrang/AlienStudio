@@ -3524,7 +3524,15 @@ static void signalReturnTests() {
 static void sheetOneTests() {
     check(stock::chamber::tail({}).front() > stock::chamber::tail({}).back(), "the chamber's tail dies away");
     check(stock::chamber::tail(std::vector<float>(240, 0.25f)).back() == 1.0f, "a loaded response is drawn from its own samples");
+    check(stock::landinglock::classes(9, 1, 0) == stock::landinglock::classes(0, 0, 0), "A minor allows the notes of C major");
     drawnFaceTest<stock::ChamberEditor, stock::ConvolutionEditor>("convolution", "chamber", 3, 0, [](stock::Effect&, stock::ChamberEditor&) {});
+    drawnFaceTest<stock::LandingLockEditor, stock::PitchCorrectEditor>("pitchcorrect", "landing-lock", 4, 1, [](stock::Effect& e, stock::LandingLockEditor& panel) {
+        panel.switchButton(0).onClick();
+        check(getParam(e, stock::pitchcorrect::source) == 1.0, "the source button switches to the project scale");
+        panel.switchButton(0).onClick();
+        for (int tick = 0; tick < 40; ++tick) { auto l = sine(452, 0.5, 1600), r = l; process(e, l, r); panel.refreshFromParameters(); }
+        check(panel.notes().heard.back() > 0.0f && std::abs(panel.notes().landing.back() - 69.0f) < 0.01f, "a slightly sharp A is shown landing on A");
+    });
 }
 
 static void roswellUtilityTests() {
