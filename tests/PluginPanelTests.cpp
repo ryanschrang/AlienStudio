@@ -561,6 +561,28 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     pluginPresetTests();
     layerPanelTests();
+    {   // T1-11: the plug-in panel in Spanish.
+        namespace loc = alien::locale;
+        loc::setLanguage(loc::Language::spanish);
+        {
+            PluginPanel panel; panel.setSize(900, 700);
+            const auto shows = [&](const juce::String& text) {
+                for (auto* child : panel.getChildren())
+                    if (auto* button = dynamic_cast<juce::TextButton*>(child); button && button->getButtonText() == text) return true;
+                return false;
+            };
+            check(shows("Usar instrumento") && shows("Buscar plugins...") && shows("Quitar"), "the panel's buttons are in Spanish");
+            juce::KnownPluginList known;
+            PluginRackState rack;
+            rack.effects = {vst3("Dry")};
+            panel.refresh({"Track 1"}, rack, known);
+            check(panel.slotList().getItemText(0).startsWith("Instrumento: "), "the slot list is in Spanish");
+            check(panel.blockedMenu().getNumItems() == 1, "the blocked menu still has its one item");
+            loc::setLanguage(loc::Language::english);
+            panel.applyLanguage();
+            check(shows("Use instrument") && shows("Scan plugins..."), "switching back puts the buttons into English");
+        }
+    }
     {
         // PARITY-37: the Patcher drawn. Columns follow the signal; drags, Delete and a cable's choices send SetPatcher ops.
         namespace pg = alien::patcher;
@@ -610,7 +632,7 @@ int main() {
         PluginRackState effects;
         effects.effects = {{stock::describe(stock::catalog[16]).createXml()->toString(), {}}, vst3("Other")};
         responsePanel.refresh({"Track 1"}, effects, known);
-        auto* impulse = button(responsePanel, "Impulse response…");
+        auto* impulse = button(responsePanel, juce::String::fromUTF8("Impulse response…"));
         auto* sidechain = button(responsePanel, "Sidechain...");
         auto* selection = combos(responsePanel)[1];
         selection->setSelectedId(2, juce::dontSendNotification); selection->onChange();
