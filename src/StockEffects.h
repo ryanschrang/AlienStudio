@@ -714,11 +714,22 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
         engine.process(left, right, buffer.getNumSamples(), settings());
-        reduction.store(static_cast<float>(engine.lastBlockReductionDb()), std::memory_order_relaxed);
+        const float held = static_cast<float>(engine.lastBlockReductionDb());
+        reduction.store(held, std::memory_order_relaxed);
+        raise(outputPeak, blockPeak(left, right, buffer.getNumSamples()));
+        raise(heldPeak, held);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return dsp::Limiter::lookaheadMs * 0.001; }
     dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release), truePeak->getValue() >= 0.5f}; }
     float gainReductionDb() const noexcept { return reduction.load(std::memory_order_relaxed); }
+    // The highest output peak (linear, louder side) and the most held back (dB) since the last call, for the
+    // Field Station window. Not fresh: no block has run since then.
+    struct Activity { float output{}, heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {outputPeak.exchange(0.0f, std::memory_order_relaxed), heldPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
+    }
 
 private:
     static Layout layout() {
@@ -732,7 +743,8 @@ private:
     }
     Source gain, ceiling, release;
     juce::RangedAudioParameter* truePeak{};
-    std::atomic<float> reduction{0.0f};
+    std::atomic<float> reduction{0.0f}, outputPeak{0.0f}, heldPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Limiter engine;
 };
 
