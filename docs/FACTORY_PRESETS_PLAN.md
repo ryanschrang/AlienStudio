@@ -1,6 +1,6 @@
 # Factory presets for effects and instruments: plan
 
-Status: **plan only, waiting for the owner's review**. No product code has changed. Surveyed at
+Status: **plan only; the owner answered the open questions on 2026-12-28 (section 7)**. Implementation has not started. No product code has changed. Surveyed at
 `origin/main` 681c52bc (2026-12-28), with draft PR #1154 (JUCE 9) read but not touched.
 
 ## Summary
@@ -9,6 +9,7 @@ Status: **plan only, waiting for the owner's review**. No product code has chang
   favourites, and saved user patches. It needs no new presets for now.
 - **The stock effects have none.** Of 35 effects, 28 would benefit; 7 would not. The "Presets" button on a
   stock effect today answers "Alien Studio's stock effects have no plugin presets."
+- **Drum kits** from the Starter Pack are also wanted.
 - **Proposal:** a small built-in table of parameter values per effect, opened from that same button, applied
   as one Undo step, with English and Spanish names. No project format change.
 - 82 presets in all. Their sound can only be judged by ear, so every one needs your listening check.
@@ -36,7 +37,7 @@ T2-02 (racks and stock effects) are both finished in code; this is an addition n
 | Instrument | Presets? | Why |
 |---|---|---|
 | Built-in synth (subtractive, FM, wavetable, additive, modal, drum, string, MPE) | Already done | 75 sounds cover each engine. Add more only for a named gap (see the limit in section 3). |
-| Drum pads / drum sampler | Optional later | A "preset" here is a kit: pad samples, chokes and levels. It could be built from the bundled Starter Pack drums, but it points at files, so it is its own feature, not a parameter table. |
+| Drum pads / drum sampler | **Yes: kits** (item I) | A "preset" here is a kit: pad samples, chokes and levels, built from the bundled Starter Pack drums. It points at files, so it is its own item, not a parameter table. |
 | Channel Rack samples, granular, resynthesis | No | They depend on the person's sample. The 3 granular presets already exist. |
 | SoundFont | No | The file brings its own presets. |
 | External Instrument (stock) | No | Settings belong to the person's hardware. |
@@ -78,7 +79,7 @@ always sounds the same. Names are proposals; the values are chosen during implem
 | Echo (`echo`) | **Tape-style**; **Dub**; **Wide wobble** | time, feedback, hpHz, lpHz, modRate/Depth, spread, mix |
 | Frequency Shifter (`freqshift`) | **Slight detune**; **Alien voice** | fs_shift, fs_fine, fs_spread, fs_mix |
 
-**No presets (7):**
+**No presets (7, agreed):**
 
 | Effect | Why not |
 |---|---|
@@ -89,6 +90,24 @@ always sounds the same. Names are proposals; the values are chosen during implem
 | Vocoder | Needs a sidechain modulator chosen by hand; revisit after listening. |
 | Denoise | Depends on the learned noise profile. |
 | Utility | Each control is a direct action (gain, mono, invert); presets add nothing. |
+
+### Drum kits (Starter Pack)
+
+Proposed kits; the names and pad layout below have not been approved yet. Pads 1 to 4 are always kick,
+snare, closed hat, open hat, so the existing hat choke pair (pads 3 and 4) keeps working.
+
+| Kit | Made from |
+|---|---|
+| **Acoustic** | Kick, Snare, Hat Closed, Hat Open, Hat Pedal, both toms, Crash, Ride |
+| **EDM** | Big Room Kick, EDM Snare, EDM Hat Closed and Open, EDM Clap, EDM Shaker, Crash |
+| **Trap** | 808 Kick, Trap Kick, Trap Snare, Trap Hat, Finger Snap |
+| **Pop and house** | Pop Kick, House Kick, Pop Snare, Tight Clap, Hat Closed Soft, Hat Half Open |
+| **Percussion** | congas, bongos, agogos, shaker, tambourine, cowbell, claves (no kick/snare rule) |
+
+Loading a kit replaces pads 1 to 16 of the selected drum track as one Undo step; later banks stay. It loads
+each sample the way a single Starter Pack sample is loaded today, so item I first confirms how a project
+keeps that audio. A missing Starter Pack refuses with a message and changes nothing. Kit names and tooltips
+are English and Spanish.
 
 ### Limit found on the synth side
 
@@ -113,20 +132,21 @@ capture the current state, set the values on an isolated copy, install the resul
 - Start from the current state, not a new instance, so non-parameter data (impulse response, noise
   profile, loops) survives.
 - Set parameters of all three kinds (number, switch, choice). `mastering::device` sets only the first two.
-- Proposed rule: on a **return track**, a reverb, delay, echo or grain delay preset loads with mix 100%.
+- On a **return track**, a reverb, delay, echo or grain delay preset loads with **mix 20%** (owner's
+  choice). Note: a return then also carries 80% of the dry signal sent to it, on top of the track's own.
 
 **Undo.** One step, "Load preset". Before it, the running knob positions are captured, so Undo brings
 back exactly what was there. A frozen track refuses, as today. Automation lanes and rack macros keep
 driving the parameters they drive.
 
-**User-saved presets.** Recommended **not** in the first version. A whole rack can already be saved as an
-`.alienrack` file. If wanted, a later item adds "Save preset..." per effect as small JSON files in
+**User-saved presets.** **Later**, not in the first version (item G). A whole rack can already be saved
+as an `.alienrack` file. The later item adds "Save preset..." per effect as small JSON files in
 `%APPDATA%\Alien Studio\Effect Presets\<effect>\`, copying `MidiFxPresets.h`.
 
-**Localisation.** Names and tooltips are `locale::Id` entries with English and Spanish rows in
+**Localisation.** Preset names **and** tooltips are `locale::Id` entries with English and Spanish rows in
 `UiLocale.h`. The stable preset id never changes with the language. No other languages. The existing 75
-synth names and 8 MIDI FX names are English only, and favourites are keyed by name; translating them
-would be display-only and is left as a question.
+synth names and 8 MIDI effect names are translated too (item H), for display only: the English name stays
+the stored key, so favourites keep working.
 
 **Compatibility.**
 - Projects store only the resulting effect state, so there is **no format bump**. Older builds open these
@@ -163,22 +183,25 @@ unacceptable gap: the existing preset path briefly detaches the audio callback.
 | **D. Colour and space** | filter, saturator, overdrive, cabinet, bit crusher, vinyl, imager, echo, grain delay, beat repeat | A | one new table file |
 | **E. Listening fixes** | Retune from the owner's notes | B, C, D and the listening pass | table files |
 | F. Optional: scripts | `LoadFactoryPreset` command so scripts and the assistant can load one | A | Command Engine |
-| G. Optional: user presets | Save and delete per-effect presets | A, question 2 | `MidiFxPresets`-style store |
-| H. Optional: translate existing names | Synth and MIDI FX names, display only | question 5 | `PresetBrowser.h`, `UiLocale.h` |
-| I. Optional: drum kits | Starter Pack kits | question 6 | drum sampler |
+| **G. Later: user presets** | Save and delete per-effect presets | A, E | `MidiFxPresets`-style store |
+| **H. Translate existing names** | Synth and MIDI effect names, display only | A | `PresetBrowser.h`, `MidiFxPanel.h`, `UiLocale.h` |
+| **I. Drum kits** | The kits above, loaded from the drum panel | A; kit list approved | `DrumSamplerPanel.h`, new kit table, `UiLocale.h`, tests |
 
+H and I also add strings to `UiLocale.h`, so run them one after the other, not at the same time.
 B, C and D can run at the same time: item A puts all strings in `UiLocale.h` up front, so each later
 item only adds its own table file (and its line in the list of tables, which A can also create empty).
 
-## 7. Open questions for the owner
+## 7. Owner's answers (2026-12-28)
 
-1. Are the preset names and the "no preset" list right? Anything to add, rename or drop?
-2. Should you be able to save your own presets for a single effect in the first version? (Suggested: later.)
-3. Should preset names be translated to Spanish, or only their tooltips? (Suggested: both.)
-4. Is the "Presets" button in the plugin panel enough, or do you also want a preset menu inside each
-   effect window? (Suggested: panel only; the other touches every skin.)
-5. Translate the existing synth and MIDI effect preset names too?
-6. Do you want drum kits from the Starter Pack?
-7. Is "mix 100% on return tracks" the behaviour you expect?
-8. **Listening check:** sound quality can only be approved by you. Are you willing to go through
-   82 presets, perhaps one group (B, C, D) at a time?
+| Question | Answer |
+|---|---|
+| Preset names and the 7 effects without presets | Yes |
+| Save your own preset for one effect | Later |
+| Spanish preset names as well as tooltips | Both |
+| Where to choose a preset | The panel button; can change later |
+| Translate existing synth and MIDI effect names | If thought necessary; this plan includes it (item H), so the language is consistent |
+| Drum kits from the Starter Pack | Yes |
+| Mix when loading on a return track | 20% |
+| Listening check by the owner | Yes |
+
+Still open: the drum kit names and pad contents in section 3.
