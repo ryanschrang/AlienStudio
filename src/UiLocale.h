@@ -332,6 +332,18 @@ enum class Id {
     gateIn,
     gateOut,
     gateFoot,
+    ringOrbs,
+    ringSky,
+    ringBeating,
+    ringOrbTone,
+    ringOrb,
+    ringYourSound,
+    ringHear,
+    ringFrequency,
+    ringFine,
+    ringWidth,
+    ringMix,
+    ringFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1157,6 +1169,18 @@ inline const char* english(Id id) {
         case Id::gateIn: return "In";
         case Id::gateOut: return "Out";
         case Id::gateFoot: return "Opens for anything above";
+        case Id::ringOrbs: return "Twin orbs";
+        case Id::ringSky: return "Sky";
+        case Id::ringBeating: return "Beating";
+        case Id::ringOrbTone: return "Orb tone";
+        case Id::ringOrb: return "Orb";
+        case Id::ringYourSound: return "Your sound";
+        case Id::ringHear: return "What you hear";
+        case Id::ringFrequency: return "Frequency";
+        case Id::ringFine: return "Fine";
+        case Id::ringWidth: return "Width";
+        case Id::ringMix: return "Mix";
+        case Id::ringFoot: return "Two tones in one sky";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1436,6 +1460,18 @@ inline const char* spanish(Id id) {
         case Id::gateIn: return "Ent.";
         case Id::gateOut: return "Sal.";
         case Id::gateFoot: return "Se abre con todo lo que pase de";
+        case Id::ringOrbs: return "Orbes gemelos";
+        case Id::ringSky: return "Cielo";
+        case Id::ringBeating: return "Batido";
+        case Id::ringOrbTone: return "Tono del orbe";
+        case Id::ringOrb: return "Orbe";
+        case Id::ringYourSound: return "Tu sonido";
+        case Id::ringHear: return "Lo que oyes";
+        case Id::ringFrequency: return "Frecuencia";
+        case Id::ringFine: return "Ajuste fino";
+        case Id::ringWidth: return "Anchura";
+        case Id::ringMix: return "Mezcla";
+        case Id::ringFoot: return "Dos tonos en un cielo";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

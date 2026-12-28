@@ -122,4 +122,99 @@ inline void paintLive(juce::Graphics& g, const station::Board& board, const Hist
                         locale::tr(locale::Id::stationStockEffect));
 }
 
+// The Ring Modulator: the carrier and your sound as two orbs, the wave leaving it, and how its loudness rises and
+// falls over the last couple of seconds.
+namespace ring {
+
+inline constexpr int samples = 256, columns = 56;
+inline const juce::Rectangle<float> display{306.0f, 104.0f, 588.0f, 528.0f}, waveArea{336.0f, 424.0f, 528.0f, 164.0f},
+    toneReadout{954.0f, 24.0f, 204.0f, 54.0f}, footArea{40.0f, 660.0f, 520.0f, 36.0f},
+    orbsPlate{18.0f, 98.0f, 270.0f, 542.0f}, skyPlate{912.0f, 98.0f, 270.0f, 176.0f}, beatPlate{912.0f, 284.0f, 270.0f, 356.0f},
+    beatScreen{932.0f, 324.0f, 230.0f, 302.0f};
+inline const juce::Point<float> carrier{456.0f, 244.0f}, source{736.0f, 214.0f};
+
+struct Picture {
+    std::array<float, samples> wave{};
+    std::array<float, columns> beat{};
+    void push(float peak) { std::rotate(beat.begin(), beat.begin() + 1, beat.end()); beat.back() = peak; }
+    bool operator==(const Picture& other) const { return wave == other.wave && beat == other.beat; }
+};
+inline juce::Colour pink() { return station::lit(juce::Colour(0xffff6f9f).interpolatedWith(ui::colours::accent, 0.1f)); }
+inline juce::Colour blue() { return station::lit(juce::Colour(0xff5aa9ff).interpolatedWith(ui::colours::accent, 0.1f)); }
+inline juce::String hertz(double hz) { return juce::String(hz, hz < 10.0 ? 2 : hz < 100.0 ? 1 : 0) + " Hz"; }
+
+inline void paintStill(juce::Graphics& g, const juce::String& effectName) {
+    using namespace ui::colours;
+    using station::Corners;
+    station::paintBody(g, effectName, "Night Watch", pink());
+    station::paintDisplay(g, display, pink(), blue(), [] {});
+    station::paintPlate(g, station::cut(orbsPlate, Corners{10.0f, 22.0f, 22.0f, 10.0f}));
+    station::paintPlate(g, station::cut(skyPlate, Corners{22.0f, 10.0f, 10.0f, 10.0f}));
+    station::paintPlate(g, station::cut(beatPlate, Corners{10.0f, 10.0f, 10.0f, 22.0f}));
+    station::paintHeading(g, locale::tr(locale::Id::ringOrbs), 38.0f, 123.0f, 258.0f, pink());
+    station::paintHeading(g, locale::tr(locale::Id::ringSky), 932.0f, 123.0f, 1156.0f, pink());
+    station::paintHeading(g, locale::tr(locale::Id::ringBeating), 932.0f, 307.0f, 1156.0f, pink());
+    station::paintReadout(g, beatScreen);
+    station::paintReadout(g, toneReadout, 9.0f);
+    station::paintHead(g, 56.0f, 678.0f, 0.34f, accent, station::screen());
+    for (const auto& [x, y] : std::initializer_list<std::pair<float, float>>{{30.0f, 111.0f}, {276.0f, 121.0f}, {30.0f, 627.0f}, {1170.0f, 111.0f}, {1170.0f, 262.0f},
+                                                                              {924.0f, 262.0f}, {1170.0f, 297.0f}, {1170.0f, 628.0f}})
+        station::paintScrew(g, x, y);
+}
+
+inline void paintLive(juce::Graphics& g, const station::Board& board, const Picture& picture, double carrierHz) {
+    using namespace ui::colours;
+    using juce::Justification;
+    const float s = board.scale;
+    const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
+    const float loudest = juce::jlimit(0.0f, 1.0f, picture.beat.back());
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        g.addTransform(board.transform());
+        g.reduceClipRegion(station::cut(display.reduced(8.0f), 22.0f));
+        const auto orb = [&](juce::Point<float> centre, juce::Colour colour, float glow, const juce::String& name) {
+            for (int i = 2; i <= 9; ++i) {
+                g.setColour(colour.withAlpha(0.42f - 0.04f * static_cast<float>(i)));
+                g.drawEllipse(juce::Rectangle<float>(64.0f * static_cast<float>(i), 64.0f * static_cast<float>(i)).withCentre(centre), 1.2f);
+            }
+            g.setColour(colour.withAlpha(0.18f + 0.3f * glow));
+            g.fillEllipse(juce::Rectangle<float>(84.0f, 84.0f).withCentre(centre));
+            g.setColour(colour.brighter(0.7f));
+            g.fillEllipse(juce::Rectangle<float>(42.0f, 42.0f).withCentre(centre));
+            station::write(g, name, {centre.x - 110.0f, centre.y + 46.0f, 220.0f, 22.0f}, 16.0f, colour, Justification::centred);
+        };
+        orb(carrier, pink(), 0.5f, station::capitals(locale::tr(locale::Id::ringOrb)) + " " + hertz(carrierHz));
+        orb(source, blue(), std::sqrt(loudest), station::capitals(locale::tr(locale::Id::ringYourSound)));
+        station::write(g, station::capitals(locale::tr(locale::Id::ringHear)), {waveArea.getX(), waveArea.getY() - 26.0f, 300.0f, 20.0f}, 15.0f,
+                       station::readable(textDim, station::screen()), Justification::centredLeft);
+        juce::Path wave;
+        for (int i = 0; i < samples; ++i) {
+            const float x = waveArea.getX() + waveArea.getWidth() * static_cast<float>(i) / static_cast<float>(samples - 1);
+            const float y = waveArea.getCentreY() - juce::jlimit(-1.0f, 1.0f, picture.wave[static_cast<std::size_t>(i)]) * waveArea.getHeight() * 0.5f;
+            if (i == 0) wave.startNewSubPath(x, y); else wave.lineTo(x, y);
+        }
+        g.setGradientFill(juce::ColourGradient(pink(), waveArea.getX(), 0.0f, blue(), waveArea.getRight(), 0.0f, false));
+        g.strokePath(wave, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved));
+    }
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        g.addTransform(board.transform());
+        const auto area = beatScreen.reduced(16.0f);
+        g.setColour(lcdText.withMultipliedAlpha(0.14f));
+        for (int i = 0; i <= 4; ++i) g.fillRect(area.getX(), area.getY() + area.getHeight() * static_cast<float>(i) / 4.0f, area.getWidth(), 1.0f);
+        const float pitch = area.getWidth() / static_cast<float>(columns);
+        g.setColour(pink());
+        for (int i = 0; i < columns; ++i) {
+            const float half = juce::jlimit(0.0f, 1.0f, picture.beat[static_cast<std::size_t>(i)]) * area.getHeight() * 0.5f;
+            g.fillRect(area.getX() + pitch * static_cast<float>(i), area.getCentreY() - std::max(1.0f, half), pitch * 0.7f, std::max(2.0f, half * 2.0f));
+        }
+    }
+    station::write(g, station::capitals(locale::tr(locale::Id::ringOrbTone)), at(968.0f, 28.0f, 90.0f, 46.0f), 14.0f * s,
+                   station::readable(textDim, station::screen()), Justification::centredLeft);
+    station::write(g, hertz(carrierHz), at(1052.0f, 28.0f, 98.0f, 46.0f), 26.0f * s, pink(), Justification::centredRight, true, 0.0f);
+    station::paintWords(g, board, "Night Watch", pink(), locale::tr(locale::Id::ringFoot), hertz(carrierHz), locale::tr(locale::Id::stationStockEffect));
+}
+
+} // namespace ring
+
 } // namespace alien::stock::nightwatch
