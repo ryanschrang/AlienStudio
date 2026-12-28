@@ -546,9 +546,18 @@ public:
         float* left = buffer.getWritePointer(0);
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
+        raise(inputPeak, blockPeak(left, right, buffer.getNumSamples()));
         engine.process(left, right, buffer.getNumSamples(), settings());
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0.01; }
+    // The highest peak (linear, louder side) coming in since the last call, for the Field Station window.
+    // Not fresh: no block has run since then.
+    struct Activity { float input{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
+    }
     dsp::Saturator::Settings settings() const noexcept {
         dsp::Saturator::Settings s;
         s.curve = static_cast<dsp::SaturationCurve>(std::clamp(static_cast<int>(value(character) + 0.5), 0, 2));
@@ -569,6 +578,8 @@ private:
         return l;
     }
     Source drive, character, tone, mix, output;
+    std::atomic<float> inputPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Saturator engine;
 };
 

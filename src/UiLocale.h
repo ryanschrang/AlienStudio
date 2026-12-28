@@ -344,6 +344,21 @@ enum class Id {
     ringWidth,
     ringMix,
     ringFoot,
+    timberTape,
+    timberRecorder,
+    timberCurve,
+    timberHeat,
+    timberDrive,
+    timberTone,
+    timberMix,
+    timberOutput,
+    timberCharacter,
+    timberSoft,
+    timberWarm,
+    timberHard,
+    timberRecording,
+    timberLine,
+    timberFoot,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1181,6 +1196,21 @@ inline const char* english(Id id) {
         case Id::ringWidth: return "Width";
         case Id::ringMix: return "Mix";
         case Id::ringFoot: return "Two tones in one sky";
+        case Id::timberTape: return "Tape";
+        case Id::timberRecorder: return "Recorder";
+        case Id::timberCurve: return "Curve";
+        case Id::timberHeat: return "Heat added";
+        case Id::timberDrive: return "Drive";
+        case Id::timberTone: return "Tone";
+        case Id::timberMix: return "Mix";
+        case Id::timberOutput: return "Level";
+        case Id::timberCharacter: return "Character";
+        case Id::timberSoft: return "Soft";
+        case Id::timberWarm: return "Warm";
+        case Id::timberHard: return "Hard";
+        case Id::timberRecording: return "Field recorder";
+        case Id::timberLine: return "Timberline";
+        case Id::timberFoot: return "Tops trimmed above";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1472,6 +1502,21 @@ inline const char* spanish(Id id) {
         case Id::ringWidth: return "Anchura";
         case Id::ringMix: return "Mezcla";
         case Id::ringFoot: return "Dos tonos en un cielo";
+        case Id::timberTape: return "Cinta";
+        case Id::timberRecorder: return "Grabadora";
+        case Id::timberCurve: return "Curva";
+        case Id::timberHeat: return "Calor añadido";
+        case Id::timberDrive: return "Saturación";
+        case Id::timberTone: return "Tono";
+        case Id::timberMix: return "Mezcla";
+        case Id::timberOutput: return "Nivel";
+        case Id::timberCharacter: return "Carácter";
+        case Id::timberSoft: return "Suave";
+        case Id::timberWarm: return "Cálido";
+        case Id::timberHard: return "Duro";
+        case Id::timberRecording: return "Grabadora de campo";
+        case Id::timberLine: return "Límite arbóreo";
+        case Id::timberFoot: return "Copas recortadas desde";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

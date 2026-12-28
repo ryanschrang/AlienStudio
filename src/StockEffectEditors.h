@@ -12,6 +12,7 @@
 #include "SaucerBayChorusSkin.h"
 #include "NightWatchSkin.h"
 #include "RoswellBenchSkin.h"
+#include "TimberlineSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -761,6 +762,91 @@ private:
     double shownThreshold{};
     int stale{};
     bool open{};
+};
+
+// Timberline for the Saturator: the sound coming in as a stand of pines, trimmed where the curve bends it.
+class TimberlineEditor final : public StationEditor {
+public:
+    explicit TimberlineEditor(SaturatorEffect& e) : StationEditor(e, [] { return timberline::amber(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            characters[i].setLookAndFeel(&switchLook);
+            characters[i].onClick = [this, i] { choose(static_cast<int>(i)); };
+            addAndMakeVisible(characters[i]);
+        }
+        speak();
+        follow();
+        finishSetup();
+    }
+    ~TimberlineEditor() override { for (auto& b : characters) b.setLookAndFeel(nullptr); }
+    juce::ToggleButton& characterButton(std::size_t i) { return characters[i]; }
+    const timberline::Stand& stand() const noexcept { return shown; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { timberline::paintStill(still, effect.getName()); });
+        timberline::paintLive(g, board, shown, shownCurve, shownDrive);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 352.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            const auto area = timberline::switchArea(i);
+            characters[i].setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        namespace skin = timberline;
+        auto& source = static_cast<SaturatorEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto next = shown;
+        if (now.fresh) next.push(now.input);
+        else if (stale > 3) next.push(0.0f);   // no sound is running
+        if (!(next == shown)) { shown = next; redraw(skin::display); }
+        follow();
+        followTheme();
+    }
+private:
+    void follow() {
+        const auto s = static_cast<SaturatorEffect&>(effect).settings();
+        for (std::size_t i = 0; i < characters.size(); ++i)
+            characters[i].setToggleState(static_cast<int>(s.curve) == static_cast<int>(i), juce::dontSendNotification);
+        if (s.curve == shownCurve && s.driveDb == shownDrive) return;
+        shownCurve = s.curve; shownDrive = s.driveDb;
+        redraw(timberline::display); redraw(timberline::curveScreen); redraw(timberline::heatReadout); redraw(timberline::footArea);
+    }
+    void choose(int index) {
+        auto* p = effect.parameters.getParameter(saturator::character);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(index)));
+        p->endChangeGesture();
+        follow();
+    }
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            characters[i].setButtonText(locale::tr(characterNames[i]));
+            characters[i].setTitle(locale::tr(characterNames[i]));
+        }
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{saturator::drive, locale::Id::timberDrive},
+                                                                                  {saturator::tone, locale::Id::timberTone},
+                                                                                  {saturator::mix, locale::Id::timberMix},
+                                                                                  {saturator::output, locale::Id::timberOutput}}};
+    static constexpr std::array<locale::Id, 3> characterNames{locale::Id::timberSoft, locale::Id::timberWarm, locale::Id::timberHard};
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 3> characters;
+    timberline::Stand shown;
+    locale::Language spoken{};
+    dsp::SaturationCurve shownCurve{};
+    double shownDrive{-1000.0};
+    int stale{};
 };
 
 // Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
@@ -2563,7 +2649,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new SaucerBayEditor(static_cast<FilterEffect&>(effect));
         return new FilterEditor(static_cast<FilterEffect&>(effect));
     }
-    if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
+    if (id == catalog[6].id) {
+        if (ui::stationFaces) return new TimberlineEditor(static_cast<SaturatorEffect&>(effect));
+        return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
+    }
     if (id == catalog[7].id) {
         if (ui::stationFaces) return new NightWatchGateEditor(static_cast<GateEffect&>(effect));
         return new GateEditor(static_cast<GateEffect&>(effect));
