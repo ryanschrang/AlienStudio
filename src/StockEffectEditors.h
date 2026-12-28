@@ -1291,6 +1291,7 @@ private:
     void settingsChanged() override {
         noise = known() ? radiosweep::floor(source().denoiser().profile()) : std::array<float, radiosweep::bars>{};
         switches[2]->button.setEnabled(known() && !learning());
+        switches[2]->button.setAlpha(switches[2]->button.isEnabled() ? 1.0f : 0.45f);
     }
     std::array<float, radiosweep::bars> noise{};
 };
