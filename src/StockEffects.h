@@ -1092,6 +1092,8 @@ public:
         if (prepared && buffer.getNumChannels() >= 2) engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {tone->get(), output->get(), mix->get()});
     }
     double getTailLengthSeconds() const override { return engine.tailSeconds(); }
+    // The impulse response loaded in place of the chamber (empty for the chamber). Control thread only.
+    const std::vector<float>& customResponse() const noexcept { return responseLeft; }
 private:
     static constexpr auto responseTag = "ConvolutionResponseV1";
     void restoreResponse(const juce::String& encoded) {

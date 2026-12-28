@@ -383,6 +383,15 @@ enum class Id {
     delayStraight,
     delayCaption,
     delayEvery,
+    chamberShape,
+    chamberOut,
+    chamberTone,
+    chamberOutput,
+    chamberMix,
+    chamberBuiltIn,
+    chamberOwn,
+    chamberSpace,
+    chamberTail,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1259,6 +1268,15 @@ inline const char* english(Id id) {
         case Id::delayStraight: return "Straight";
         case Id::delayCaption: return "A ping sent out comes back smaller";
         case Id::delayEvery: return "Echo every";
+        case Id::chamberShape: return "Shape";
+        case Id::chamberOut: return "Mix";
+        case Id::chamberTone: return "Tone";
+        case Id::chamberOutput: return "Output";
+        case Id::chamberMix: return "Mix";
+        case Id::chamberBuiltIn: return "Built-in chamber";
+        case Id::chamberOwn: return "Your impulse response";
+        case Id::chamberSpace: return "Space";
+        case Id::chamberTail: return "Tail";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -1589,6 +1607,15 @@ inline const char* spanish(Id id) {
         case Id::delayStraight: return "En línea";
         case Id::delayCaption: return "Un pulso enviado vuelve cada vez más débil";
         case Id::delayEvery: return "Eco cada";
+        case Id::chamberShape: return "Forma";
+        case Id::chamberOut: return "Mezcla";
+        case Id::chamberTone: return "Tono";
+        case Id::chamberOutput: return "Salida";
+        case Id::chamberMix: return "Mezcla";
+        case Id::chamberBuiltIn: return "Cámara integrada";
+        case Id::chamberOwn: return "Tu respuesta al impulso";
+        case Id::chamberSpace: return "Espacio";
+        case Id::chamberTail: return "Cola";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";
