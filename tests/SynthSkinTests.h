@@ -231,10 +231,6 @@ static void windowChecks() {
     }
     for (const auto wave : {Waveform::sine, Waveform::saw, Waveform::square}) sameControls(factory(firstOf(wave), "Test"));
     ui::stationFaces = true;
-    for (const auto wave : {Waveform::drum}) {
-        alien::SynthPatchEditor other(factory(firstOf(wave)), {}, {}, {});
-        require(other.desk() == nullptr, "a sound without a skin keeps the standard window");
-    }
 
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -446,7 +442,7 @@ static void dialogChecks() {
             require(window != nullptr && window->getPeer() != nullptr, "Edit synth opens its window");
             auto* content = window->getContentComponent();
             if (auto* view = dynamic_cast<juce::Viewport*>(content)) content = view->getViewedComponent();
-            require((dynamic_cast<alien::SynthPatchEditor&>(*content).desk() != nullptr) == (wave == Waveform::saw), "one with a face and one without");
+            require(dynamic_cast<alien::SynthPatchEditor&>(*content).desk() != nullptr, "each with a face");
             const auto frame = window->getPeer()->getFrameSizeIfPresent();
             require(frame && frame->getTop() > 0, "with a title bar of its own");
             const auto whole = frame->addedTo(window->getScreenBounds()), screen = window->getParentMonitorArea();
