@@ -3398,6 +3398,62 @@ static void timberlineTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void cryptidCamTests() {
+    namespace skin = stock::cryptidcam;
+    namespace id = stock::beatrepeat;
+    check(skin::caughtFrames(0.0) == 0 && skin::caughtFrames(0.5) == 8 && skin::caughtFrames(1.0) == 16, "the gate covers that share of the sixteen frames");
+    check(skin::frameFor(0.0) == 0 && skin::frameFor(0.999) == 15, "the frames follow the interval");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("beatrepeat");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        check(dynamic_cast<stock::BeatRepeatEditor*>(standard.get()) != nullptr, "Beat Repeat's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    auto* panel = dynamic_cast<stock::CryptidCamEditor*>(editor.get());
+    check(panel != nullptr, "Cryptid Cam opens for Beat Repeat when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 4, "a knob for each of Beat Repeat's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    setParam(*e, id::gate, 0.75f); panel->refreshFromParameters();
+    check(panel->caughtShown() == 12 && panel->frameNow() == -1, "the gate sets the caught frames and no frame runs without sound");
+    setParam(*e, id::interval, 6);
+    { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    const int first = panel->frameNow();
+    for (int tick = 0; tick < 8; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); }
+    panel->refreshFromParameters();
+    check(first == 0 && panel->frameNow() == 2, "the current frame moves along the bar with the sound");
+    for (int tick = 0; tick < 10; ++tick) panel->refreshFromParameters();
+    check(panel->frameNow() == -1, "and goes out when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        setParam(*e, id::gate, 0.5f);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 12; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("cryptid-cam-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void roswellUtilityTests() {
     namespace skin = stock::roswellbench::utility_bench;
     namespace id = stock::utility;
@@ -4180,6 +4236,7 @@ int main() {
     nightWatchGateTests();
     nightWatchRingTests();
     timberlineTests();
+    cryptidCamTests();
     bayOrbitTests();
     bayOrbitWindowTests();
     pitchCorrectTests();

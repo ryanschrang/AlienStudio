@@ -1520,8 +1520,17 @@ public:
         if (!prepared || buffer.getNumChannels() < 2) return;
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings(hostTempo()));
+        progress.store(static_cast<float>(engine.intervalProgress()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0; }
+    // How far through the interval the sound has got (0..1), for the Field Station window.
+    // Not fresh: no block has run since the last call.
+    struct Activity { float progress{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {progress.load(std::memory_order_relaxed), fresh};
+    }
     dsp::BeatRepeat::Settings settings(double bpm) const noexcept {
         dsp::BeatRepeat::Settings s;
         s.interval = std::clamp(static_cast<int>(value(interval) + 0.5), 0, static_cast<int>(dsp::beatRepeatBeats.size()) - 1);
@@ -1545,6 +1554,8 @@ private:
         return l;
     }
     Source interval, gate, variation, mix;
+    std::atomic<float> progress{0.0f};
+    std::atomic<bool> heard{false};
     dsp::BeatRepeat engine;
 };
 
