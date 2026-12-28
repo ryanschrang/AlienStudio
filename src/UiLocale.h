@@ -551,6 +551,16 @@ enum class Id {
     arrayWider,
     arrayNarrower,
     arraySame,
+    umbilLevels,
+    umbilBlend,
+    umbilSendGain,
+    umbilReturnGain,
+    umbilMix,
+    umbilOffset,
+    umbilPing,
+    umbilSend,
+    umbilReturn,
+    umbilLatency,
 
     // Keymap action labels (window-level)
     actionNewProject,
@@ -1595,6 +1605,16 @@ inline const char* english(Id id) {
         case Id::arrayWider: return "Wider than it came in";
         case Id::arrayNarrower: return "Narrower than it came in";
         case Id::arraySame: return "As it came in";
+        case Id::umbilLevels: return "Levels";
+        case Id::umbilBlend: return "Blend";
+        case Id::umbilSendGain: return "Send gain";
+        case Id::umbilReturnGain: return "Return gain";
+        case Id::umbilMix: return "Mix";
+        case Id::umbilOffset: return "Offset";
+        case Id::umbilPing: return "Ping";
+        case Id::umbilSend: return "Send";
+        case Id::umbilReturn: return "Return";
+        case Id::umbilLatency: return "Latency";
         case Id::actionNewProject: return "New project";
         case Id::actionOpenProject: return "Open project";
         case Id::actionSave: return "Save";
@@ -2093,6 +2113,16 @@ inline const char* spanish(Id id) {
         case Id::arrayWider: return "Más ancho que al entrar";
         case Id::arrayNarrower: return "Más estrecho que al entrar";
         case Id::arraySame: return "Como entró";
+        case Id::umbilLevels: return "Niveles";
+        case Id::umbilBlend: return "Mezcla";
+        case Id::umbilSendGain: return "Envío";
+        case Id::umbilReturnGain: return "Retorno";
+        case Id::umbilMix: return "Mezcla";
+        case Id::umbilOffset: return "Desfase";
+        case Id::umbilPing: return "Ping";
+        case Id::umbilSend: return "Envío";
+        case Id::umbilReturn: return "Retorno";
+        case Id::umbilLatency: return "Latencia";
         case Id::actionNewProject: return "Nuevo proyecto";
         case Id::actionOpenProject: return "Abrir proyecto";
         case Id::actionSave: return "Guardar";

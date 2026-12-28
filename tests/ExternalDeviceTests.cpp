@@ -1206,6 +1206,44 @@ static void instrumentStateRoundTrips() {
     check(b->getLatencySamples() == 777 + 240, "and so is the offset, in the latency: " + std::to_string(b->getLatencySamples()));
 }
 
+static void fieldStationFaces() {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    ui::stationFaces = true;
+    const auto shoot = [](juce::Component& editor, const char* name) {
+        if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+            const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
+            juce::File file(juce::File(directory).getChildFile(juce::String(name) + "-graphite.png"));
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(image, out);
+        }
+    };
+    {
+        Loopback loop(1000); auto e = external(loop, -1, -1);
+        std::unique_ptr<juce::AudioProcessorEditor> made(e->createEditorIfNeeded());
+        auto* face = dynamic_cast<stock::UmbilicalEditor*>(made.get());
+        check(face != nullptr, "the External Audio Effect opens as Umbilical");
+        if (face != nullptr) {
+            check(!face->pingButton().isEnabled(), "no Ping without channels");
+            face->sendMenu().setSelectedItemIndex(1, juce::sendNotificationSync);
+            face->returnMenu().setSelectedItemIndex(1, juce::sendNotificationSync);
+            check(e->sendPort().first == 2 && e->returnPort().first == 0, "its menus choose the channels");
+            check(face->pingButton().isEnabled(), "Ping with both channels");
+            face->pingButton().onClick();
+            face->tick();
+            check(face->statusLine() == "Measuring...", "Ping starts a measurement");
+            const auto bounds = face->getLocalBounds();
+            check(bounds.contains(face->sendMenu().getBounds()) && bounds.contains(face->pingButton().getBounds())
+                  && !face->sendMenu().getBounds().intersects(face->returnMenu().getBounds())
+                  && !face->returnMenu().getBounds().intersects(face->pingButton().getBounds()), "the controls fit");
+            shoot(*face, "umbilical");
+        }
+    }
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -1230,7 +1268,8 @@ int main() {
     editorListsNoMainOutputsAsSends();
     editorKeepsAbsentChannel();
     editorPingDisabledWithoutPorts();
-    editorShowsMeasuredLatency();
+    fieldStationFaces();
+        editorShowsMeasuredLatency();
     deviceStartupPolicy();
     deviceSettingsRoundTrip();
     stockInstrumentSlots();

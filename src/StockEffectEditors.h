@@ -24,6 +24,7 @@
 #include "RadioSweepSkin.h"
 #include "OrbitDeckSkin.h"
 #include "WideArraySkin.h"
+#include "UmbilicalSkin.h"
 #include "ReactorCoreSkin.h"
 #include "DopplerSkin.h"
 #include "ImpactSkin.h"
@@ -3333,6 +3334,66 @@ private:
     juce::String shown, midi;
 };
 
+// Umbilical for the External Audio Effect.
+class UmbilicalEditor final : public DrawnEditor {
+public:
+    explicit UmbilicalEditor(ExternalEffect& e)
+        : DrawnEditor(e, [] { return umbilical::teal(); }, "Umbilical", locale::Id::umbilLevels, locale::Id::umbilBlend, locale::Id::umbilLatency), device(e) {
+        addFaceKnob(external::sendGain, locale::Id::umbilSendGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::returnGain, locale::Id::umbilReturnGain, {78.0f, 364.0f, 150.0f, 168.0f});
+        addFaceKnob(external::mix, locale::Id::umbilMix, {972.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::umbilOffset, {972.0f, 364.0f, 150.0f, 168.0f});
+        addAction(locale::Id::umbilPing, [this] { device.startPing(); });
+        addAndMakeVisible(sends); addAndMakeVisible(returns);
+        sends.onChange = [this] { device.setSendPort(externalmenu::port(sends.getSelectedId())); tick(); };
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& sendMenu() noexcept { return sends; }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    void resized() override {
+        DrawnEditor::resized();
+        sends.setBounds(board.place(330.0f, 576.0f, 196.0f, 34.0f));
+        returns.setBounds(board.place(538.0f, 576.0f, 196.0f, 34.0f));
+        pingButton().setBounds(board.place(750.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(sends, sendKey, device.sendPort(), 2, device.availableOutputs());
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        sends.setTitle(locale::tr(locale::Id::umbilSend));
+        returns.setTitle(locale::tr(locale::Id::umbilReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.sendPort().first >= 0 && device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+    }
+    static juce::String named(locale::Id id, ExternalLink::Port p) {
+        return locale::tr(id) + (p.first < 0 ? juce::String() : " " + externalmenu::label(p));
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto to = device.sendPort(), from = device.returnPort();
+        umbilical::paintLoop(g, named(locale::Id::umbilSend, to), named(locale::Id::umbilReturn, from), to.first >= 0, from.first >= 0, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::umbilLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(externalmenu::id(device.sendPort())),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalEffect& device;
+    juce::ComboBox sends, returns;
+    std::pair<int, int> sendKey{-1, -1}, returnKey{-1, -1};
+    juce::String shown;
+};
+
+
 // ---- Looper ----------------------------------------------------------------------
 
 class LooperEditor final : public EffectEditor {
@@ -3496,7 +3557,10 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new LandingLockEditor(static_cast<PitchCorrectEffect&>(effect));
         return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     }
-    if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    if (id == catalog[18].id) {
+        if (ui::stationFaces) return new UmbilicalEditor(static_cast<ExternalEffect&>(effect));
+        return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    }
     if (id == catalog[19].id) {
         if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));
         return new UtilityEditor(static_cast<UtilityEffect&>(effect));
