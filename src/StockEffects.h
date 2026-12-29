@@ -332,7 +332,9 @@ public:
 protected:
     // `sidechainInput`: a second, stereo input the host can switch on to key the effect from another track.
     Effect(const Info& effectInformation, Layout layout, bool sidechainInput = false)
-        : juce::AudioProcessor(buses(sidechainInput)),
+        : Effect(effectInformation, std::move(layout), buses(sidechainInput)) {}
+    Effect(const Info& effectInformation, Layout layout, const BusesProperties& busLayout)
+        : juce::AudioProcessor(busLayout),
           parameters(*this, nullptr, juce::String("ALIEN_") + juce::String(effectInformation.id).toUpperCase(), std::move(layout)),
           info(effectInformation) {}
     static float blockPeak(const float* left, const float* right, int count) noexcept {
@@ -2169,7 +2171,7 @@ inline juce::PluginDescription describeInstrument(const Info& info) {
 inline bool isStockInstrument(const juce::PluginDescription& d) { return isStock(d) && d.isInstrument; }
 inline std::unique_ptr<Effect> createInstrument(const juce::String& id) {
     if (id == instrumentCatalog[0].id) return std::make_unique<ExternalInstrument>();
-    return {};
+    return createDeviceInstrument(id);
 }
 
 } // namespace alien::stock
