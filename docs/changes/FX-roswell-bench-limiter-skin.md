@@ -1,3 +1,0 @@
-# Roswell Bench for the Limiter: a Field Station look (no project format change, no change to the sound).
-checklist-id: FX-02
-checklist: With the Field Station look on, the Limiter opens as Roswell Bench: the ceiling is a hangar door, the level going out stands under it as bars with a red cap where sound was held back, a second screen shows how much was held back, with Ceiling, Gain and Release knobs and the True peak switch, in English and Spanish (StockEffectsTests check the bars against sound the Limiter makes, the switch, the knobs at both window sizes, and that the standard window opens when the look is off).
