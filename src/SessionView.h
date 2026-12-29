@@ -518,7 +518,7 @@ public:
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
         if (sourceClip.isAudioClip())   // PARITY-29: audio → Groove Pool
             menu.addItem(extractAudioGroove, "Extract groove from audio to Groove Pool",
-                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && onAddGrooveToPool != nullptr);
+                         canEdit && sourceClip.audio != nullptr && onAddGrooveToPool != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(matchTempo, "Match to the project tempo (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);

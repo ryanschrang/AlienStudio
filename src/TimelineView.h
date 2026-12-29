@@ -2850,7 +2850,7 @@ private:
         case cmdExtractAudioGroove: {
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
-            return shownItem(source.audio != nullptr && !source.audio->streamed() && onAddGrooveToPool != nullptr);
+            return shownItem(source.audio != nullptr && onAddGrooveToPool != nullptr);
         }
         case cmdRebuildWarp: return when(audioClip && one, audioClip && r->needsWarpCache());
         case cmdFade: return when(audioClip);
