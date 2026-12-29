@@ -27,7 +27,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 37> catalog{{
+inline constexpr std::array<Info, 38> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -77,6 +77,7 @@ inline constexpr std::array<Info, 37> catalog{{
     // FX-02: the new stock devices (docs/NEW_DEVICES_PLAN.md, append-only).
     {"leylines", "Alien Ley Lines", "Strings tuned to your song's scale ring along with whatever you play into them"},
     {"vortex", "Alien Vortex", "A sweep that seems to rise or fall forever"},
+    {"premonition", "Alien Premonition", "Reversed swells of what you just played, arriving on the beat"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.

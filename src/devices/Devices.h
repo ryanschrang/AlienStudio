@@ -8,11 +8,13 @@
 
 #include "LeyLines.h"
 #include "Vortex.h"
+#include "Premonition.h"
 
 namespace alien::stock {
 inline std::unique_ptr<Effect> createDevice(const juce::String& id) {
     if (id == catalog[35].id) return std::make_unique<LeyLinesEffect>();
     if (id == catalog[36].id) return std::make_unique<VortexEffect>();
+    if (id == catalog[37].id) return std::make_unique<PremonitionEffect>();
     return {};
 }
 } // namespace alien::stock
