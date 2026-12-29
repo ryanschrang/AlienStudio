@@ -167,6 +167,7 @@ static void plugStudioChecks() {
         require(studio.renameSaved(renamed, "GLUE", again, error) && again.existsAsFile() && ps::Model::library(folder).size() == 2
                 && studio.device().name == "GLUE" && !studio.dirty(), "a change of case alone is a rename");
         require(second.load(other, error) && studio.renameSaved(other, "Third", other, error) && studio.device().name == "GLUE", "renaming another device leaves the open one alone");
+        require(other.getFileNameWithoutExtension() == "Third" && other.existsAsFile() && ps::Model::library(folder).size() == 2, "and leaves no copy under the old name");
         const auto discard = [](const juce::File& f) { return f.deleteFile(); };
         require(!studio.removeSaved(again, [](const juce::File&) { return false; }, error) && error.contains("Could not delete") && !studio.dirty(), "a delete that fails is reported");
         require(studio.removeSaved(again, discard, error) && ps::Model::library(folder).size() == 1 && studio.blockCount() == 2 && studio.dirty(), "a deleted device stays open, unsaved");

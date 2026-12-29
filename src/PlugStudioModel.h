@@ -191,7 +191,8 @@ public:
     }
     // Gives a saved device another name, inside its file and as its file name. The new file is written before the old one
     // goes, so a failure leaves the device as it was. A device open here follows, so its next Save goes to the same file.
-    bool renameSaved(const juce::File& file, const juce::String& wanted, juce::File& renamed, juce::String& error) {
+    // `file` is a copy and `renamed` is set last, so a caller can pass one variable for both.
+    bool renameSaved(const juce::File file, const juce::String& wanted, juce::File& renamed, juce::String& error) {
         const auto name = wanted.trim();
         if (name.isEmpty()) { error = "A device needs a name."; return false; }
         if (name.length() > user_device::maxNameChars) { error = "The name can be at most " + juce::String(user_device::maxNameChars) + " characters."; return false; }
@@ -202,20 +203,21 @@ public:
         auto device = user_device::fromJson(file.loadFileAsString(), error);
         if (!device) return false;
         const auto oldName = device->name;
-        renamed = file.getSiblingFile(fileName + user_device::extension);
-        const bool sameFile = renamed == file;   // the same name, or on Windows another case of it
-        if (!sameFile && renamed.exists()) { error = "Another saved device is called " + renamed.getFileNameWithoutExtension() + "."; return false; }
+        const auto target = file.getSiblingFile(fileName + user_device::extension);
+        const bool sameFile = target == file;   // the same name, or on Windows another case of it
+        if (!sameFile && target.exists()) { error = "Another saved device is called " + target.getFileNameWithoutExtension() + "."; return false; }
         device->name = name;
-        if (!renamed.replaceWithText(user_device::toJson(*device), false, false, nullptr)) { error = "Could not write " + renamed.getFullPathName() + "."; return false; }
-        if (sameFile ? !file.moveFileTo(renamed) : !file.deleteFile()) {
-            if (!sameFile) renamed.deleteFile();
+        if (!target.replaceWithText(user_device::toJson(*device), false, false, nullptr)) { error = "Could not write " + target.getFullPathName() + "."; return false; }
+        if (sameFile ? !file.moveFileTo(target) : !file.deleteFile()) {
+            if (!sameFile) target.deleteFile();
             error = "Could not rename " + file.getFullPathName() + "."; return false;
         }
         if (savedFile != juce::File{} && savedFile == file) {
-            savedFile = renamed; saved.name = name;
+            savedFile = target; saved.name = name;
             if (current.name == oldName) current.name = name;
             for (auto& step : history) if (step.name == oldName) step.name = name;
         }
+        renamed = target;
         return true;
     }
     // Takes a saved device out of the folder with `discard` (the window moves it to the recycle bin). A device open here
