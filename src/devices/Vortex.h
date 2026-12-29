@@ -37,7 +37,7 @@ public:
     void prepareToPlay(double sampleRate, int) override {
         rate = sampleRate;
         // Two slightly different echo times, so the spiral's repeats spread.
-        for (int c = 0; c < 2; ++c) echo[c].assign(static_cast<std::size_t>(sampleRate * (c == 0 ? 0.093 : 0.117)) + 1, 0.0f);
+        for (int c = 0; c < 2; ++c) trail[c].assign(static_cast<std::size_t>(sampleRate * (c == 0 ? 0.093 : 0.117)) + 1, 0.0f);
         clock.prepare(sampleRate);
         mixGlide.prepare(sampleRate, 0.02);
         spiralGlide.prepare(sampleRate, 0.02);
@@ -47,7 +47,7 @@ public:
     }
     void reset() override {
         for (auto& side : states) side = {};
-        for (auto& side : echo) std::fill(side.begin(), side.end(), 0.0f);
+        for (auto& side : trail) std::fill(side.begin(), side.end(), 0.0f);
         clock.reset();
         travelled = 0.0;
         echoAt = {};
@@ -57,7 +57,7 @@ public:
         const int count = buffer.getNumSamples();
         float* side[2]{buffer.getWritePointer(0), buffer.getWritePointer(1)};
         sanitise(side[0], side[1], count);
-        if (count == 0 || echo[0].empty()) return;
+        if (count == 0 || trail[0].empty()) return;
         const auto now = clock.advance(getPlayHead(), count);
         const double sampleRate = currentSampleRate();
         const double bars = vortex::syncBars[static_cast<std::size_t>(juce::jlimit(0, 6, juce::roundToInt(value(sync))))];
@@ -84,7 +84,7 @@ public:
             for (int i = start; i < end; ++i) {
                 const float wetAmount = mixGlide.next(), feedback = 0.6f * spiralGlide.next();
                 for (int c = 0; c < 2; ++c) {
-                    auto& line = echo[c];
+                    auto& line = trail[c];
                     auto& at = echoAt[c];
                     const float dry = side[c][i];
                     const float input = dry + feedback * line[at];
@@ -143,7 +143,7 @@ private:
 
     Source direction, sync, speed, shape, focus, spiral, stereo, mix;
     std::array<std::array<State, filters>, 2> states{};
-    std::array<std::vector<float>, 2> echo;
+    std::array<std::vector<float>, 2> trail;   // the spiral's echo
     std::array<int, 2> echoAt{};
     devices::BeatClock clock;
     devices::Smoother mixGlide, spiralGlide;
