@@ -10,6 +10,7 @@
 #include "LiveDenoise.h"
 #include "LooperState.h"
 #include "HardwareIO.h"
+#include "devices/DeviceText.h"
 #include "PluginRuntime.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -107,6 +108,8 @@ inline constexpr const char *key = "key", *scale = "scale", *speed = "speed", *m
 // INTEL-01: the project scale's pitch classes (bit 0 is C), set by the app when the scale changes, for effects that can
 // follow it (Pitch Correct's Project source). 0 while the project has no scale.
 inline std::atomic<std::uint16_t> projectScaleClasses{0};
+// The project scale's root as a pitch class (0 is C), for devices that build from it; 0 while there is no scale.
+inline std::atomic<std::uint8_t> projectScaleRoot{0};
 namespace crusher {
 inline constexpr const char *bits = "bits", *reduction = "reduction", *mix = "mix";
 }
@@ -281,6 +284,8 @@ public:
 
     const juce::String getName() const override { return info.name; }
     const Info& effectInfo() const noexcept { return info; }
+    // The new devices (src/devices/) describe their controls, and then get the standard panel.
+    virtual const DeviceText* deviceText() const noexcept { return nullptr; }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override {
         // An effect with a sidechain input takes it in stereo, or not at all.
         for (int bus = 1; bus < layouts.inputBuses.size(); ++bus)
@@ -2098,6 +2103,8 @@ private:
 #include "ExternalEffect.h"
 #include "ExternalInstrument.h"
 
+#include "devices/Devices.h"
+
 namespace alien::stock {
 
 // ---- Catalogue and project-file identity -----------------------------------------
@@ -2138,7 +2145,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[32].id) return std::make_unique<LooperEffect>();
     if (id == catalog[33].id) return std::make_unique<VocoderEffect>();
     if (id == catalog[34].id) return std::make_unique<DenoiseEffect>();
-    return {};
+    return createDevice(id);
 }
 
 // How a stock effect is recorded in a project's rack, in the same shape as a hosted plugin.

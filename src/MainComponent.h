@@ -1426,6 +1426,7 @@ private:
             pianoRoll.setProjectScaleContext(d.musicalScale, d.identityScope);
             engine.liveScaleMask.store(alien::music::scaleClasses(d.musicalScale));   // INTEL-01 Play in key
             alien::stock::projectScaleClasses.store(d.musicalScale.defined ? alien::music::scaleClasses(d.musicalScale) : std::uint16_t{0});   // INTEL-01 Pitch Correct
+            alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(d.musicalScale.defined ? d.musicalScale.rootPitchClass : 0));
             devicesView.samples().setProjectScale(d.musicalScale);
             rackView.graphEditor().repaint();
             updateEditorTitle();
@@ -1852,6 +1853,7 @@ private:
         topBar.setTuning(controller.document().tuning);   // MIDI-09
         engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));   // INTEL-01 Play in key
         alien::stock::projectScaleClasses.store(controller.document().musicalScale.defined ? alien::music::scaleClasses(controller.document().musicalScale) : std::uint16_t{0});
+        alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(controller.document().musicalScale.defined ? controller.document().musicalScale.rootPitchClass : 0));
         devicesView.samples().setProjectScale(controller.document().musicalScale);
         if (rollTarget.rack && !controller.channelRack().validChannel(rollTarget.channel)) rollTarget = {};
         if (rollTarget.placement != 0 && controller.placementTrack(rollTarget.placement) < 0) rollTarget = {};   // no region plays it any more
