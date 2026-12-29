@@ -163,6 +163,7 @@ public:
         boards[1].view.setColour(ui::colours::solo);
         boards[2].view.setColour(ui::colours::warning);
         boards[online].view.setColour(ui::colours::text);
+        progressionFolder = file.getSiblingFile("Progressions");
         boards[mine].view.setColour(ui::colours::textDim);
         boards[mine].view.setHeading(locale::tr(locale::Id::progressionMine));
 
@@ -281,7 +282,7 @@ public:
     }
 
     // REQ-44: keeps the row being looked at as a file, and brings a kept one back as the "Mine" row, in this key.
-    juce::File progressionFolder{file.getSiblingFile("Progressions")};
+    juce::File progressionFolder;   // set by the constructor, beside the preferences
     bool saveRow() {
         const int index = chosenOrFirstRow();
         if (index < 0) return false;
