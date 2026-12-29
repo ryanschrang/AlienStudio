@@ -112,10 +112,11 @@ int main() {
             streamed.streamSource = std::make_shared<Disk>(audio, channels, good);
             return alien::groove::extractFromClip(streamed, bpm);
         };
-        const auto inMemory = [&] { alien::SessionAudioClip c; c.sampleRate = rate; c.channels = 1; c.frames = audio.size(); c.left = audio; return alien::groove::extractFromClip(c, bpm); }();
+        const auto inMemory = [&] { alien::SessionAudioClip c; c.sampleRate = rate; c.channels = 1; c.frames = audio.size(); c.left = audio; c.buildWaveform(); return alien::groove::extractFromClip(c, bpm); }();
+        require(inMemory.value.has_value(), "the clip in memory gives a groove: " + inMemory.error.toStdString());
         for (const int channels : {1, 2}) {
             const auto streamed = fromDisk(channels, true);
-            require(streamed.value && inMemory.value, "a streamed clip gives a groove");
+            require(streamed.value.has_value(), "a streamed clip gives a groove: " + streamed.error.toStdString());
             for (std::size_t i = 0; i < 16; ++i)
                 require(streamed.value->groove.grid[i].timingTicks == inMemory.value->groove.grid[i].timingTicks, "the same groove as the clip in memory");
         }
