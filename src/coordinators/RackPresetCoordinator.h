@@ -108,7 +108,7 @@ public:
         if (starting) {
             const auto [stage, rack] = host.pluginRackAddress();
             if (stage != RackStage::track || rack < 0 || rack >= d.trackCount()) return "Show a track in the Plugins workspace to audition on it.";
-            auditionTrack = d.tracks[static_cast<std::size_t>(rack)].id;
+            auditionTrack = d.trackId(TrackRole::session, rack);
             auditionChain.reset();
         }
         const int slot = d.trackSlot(auditionTrack, TrackRole::session);
