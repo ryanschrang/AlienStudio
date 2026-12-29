@@ -222,6 +222,7 @@ static void layout() {
 #include "ApplicationToolbarTests.h"
 #include "DetachableViewTests.h"
 #include "PresetBrowserTests.h"
+#include "PlugStudioViewTests.h"
 #include "SynthSkinTests.h"
 #include "SynthPageSwitchTests.h"
 #include "CropCircleTests.h"
@@ -279,6 +280,7 @@ int main(int argc,char** argv) {
     randomizeScaleEditorChecks();
     applicationToolbarChecks();
     presetBrowserChecks();
+    plugStudioViewChecks();
     synthskin::checks();
     synthskin::pageSwitchChecks();
     synthskin::cropCircleChecks();
