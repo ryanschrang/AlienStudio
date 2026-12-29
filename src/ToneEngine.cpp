@@ -510,7 +510,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     updateMonitorRoute();
     // MIDI-07: the beat live notes are pressed on this block (the transport's, or a free-running one when stopped).
     repeatBlockBeat = playNow ? (modeNow == 2 ? timelineTick / alien::timeline::ticksPerBeat : transportBeat) : repeatFreeBeat;
-    NoteQueue::Event event{};
+    TimedNoteQueue::Event event{};
     const bool panic = notes.panic.exchange(false);
     factoryPresetPreview.beginBlock(panic); samplePreview.beginBlock(panic);
     // Bound work per callback even if the producer keeps publishing.
@@ -3087,7 +3087,7 @@ void ToneEngine::allSoundOff(bool stopRack) noexcept {
 }
 
 void ToneEngine::discardPendingNotes() noexcept {
-    NoteQueue::Event event{};
+    TimedNoteQueue::Event event{};
     for (int n = 0; n < 256 && notes.pop(event); ++n) {}
     notes.panic.store(false);
     for (auto& queue : drumAuditions) {

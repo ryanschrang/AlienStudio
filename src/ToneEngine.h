@@ -262,7 +262,7 @@ public:
             if (slot.instance.load(std::memory_order_acquire) == target.instance && slot.id.load(std::memory_order_acquire) == id) return true;
         return false;
     }
-    NoteQueue notes;
+    TimedNoteQueue notes;
     alien::SamplePreview samplePreview;
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety
     // limiter), measured in the callback with fixed storage; paused while the reference is heard, so it is the mix's. The interface reads it and may ask for a reset.
@@ -364,7 +364,7 @@ public:
         const auto used = alien::music::chordScale(scale);
         return used.rootPitchClass * 16 + static_cast<int>(used.type);
     }
-    NoteQueue chordPads;
+    TimedNoteQueue chordPads;
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};

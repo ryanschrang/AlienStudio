@@ -1479,6 +1479,7 @@ void outputTimingTests() {
     target.sendClock = true;
     engine->tracks[0].setMidiOutput(target);
     engine->midiOutputs[0].setEnabled(true);
+    // The first pulse after the start is one pulse in: 1000 samples at 120 BPM and 48 kHz.
     std::vector<float> left(4096), right(4096);
     float* outputs[]{left.data(), right.data()};
     engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
@@ -1491,7 +1492,7 @@ void outputTimingTests() {
         if (event.bytes[0] == 0xf8) pulses.push_back(event.timestampMs);
     require(pulses.size() >= 4, "clock pulses across the slices");
     for (std::size_t i = 0; i < pulses.size(); ++i)
-        require(closeTo(pulses[i], 10000.0 + static_cast<double>(i) * 1000.0 / 48.0, 0.05),
+        require(closeTo(pulses[i], 10000.0 + static_cast<double>(i + 1) * 1000.0 / 48.0, 0.05),
             "MIDI output is stamped from the callback time plus the sample offset");
     std::cout << "PASS: MIDI output timing across slices\n";
 }
