@@ -3726,7 +3726,9 @@ private:
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
         // PARITY-36: the stems can carry the same compressed copies a Song export offers, made in the same pass.
-        auto* window = new juce::AlertWindow("Export stems", "Each stem is a 48 kHz 24-bit WAV. Compressed copies are made from the same render.",
+        const auto rate = alien::ExportFileSettings::rateName(controller.document().exportSettings.sampleRate);
+        auto* window = new juce::AlertWindow("Export stems", "Each stem is a " + rate + " 24-bit WAV, at the sample rate last chosen in Export song. "
+                                             "Compressed copies are made from the same render.",
                                              juce::MessageBoxIconType::NoIcon, this);
         window->addComboBox("copies", {"WAV only", "WAV + Ogg", "WAV + MP3", "WAV + Ogg + MP3", "WAV + M4A", "WAV + Ogg + M4A",
                                        "WAV + MP3 + M4A", "WAV + Ogg + MP3 + M4A"}, "Deliverables");
@@ -3898,6 +3900,7 @@ private:
         options.consolidate = consolidate.has_value();
         options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
+        if (stems) options.file.sampleRate = controller.document().exportSettings.sampleRate;   // as Export song last chose
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
         if (stems) {   // PARITY-36: only the compressed copies apply to stems
             options.delivery.oggCopy = delivery.oggCopy; options.delivery.mp3Copy = delivery.mp3Copy; options.delivery.aacCopy = delivery.aacCopy;
@@ -3906,8 +3909,8 @@ private:
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
-        // P0-04: a Song file is rendered at its own rate, its plugins prepared at it; stems and the analysis stay at 48 kHz.
-        const double renderRate = stems || analyse ? 48000.0 : static_cast<double>(options.file.sampleRate);
+        // P0-04: Song files and stems are rendered at the chosen rate, their plugins prepared at it; the analysis stays at 48 kHz.
+        const double renderRate = static_cast<double>(options.file.sampleRate);
         auto renderEngine = std::make_shared<ToneEngine>();
         renderEngine->prepare(renderRate);
         // Kept until the export ends: a plugin that fails during the render is reported through it.

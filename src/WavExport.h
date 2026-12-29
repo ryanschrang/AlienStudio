@@ -243,15 +243,17 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
 // Hardware devices only run on the audio device, so an offline render through an active one would be missing its
 // sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
 // before the Master, and some renders leave it out), as text for the user; empty when nothing does.
-// PARITY-36: the compressed copies of each finished stem WAV, written beside it in the stem folder (48 kHz stereo, no tags).
+// PARITY-36: the compressed copies of each finished stem WAV, written beside it in the stem folder (stereo, the stem's rate, no tags).
 inline bool stemCopies(const std::vector<juce::File>& stems, const SongExportDelivery& delivery, const std::atomic<bool>& cancelled, juce::String& error) {
     for (const auto& stem : stems) {
         if (cancelled.load()) { error = "Stem export cancelled; no folder published."; return false; }
+        auto input = stem.createInputStream();
+        std::unique_ptr<juce::AudioFormatReader> reader(input ? juce::WavAudioFormat().createReaderFor(input.release(), true) : nullptr);
+        if (!reader) { error = "Could not read a stem to copy it."; return false; }
+        const int rate = static_cast<int>(reader->sampleRate);
         if (delivery.oggCopy) {
-            auto input = stem.createInputStream();
-            std::unique_ptr<juce::AudioFormatReader> reader(input ? juce::WavAudioFormat().createReaderFor(input.release(), true) : nullptr);
-            auto ogg = openOggExportWriter(stem.withFileExtension(".ogg"), static_cast<int>(reader ? reader->sampleRate : 48000), 2, SongExportDelivery{});
-            if (!reader || !ogg) { error = "Could not create an Ogg copy of a stem."; return false; }
+            auto ogg = openOggExportWriter(stem.withFileExtension(".ogg"), rate, 2, SongExportDelivery{});
+            if (!ogg) { error = "Could not create an Ogg copy of a stem."; return false; }
             juce::AudioBuffer<float> block(2, 16384);
             for (juce::int64 at = 0; at < reader->lengthInSamples; at += block.getNumSamples()) {
                 const int n = static_cast<int>(std::min<juce::int64>(block.getNumSamples(), reader->lengthInSamples - at));
@@ -261,7 +263,7 @@ inline bool stemCopies(const std::vector<juce::File>& stems, const SongExportDel
             }
         }
         const auto encode = [&](const char* extension, external_export::Codec codec) {
-            return external_export::encode(delivery.ffmpeg, stem, juce::File{}, stem.withFileExtension(extension), codec, 48000, 2, 1.0,
+            return external_export::encode(delivery.ffmpeg, stem, juce::File{}, stem.withFileExtension(extension), codec, rate, 2, 1.0,
                                            cancelled, error, delivery.mp3Kbps, delivery.mp3Vbr);
         };
         if ((delivery.mp3Copy && !encode(".mp3", external_export::Codec::mp3)) || (delivery.aacCopy && !encode(".m4a", external_export::Codec::aac))) return false;
@@ -357,8 +359,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     const auto cancelMessage = options.stems ? "Stem export cancelled; no folder published."
         : batch ? "Export cancelled. No folder was published." : "Export cancelled; existing file unchanged.";
-    // P0-04: the Song file is rendered at its own rate (the engine and its plugins run at it); stems and freezes stay 48 kHz.
-    const double exportRate = capture ? 48000.0 : static_cast<double>(options.file.sampleRate);
+    // P0-04: the Song file and the stems are rendered at the chosen rate (the engine and its plugins run at it); freezes stay 48 kHz.
+    const double exportRate = freezing ? 48000.0 : static_cast<double>(options.file.sampleRate);
     if(options.freezeTrack < -1 || options.freezeTrack>=project.trackCount() || (freezing && options.stems)
         || (freezing && project.trackSettings[static_cast<std::size_t>(options.freezeTrack)].frozen())) {
         error="Invalid freeze target.";return false;
@@ -563,7 +565,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         auto add = [&](int bus, const juce::String& name) {
             // A pattern of the user's own can give two stems one name: the later one is numbered.
             const auto file = folder->staging.getChildFile(name).getNonexistentSibling();
-            auto output = openExportWriter(file);
+            auto output = openExportWriter(file, ExportFileSettings{ExportFormat::wav, 24, false, options.file.sampleRate});
             if (!output) return false;
             stemBuses.push_back(bus); stemWriters.push_back(std::move(output)); stemFiles.push_back(file); return true;
         };
@@ -784,7 +786,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         stemWriters.clear();
         if (batch && !stemCopies(stemFiles, delivery, cancelled, error)) return false;
         if (!folder->staging.getChildFile("README.txt").replaceWithText(
-            "Alien Studio stems: 48 kHz, 24-bit stereo. All files share the same start and length.\n"
+            "Alien Studio stems: " + ExportFileSettings::rateName(options.file.sampleRate)
+            + ", 24-bit stereo. All files share the same start and length.\n"
             + juce::String(batch ? "Each stem also has the compressed copies you chose (.ogg, .mp3, .m4a), made from the same render.\n" : "") +
             "Track files include track FX, faders, pan and volume/pan automation. Returns are separate files.\n"
             "Group buses are separate files (\"Bus N - name\") after their FX and fader. A track marked \"(into name)\" goes to that bus,\n"
