@@ -9,6 +9,6 @@ files: tests/ReferenceProjectRegressionTests.cpp, CMakeLists.txt, docs/changes/Q
 format-bump: none
 depends-on: none
 blocked-by: none
-next: Windows CI on the pull request
-updated: 2026-12-29T13:00:00Z
+next: Windows CI (Debug and Release) on the pull request
+updated: 2026-12-29T23:30:00Z
 notes: tests only; product bugs found are reported, not fixed here

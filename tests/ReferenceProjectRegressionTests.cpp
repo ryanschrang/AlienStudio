@@ -3,8 +3,11 @@
 //   - its WAV export is compared with a stored audio fingerprint,
 //   - the same song played block by block on the live engine must give the exported samples,
 //   - saving and reopening it repeatedly must change neither the file nor the audio,
-//   - looping it must repeat the same audio and stop to silence: about ten minutes of audio in an optimised
-//     build, three in a Debug one (pull-request CI), to stay inside the time limit.
+//   - looping it must repeat the same audio and stop to silence.
+// An optimised build (Release CI: main, and pull requests labelled "release") does all of it: three device
+// block patterns, ten save cycles, ten minutes of looped audio. A Debug build (every pull request) checks all
+// three fingerprints and live playback in one pattern, and saves and loops only the project with recorded
+// audio, briefly, because the whole Debug suite runs close to its CI step's time limit.
 // RepresentativeProjectTests checks only that the fixtures parse; nothing here replaces that.
 //
 // `--print <examples>` prints the fingerprints, to update the tables after an intended change of sound.
@@ -16,7 +19,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
-#include <string_view>
 #include <string_view>
 #include <vector>
 
@@ -30,6 +32,11 @@ static void pump(int ms = 10) { juce::MessageManager::getInstance()->runDispatch
 namespace {
 constexpr double sampleRate = 48000.0;
 constexpr int barFrames120 = 96000;   // one 4/4 bar at 120 BPM
+#if defined(NDEBUG)
+constexpr bool fullRun = true;
+#else
+constexpr bool fullRun = false;
+#endif
 
 struct Audio {
     std::vector<float> left, right;
@@ -237,7 +244,9 @@ void checkFingerprint(const Reference& reference, const Audio& audio) {
 // --- The checks --------------------------------------------------------------------------------------------
 void offlineMatchesLive(Session& session, const juce::String& name, const Audio& exported) {
     // The sizes a shared-mode device, a small ASIO buffer and a driver with uneven blocks would ask for.
-    for (const auto& blocks : {std::vector<int>{512}, std::vector<int>{64}, std::vector<int>{441, 480, 128, 511}}) {
+    std::vector<std::vector<int>> patterns{{441, 480, 128, 511}};
+    if (fullRun) patterns.insert(patterns.end(), {{512}, {64}});
+    for (const auto& blocks : patterns) {
         session.engine->prepare(sampleRate);
         startSong(session, false);
         const auto live = play(*session.engine, exported.frames(), blocks);
@@ -254,7 +263,7 @@ void repeatedSaveAndLoad(const juce::File& fixture, const juce::File& work, cons
     require(fixture.getParentDirectory().copyDirectoryTo(folder), "copy the fixture");
     const auto file = folder.getChildFile(fixture.getFileName());
     juce::String firstSave;
-    constexpr int cycles = 10;
+    constexpr int cycles = fullRun ? 10 : 2;
     auto session = std::make_unique<Session>();   // one app instance, saving and reopening again and again
     session->open(file);
     for (int cycle = 0; cycle < cycles; ++cycle) {
@@ -264,7 +273,7 @@ void repeatedSaveAndLoad(const juce::File& fixture, const juce::File& work, cons
         require(text == firstSave, name + ": save number " + juce::String(cycle + 1) + " writes the same file as the first");
         session->open(file);
     }
-    require(worstDifference(exportSong(*session), original) == 0.0, name + " sounds the same after ten saves and reopens");
+    require(worstDifference(exportSong(*session), original) == 0.0, name + " sounds the same after repeated saves and reopens");
 
     // Save portable, lose the original folder, and open the copy.
     const auto portable = work.getChildFile("portable-" + fixture.getFileNameWithoutExtension());
@@ -282,13 +291,9 @@ void repeatedSaveAndLoad(const juce::File& fixture, const juce::File& work, cons
 // pass also carries the previous one's releases, so passes are compared with the second. A stuck note, a voice
 // that is never freed or a position that drifts makes a later pass differ.
 void longPlayback(Session& session, const juce::String& name, const Audio& exported) {
-#if defined(NDEBUG)
-    constexpr double seconds = 600.0;
-#else
-    constexpr double seconds = 180.0;
-#endif
     const auto length = exported.frames();
-    const auto passes = static_cast<int>(std::ceil(seconds * sampleRate / static_cast<double>(length)));
+    // Three passes are the fewest that compare a later pass with the second.
+    const auto passes = fullRun ? static_cast<int>(std::ceil(600.0 * sampleRate / static_cast<double>(length))) : 3;
     session.engine->prepare(sampleRate);
     startSong(session, true);
     const auto first = play(*session.engine, length, {512});
@@ -335,6 +340,7 @@ int main(int argc, char** argv) {
         std::cout << "PASS: " << name << " matches its fingerprint\n";
         offlineMatchesLive(session, name, exported);
         std::cout << "PASS: " << name << " plays live as it exports\n";
+        if (!fullRun && !name.startsWith("recording")) continue;
         repeatedSaveAndLoad(fixture, work, name, exported);
         std::cout << "PASS: " << name << " survives repeated save and load\n";
         longPlayback(session, name, exported);
