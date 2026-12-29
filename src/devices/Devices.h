@@ -6,6 +6,17 @@
 // (never reorder: catalog[n] is used by index), and return it below. A device with a deviceText() needs no editor of
 // its own.
 
+#include "LeyLines.h"
+#include "Vortex.h"
+#include "Premonition.h"
+#include "Doppelganger.h"
+
 namespace alien::stock {
-inline std::unique_ptr<Effect> createDevice(const juce::String&) { return {}; }
+inline std::unique_ptr<Effect> createDevice(const juce::String& id) {
+    if (id == catalog[35].id) return std::make_unique<LeyLinesEffect>();
+    if (id == catalog[36].id) return std::make_unique<VortexEffect>();
+    if (id == catalog[37].id) return std::make_unique<PremonitionEffect>();
+    if (id == catalog[38].id) return std::make_unique<DoppelgangerEffect>();
+    return {};
+}
 } // namespace alien::stock
