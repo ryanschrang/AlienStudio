@@ -20,10 +20,15 @@ inline constexpr Value premonitionBreath[]{{"length", 2}, {"duck", 0.5f}, {"mix"
 inline constexpr Value premonitionSnare[]{{"length", 1}, {"swell", 0.9f}, {"duck", 0}, {"mix", 0.45f}};
 inline constexpr Value premonitionTides[]{{"length", 4}, {"feedback", 0.4f}, {"swell", 0.3f}, {"tone", 0.6f}};
 inline constexpr Value premonitionStar[]{{"length", 3}, {"octave", 0.6f}, {"mix", 0.4f}};
+// voice: 0 off, then -8 to +8 scale steps, so 9 is no step
+inline constexpr Value doppelTwin[]{{"voice1", 11}, {"mix", 0.4f}};
+inline constexpr Value doppelChoir[]{{"voice1", 11}, {"voice2", 13}, {"voice3", 2}, {"spread", 1}, {"drift", 0.35f}, {"mix", 0.5f}};
+inline constexpr Value doppelUnder[]{{"voice1", 2}, {"voice2", 5}, {"tone", 0.25f}, {"spread", 0.3f}};
+inline constexpr Value doppelFlicker[]{{"voice1", 11}, {"voice2", 9}, {"drift", 0.9f}, {"lag", 0.8f}, {"glide", 90}};
 } // namespace device
 
 using DL = locale::Id;
-inline constexpr std::array<Preset, 12> devicePresets{{
+inline constexpr std::array<Preset, 16> devicePresets{{
     {"leylines", "harp-behind-the-drums", DL::leyHarp, DL::leyHarpTip, device::leyHarp},
     {"leylines", "temple-floor", DL::leyTemple, DL::leyTempleTip, device::leyTemple},
     {"leylines", "fifth-gate", DL::leyFifth, DL::leyFifthTip, device::leyFifth},
@@ -36,5 +41,9 @@ inline constexpr std::array<Preset, 12> devicePresets{{
     {"premonition", "snare-omen", DL::premonitionSnare, DL::premonitionSnareTip, device::premonitionSnare},
     {"premonition", "tides", DL::premonitionTides, DL::premonitionTidesTip, device::premonitionTides},
     {"premonition", "star-echo", DL::premonitionStar, DL::premonitionStarTip, device::premonitionStar},
+    {"doppelganger", "twin-from-elsewhere", DL::doppelTwin, DL::doppelTwinTip, device::doppelTwin},
+    {"doppelganger", "ghost-choir", DL::doppelChoir, DL::doppelChoirTip, device::doppelChoir},
+    {"doppelganger", "under-the-floor", DL::doppelUnder, DL::doppelUnderTip, device::doppelUnder},
+    {"doppelganger", "flicker", DL::doppelFlicker, DL::doppelFlickerTip, device::doppelFlicker},
 }};
 } // namespace alien::stock_presets
