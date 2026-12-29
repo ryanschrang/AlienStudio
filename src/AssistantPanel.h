@@ -286,7 +286,10 @@ public:
     bool saveRow() {
         const int index = chosenOrFirstRow();
         if (index < 0) return false;
-        const auto made = music::saveProgression(progressionFolder, boards[static_cast<std::size_t>(index)].chords, request.song.scale);
+        // The key the row was made in: with no project key set that is the one the ideas worked out.
+        const auto key = music::ideaKey(request.song);
+        const ProjectMusicalScale in{true, key.tonic, key.degrees[2] == 3 ? ScaleType::naturalMinor : ScaleType::major};
+        const auto made = music::saveProgression(progressionFolder, boards[static_cast<std::size_t>(index)].chords, in);
         say(made == juce::File() ? locale::tr(locale::Id::progressionNotSaved)
                                  : locale::tr(locale::Id::progressionSaved) + " " + made.getFileNameWithoutExtension());
         return made != juce::File();

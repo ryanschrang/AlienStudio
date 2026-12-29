@@ -467,6 +467,26 @@ int main() {
         require(out.sessionPlaylists.size() == 2 && out.clips[0][1].link != 0 && out.sessionPlaylists[1].column[2].link == out.clips[0][1].link,
                 "the playlist clip stays shared with the cell");
     }
+    // A parked audio clip is merged like any other: a new take on one side, a tempo change on the other.
+    {
+        SessionProjectData data, out; juce::String error;
+        require(parseSessionProject(base, data, error), "load: " + error);
+        SessionPlaylistData active{1, "A", true, {}}, parked{1, "B", false, std::vector<SessionProjectClip>(data.clips.size())};
+        parked.column[0].audioFilePath = "C:/songs/take1.wav"; parked.column[0].link = 501;
+        parked.column[0].audioLoop = true; parked.column[0].audioPitch = {3, -20};
+        data.sessionPlaylists = {active, parked};
+        const auto from = serializeSessionProject(data);
+        require(parseSessionProject(save(open(from)), out, error), "open and save parked audio: " + error);
+        const auto& kept = out.sessionPlaylists[1].column[0];
+        require(kept.audioFilePath == "C:/songs/take1.wav" && kept.audioLoop && kept.audioPitch == parked.column[0].audioPitch,
+                "an open project saves a parked clip's file, loop and pitch again");
+        data.sessionPlaylists[1].column[0].audioFilePath = "C:/songs/take2.wav";
+        const auto mine = serializeSessionProject(data);
+        data.sessionPlaylists[1].column[0].audioFilePath = "C:/songs/take1.wav"; data.bpm = 97;
+        const auto result = merge(from, mine, serializeSessionProject(data));
+        require(result.ok && parseSessionProject(result.project, out, error), "merge parked audio: " + result.error + error);
+        require(out.bpm == 97 && out.sessionPlaylists.size() == 2 && out.sessionPlaylists[1].column[0].audioFilePath == "C:/songs/take2.wav", "both changes arrive");
+    }
     // Song regions keep the order the open project lists them in, so a comparison afterwards shows only real changes.
     {
         auto mine = open(base);

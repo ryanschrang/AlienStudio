@@ -94,7 +94,7 @@ inline ChangeSet between(const ProjectDocument& a, const ProjectDocument& b) {
             if (!samePlaylists || !x.column[s]) continue;
             const auto cx = a.contentOf(x.column[s]), cy = b.contentOf(y.column[s]);
             const auto* ix = a.library.clip(x.column[s]); const auto* iy = b.library.clip(y.column[s]);
-            samePlaylists = cx.pattern == cy.pattern && cx.audioLoop == cy.audioLoop && ix != nullptr && iy != nullptr
+            samePlaylists = cx.pattern == cy.pattern && cx.audio == cy.audio && cx.audioLoop == cy.audioLoop && cx.audioPitch == cy.audioPitch && ix != nullptr && iy != nullptr
                 && ix->info.follow == iy->info.follow && ix->info.launch == iy->info.launch;
         }
     }
