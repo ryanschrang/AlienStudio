@@ -1225,6 +1225,15 @@ if(BUILD_TESTING)
     target_link_libraries(RepresentativeProjectTests PRIVATE juce::juce_audio_formats)
     add_test(NAME RepresentativeProjectTests COMMAND RepresentativeProjectTests "${CMAKE_CURRENT_SOURCE_DIR}/examples")
     set_tests_properties(RepresentativeProjectTests PROPERTIES TIMEOUT 30)
+    # QA-01: the reference projects opened, exported, played live, saved and reopened, and looped for minutes.
+    add_executable(ReferenceProjectRegressionTests tests/ReferenceProjectRegressionTests.cpp)
+    target_include_directories(ReferenceProjectRegressionTests PRIVATE src)
+    target_compile_definitions(ReferenceProjectRegressionTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(ReferenceProjectRegressionTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics)
+    target_link_options(ReferenceProjectRegressionTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME ReferenceProjectRegressionTests COMMAND ReferenceProjectRegressionTests "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    set_tests_properties(ReferenceProjectRegressionTests PROPERTIES TIMEOUT 600)
 endif()
 
 
@@ -1404,7 +1413,7 @@ if(BUILD_TESTING)
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
-        StockPresetTests TimelineViewTests TrackCapacityTests)
+        StockPresetTests TimelineViewTests TrackCapacityTests ReferenceProjectRegressionTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
             continue()
@@ -1434,7 +1443,7 @@ if(BUILD_TESTING)
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests SandboxAraExportTests RackPluginInstrumentTests RackProjectTests
         ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
-        StockPresetTests TrackCapacityTests)
+        StockPresetTests TrackCapacityTests ReferenceProjectRegressionTests)
     set(ALIEN_SESSION_PROJECT_TESTS
         AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockDevicesTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
@@ -1485,7 +1494,7 @@ if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
-        TimelineViewTests TrackCapacityTests)
+        TimelineViewTests TrackCapacityTests ReferenceProjectRegressionTests)
     set(alien_lane 0)
     set(alien_chained 0)
     foreach(target IN LISTS alien_heavy_tests)
