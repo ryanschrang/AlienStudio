@@ -690,6 +690,8 @@ enum class Id {
     // The standard panel of the new stock devices (src/devices/DeviceEditor.h)
     // REQ-40 chord pads (src/ChordPadsPanel.h)
     menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
+    // REQ-42 backing track and hints (src/AssistantPanel.h)
+    backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
     count
 };
 
@@ -1332,6 +1334,12 @@ inline constexpr Wording wordings[] = {
     {Id::chordPadsStrum, "Strum", "Rasgueo"},
     {Id::chordPadsHumanize, "Humanize", "Humanizar"},
     {Id::chordPadsHint, "Click a pad or press 1 to 7. Record a clip to keep what you play.", "Haz clic en un pad o pulsa 1 a 7. Graba un clip para conservar lo que tocas."},
+    {Id::backingButton, "Add backing track", "Añadir acompañamiento"},
+    {Id::backingTip, "Puts this row on the chord track with drums, bass and keys on new tracks. One Undo removes it all.", "Pone esta fila en la pista de acordes con batería, bajo y teclas en pistas nuevas. Un solo Deshacer lo quita todo."},
+    {Id::backingDone, "Added the chords with drums, bass and keys. Press Play to hear them.", "Añadidos los acordes con batería, bajo y teclas. Pulsa Reproducir para oírlos."},
+    {Id::ideaSafeTip, "Safe: plain chords that belong to the key.", "Seguro: acordes sencillos propios de la tonalidad."},
+    {Id::ideaColourTip, "Colour: richer chords of the key, such as 7ths.", "Color: acordes más ricos de la tonalidad, como las séptimas."},
+    {Id::ideaBoldTip, "Bold: at least one chord borrowed from outside the key.", "Atrevido: al menos un acorde de fuera de la tonalidad."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

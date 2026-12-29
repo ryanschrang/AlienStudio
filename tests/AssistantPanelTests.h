@@ -98,6 +98,18 @@ static void assistantPanelTests() {
     require(c.timeline().chords.size() == 4 && text("Assistant status").contains("replacing 4 chords"), "chords in the way are replaced");
     c.undo(); c.undo(); require(c.timeline().chords.empty(), "Undo takes them away again");
 
+    // REQ-42: one button writes the chords with drums, bass and keys, as one Undo step.
+    const int tracksBefore = c.document().trackCount();
+    click(button("Add backing track"));
+    pump(200);   // a drum kit's sounds are read off the message thread
+    require(c.timeline().chords.size() == 4 && c.document().trackCount() == tracksBefore + 3 && c.undoLabel() == "Add backing track",
+            "chords and three new tracks");
+    int written = 0;
+    for (const auto& region : c.timeline().regions) written += region.row >= tracksBefore;
+    require(written >= 3, "each player wrote a part");
+    c.undo();
+    require(c.timeline().chords.empty() && c.document().trackCount() == tracksBefore, "one Undo removes it all");
+
     // The online assistant, once set up.
     click(button("Assistant settings")); click(button("Assistant enabled"));
     auto* key = dynamic_cast<juce::TextEditor*>(child("Assistant API key"));
