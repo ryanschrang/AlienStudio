@@ -19,7 +19,7 @@ public:
         setName("Stock preset list");
         addAndMakeVisible(title);
         title.setText(locale::tr(locale::Id::fxpTitle).replace("%1", effectName), juce::dontSendNotification);
-        title.setFont(ui::font(13));
+        title.setFont(ui::font(ui::type::body));
         for (std::size_t i = 0; i < presets.size(); ++i) {
             auto* button = buttons.add(std::make_unique<juce::TextButton>());
             addAndMakeVisible(button);
@@ -28,7 +28,7 @@ public:
             button->onClick = [this, i] { choose(static_cast<int>(i)); };
         }
         addAndMakeVisible(status);
-        status.setFont(ui::font(11));
+        status.setFont(ui::font(ui::type::caption));
         refresh();
         setSize(width, 22 + 8 + rowHeight * static_cast<int>(presets.size()) + 36 + 16);
     }
