@@ -3090,8 +3090,9 @@ void ToneEngine::discardPendingNotes() noexcept {
     TimedNoteQueue::Event event{};
     for (int n = 0; n < 256 && notes.pop(event); ++n) {}
     notes.panic.store(false);
+    NoteQueue::Event hit{};
     for (auto& queue : drumAuditions) {
-        for (int n = 0; n < 256 && queue.pop(event); ++n) {}
+        for (int n = 0; n < 256 && queue.pop(hit); ++n) {}
         queue.panic.store(false);
     }
 }
