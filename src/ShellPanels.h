@@ -102,7 +102,7 @@ public:
         projectStatus.setText("Unsaved session", juce::dontSendNotification);
         addAndMakeVisible(chordReadout);
         chordReadout.setName("Chord readout");
-        chordReadout.setFont(ui::font(13.0f));
+        chordReadout.setFont(ui::font(ui::type::body));
         chordReadout.setColour(juce::Label::textColourId, col::accent);
         chordReadout.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(engineStatus);
