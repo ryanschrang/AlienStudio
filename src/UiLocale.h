@@ -696,6 +696,7 @@ enum class Id {
     moodDark, moodUplifting, styleAny, styleLabel, circleButton, circleTip, dragMidi, dragMidiTip,
     chordReadoutLabel, chordReadoutTip,
     progressionMine, progressionMenu, progressionMenuTip, progressionSave, progressionFolderOpen, progressionSaved, progressionNotSaved, progressionUnreadable,
+    rollHarmonize, rollHarmonized, rollHarmonizeNothing,
     count
 };
 
@@ -1362,6 +1363,9 @@ inline constexpr Wording wordings[] = {
     {Id::progressionSaved, "Saved:", "Guardada:"},
     {Id::progressionNotSaved, "The progression could not be saved.", "No se pudo guardar la progresión."},
     {Id::progressionUnreadable, "That file is not a progression this version can read.", "Ese archivo no es una progresión que esta versión pueda leer."},
+    {Id::rollHarmonize, "Add chords under the selected notes", "Añadir acordes bajo las notas seleccionadas"},
+    {Id::rollHarmonized, "Added one chord for each bar of the melody.", "Se añadió un acorde por cada compás de la melodía."},
+    {Id::rollHarmonizeNothing, "No changes: the chords do not fit in this clip.", "Sin cambios: los acordes no caben en este clip."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

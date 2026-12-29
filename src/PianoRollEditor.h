@@ -17,6 +17,7 @@
 #include "SongChord.h"
 #include "MusicalContext.h"
 #include "ChordName.h"
+#include "PianoRollHarmonize.h"
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollSeedMelody.h"
@@ -802,6 +803,20 @@ public:
                     : "No changes: the selected pitches are unchanged.";
             updateSelection();
         }
+    }
+    // REQ-45: Edit menu; chords in the project key under the selected melody. One history entry.
+    void harmonizeSelectedNotes() {
+        if (locked || selection.count == 0) return;
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = harmonizeSelection(pattern, selection, projectMusicalScale);
+        if (result.changed()) {
+            selection = result.selection;
+            changed();
+        }
+        endEdit();
+        statusMessage = tr(result.changed() ? TextId::rollHarmonized : TextId::rollHarmonizeNothing);
+        if (!result.changed()) updateSelection();
     }
     // MIDI-08 part 2: Edit menu; the selected notes drop their recorded MPE expression. One history entry.
     bool canClearExpression() const noexcept { return selection.count != 0 && anyExpression(pattern, selection); }
@@ -2404,6 +2419,7 @@ public:
         add(11, tr(TextId::rollTransposeDownAScaleStep) + " (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, tr(TextId::rollSplitSelectedNotesAtCursor), "", selection.count != 0);
+        add(13, tr(TextId::rollHarmonize), "", selection.count != 0 && !locked);
         const bool canEditPerformance = selection.count != 0 && !locked;
         add(slideAction, tr(TextId::rollToggleSlideNotes), "", canEditPerformance);
         juce::PopupMenu channels;
@@ -2514,6 +2530,7 @@ private:
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action == 12) safe->clearSelectedExpression();
+                else if (action == 13) safe->harmonizeSelectedNotes();
                 else if (safe->chooseLane(action)) return;
                 else if (action >= expressionShapeBase && action < expressionShapeBase + expressionShapeCount)
                     safe->applyExpressionShape(static_cast<ExpressionShape>(action - expressionShapeBase));
