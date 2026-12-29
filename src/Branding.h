@@ -198,7 +198,7 @@ public:
                        juce::Justification::centredLeft, true);
             g.setColour(colours::textFaint);
             g.setFont(monoFont(12.5f));
-            g.drawText("Version " + version + "  |  C++20 / JUCE 8", body.removeFromTop(22),
+            g.drawText("Version " + version + "  |  C++20 / JUCE 9", body.removeFromTop(22),
                        juce::Justification::centredLeft, true);
 
             auto footer = text.removeFromBottom(36);

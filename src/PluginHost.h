@@ -806,7 +806,7 @@ public:
         auto window=tabbed?nullptr:std::make_unique<EditorWindow>(processor->getName());
         juce::AudioProcessorEditor* editor=nullptr; fault::Fault fault;
         const bool created=fault::guarded([&]{
-            editor=processor->createEditorIfNeeded();
+            editor=processor->createEditorAndMakeActive();
             if (editor==nullptr) editor=new juce::GenericAudioProcessorEditor(*processor);
         },fault);
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
@@ -1032,15 +1032,12 @@ public:
             }
 #endif
             if (auto* hosted = dynamic_cast<juce::AudioPluginInstance*>(processor)) {
-                struct Reader final : juce::ExtensionsVisitor {
-                    juce::MemoryBlock preset;
-                    void visitVST3Client(const VST3Client& client) override { preset = client.getPreset(); }
-                } reader;
-                hosted->getExtensions(reader);
-                if (reader.preset.getSize() < 48) return;
+                const auto* vst3 = hosted->getVST3Client();
+                auto data = vst3 != nullptr ? vst3->getPreset() : juce::MemoryBlock{};
+                if (data.getSize() < 48) return;
                 format = "VST3";
-                id = juce::String::fromUTF8(static_cast<const char*>(reader.preset.getData()) + 8, 32);
-                preset = std::move(reader.preset);
+                id = juce::String::fromUTF8(static_cast<const char*>(data.getData()) + 8, 32);
+                preset = std::move(data);
                 described = true;
             }
         }, fault);

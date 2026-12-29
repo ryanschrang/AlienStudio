@@ -2,7 +2,7 @@
 
 Status: living competitive parity backlog. Parent context: [COMPETITIVE_AUDIT.md](COMPETITIVE_AUDIT.md) (2026-12-06 snapshot), [P0_IMPLEMENTATION_SPEC.md](P0_IMPLEMENTATION_SPEC.md), [ROADMAP.md](ROADMAP.md), and [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md).
 
-Alien Studio's mission is to become a capable, completely free and open-source DAW for aspiring music producers—combining FL Studio-style pattern immediacy and Ableton Live-style clip launching/editing in an original C++20/JUCE 8 application with zero subscriptions or paywalls, and without copying proprietary code, artwork, branding, or protected assets.
+Alien Studio's mission is to become a capable, completely free and open-source DAW for aspiring music producers—combining FL Studio-style pattern immediacy and Ableton Live-style clip launching/editing in an original C++20/JUCE 9 application with zero subscriptions or paywalls, and without copying proprietary code, artwork, branding, or protected assets.
 
 This audit catalogs **only** the workflows, capabilities, UX behaviors, and edge cases present in FL Studio and/or Ableton Live that are still missing or incomplete in Alien Studio as of `main` (`6ac9665`), ordered from **highest priority / highest impact per effort** down to specialized frontier work so multiple contributors can pick up parallel PRs without stepping on each other.
 

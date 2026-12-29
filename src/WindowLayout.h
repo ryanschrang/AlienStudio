@@ -117,9 +117,16 @@ inline juce::Rectangle<int> fittedBounds(juce::DocumentWindow& window, const Win
 inline void apply(juce::DocumentWindow& window, const WindowState& state, Limits limits,
                   const std::vector<juce::Rectangle<int>>& screens) {
     window.setFullScreen(false); window.setMinimised(false);
+    const auto place = [&](juce::Rectangle<int> bounds) {
+        window.setResizeLimits(juce::jmin(limits.minWidth, bounds.getWidth()), juce::jmin(limits.minHeight, bounds.getHeight()), limits.maxWidth, limits.maxHeight);
+        window.setBounds(bounds);
+    };
     const auto bounds = fittedBounds(window, state, limits, screens);
-    window.setResizeLimits(juce::jmin(limits.minWidth, bounds.getWidth()), juce::jmin(limits.minHeight, bounds.getHeight()), limits.maxWidth, limits.maxHeight);
-    window.setBounds(bounds);
+    place(bounds);
+    // The frame was measured at the scale of the screen the window came from. On a
+    // screen with another scale it is a different size, so fit once more.
+    const auto settled = fittedBounds(window, {bounds, survivingArea(bounds, screens), state.maximized}, limits, screens);
+    if (settled != bounds) place(settled);
     // JUCE records its native unmaximize bounds only while a window is showing.
     // Hidden startup windows apply maximization immediately after being shown.
     if (window.isShowing()) window.setFullScreen(state.maximized);

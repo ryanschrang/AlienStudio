@@ -3563,7 +3563,8 @@ private:
             auto ask = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
                 .withTitle("Add the stems to the Song?")
                 .withMessage("Create four tracks (Drums, Bass, Other, Vocals) with the stems of the selected range, starting where the range does?")
-                .withAssociatedComponent(this).withButton("At the selected range").withButton("Not now");
+                .withAssociatedComponent(this).withButton("At the selected range", 1)
+                .withButton(juce::MessageBoxButtonOptions("Not now", 0).withRole(juce::MessageBoxButtonRole::cancel));
             juce::Component::SafePointer<MainComponent> safeRange(this);
             juce::AlertWindow::showAsync(ask, [safeRange, stems, tick = range->tick](int result) {
                 if (safeRange && result == 1) safeRange->addStemsToSong(stems, alien::stem_import::atTick(tick));
@@ -3584,8 +3585,8 @@ private:
             .withMessage(juce::String("Create four tracks (Drums, Bass, Other, Vocals) with every stem starting at the same place?")
                 + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip; \"Replace the original clip\" does the same but takes that clip off the Song (Undo puts it back)." : ""))
             .withAssociatedComponent(this);
-        for (const auto& choice : choices) options = options.withButton(choice.first);
-        options = options.withButton("Not now");
+        for (std::size_t i = 0; i < choices.size(); ++i) options = options.withButton(choices[i].first, static_cast<int>(i) + 1);
+        options = options.withButton(juce::MessageBoxButtonOptions("Not now", 0).withRole(juce::MessageBoxButtonRole::cancel));
         juce::Component::SafePointer<MainComponent> safe(this);
         juce::AlertWindow::showAsync(options, [safe, stems, choices](int result) {
             // Buttons are numbered 1, 2, ... in order, except that the last one ("Not now") returns 0.

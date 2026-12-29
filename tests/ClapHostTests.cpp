@@ -239,10 +239,10 @@ int main(int argc, char** argv) {
             auto synth = format->createInstanceFromDescription(synthDescription, 48000.0, 256, why);
             check(synth != nullptr && synth->hasEditor(), "an instrument with a floating window has an editor");
             auto effect = format->createInstanceFromDescription(description, 48000.0, 256, why);
-            check(effect != nullptr && !effect->hasEditor() && effect->createEditor() == nullptr, "an effect without a GUI has none");
+            check(effect != nullptr && !effect->hasEditor() && effect->createEditorAndMakeActive() == nullptr, "an effect without a GUI has none");
             check(base(0) == created0, "nothing is created until the editor opens");
             if (synth != nullptr) {
-                std::unique_ptr<juce::AudioProcessorEditor> editor(synth->createEditor());
+                std::unique_ptr<juce::AudioProcessorEditor> editor(synth->createEditorAndMakeActive());
                 check(editor != nullptr && base(0) == created0 + 1 && base(1) == shown0 + 1 && base(4) == 1, "opening the editor creates and shows the plug-in's window");
                 if (editor != nullptr) {
                     auto* button = [&]() -> juce::TextButton* {
@@ -263,12 +263,12 @@ int main(int argc, char** argv) {
                 editor.reset();
                 check(base(3) == destroyed0 + 1 && base(4) == 0, "closing the editor destroys the plug-in's window");
                 {   // The host opens editors this way; a closed one must be forgotten, or the window cannot open again.
-                    std::unique_ptr<juce::AudioProcessorEditor> viaHost(synth->createEditorIfNeeded());
+                    std::unique_ptr<juce::AudioProcessorEditor> viaHost(synth->createEditorAndMakeActive());
                     viaHost.reset();
                     check(synth->getActiveEditor() == nullptr, "a closed editor is forgotten by its plug-in, so its window can open again");
                 }
                 // A window left open is destroyed before the plug-in is.
-                editor.reset(synth->createEditor());
+                editor.reset(synth->createEditorAndMakeActive());
                 const int destroyed1 = base(3);
                 editor.reset();
                 synth.reset();
@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
         check(plugin != nullptr && plugin->hasEditor(), "a plug-in with an embedded GUI has an editor: " + why);
         if (value != nullptr && window != nullptr && request != nullptr && plugin != nullptr) {
             const auto pump = [](int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
-            std::unique_ptr<juce::AudioProcessorEditor> editor(plugin->createEditor());
+            std::unique_ptr<juce::AudioProcessorEditor> editor(plugin->createEditorAndMakeActive());
             check(editor != nullptr && value(0) == 1 && value(6) == 1, "opening the editor creates the GUI");
             if (editor != nullptr) {
                 check(value(1) == 0, "it is not parented before the editor is on screen");

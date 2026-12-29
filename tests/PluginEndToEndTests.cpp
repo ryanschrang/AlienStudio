@@ -243,14 +243,10 @@ static void commandLine(Fixture& f) {
 }
 
 // Plugin presets (T1-10): a .vstpreset saved from the real plugin is found and loaded back into it by the host.
-struct PresetSaver final : juce::ExtensionsVisitor {
-    void visitVST3Client(const VST3Client& client) override { data = client.getPreset(); }
-    juce::MemoryBlock data;
-};
 static juce::MemoryBlock presetOf(juce::AudioProcessor& plugin) {
-    PresetSaver saver;
-    if (auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin)) instance->getExtensions(saver);
-    return saver.data;
+    auto* instance = dynamic_cast<juce::AudioPluginInstance*>(&plugin);
+    auto* vst3 = instance != nullptr ? instance->getVST3Client() : nullptr;
+    return vst3 != nullptr ? vst3->getPreset() : juce::MemoryBlock{};
 }
 // Runs a few blocks of 0.5 through track 1's rack and returns what came out (parameter changes reach the plugin as it processes).
 static float heard(PluginRuntime& runtime) {

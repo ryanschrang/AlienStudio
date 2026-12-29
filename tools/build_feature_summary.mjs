@@ -9,7 +9,7 @@ const pages = [
       [
         "Snapshot | October 19, 2026",
         [
-          "Windows 11 DAW prototype built with C++20, JUCE 8 and CMake.",
+          "Windows 11 DAW prototype built with C++20, JUCE 9 and CMake.",
           "Baseline: main commit 8fbc9f483fe7. Recording and long offline tempo rendering are merged. This report also describes draft additions in the accompanying feature branch.",
           "Code present, automated coverage and physical-device verification are distinct statuses. This is not a claim of feature parity with established DAWs."
         ]

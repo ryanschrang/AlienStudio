@@ -2509,7 +2509,7 @@ void ProjectController::writeForeignProject(const juce::File& file, SessionProje
         });
         return juce::ThreadPoolJob::jobHasFinished;
     };
-    pool.addJob(job);
+    pool.addJob(std::move(job));
 }
 
 void ProjectController::writeProject(juce::File file, bool portable, std::function<void(bool)> done) {

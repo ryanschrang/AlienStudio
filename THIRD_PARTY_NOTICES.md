@@ -27,8 +27,9 @@ Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not dis
 
 ## JUCE
 
-Alien Studio is built with JUCE 8 (<https://juce.com>), used under the terms of its
+Alien Studio is built with JUCE 9 (<https://juce.com>), used under the terms of its
 license. Check the JUCE license that applies before distributing a build.
+The third-party code that JUCE itself contains, with its versions and licences, is listed in the `JUCE.spdx.json` file of the JUCE source.
 
 ### QuickJS and CHOC
 

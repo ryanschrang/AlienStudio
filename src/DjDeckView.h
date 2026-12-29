@@ -661,7 +661,7 @@ private:
     public:
         EditorWindow(const juce::String& name, juce::AudioProcessor& processor)
             : juce::DocumentWindow(name, ui::colours::surface, juce::DocumentWindow::closeButton) {
-            juce::AudioProcessorEditor* editor = processor.hasEditor() ? processor.createEditorIfNeeded() : nullptr;
+            juce::AudioProcessorEditor* editor = processor.hasEditor() ? processor.createEditorAndMakeActive() : nullptr;
             if (!editor) editor = new juce::GenericAudioProcessorEditor(processor);
             setUsingNativeTitleBar(true);
             setContentOwned(editor, true);
