@@ -828,6 +828,7 @@ public:
     bool applyDrumPadCommand(const drum_pad::Edit& e);
     // Set by the app (command::routeDrumPadEdits) so the edits below run as commands. Returns why not, or nothing.
     std::function<juce::String(const drum_pad::Edit&, const juce::String&)> drumPadCommands;
+    std::function<juce::String(const std::vector<drum_pad::Edit>&, const juce::String&)> drumKitCommands;   // the same, one batch
     // Prepared edits must use the command engine for validation, publication and history.
     juce::String commitDrumPad(const drum_pad::Edit& e, const juce::String& label);
     // The track a deferred drum pad action was aimed at, if the project, the track and the pad's sample are still
@@ -846,6 +847,8 @@ private:
     static bool canSliceDrumSource(const std::shared_ptr<const SessionAudioClip>& audio, const juce::String& path);
 public:
     void loadDrum(const juce::File& file, int track, int pad);
+    // Pads 1 to 16 of the track take factory kit `kit` (drum_kits::kits) from the Starter Pack at `root`, as one Undo step.
+    void loadDrumKit(int kit, int track, const juce::File& root);
     // Channel Rack ------------------------------------------------------------
     const rack::Project& channelRack() const noexcept { return doc.channelRack; }
     // Sample assets for a render on another thread (null for synth channels, silent channels or missing files).

@@ -122,6 +122,7 @@ public:
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
+        drumPanel.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -233,6 +234,7 @@ public:
         };
         alien::command::routeAudioRecordingEdits(controller);
         drumPanel.onLoad = [this](int t, int p, const juce::File& f) { controller.loadDrum(f, t, p); };
+        drumPanel.onLoadKit = [this](int t, int kit) { controller.loadDrumKit(kit, t, alien::starterPack::folder()); };
         drumPanel.onApplySlice = [this](const alien::DrumSliceTarget& target, alien::DrumSlice range) { return controller.editDrumSlice(target, range); };
         drumPanel.onSlice = [this](int t, int p) { controller.sliceDrum(t, p); };
         drumPanel.onAutoSlice = [this](const alien::DrumSliceTarget& target) { controller.autoSliceDrum(target); };
@@ -2739,6 +2741,7 @@ private:
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
+        drumPanel.applyLanguage();
         refreshPlugins();   // the target and slot lists and the macro knobs take the new language
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));

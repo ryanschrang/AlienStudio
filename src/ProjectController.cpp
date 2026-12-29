@@ -1,4 +1,5 @@
 #include "ProjectController.h"
+#include "DrumKits.h"
 #include "ProjectChangeDiff.h"
 #include "ForeignImport.h"
 #include "AudioFileWrite.h"
@@ -3237,6 +3238,41 @@ void ProjectController::loadDrum(const juce::File& file, int track, int pad) {
                 drum_pad::Edit e; e.kind = drum_pad::Kind::load; e.track = t; e.pad = pad; e.path = file.getFullPathName(); e.clip = result->clip;
                 if (!result->clip || commitDrumPad(e, "Load drum sample").isNotEmpty()) { importStatus("Could not load drum sample (format or memory limit)", {}); return; }
                 notifyDocumentRestored();
+                return;
+            }
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+void ProjectController::loadDrumKit(int kit, int track, const juce::File& root) {
+    if (busy || track < 0 || track >= doc.trackCount() || kit < 0 || kit >= static_cast<int>(drum_kits::kits.size())) return;
+    if (isTrackFrozen(track)) { importStatus("Unfreeze the track before changing its samples.", {}); return; }
+    const auto& chosen = drum_kits::kits[static_cast<std::size_t>(kit)];
+    if (!drum_kits::available(chosen, root)) { importStatus(locale::tr(locale::Id::drumKitMissing), {}); return; }
+    const auto trackId = doc.tracks[track].id;
+    setBusy(true);
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, &chosen, root, trackId] {
+        auto edits = std::make_shared<std::vector<drum_pad::Edit>>();
+        bool decoded = true;
+        for (int p = 0; p < drum_kits::padCount; ++p) {
+            drum_pad::Edit e; e.pad = p;
+            if (const auto file = drum_kits::padFile(chosen, p, root); file != juce::File{}) {
+                e.kind = drum_pad::Kind::load; e.path = file.getFullPathName(); e.clip = decodeSessionAudioClip(file).clip;
+                decoded = decoded && e.clip != nullptr;
+            }
+            edits->push_back(std::move(e));
+        }
+        juce::MessageManager::callAsync([this, token, edits, decoded, trackId] {
+            if (!token.lock()) return;
+            setBusy(false);
+            for (int t = 0; t < doc.trackCount(); ++t) if (doc.tracks[t].id == trackId) {
+                for (auto& e : *edits) e.track = t;
+                if (!decoded || !drumKitCommands || drumKitCommands(*edits, "Load drum kit").isNotEmpty()) { importStatus(locale::tr(locale::Id::drumKitFailed), {}); return; }
+                notifyDocumentRestored();
+                importStatus(locale::tr(locale::Id::drumKitLoaded), {});
                 return;
             }
         });
