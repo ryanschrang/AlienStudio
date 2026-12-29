@@ -4,7 +4,9 @@
 //
 // To add a device: put it in its own header in this folder and include that here, append one line to stock::catalog
 // (never reorder: catalog[n] is used by index), and return it below. A device with a deviceText() needs no editor of
-// its own.
+// its own. An instrument derives from Instrument, goes in stock::instrumentCatalog and is returned by the second one.
+
+#include "Instrument.h"
 
 #include "LeyLines.h"
 #include "Vortex.h"
@@ -21,4 +23,5 @@ inline std::unique_ptr<Effect> createDevice(const juce::String& id) {
     if (id == catalog[39].id) return std::make_unique<AfterglowEffect>();
     return {};
 }
+inline std::unique_ptr<Effect> createDeviceInstrument(const juce::String&) { return {}; }
 } // namespace alien::stock
