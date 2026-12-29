@@ -3,6 +3,7 @@
 #include "CommandEngine.h"
 #include "PluginPanel.h"
 #include "presets/StockPresetList.h"
+#include "TestInstrument.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -245,6 +246,36 @@ static void commandChecks() {
     require(!cmd::installPluginPreset(c, stale, [] {}, [] {}).ok && history(c) == unchanged, "a changed effect refuses");
 }
 
+// INST-12: a stock instrument takes factory presets too. The instrument is test-only, so its maker is passed in.
+static void instrumentChecks() {
+    static constexpr sp::Value loud[] = {{"level", 0.9f}};
+    const sp::Preset preset{"testsynth", "loud", alien::locale::Id::fxpEqWarmLows, alien::locale::Id::fxpEqWarmLowsTip, loud};
+    const sp::Maker make = [](const juce::String&) -> std::unique_ptr<alien::stock::Effect> {
+        return std::make_unique<testing_instrument::TestSynth>();
+    };
+    const alien::PluginState synth{alien::stock::describeInstrument(testing_instrument::synthInfo).createXml()->toString(), {}};
+    require(sp::effectOf(synth) == "testsynth", "a stock instrument is recognised");
+
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    const auto inserted = commands.execute(cmd::InsertDevice{RackStage::track, 0, -1, synth});
+    require(inserted.ok, "the instrument goes in the slot: " + inserted.error);
+    c.markAsNewBaseline();
+    const auto target = alien::preset_edit::capture(c.document(), RackStage::track, 0, -1);
+    require(alien::preset_edit::targetRefusal(c.document(), target).isEmpty(), "a stock instrument takes a factory preset");
+    require(alien::preset_edit::fileTargetRefusal(c.document(), target).contains("Only VST3"), "but no preset files");
+    alien::preset_edit::Prepared edit{target, alien::preset_edit::deviceAt(c.document(), target), {}};
+    require(sp::prepare(edit.before, preset, false, edit.state, make).isEmpty(), "prepares");
+    const auto before = c.document();
+    require(cmd::installPluginPreset(c, edit, [] {}, [] {}).changed, "loading installs");
+    testing_instrument::TestSynth loaded;
+    load(loaded, alien::preset_edit::deviceAt(c.document(), target).stateBase64);
+    require(sp::matches(loaded, preset, false), "with the preset's values");
+    require(c.undo() && alien::sameContent(before, c.document()), "one Undo restores the previous sound exactly");
+}
+
+
 // States written by the JUCE 8.0.10 build of these effects (main at 681c52bc), before the upgrade to JUCE 9.
 static void juce8Checks() {
     const auto lines = juce::StringArray::fromLines(juce::File(ALIEN_FIXTURES).getChildFile("juce8-stock-states.txt").loadFileAsString());
@@ -313,6 +344,7 @@ int main() {
     returnTrackChecks();
     audioChecks();
     commandChecks();
+    instrumentChecks();
     juce8Checks();
     interfaceChecks();
     std::cout << "StockPresetTests passed\n";

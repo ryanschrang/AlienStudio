@@ -956,7 +956,7 @@ private:
         juce::PluginDescription description;
         const auto xml = juce::parseXML(device.descriptionXml);
         return xml && description.loadFromXml(*xml) && stock::isStock(description)
-            && (description.isInstrument || stock_presets::forEffect(description.fileOrIdentifier.toRawUTF8()).empty());
+            && stock_presets::forEffect(description.fileOrIdentifier.toRawUTF8()).empty();
     }
     bool hasNoPresets() const {
         const int id = slot.getSelectedId(), effect = id - 2;
