@@ -4,6 +4,7 @@
 #include "devices/DeviceSupport.h"
 #include "DeviceHarness.h"
 #include "LeyLinesChecks.h"
+#include "VortexChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -178,6 +179,7 @@ int main() {
     panelChecks();
     harnessChecks();
     leylines_checks::run(&require);
+    vortex_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };

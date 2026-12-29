@@ -10,13 +10,22 @@ inline constexpr Value leyTemple[]{{"ring", 6}, {"brightness", 0.25f}, {"lowNote
 // tuning: 0 project scale, 1 octaves, 2 fifths
 inline constexpr Value leyFifth[]{{"ring", 3}, {"brightness", 0.55f}, {"tuning", 2}, {"mix", 0.35f}};
 inline constexpr Value leyFrost[]{{"brightness", 0.95f}, {"lowNote", 60}, {"drift", 0.6f}, {"mix", 0.3f}};
+// sync: 0 free, 1 1 bar, 2 2 bars, 3 4 bars, 4 8 bars
+inline constexpr Value vortexLift[]{{"sync", 4}, {"mix", 0.6f}};
+inline constexpr Value vortexFall[]{{"direction", 1}, {"sync", 3}, {"spiral", 0.5f}, {"mix", 0.6f}};
+inline constexpr Value vortexOrbit[]{{"shape", 1}, {"sync", 0}, {"speed", 0.02f}, {"focus", 0.3f}};
+inline constexpr Value vortexSpin[]{{"sync", 0}, {"speed", 1.2f}, {"focus", 0.55f}, {"stereo", 0.8f}};
 } // namespace device
 
 using DL = locale::Id;
-inline constexpr std::array<Preset, 4> devicePresets{{
+inline constexpr std::array<Preset, 8> devicePresets{{
     {"leylines", "harp-behind-the-drums", DL::leyHarp, DL::leyHarpTip, device::leyHarp},
     {"leylines", "temple-floor", DL::leyTemple, DL::leyTempleTip, device::leyTemple},
     {"leylines", "fifth-gate", DL::leyFifth, DL::leyFifthTip, device::leyFifth},
     {"leylines", "frost-strings", DL::leyFrost, DL::leyFrostTip, device::leyFrost},
+    {"vortex", "endless-lift", DL::vortexLift, DL::vortexLiftTip, device::vortexLift},
+    {"vortex", "falling-in", DL::vortexFall, DL::vortexFallTip, device::vortexFall},
+    {"vortex", "slow-orbit", DL::vortexOrbit, DL::vortexOrbitTip, device::vortexOrbit},
+    {"vortex", "saucer-spin", DL::vortexSpin, DL::vortexSpinTip, device::vortexSpin},
 }};
 } // namespace alien::stock_presets

@@ -117,7 +117,7 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect), **Alien Denoise** (learns a steady noise and takes it out, see below) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
 | Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below) |
-| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz) |
+| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz), **Alien Vortex** (a sweep that only goes one way, see below) |
 | Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
 
@@ -134,6 +134,12 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 **Alien Ley Lines** puts up to 24 tuned strings behind a track. Drums, noise, a voice or a dull chord ring them, always in the project scale. Set a scale for the project first; without one, the strings are tuned to every semitone.
 
 **Ring** sets how long the strings sound, **Brightness** their tone, **Low note** and **Span** the range they cover. **Tuning** chooses the project scale, only the root in octaves, or root and fifths. **Drift** detunes the strings slowly and **Width** spreads them left and right. The effect adds no delay to the dry sound.
+
+### Using Alien Vortex
+
+**Alien Vortex** sweeps a sound up, or down, without ever reaching the end. **Direction** picks which way. With **Sync** set to a number of bars the sweep follows the song; one turn moves it one octave. Set **Sync** to **Free** to use **Speed** instead.
+
+**Shape** chooses bright peaks or hollow notches and **Focus** how narrow they are. **Spiral** feeds an echo back into the sweep and **Stereo offset** puts the right side ahead of the left.
 
 ### Using Alien Denoise
 
