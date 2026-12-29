@@ -1,2 +1,0 @@
-checklist-id: WARP-04
-checklist: Song clips that stream from disk can now be reversed and have their source looped, live and in exports; before, both were refused. A looped clip that is joined after its first time round now plays (it was silent), and the Song view draws reversed and looped clips the way they play. TimelinePlaybackTests and DeterministicStreamedExportTests cover the sound; not listened to.
