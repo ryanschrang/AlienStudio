@@ -1,0 +1,320 @@
+// INST-08: factory presets for the stock effects. No audio device or window on screen is needed. A pass here says the
+// presets load, undo, save and stay within level; it says nothing about how any of them sounds.
+#include "CommandEngine.h"
+#include "PluginPanel.h"
+#include "presets/StockPresetList.h"
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <set>
+
+namespace cmd = alien::command;
+namespace sp = alien::stock_presets;
+using alien::RackStage;
+
+static void require(bool condition, const juce::String& message) {
+    if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
+}
+
+static std::vector<const sp::Preset*> everyPreset() {
+    std::vector<const sp::Preset*> all;
+    for (const auto& info : alien::stock::catalog)
+        for (const auto* preset : sp::forEffect(info.id)) all.push_back(preset);
+    return all;
+}
+
+static juce::String encodedState(juce::AudioProcessor& effect) {
+    juce::MemoryBlock bytes;
+    effect.getStateInformation(bytes);
+    return bytes.toBase64Encoding();
+}
+
+static void load(juce::AudioProcessor& effect, const juce::String& state) {
+    juce::MemoryBlock bytes;
+    require(bytes.fromBase64Encoding(state), "state is base64");
+    effect.setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+}
+
+static alien::PluginState device(int catalogIndex, const juce::String& state = {}) {
+    const auto& info = alien::stock::catalog[static_cast<std::size_t>(catalogIndex)];
+    return {alien::stock::describe(info).createXml()->toString(), state};
+}
+
+static double plain(alien::stock::Effect& effect, const char* id) {
+    auto* parameter = effect.parameters.getParameter(id);
+    require(parameter != nullptr, juce::String("parameter ") + id);
+    return alien::stock::plainValue(*parameter);
+}
+
+static void move(alien::stock::Effect& effect, const char* id, float value) {
+    auto* parameter = effect.parameters.getParameter(id);
+    require(parameter != nullptr, juce::String("parameter ") + id);
+    parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+}
+
+static void tableChecks() {
+    std::set<juce::String> keys;
+    for (const auto* preset : everyPreset()) {
+        const auto key = juce::String(preset->effect) + "/" + preset->id;
+        require(keys.insert(key).second, key + ": ids are unique within an effect");
+        auto effect = alien::stock::create(preset->effect);
+        require(effect != nullptr, key + ": names a real effect");
+        std::set<juce::String> set;
+        for (const auto& value : preset->values) {
+            auto* parameter = effect->parameters.getParameter(value.parameter);
+            require(parameter != nullptr && parameter->isAutomatable(), key + ": sets the real sound parameter " + value.parameter);
+            require(set.insert(value.parameter).second, key + ": sets a parameter once");
+            const auto range = parameter->getNormalisableRange();
+            require(value.value >= range.start && value.value <= range.end, key + ": " + value.parameter + " is inside its range");
+        }
+    }
+    for (const char* effect : {"eq", "compressor", "reverb", "delay"})
+        require(sp::forEffect(effect).size() == 4, juce::String(effect) + " has its four presets");
+    // Every approved name and tooltip is in the catalogue, including those whose tables come later.
+    int wordings = 0;
+    for (int i = static_cast<int>(alien::locale::Id::fxpEqLowCutAir); i < static_cast<int>(alien::locale::Id::count); ++i, ++wordings) {
+        const auto id = static_cast<alien::locale::Id>(i);
+        const auto* en = alien::locale::english(id);
+        const auto* es = alien::locale::spanish(id);
+        require(en != nullptr && en[0] != 0 && es != nullptr && es[0] != 0, "preset wording " + juce::String(i) + " has both languages");
+    }
+    require(wordings == 82 * 2, "82 names and 82 tooltips, got " + juce::String(wordings));
+}
+
+static void applyChecks() {
+    for (const auto* preset : everyPreset()) {
+        const auto key = juce::String(preset->effect) + "/" + preset->id;
+        auto live = alien::stock::create(preset->effect);
+        for (auto* p : live->getParameters()) p->setValueNotifyingHost(1.0f);   // every knob moved away
+        const alien::PluginState before{alien::stock::describe(live->effectInfo()).createXml()->toString(), encodedState(*live)};
+        juce::String state;
+        require(sp::prepare(before, *preset, false, state).isEmpty(), key + ": prepares");
+        require(encodedState(*live) == before.stateBase64, key + ": the playing effect is not touched");
+        auto loaded = alien::stock::create(preset->effect);
+        load(*loaded, state);
+        require(sp::matches(*loaded, *preset, false), key + ": loads its values and the defaults");
+        for (const auto& value : preset->values)
+            require(std::abs(plain(*loaded, value.parameter) - value.value) < 0.001 * juce::jmax(1.0f, std::abs(value.value)),
+                    key + ": " + value.parameter + " holds its value");
+    }
+    // An unlisted sound parameter goes back to its default.
+    auto eq = alien::stock::create("eq");
+    move(*eq, "output", 6.0f);
+    juce::String state;
+    require(sp::prepare(device(0, encodedState(*eq)), *sp::forEffect("eq")[2], false, state).isEmpty(), "less mud prepares");
+    load(*eq, state);
+    require(std::abs(plain(*eq, "output")) < 0.001 && std::abs(plain(*eq, "m1Gain") + 4.0) < 0.001, "unlisted output is back at 0 dB");
+    require(sp::prepare(device(1), *sp::forEffect("eq")[0], false, state).isNotEmpty() && state.isEmpty(),
+            "a preset for another effect refuses");
+
+    // Data that is not a parameter survives: a learned noise profile.
+    auto denoise = alien::stock::create("denoise");
+    auto xml = juce::parseXML(juce::String("<ALIEN_DENOISE noiseRate=\"48000\"/>"));
+    juce::MemoryBlock profile(2 * alien::dsp::LiveDenoiser::bins * sizeof(float), true);
+    auto* floats = static_cast<float*>(profile.getData());
+    for (std::size_t i = 0; i < profile.getSize() / sizeof(float); ++i) floats[i] = 0.25f;
+    xml->setAttribute("noiseProfile", profile.toBase64Encoding());
+    juce::MemoryBlock bytes;
+    juce::AudioProcessor::copyXmlToBinary(*xml, bytes);
+    static constexpr sp::Value louder[]{{"amount", 0.8f}};
+    const sp::Preset custom{"denoise", "test", alien::locale::Id::fxpEqWarmLows, alien::locale::Id::fxpEqWarmLowsTip, louder};
+    require(sp::prepare(device(34, bytes.toBase64Encoding()), custom, false, state).isEmpty(), "denoise prepares");
+    load(*denoise, state);
+    require(static_cast<alien::stock::DenoiseEffect&>(*denoise).denoiser().hasProfile()
+                && std::abs(plain(*denoise, "amount") - 0.8) < 0.001,
+            "the noise profile is kept beside the new values");
+}
+
+static void returnTrackChecks() {
+    for (const auto* preset : everyPreset()) {
+        const auto key = juce::String(preset->effect) + "/" + preset->id;
+        juce::String state;
+        auto fresh = alien::stock::create(preset->effect);
+        const alien::PluginState before{alien::stock::describe(fresh->effectInfo()).createXml()->toString(), {}};
+        require(sp::prepare(before, *preset, true, state).isEmpty(), key + ": prepares on a return");
+        load(*fresh, state);
+        require(sp::matches(*fresh, *preset, true), key + ": the tick knows the return mix");
+        if (sp::usesReturnMix(preset->effect))
+            require(std::abs(plain(*fresh, "mix") - 0.2) < 0.001, key + ": loads at 20% mix on a return track");
+        else
+            for (const auto& value : preset->values)
+                require(juce::String(value.parameter) != "mix" || std::abs(plain(*fresh, "mix") - value.value) < 0.001,
+                        key + ": keeps its own mix");
+    }
+    for (const char* effect : {"reverb", "delay", "echo", "graindelay"}) require(sp::usesReturnMix(effect), effect);
+    require(!sp::usesReturnMix("eq") && !sp::usesReturnMix("compressor") && !sp::usesReturnMix("chorus"), "other effects keep their mix");
+}
+
+static void audioChecks() {
+    constexpr int block = 512, rate = 48000, blocks = 2 * rate / block;
+    for (const auto* preset : everyPreset())
+        for (const bool onReturn : {false, true}) {
+            const auto key = juce::String(preset->effect) + "/" + preset->id;
+            auto effect = alien::stock::create(preset->effect);
+            juce::String state;
+            require(sp::prepare({alien::stock::describe(effect->effectInfo()).createXml()->toString(), {}}, *preset, onReturn, state).isEmpty(),
+                    key + ": prepares");
+            load(*effect, state);
+            effect->setRateAndBufferSizeDetails(rate, block);
+            effect->prepareToPlay(rate, block);
+            juce::Random random(1);
+            juce::AudioBuffer<float> buffer(effect->getTotalNumInputChannels() > 2 ? 4 : 2, block);
+            juce::MidiBuffer midi;
+            float peak = 0.0f;
+            double energy = 0.0;
+            for (int b = 0; b < blocks; ++b) {
+                buffer.clear();
+                for (int i = 0; i < block; ++i) {
+                    const auto t = static_cast<double>(b * block + i) / rate;
+                    const float sample = static_cast<float>(0.35 * std::sin(2.0 * juce::MathConstants<double>::pi * 220.0 * t))
+                        + 0.15f * (random.nextFloat() * 2.0f - 1.0f);
+                    buffer.setSample(0, i, sample); buffer.setSample(1, i, sample);
+                }
+                effect->processBlock(buffer, midi);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < block; ++i) {
+                        const float out = buffer.getSample(c, i);
+                        require(std::isfinite(out), key + ": no NaN");
+                        peak = std::max(peak, std::abs(out));
+                        energy += static_cast<double>(out) * out;
+                    }
+            }
+            const double rms = std::sqrt(energy / (2.0 * blocks * block));
+            require(rms > 0.02, key + ": not silent, RMS " + juce::String(rms));
+            require(peak < 2.0f, key + ": within +6 dBFS, peak " + juce::String(peak));
+        }
+}
+
+struct HistoryView {
+    bool undo, redo;
+    juce::String undoLabel;
+    bool operator==(const HistoryView&) const = default;
+};
+static HistoryView history(const alien::ProjectController& c) { return {c.canUndo(), c.canRedo(), c.undoLabel()}; }
+
+static void commandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    auto compressor = alien::stock::create("compressor");
+    move(*compressor, "threshold", -40.0f);
+    const auto original = device(1, encodedState(*compressor));
+    for (const auto stage : {RackStage::track, RackStage::returnTrack, RackStage::master}) {
+        const auto inserted = commands.execute(cmd::InsertDevice{stage, 0, 0, device(1, original.stateBase64)});   // one identity per rack
+        require(inserted.ok, "compressor in the rack " + juce::String(static_cast<int>(stage)) + ": " + inserted.error);
+    }
+    c.markAsNewBaseline();
+    for (const auto stage : {RackStage::track, RackStage::returnTrack, RackStage::master}) {
+        const auto target = alien::preset_edit::capture(c.document(), stage, 0, 0);
+        require(alien::preset_edit::targetRefusal(c.document(), target).isEmpty(), "a stock effect takes a factory preset");
+        require(alien::preset_edit::fileTargetRefusal(c.document(), target).contains("Only VST3"), "but no preset files");
+        alien::preset_edit::Prepared edit{target, alien::preset_edit::deviceAt(c.document(), target), {}};
+        require(sp::prepare(edit.before, *sp::forEffect("compressor")[1], stage == RackStage::returnTrack, edit.state).isEmpty(), "prepares");
+        const auto before = c.document();
+        int captured = 0, rebuilt = 0;
+        require(cmd::installPluginPreset(c, edit, [&] { ++captured; }, [&] { ++rebuilt; }).changed && captured == 1 && rebuilt == 1,
+                "loading installs once");
+        require(c.undoLabel() == "Load plugin preset"
+                    && alien::preset_edit::deviceAt(c.document(), target).stateBase64 == edit.state, "as one named step");
+        const auto after = c.document();
+        require(c.undo() && alien::sameContent(before, c.document()), "one Undo restores the previous sound exactly");
+        require(c.redo() && alien::sameContent(after, c.document()), "and Redo loads it again");
+    }
+
+    // Save and reopen keeps the result.
+    const auto target = alien::preset_edit::capture(c.document(), RackStage::track, 0, 0);
+    const auto loadedState = alien::preset_edit::deviceAt(c.document(), target).stateBase64;
+    alien::SessionProjectData project, reopened;
+    project.plugins[0].effects = {device(1, loadedState)};
+    juce::String why;
+    require(alien::parseSessionProject(alien::serializeSessionProject(project), reopened, why), "reopens: " + why);
+    require(reopened.plugins[0].effects.size() == 1 && reopened.plugins[0].effects[0].stateBase64 == loadedState, "the state is saved");
+    auto again = alien::stock::create("compressor");
+    load(*again, reopened.plugins[0].effects[0].stateBase64);
+    require(sp::matches(*again, *sp::forEffect("compressor")[1], false), "and it is the preset");
+
+    // A frozen track refuses before anything is captured.
+    auto frozen = c.document();
+    frozen.tracks[0].settings.freezeScene = 0;
+    const auto frozenTarget = alien::preset_edit::capture(frozen, RackStage::track, 0, 0);
+    require(alien::preset_edit::targetRefusal(frozen, frozenTarget).contains("Unfreeze"), "a frozen track refuses");
+    const auto unchanged = history(c);
+    auto held = alien::preset_edit::deviceAt(c.document(), target);
+    held.stateBase64 = original.stateBase64;   // what the effect held when the request was made
+    auto stale = alien::preset_edit::Prepared{target, held, original.stateBase64};
+    require(!cmd::installPluginPreset(c, stale, [] {}, [] {}).ok && history(c) == unchanged, "a changed effect refuses");
+}
+
+// States written by the JUCE 8.0.10 build of these effects (main at 681c52bc), before the upgrade to JUCE 9.
+static void juce8Checks() {
+    const auto lines = juce::StringArray::fromLines(juce::File(ALIEN_FIXTURES).getChildFile("juce8-stock-states.txt").loadFileAsString());
+    int checked = 0;
+    for (const auto& line : lines) {
+        if (line.isEmpty()) continue;
+        const auto words = juce::StringArray::fromTokens(line, " ", "");   // id, "JUCE", version, state
+        require(words.size() == 4 && words[2] == "v8.0.10", "a state written by JUCE 8: " + words[0]);
+        const auto id = words[0], state = words[3];
+        auto effect = alien::stock::create(id);
+        require(effect != nullptr, id + ": known effect");
+        load(*effect, state);
+        if (id == "eq") require(std::abs(plain(*effect, "lowFreq") - 90) < 0.001 && std::abs(plain(*effect, "m1Gain") + 4.5) < 0.001
+                                    && std::abs(plain(*effect, "highGain") - 3) < 0.001, "eq: JUCE 8 values load unchanged");
+        if (id == "compressor") require(std::abs(plain(*effect, "threshold") + 27) < 0.001 && std::abs(plain(*effect, "ratio") - 6) < 0.001
+                                            && std::abs(plain(*effect, "mix") - 0.6) < 0.001, "compressor: JUCE 8 values load unchanged");
+        if (id == "reverb") require(std::abs(plain(*effect, "size") - 0.8) < 0.001 && std::abs(plain(*effect, "preDelay") - 35) < 0.001
+                                        && std::abs(plain(*effect, "mix") - 0.4) < 0.001, "reverb: JUCE 8 values load unchanged");
+        if (id == "delay") require(plain(*effect, "sync") == 1 && plain(*effect, "division") == 3 && plain(*effect, "pingPong") == 1
+                                       && std::abs(plain(*effect, "feedback") - 0.55) < 0.001, "delay: JUCE 8 values load unchanged");
+        // A preset loads over the old state like over any other.
+        juce::String next;
+        const auto* preset = sp::forEffect(id.toRawUTF8())[0];
+        require(sp::prepare({alien::stock::describe(effect->effectInfo()).createXml()->toString(), state}, *preset, false, next).isEmpty(),
+                id + ": a preset loads over a JUCE 8 state");
+        load(*effect, next);
+        require(sp::matches(*effect, *preset, false), id + ": with its values");
+        ++checked;
+    }
+    require(checked == 4, "all four JUCE 8 states were checked");
+}
+
+static void interfaceChecks() {
+    alien::PluginPanel panel;
+    panel.setSize(900, 500);
+    alien::PluginRackState rack;
+    rack.effects = {device(0), device(16)};   // EQ has presets, Convolution has none
+    juce::KnownPluginList list;
+    panel.refresh({"Track 1"}, rack, list);
+    auto& slots = panel.slotList();
+    auto& button = dynamic_cast<juce::TextButton&>(panel.presetsButton());
+    slots.setSelectedId(2, juce::sendNotificationSync);
+    require(button.isEnabled(), "an effect with presets enables the button");
+    slots.setSelectedId(3, juce::sendNotificationSync);
+    require(!button.isEnabled() && button.getTooltip() == "This effect has no factory presets.", "one without says why");
+
+    auto effect = alien::stock::create("eq");
+    alien::StockPresetList presets("Alien EQ", sp::forEffect("eq"),
+        [&](const sp::Preset& preset) -> juce::String { sp::set(*effect, preset, false); return {}; },
+        [&](const sp::Preset& preset) { return sp::matches(*effect, preset, false); });
+    require(presets.size() == 4 && !presets.isTicked(1) && presets.rowText(1) == "Warm lows", "the list names the presets");
+    require(presets.choose(1) && presets.isTicked(1) && !presets.isTicked(0) && presets.statusText().contains("Warm lows"),
+            "choosing one loads it and ticks it");
+    move(*effect, "output", 3.0f);
+    presets.choose(-1);
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    alien::StockPresetList spanish("Alien EQ", sp::forEffect("eq"), {}, {});
+    require(spanish.rowText(1) == juce::String::fromUTF8("Graves c\xc3\xa1lidos"), "Spanish names");
+    alien::locale::setLanguage(alien::locale::Language::english);
+}
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI gui;
+    tableChecks();
+    applyChecks();
+    returnTrackChecks();
+    audioChecks();
+    commandChecks();
+    juce8Checks();
+    interfaceChecks();
+    std::cout << "StockPresetTests passed\n";
+    return 0;
+}

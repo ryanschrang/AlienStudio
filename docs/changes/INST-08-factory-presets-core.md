@@ -1,0 +1,2 @@
+checklist-id: INST-08
+checklist: Factory presets core (stock effects): the plugin panel's Presets button lists factory presets for EQ, compressor, reverb and delay (four each), applied as one Undo step, with English and Spanish names and tooltips for all 82 planned presets and 20% mix for time effects on return tracks; no project format change. StockPresetTests covers loading, Undo, save and reopen, frozen tracks, level bounds and states saved by JUCE 8. Nobody has judged the sound by ear.

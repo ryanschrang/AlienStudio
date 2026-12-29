@@ -1,4 +1,5 @@
 #pragma once
+#include "presets/StockPresets.h"
 #include "PatcherView.h"
 #include "MasteringTargets.h"
 #include "MasteringSettings.h"
@@ -208,7 +209,7 @@ public:
         addMidiEffect.setTooltip(locale::tr(locale::Id::plgMidiEffectTip));
         addLayer.setTooltip(locale::tr(locale::Id::plgAddLayerTip));
         layerKeys.setTooltip(locale::tr(locale::Id::plgLayerKeysTip));
-        presets.setTooltip(locale::tr(locale::Id::plgPresetsTip));
+        updatePresetsTooltip();
         rackPreset.setTooltip(locale::tr(locale::Id::plgRackPresetTip));
         macroVariations.setTooltip(locale::tr(locale::Id::plgVariationsTip));
         parallel.setTooltip(locale::tr(locale::Id::plgChainsTip));
@@ -668,6 +669,9 @@ public:
         updateAddButtons();
         trackNames=names; keyBusNames=busNames; keyReturnNames=returnNames;
         keyOf.clear(); for(const auto& effect:rack.effects) keyOf.push_back({effect.sidechainFrom,effect.sidechain});
+        noPresetsInstrument = !bus && isStockWithoutPresets(rack.instrument);
+        noPresetsEffects.clear();
+        for (const auto& effect : rack.effects) noPresetsEffects.push_back(isStockWithoutPresets(effect));
         convolutionSlots.clear();
         for (const auto& effect : rack.effects) {
             juce::PluginDescription description;
@@ -947,16 +951,32 @@ private:
         const int index = selectedEffect();
         return index >= 0 && index < static_cast<int>(mixEffects.size()) ? &mixEffects[static_cast<std::size_t>(index)] : nullptr;
     }
+    // INST-08: a stock device with no factory presets has nothing behind the Presets button.
+    static bool isStockWithoutPresets(const PluginState& device) {
+        juce::PluginDescription description;
+        const auto xml = juce::parseXML(device.descriptionXml);
+        return xml && description.loadFromXml(*xml) && stock::isStock(description)
+            && (description.isInstrument || stock_presets::forEffect(description.fileOrIdentifier.toRawUTF8()).empty());
+    }
+    bool hasNoPresets() const {
+        const int id = slot.getSelectedId(), effect = id - 2;
+        if (id == 1 && destination() < maxSessionTracks) return noPresetsInstrument;
+        return effect >= 0 && effect < static_cast<int>(noPresetsEffects.size()) && noPresetsEffects[static_cast<std::size_t>(effect)];
+    }
+    void updatePresetsTooltip() {
+        presets.setTooltip(locale::tr(hasNoPresets() ? locale::Id::plgNoPresetsTip : locale::Id::plgPresetsTip));
+    }
     void updateSidechainButton(){
         // A layer is opened, given keys and a level, or removed; it is not bypassed, moved or keyed.
         const bool layerRow=selectedLayer()>=0, layer=selectedLayerGroup()>=0;
         layerKeys.setVisible(layerRow); up.setVisible(!layerRow); down.setVisible(!layerRow);
         up.setEnabled(!layer); down.setEnabled(!layer);
-        bypass.setEnabled(!layer); presets.setEnabled(!layer); rename.setEnabled(!layer && !layerRow && selectedLayerEffect().first<0 && slot.getSelectedId()>0);
+        bypass.setEnabled(!layer); rename.setEnabled(!layer && !layerRow && selectedLayerEffect().first<0 && slot.getSelectedId()>0);
         const int group=selectedLayerGroup();
         addEffect.setTooltip(group>=0?say(locale::Id::plgAddLayerFx,juce::String(group+1))
                                      :locale::tr(locale::Id::plgAddFxTip));
         const int index=layer?-1:slot.getSelectedId()-2;
+        presets.setEnabled(!layer && !hasNoPresets()); updatePresetsTooltip();
         const bool convolution = index >= 0 && index < static_cast<int>(convolutionSlots.size()) && convolutionSlots[index] != 0;
         impulse.setVisible(convolution);
         sidechain.setVisible(!convolution);
@@ -1098,6 +1118,8 @@ private:
     juce::TextButton addLayer,addMidiEffect,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     std::vector<PluginState> mixEffects;
+    std::vector<bool> noPresetsEffects;
+    bool noPresetsInstrument{};
     juce::TextButton instrumentOutputs;
     juce::Slider wetMix;
     juce::Label wetLabel;
