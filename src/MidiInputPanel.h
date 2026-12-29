@@ -27,17 +27,18 @@ class JuceMidiInputBackend final : public MidiInputBackend {
     private:
         void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override {
             const auto* bytes = message.getRawData();
+            const double arrivalMs = juce::Time::getMillisecondCounterHiRes();
             const auto rawSize = message.getRawDataSize();
             if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) == 0xf0 && sysexCapture != nullptr)
                 sysexCapture->offer(reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize));
             if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) >= 0xf0) {
-                pipe.pushSystem(token, reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize), juce::Time::getMillisecondCounterHiRes());
+                pipe.pushSystem(token, reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize), arrivalMs);
                 return;
             }
             if (rawSize == 0) return;
             const int type = bytes[0] & 0xf0;
             if (type == 0xc0 || type == 0xd0) {
-                if (rawSize == 2) pipe.push(token, bytes[0], bytes[1], 0);
+                if (rawSize == 2) pipe.push(token, bytes[0], bytes[1], 0, arrivalMs);
                 return;
             }
             if (rawSize != 3) return;
@@ -47,22 +48,22 @@ class JuceMidiInputBackend final : public MidiInputBackend {
                 const bool on = type == 0x90 && bytes[2] != 0;
                 // DJ-06: a pad the DJ window wants skips the Pad Bank and step entry.
                 if (djClaim.claim(djTap.load(std::memory_order_acquire), channel, mapped, on)) {
-                    pipe.push(token, bytes[0], mapped, bytes[2]);
+                    pipe.push(token, bytes[0], mapped, bytes[2], arrivalMs);
                     return;
                 }
                 const auto route = heldPads.route(pads, channel, bytes[1], on, bytes[2], chromaticPerformancePort, mapped);
-                if (route.releasePitch >= 0) pipe.push(token, 0x80 | channel, route.releasePitch, 0);
+                if (route.releasePitch >= 0) pipe.push(token, 0x80 | channel, route.releasePitch, 0, arrivalMs);
                 if (route.current == MidiPadBank::forward && stepQueue != nullptr)
                     stepQueue->offer(bytes[1], on ? bytes[2] / 127.0f : 0.0f);
-                if (route.pitch >= 0) pipe.push(token, bytes[0], route.pitch, bytes[2]);
+                if (route.pitch >= 0) pipe.push(token, bytes[0], route.pitch, bytes[2], arrivalMs);
                 return;
             }
             if (type == 0xa0) {
                 const int pitch = heldPads.pressurePitch(channel, bytes[1], mapped);
-                if (pitch >= 0) pipe.push(token, bytes[0], pitch, bytes[2]);
+                if (pitch >= 0) pipe.push(token, bytes[0], pitch, bytes[2], arrivalMs);
                 return;
             }
-            pipe.push(token, bytes[0], mapped, bytes[2]);
+            pipe.push(token, bytes[0], mapped, bytes[2], arrivalMs);
         }
         const std::atomic<const dj::MidiTap*>& djTap;
         dj::PadClaim djClaim;

@@ -177,14 +177,14 @@ public:
     void recordMousePad(int pad) {
         const int note = alien::drumBaseNote + pad;
         auto& generation = padBankMouseNotes[pad];
-        if (generation != 0) engine.notes.push(note, 0.0f);
+        if (generation != 0) engine.notes.push(note, 0.0f, juce::Time::getMillisecondCounterHiRes());
         generation = ++padBankMouseGeneration;
-        engine.notes.push(note, 0.8f);
+        engine.notes.push(note, 0.8f, juce::Time::getMillisecondCounterHiRes());
         juce::WeakReference<PadBankCoordinator> safe(this);
         juce::Timer::callAfterDelay(65, [safe, pad, note, pressed = generation] {
             if (safe && safe->padBankMouseNotes[pad] == pressed) {
                 safe->padBankMouseNotes[pad] = 0;
-                safe->engine.notes.push(note, 0.0f);
+                safe->engine.notes.push(note, 0.0f, juce::Time::getMillisecondCounterHiRes());
             }
         });
     }

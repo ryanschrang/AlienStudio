@@ -1414,6 +1414,89 @@ void chordKeyTests() {
     std::cout << "PASS: chord keys and chord pads\n";
 }
 
+// Timing: live notes are placed where they arrived, and MIDI output keeps sample time across render slices.
+static double fakeNowMs = 0.0;
+static double fakeClock() noexcept { return fakeNowMs; }
+
+void arrivalTimingTests() {
+    ControllerRig rig;
+    auto& c = rig.controller;
+    auto& engine = rig.engine;
+    engine.clockMs = fakeClock;
+    rig.playClip();
+    require(c.startRecording().started, "a take for arrival times");
+    rig.render(25000 - rig.total);
+    alien::capture::Event captured{};
+    while (engine.capturedNotes.pop(captured)) {}
+    const auto token = engine.midi.beginSession();
+    rig.render(512, 512);
+
+    // Three notes waiting for one 512-frame block: typing 8 ms and 5 ms before it, MIDI 2 ms before it.
+    fakeNowMs = 5000.0;
+    engine.notes.push(60, 0.8f, 4992.0);
+    engine.notes.push(62, 0.8f, 4995.0);
+    require(engine.midi.push(token, 0x90, 64, 100, 4998.0), "a MIDI note with its arrival time");
+    rig.render(512, 512);
+    double seconds[128]{};
+    while (engine.capturedNotes.pop(captured)) seconds[captured.pitch] = captured.seconds;
+    require(closeTo(seconds[62] - seconds[60], 0.003, 1.0e-9) && closeTo(seconds[64] - seconds[62], 0.003, 1.0e-9),
+        "Capture keeps the time between notes of one block");
+
+    fakeNowMs = 6000.0;
+    engine.notes.push(60, 0.0f, 5999.0);
+    engine.notes.push(62, 0.0f, 5999.0);
+    engine.midi.push(token, 0x80, 64, 0, 5999.0);
+    rig.render(512, 512);
+    c.stopRecording();
+    rig.render(512);
+    const auto* first = rig.find(60);
+    const auto* second = rig.find(62);
+    const auto* third = rig.find(64);
+    require(first != nullptr && second != nullptr && third != nullptr, "all three notes are recorded");
+    const double perMs = 48.0 * alien::ticksPerSample(120.0, 48000.0);
+    const auto ticks = [](double steps) { return steps * PianoRollPattern::ticksPerStep; };
+    require(closeTo(ticks(second->startStep - first->startStep), 3.0 * perMs, 1.5) && closeTo(ticks(third->startStep - second->startStep), 3.0 * perMs, 1.5),
+        "two notes in one block record at different positions");
+
+    // A stale arrival time cannot drag a note far back, and an unknown one stays at the block start.
+    fakeNowMs = 20000.0;
+    engine.notes.push(65, 0.8f);
+    engine.notes.push(67, 0.8f, 1000.0);
+    rig.render(512, 512);
+    while (engine.capturedNotes.pop(captured)) seconds[captured.pitch] = captured.seconds;
+    require(seconds[67] <= seconds[65] && seconds[65] - seconds[67] <= 1024.0 / 48000.0 + 1.0e-9,
+        "a stale arrival time is held to two blocks");
+    std::cout << "PASS: live arrival times\n";
+}
+
+void outputTimingTests() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    engine->clockMs = fakeClock;
+    engine->patternMode.store(1);
+    engine->bpm.store(120);
+    alien::MidiOutputTarget target;
+    target.sendClock = true;
+    engine->tracks[0].setMidiOutput(target);
+    engine->midiOutputs[0].setEnabled(true);
+    // The first pulse after the start is one pulse in: 1000 samples at 120 BPM and 48 kHz.
+    std::vector<float> left(4096), right(4096);
+    float* outputs[]{left.data(), right.data()};
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    engine->playing.store(true);
+    fakeNowMs = 10000.0;
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 4096, {});   // several render slices
+    alien::MidiOutputPipe::Event event{};
+    std::vector<double> pulses;
+    while (engine->midiOutputs[0].popCompleted(event))
+        if (event.bytes[0] == 0xf8) pulses.push_back(event.timestampMs);
+    require(pulses.size() >= 4, "clock pulses across the slices");
+    for (std::size_t i = 0; i < pulses.size(); ++i)
+        require(closeTo(pulses[i], 10000.0 + static_cast<double>(i + 1) * 1000.0 / 48.0, 0.05),
+            "MIDI output is stamped from the callback time plus the sample offset");
+    std::cout << "PASS: MIDI output timing across slices\n";
+}
+
 // MIDI-07 Note repeat: held live notes strike again on the beat grid, and stop with their release.
 void noteRepeatTests() {
     {   // The grid, without the engine.
@@ -1691,6 +1774,8 @@ int main() {
     loopRecordingTests();
     musicalContextTests();
     chordKeyTests();
+    arrivalTimingTests();
+    outputTimingTests();
     noteRepeatTests();
     arpeggiatorTests();
     songMidiTakeTests();

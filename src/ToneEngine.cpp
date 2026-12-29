@@ -209,6 +209,8 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     hardware.inputs = inputs; hardware.outputs = outputs;
     hardware.inputCount.store(deviceInputCount, std::memory_order_relaxed);
     hardware.outputCount.store(outputs != nullptr ? std::max(0, channels) : 0, std::memory_order_relaxed);
+    callbackStartMs = clockMs();
+    callbackSamples = samples;
     for (int offset = 0; offset < samples;) {
         // A block boundary falls exactly where a count-in ends, so playback starts on that very sample.
         const int count = std::min({fastModulation() ? alien::fastModulationChunk : alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
@@ -217,6 +219,15 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
         renderBlock(outputs, channels, count, offset);
         offset += count;
     }
+}
+
+// A live event is heard against the audio that was playing when it was made, so it is placed that far before this
+// slice. The age is held to two callbacks (at least 10 ms) so a stalled device cannot drag a note far back.
+void ToneEngine::setLiveArrival(double arrivalMs, int sliceOffset) noexcept {
+    liveAgeSamples = 0.0;
+    if (!(arrivalMs > 0.0) || !(sampleRate > 0.0)) return;
+    const double before = std::max(0.0, callbackStartMs - arrivalMs) * sampleRate / 1000.0;
+    liveAgeSamples = sliceOffset + std::min(before, std::max(2.0 * callbackSamples, sampleRate / 100.0));
 }
 
 void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, int outputOffset) {
@@ -236,11 +247,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         audioPlayers[t].bind(diskStreams.voice(t * 2), diskStreams.voice(t * 2 + 1));
         tailPlayers[t].bind(diskStreams.voice(sessionTracks * 2 + t * 2), diskStreams.voice(sessionTracks * 2 + t * 2 + 1));
     }
-    const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
+    // Sample time, not the wall clock of this slice: a callback split into slices stays evenly spaced.
+    const double midiBlockStart = callbackStartMs + (sampleRate > 0.0 ? outputOffset * 1000.0 / sampleRate : 0.0);
     for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
-    consumeExternalSync(midiBlockStart);
+    consumeExternalSync(clockMs());
     followLinkSession();
-    captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
+    captureBlockStart = captureClock;   // captureLive counts back from here to when the note arrived
     if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
     captureClockNow.store(captureClock, std::memory_order_relaxed);
     handleRecording();
@@ -498,15 +510,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     updateMonitorRoute();
     // MIDI-07: the beat live notes are pressed on this block (the transport's, or a free-running one when stopped).
     repeatBlockBeat = playNow ? (modeNow == 2 ? timelineTick / alien::timeline::ticksPerBeat : transportBeat) : repeatFreeBeat;
-    NoteQueue::Event event{};
+    TimedNoteQueue::Event event{};
     const bool panic = notes.panic.exchange(false);
     factoryPresetPreview.beginBlock(panic); samplePreview.beginBlock(panic);
     // Bound work per callback even if the producer keeps publishing.
     for (int n = 0; n < 256 && notes.pop(event); ++n) {
+        setLiveArrival(event.arrivalMs, outputOffset);
         if (!panic) keyboardNote(event.note, event.velocity);
     }
-    for (int n = 0; n < 64 && chordPads.pop(event); ++n)   // REQ-40 chord pads
+    for (int n = 0; n < 64 && chordPads.pop(event); ++n) {   // REQ-40 chord pads
+        setLiveArrival(event.arrivalMs, outputOffset);
         if (!panic) takeChordNote(event.note, event.velocity, 0, 1, true);
+    }
+    liveAgeSamples = 0.0;
     if (chordPads.panic.exchange(false))
         liveChords->releaseRoute(0, [this](int note, float v, int route, int source) noexcept { emitChordNote(note, v, route, source); });
     {   // Piano-roll key previews, on the edited track's instrument.
@@ -566,7 +582,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         synth.setMpe(mpeNow);
         for (std::size_t t = 0; t < sessionTracks; ++t) trackSynths[t].setMpe(mpeNow);
     }
-    midi.processRoutedWithToken([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
+    midi.processRoutedWithToken([this, outputOffset](int n, float v, int ch, std::uint8_t source) {
+            setLiveArrival(midi.eventArrivalMs(), outputOffset);
+            playMidiInputNote(n, v, ch, source);
+            liveAgeSamples = 0.0;
+        },
         [this](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
             if (channel < 0) {
                 djMidi.reset();
@@ -2240,7 +2260,7 @@ alien::RecordPosition ToneEngine::recordPositionNow(std::size_t track) const noe
     const double steps = roll.positionStep();
     const double ticks = steps < 0.0 ? 0.0 : steps * alien::PianoRollPattern::ticksPerStep;
     const double delaySamples = deviceLatencySamples.load(std::memory_order_relaxed)
-        + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0;
+        + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0 + liveAgeSamples;
     const auto shift = std::llround(delaySamples * alien::ticksPerSample(bpm.load(), sampleRate));
     return alien::recordPosition(roll.cycleCount(), ticks, shift, loopTicks);
 }
@@ -2259,7 +2279,7 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
         ? recordPositionNow(static_cast<std::size_t>(target)) : alien::RecordPosition{};
     if (recording.songMidi.load(std::memory_order_relaxed)) {   // REQ-01: a place in the Song, not in a clip's loop
         const double delaySamples = deviceLatencySamples.load(std::memory_order_relaxed)
-            + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0;
+            + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0 + liveAgeSamples;
         position = {songMidiPass, static_cast<std::int32_t>(std::clamp(std::llround(timelineTick - delaySamples * timelineRate),
                                                                        0ll, static_cast<long long>(std::numeric_limits<std::int32_t>::max())))};
     }
@@ -2569,7 +2589,8 @@ void ToneEngine::dispatchTrackNote(std::size_t track, int note, float velocity, 
 
 void ToneEngine::captureLive(int note, float velocity, int source) noexcept {
     if (note > 127 || source < 0 || source >= alien::capture::sourceCount) return;
-    capturedNotes.push({captureBlockStart, static_cast<float>(bpm.load(std::memory_order_relaxed)),
+    const double struck = std::max(0.0, captureBlockStart - (sampleRate > 0.0 ? liveAgeSamples / sampleRate : 0.0));
+    capturedNotes.push({struck, static_cast<float>(bpm.load(std::memory_order_relaxed)),
                         note < 0 ? 0.0f : std::max(0.0f, velocity), static_cast<std::int16_t>(note < 0 ? -1 : note),
                         static_cast<std::uint8_t>(source)});
 }
@@ -3066,11 +3087,12 @@ void ToneEngine::allSoundOff(bool stopRack) noexcept {
 }
 
 void ToneEngine::discardPendingNotes() noexcept {
-    NoteQueue::Event event{};
+    TimedNoteQueue::Event event{};
     for (int n = 0; n < 256 && notes.pop(event); ++n) {}
     notes.panic.store(false);
+    NoteQueue::Event hit{};
     for (auto& queue : drumAuditions) {
-        for (int n = 0; n < 256 && queue.pop(event); ++n) {}
+        for (int n = 0; n < 256 && queue.pop(hit); ++n) {}
         queue.panic.store(false);
     }
 }

@@ -1506,7 +1506,7 @@ private:
         };
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
-        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity); };
+        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
         pianoRoll.onImportMidiFile = [this](const juce::File& file) {
@@ -2706,12 +2706,12 @@ private:
         if (channel == 4) return; // MIDI highlight only; sound uses its own audio pipe.
         if (pianoRoll.isShowing()) pianoRoll.stepNote(note, velocity);
         if (!keyboardState.isNoteOnForChannels(0x7 & ~(1 << (channel - 1)), note))
-            engine.notes.push(note, velocity);
+            engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
     }
     void handleNoteOff(juce::MidiKeyboardState*, int channel, int note, float) override {
         if (channel == 4) return;
         if (!keyboardState.isNoteOnForChannels(0x7, note)) {
-            engine.notes.push(note, 0);
+            engine.notes.push(note, 0, juce::Time::getMillisecondCounterHiRes());
             pianoRoll.stepNote(note, 0.0f);
         }
     }
@@ -2971,7 +2971,7 @@ private:
         alien::chord_pads::Panel::Host host;
         host.project = [safe] { return safe == nullptr ? alien::ProjectMusicalScale{} : safe->controller.document().musicalScale; };
         host.changed = [safe](const alien::chord_pads::State&) { if (safe != nullptr) safe->applyChordSettings(); };
-        host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity); };
+        host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
         auto* panel = new alien::chord_pads::Panel(std::move(host), chordPadsState);
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);
