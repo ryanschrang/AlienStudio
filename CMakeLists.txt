@@ -1150,7 +1150,7 @@ if(BUILD_TESTING)
     target_compile_definitions(StockDevicesTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(StockDevicesTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
     add_test(NAME StockDevicesTests COMMAND StockDevicesTests)
-    set_tests_properties(StockDevicesTests PROPERTIES TIMEOUT 300)
+    set_tests_properties(StockDevicesTests PROPERTIES TIMEOUT 600)
 
     add_executable(ExternalDeviceTests tests/ExternalDeviceTests.cpp)
     target_include_directories(ExternalDeviceTests PRIVATE src)

@@ -1,8 +1,8 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-22 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-29 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 52 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 10 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
-| Feature checklist (116) | 100 | 11 | 5 |
-| FL / Ableton parity backlog (43) | 36 | 6 | 1 |
+| Feature checklist (116) | 105 | 9 | 2 |
+| FL / Ableton parity backlog (43) | 42 | 1 | 0 |
 
 ## Tier 1: DAW foundation
 
@@ -20,14 +20,14 @@
 | T1-01 Tempo and time-signature map | Finished in code | a Session scene tempo trigger is still a whole number; a tempo ramp can be curved (PARITY-24 slice 3): "Ramp tempo from the cursor to here" on the Song ruler is a submenu of Straight, Ease in, Ease out and S-curve, still...; the dialog is not tried by hand and a real model is still not run | Windows listening pending; no listening check yet; no listening check yet; +1 more in the full status |
 | T1-02 Command Engine | Finished in code | None (TIER1_CODE_AUDIT.md (2026-11-30) records Tier 1's audited code work as done) | CommandEngineTests build and physical MIDI hardware checks remain pending; multi-port MIDI input delivery and undoable per-track source/channel filters, saved in format 74 (multi-track take capture and physical controller checks pending) |
 | T1-03 One clip/pattern model shared by Create, Perform and Arrange | Finished in code | None listed | Windows cross-view acceptance remains |
-| T1-04 Universal tracks and higher limits | Finished in code | supported limits still 16 tracks / 32 scenes until E releases a profile | Audio interface (ASIO), a second machine and hands-on use of a 32-track grid pending; releasing the 32/64 profile is a decision |
+| T1-04 Universal tracks and higher limits | Finished in code | None (the persistent track identities and the measured capacity work are in, and the supported release profile is 32 tracks and 128 scenes (src/SessionCapacity.h, PR 1103); more than 32 tracks is open under LIVE-04. Audio interface, second machine and 32-track grid checks pending.) | Audio interface (ASIO), a second machine and hands-on use of a 32-track grid pending; releasing the 32/64 profile is a decision |
 | T1-05 Mixer routing: groups, buses, sidechain, flexible returns | Finished in code | None (direct track outputs and track Cue/PFL are merged (#726, #770, #725); the roadmap text still lists them as pending) | Windows listening checks remain; Windows listening pending |
 | T1-06 Piano Roll V1 completion | Finished in code | a note-off under the pedal (value 64 or more) keeps sounding until it lifts, and a key still held when the pedal lifts is not cut | Windows listening and manual checks pending |
 | T1-07 Recording completion | Finished in code | None (loop-pass recording (#107), take lanes (#121), audio clip envelopes (#837), MIDI volume/pan + envelope loops (#844), Song MIDI velocity and CC1 envelopes (#881, format 124), Session MIDI clip envelopes (#913, format 129) and linked automation stamps (this PR, format 135: a clip pool in the project, a stamp that remembers where it was written, one clip edit rewriting every stamp; CommandEngineTests and SessionProjectTests). The Windows listening checks are the owner's and do not count against the code.) | Windows listening checks pending |
 | T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
-| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +9 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
+| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +11 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
 | T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while...; REX still not covered | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending); +1 more in the full status |
-| T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done; project format 123 saves them as `playlists` (format 110–122 `versions` still open); +3 more in the full status | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending); +1 more in the full status |
+| T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done; project format 123 saves them as `playlists` (format 110–122 `versions` still open); +5 more in the full status | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending); +2 more in the full status |
 | T1-12 Windows hardware verification | Finished in code | None (this is the owner-run hardware qualification track, not unimplemented code) | This is the testing workstream: needs people with audio interfaces, MIDI controllers and plugins |
 
 ## Tier 2: what makes Alien Studio competitive
@@ -67,9 +67,9 @@
 | PARITY-11 | Arbitrary Bus-to-Bus / Track Routing, Resampling & VCA / Link Faders | High | Medium | #755, #756, #757 |
 | PARITY-12 | Sample Library Collections, Tags, Multi-Folder Watch & Similarity | High | Medium–High | #727 |
 | PARITY-13 | Multi-Output Audio Interface Routing & Cue / Headphone Bus | High | Medium | #725, #726 |
-| PARITY-14 | Raising Project Caps (16 Tracks, 32 Scenes, 1,024 Notes, 1,024 Regions) | High | Medium–High | #752 (32 tracks, 64 scenes), #748 (4,096 regions); notes capped at 2,048 in source |
+| PARITY-14 | Raising Project Caps (16 Tracks, 32 Scenes, 1,024 Notes, 1,024 Regions) | High | Medium–High | #752 (32 tracks), #748 (4,096 regions) and PR 1103 (128 scenes, 4,096 notes a clip, format 162); ProjectController and SessionProject tests. More than 32 tracks stays open under LIVE-04. Windows check pending. |
 | PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, MIDI learn and automation of synth settings (cutoff, resonance, filter envelope, drive, bit crush, chorus) are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests, AutomationWriterTests, TimelineViewTests). Not heard in the app or tried with hardware; Windows hand check pending. |
-| PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #834 drag a Song clip's edge to stretch it; #921 Live Stretch (WARP-04, format 128) plays decoded audio pitch-preserving in real time, following tempo and marker edits; this change adds the Beats (short windows) and Texture (long windows) modes beside Tones, and Live Stretch of streamed audio through a disk window the engine keeps loaded (LiveStretchTests, StreamWindowTests, SessionProjectTests, TimelinePlaybackTests, CommandEngineTests). How each mode sounds, and long streamed files at full load, are not yet checked by ear. |
+| PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #834 drag a Song clip's edge to stretch it; #921 Live Stretch (WARP-04, format 128) plays decoded audio pitch-preserving in real time, following tempo and marker edits; this change adds the Beats (short windows) and Texture (long windows) modes beside Tones, and Live Stretch of streamed audio through a disk window the engine keeps loaded (LiveStretchTests, StreamWindowTests, SessionProjectTests, TimelinePlaybackTests, CommandEngineTests). Live Re-Pitch plays streamed audio through the same window, and an export loads the window itself, so a streamed live-warped clip exports as the decoded one does (TimelinePlaybackTests, DeterministicStreamedExportTests). How each mode sounds, and long streamed files at full load, are not yet checked by ear. |
 | PARITY-17 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | High | High | #750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open |
 | PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | reusable automation clips, Song and Session clip envelopes, linked stamps with a clip pool (#974), CC envelope controller picker (#992); CommandEngineTests, SessionProjectTests. Hand check pending. |
 | PARITY-19 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | High | High | #827 and #877 OSC in/out and settings; #892 OSC clock; #905 and #1001 custom addresses; #1014 and #1016 Ableton Link; #1019 MIDI Time Code output; #1023 clock and timecode switches and a stopped timecode locate (ExternalSyncTests, CommandEngineTests, ToneEngineTests, MidiOutputTests, OscControlTests). Not tried with a real Link peer, OSC app or MTC hardware. |
@@ -86,17 +86,17 @@
 | PARITY-30 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | Medium | Medium | #740 |
 | PARITY-31 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Medium | Medium | #768, #769, #771 |
 | PARITY-32 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Medium | Medium | Collapsed track folders fold in the Song view and the Mixer, with heights, versions and playlists; MixerRoutingTests and TrackFoldersTests cover it. Windows hand check pending. |
-| PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | draw and transform tools, time skew (#951), Master, bus and return lanes (#964) and recording the faders into them (part 6; AutomationWriterTests in CommandEngineTests). Bypass, tempo and Channel Rack lanes are not built. |
+| PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | draw and transform tools, time skew (#951), Master, bus and return lanes (#964), fader recording, Channel Rack, mute and bypass lanes (format 158) and a tempo lane under the Song view (#1077; TimelineViewTests). Windows hand check pending. |
 | PARITY-34 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Medium | Medium | Macro LFO, envelope follower with curve and threshold (track, return or master), note envelope, one-parameter retargeting, plus a Shaper (drawn steps on the tempo) and a formula remapper (format 155; RackMacroCommandTests, PluginAutomationPlaybackTests). The envelope follower covers the peak controller role; there is no separate Peak Ctrl device. |
 | PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | stems to aligned tracks, under the original clip, for a selected range (#962) or replacing it (#952); StemSeparationTests. Not run with a real model. |
 | PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | Ogg, MP3 and M4A copies, tags, MP3 bit rate and VBR, tempo tag (#949, #966), stems with the same copies (#1038), and split-mono export (left and right channel files, this PR); ExportFormatTests. Real FFmpeg encoding not run. |
-| PARITY-37 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Medium | High | Parallel chains, a Mid / Side split, a 2 to 4 band frequency split and a Patcher signal graph per rack (up to 16 FX and 24 connections, loop-free, latency-aligned) are in (PatcherGraphTests, CrossoverTests, ParallelChainRuntimeTests, ParallelChainCommandTests). Up to 4 connections per rack that must wait for a slower path are lined up. Not built: a drawn node-graph view (the Patcher is edited from the Parallel menu) and Patcher connections on Channel Rack channels. Not heard in the app; Windows hand check pending. |
-| PARITY-38 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Medium | High | AU hosting, opt-in VST3 sandbox, CLAP effect hosting (#956), CLAP instruments with note events, CLAP editors for plugins with a floating window (this PR), ARA2 design and document model (#963); SandboxPluginTests, ClapHostTests, AraDocumentModelTests. Not built: embedded CLAP GUIs, the ARA2 host (parts 2-8) and VST2; no commercial CLAP plugin was tried, so the floating window is checked only against a test plugin. |
-| PARITY-39 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Medium | High | Note pitch editing in a Session audio clip (#916) and note timing editing (this PR: "Edit note timing..." moves each found note up to a second earlier or later into a new clip; CommandEngineTests, SessionViewTests). Not built: vibrato and formant editing, stretching a note's length, a spectral editor. Not heard on real vocals; the dialog is compiled, not tried in the app. |
+| PARITY-37 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Medium | High | parallel chains, Mid / Side and frequency splits, the Patcher signal graph and its drawn view (#1079; PatcherGraphTests, CrossoverTests, ParallelChainRuntimeTests, ParallelChainCommandTests, PluginPanelTests). Channel Rack channels have no FX rack, so there is nothing to patch there; they play into a track whose rack can be patched. Not heard in the app; Windows hand check pending. |
+| PARITY-38 | Additional Plugin Standards (CLAP, ARA2) & Process Sandboxing | Medium | High | AU hosting, opt-in VST3 sandbox, CLAP effect hosting (#956), CLAP instruments with note events, floating CLAP editors, embedded CLAP editors in a native child window with resize (this PR), ARA2 design and document model (#963), ARA SDK in the build with ARA plug-ins marked (part 2), ARA host controller with audio access and archiving (part 3), ARA playback instances bound to tracks with the engine leaving those regions to the plug-in (part 4), ARA plug-ins hosted in the sandbox and used by the app for playback, export and freeze (part 5), sandboxed plug-in editor windows with clip selection for ARA (part 6), reading the plug-in's notes back (part 7), edits kept across a delete and undo (part 8); SandboxAraTests, SandboxPluginTests, ClapHostTests, AraDocumentModelTests, AraHostTests, TimelinePlaybackTests. Part 9: the notes read back go to a MIDI clip on a new track (TimelineViewTests). Part 10: clip gain, fades, crossfade fade-in, volume and pan envelopes and the engine's clip level apply to ARA-rendered clips (SandboxAraTests); the outgoing tail of a crossfade now plays too, on a second renderer instance in the same worker (SandboxAraTests). Tried in the app (Windows Release) with the ARA SDK test plug-in: levels, a fade-in, delete and Undo, save and reload passed; the test plug-in's default notes are unpitched, so none were imported, and it only renders audio at the engine's sample rate. Clip gain alone was not tried in the app. Not tried with a commercial ARA plug-in. VST2 is not planned (no SDK licence). No commercial CLAP plugin was tried. |
+| PARITY-39 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Medium | High | Note pitch (#916), note timing, vibrato depth, note length and formant-keeping note shifts (PR 1057), an audio clip editor (PR 1069) and its spectrogram view with time and frequency box lower/remove (PR 1076), and formants moved on their own per note; SpectralEditTests, ClipEditTests, SessionViewTests and CommandEngineTests cover them. Not heard on real vocals; the dialogs and the editor are not tried in the app. |
 | PARITY-40 | Customizable Keymaps, Themes / Skins & Interface Scaling | Low | Medium | #731 |
-| PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | Key pressure (poly aftertouch) points in a clip's controller lanes, one controller number per key (format 156): they play to plug-in instruments and track MIDI output, let go when a clip stops, and round-trip through MIDI files and project save (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests). SysEx librarian and MIDI 2.0 transport are in. Not built: a lane in the Piano Roll to draw key pressure, and key pressure in the built-in synth. Windows hand check pending. |
-| PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | Project diff (this PR): Tools > Script Console > Compare... lists what differs between a saved project and the open one, by path (added, removed, changed; ProjectDiffTests). The script console was already in. Not built: collaboration sync and merging. The Compare button is compiled, not tried in the app. Windows hand check pending. |
-| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | not started |
+| PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | Key pressure (poly aftertouch) points in a clip's controller lanes, one controller number per key (format 156): they play to plug-in instruments and track MIDI output, let go when a clip stops, and round-trip through MIDI files and project save (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests). SysEx librarian and MIDI 2.0 transport are in. A Piano Roll lane per key draws it and the built-in synth follows it (SynthEngineTests, PianoRollPitchViewTests). Windows hand check pending. |
+| PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | Compare and Merge in Tools > Script Console: project diff (ProjectDiffTests), three-way merge with mine/theirs choices, copying of the other copy's audio into a new project, and a list of files that cannot be found (src/ProjectMerge.h, src/ProjectMergeFiles.h, src/ProjectMergeView.h, ProjectMergeTests). Live co-editing is REQ-32. Not tried on real projects from two computers. |
+| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview and muxed export (TimecodeTests, VideoDecoderTests, ProjectControllerTests); video playback and export have not been run on Windows |
 
 The parity table's own Status column is maintained by hand and can lag behind merged work; check the pull request list before trusting an *Open* row.
 
@@ -104,49 +104,59 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
-- #1052 (2026-12-23) FX-GAP: Alien Looper stock effect
-- #1051 (2026-12-22) Add Alien Frequency Shifter stock effect
-- #1050 (2026-12-22) Add Alien Echo stock effect (catalog index 29)
-- #1049 (2026-12-23) FX-GAP: Alien Vocoder stock effect
-- #1048 (2026-12-22) Add Alien Drum Bus stock effect
-- #1047 (2026-12-22) PARITY-38: CLAP editors for plugins with a floating window
-- #1046 (2026-12-22) PARITY-39: note timing editing for a Session audio clip
-- #1045 (2026-12-22) PARITY-42: project diff in the Script Console
-- #1044 (2026-12-22) PARITY-41: key pressure (poly aftertouch) in clip controller lanes
-- #1043 (2026-12-22) PARITY-36: split mono export (left and right files)
-- #1042 (2026-12-22) PARITY-34: Shaper and formula remapper on a rack macro
-- #1041 (2026-12-22) PARITY-29: strength and humanize for Groove audio
-- #1040 (2026-12-22) PARITY-32: collapsed track folders fold in the Mixer
-- #1039 (2026-12-22) PARITY-33: record faders into master, return and bus lanes
-- #1038 (2026-12-22) PARITY-36: stems carry the Ogg, MP3 and M4A copies
-- #1037 (2026-12-22) Claude/parity 37 patcher
-- #1036 (2026-12-22) PARITY-38: CLAP instruments and note events
-- #1035 (2026-12-22) Claude/parity 37 mid side
-- #1034 (2026-12-22) Claude/parity 37 freq split
-- #1033 (2026-12-22) PARITY-16: Beats and Texture stretch modes, and Live Stretch of streamed audio
-- #1032 (2026-12-22) PARITY-26: per-track delay in ms or samples
-- #1031 (2026-12-22) UI: theme the title bar of every pop-up window
-- #1030 (2026-12-21) PARITY-15: automation of built-in synth settings
-- #1029 (2026-12-21) PARITY-15: MIDI learn of built-in synth settings
-- #1028 (2026-12-21) PARITY-15: drive, bit crush and chorus on the built-in synth
-- #1027 (2026-12-21) CI-DJ-INSTALLER: Restore Windows Release test grouping
-- #1026 (2026-12-21) PARITY-15: two LFOs and a modulation matrix on the built-in synth
-- #1025 (2026-12-21) PARITY-21: Ableton Push 2 surface profile (clips and scenes)
-- #1024 (2026-12-21) PARITY-06: controller points follow notes in multi-clip editing
-- #1023 (2026-12-21) PARITY-19: MIDI clock and timecode switches, stopped timecode locate
-- #1022 (2026-12-21) PARITY-15: filter resonance and filter envelope on the built-in synth
-- #1021 (2026-12-21) Docs: parity backlog statuses checked against code
-- #1020 (2026-12-21) Docs: status files for work finished in code, and owner testing list
-- #1019 (2026-12-21) PARITY-19: MIDI Time Code output
-- #1018 (2026-12-21) BROWSE-01: EDM and pop samples, loops, MIDI clips and synth presets for the Starter Pack
-- #1017 (2026-12-21) PROD-01: fast step editing and labelled pitch lane in the Channel Rack
-- #1016 (2026-12-21) PARITY-19: Ableton Link keeps Song mode steady and allows for output latency
-- #1015 (2026-12-21) PROD-05: multi-clip edits keep each clip's lanes, envelopes and groove
-- #1014 (2026-12-21) PARITY-19: Ableton Link sends tempo and play/stop, not only follows
-- #1013 (2026-12-21) PARITY-06: smooth CC7 and CC11 gain changes in the built-in synth
+- #1224 (2026-12-29) INST-08: factory presets, colour and space (item D)
+- #1223 (2026-12-29) INST-08: factory presets, modulation and pitch (item C)
+- #1222 (2026-12-29) INST-08: factory presets, dynamics (item B)
+- #1221 (2026-12-29) Docs: mark REQ-24 to 27, 30 and 31 as implemented in code
+- #1216 (2026-12-29) FX-02: Alien Afterglow
+- #1215 (2026-12-29) FX-02: Alien Doppelganger
+- #1214 (2026-12-29) FX-02: Alien Premonition
+- #1213 (2026-12-29) FX-02: Alien Vortex
+- #1211 (2026-12-29) Docs: fold change notes into the roadmap and checklist
+- #1209 (2026-12-29) FX-02: Alien Ley Lines
+- #1208 (2026-12-29) REQ-38: move Steps into the clip editor; relax the 16-step rule
+- #1207 (2026-12-29) PARITY-32: audio clips in Session playlists (format 163)
+- #1206 (2026-12-29) INST-12: shared groundwork for new stock instruments
+- #1205 (2026-12-29) PARITY-16: Live Re-Pitch, tempo and chords for streamed audio
+- #1204 (2026-12-29) REQ-21: rename and delete saved Plug Studio devices
+- #1203 (2026-12-29) REQ-37: beginner experience goals on the roadmap (REQ-37 to REQ-39)
+- #1202 (2026-12-29) PARITY-29: groove from audio that streams from disk
+- #1201 (2026-12-29) PLUGMAN-01: the Plugin Library covers CLAP files
+- #1200 (2026-12-29) MIDI-10: correct the MIDI 2.0 claim and outdated status notes
+- #1199 (2026-12-29) REQ-21: audition and drag and drop in Plug Studio
+- #1198 (2026-12-29) INST-08: rename, tag and delete saved synth patches
+- #1197 (2026-12-29) WARP-04: reversed and looped Song clips that stream from disk
+- #1196 (2026-12-29) REQ-33: chord assistant goals on the roadmap
+- #1195 (2026-12-29) PARITY-32: playlists menu on Session tracks
+- #1194 (2026-12-29) FX-02: shared groundwork for new stock devices
+- #1193 (2026-12-29) FX-02 INST-12: plan five new stock effects and five new instruments
+- #1192 (2026-12-29) TOOLS: build setup skips a shared dependency folder not at the pinned version
+- #1191 (2026-12-29) INST-08: factory presets core
+- #1190 (2026-12-29) T1-09: plugin self-reports no longer mark the project unsaved
+- #1189 (2026-12-29) INST-08: plan factory presets for effects and instruments
+- #1188 (2026-12-28) FX-02: Saucer Skin for drum sounds
+- #1187 (2026-12-28) FX-02: Crop Line for string sounds
+- #1186 (2026-12-28) FX-02: Monolith Array for additive sounds
+- #1185 (2026-12-28) FX-02: Binary Pulsar for two-operator FM sounds
+- #1184 (2026-12-28) FX-02: Formation for unison sounds
+- #1183 (2026-12-28) FX-02: Beacon for PWM pulse sounds
+- #1182 (2026-12-28) FX-02: Remote Craft, the External Instrument skin
+- #1181 (2026-12-28) FX-02: Umbilical, the External Audio Effect skin
+- #1180 (2026-12-28) FX-02: Wide Array, the Stereo Imager skin
+- #1179 (2026-12-28) FX-02: Reactor Core, the Overdrive skin
 
 ## Open pull requests
 
+- #1233 MIDI-02: place live notes by arrival time and anchor MIDI output to sample time
+- #1232 PLUG-01: sandbox deadline shared by the whole audio callback
+- #1231 INST-12: Alien Whistler
+- #1230 FX-02: longer Premonition, named Doppelganger intervals
+- #1226 INST-08: translate synth and MIDI effect preset names (item H)
+- #1225 REQ-37: genre starter templates
+- #1217 REQ-34, REQ-44, REQ-45, REQ-46: chord discovery, saved progressions, harmonize, chord readout
+- #1212 REQ-42: one button adds a backing track from the chord assistant
+- #1210 REQ-33: chord pads and one-key chords (with REQ-40, REQ-35)
+- #1148 Docs: nightly build update 2026-12-27
 
 ## AI assistant (AI-01, not scheduled)
 
