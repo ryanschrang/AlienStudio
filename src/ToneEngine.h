@@ -40,6 +40,7 @@
 #include "StreamedClipView.h"
 #include "AudioCapture.h"
 #include "PluginRuntime.h"
+#include "DeviceAudition.h"
 #include "StemCapture.h"
 #include "MidiRecording.h"
 #include "MidiCapture.h"
@@ -181,6 +182,7 @@ public:
     // and an armed track while recording, take precedence.
     std::atomic<int> liveRackChannel{-1};
     alien::ArrangementMailbox arrangementMailbox;
+    alien::DeviceAudition deviceAudition;   // REQ-21: the device open in Plug Studio, heard on one track
     // The arrangement timeline. The GUI asks for a position with timelineSeek (the
     // song starts there when playback starts, or jumps there if it is playing) and
     // reads where the song is from timelinePosition. Both count ticks (960 to a

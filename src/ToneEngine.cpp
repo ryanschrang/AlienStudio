@@ -1026,6 +1026,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
     }
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTapBase + static_cast<int>(t), plugins->tracks[t], samples);
+    deviceAudition.process(plugins->tracks, blockTracks, samples, sampleRate);   // after the taps: a recording never takes it
     mixAutomationTick = modeNow == 2 && samples > 0 ? automationTicks[0] : -1.0;
     mixAutomationLanes = &song->timeline.mixLanes;
     for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
