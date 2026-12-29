@@ -78,7 +78,7 @@ inline juce::String folderFor(const juce::File& path, const std::vector<juce::Fi
 }
 
 // Formats whose plugins are files in a folder, so a file can be missing, blocked or moved.
-inline bool isFileFormat(const juce::String& format) { return format == scan::vst3FormatName || format == scan::clapFormatName; }
+inline bool isFileFormat(const juce::String& format) { return format == vst3FormatName || format == clapFormatName; }
 
 // One row per plugin file. `roots` are the folders that are searched or listed (offline ones too), used only to
 // say where a plugin came from. `blocked` is the blocklist's entries.
