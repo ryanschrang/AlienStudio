@@ -7,6 +7,7 @@
 #include "VortexChecks.h"
 #include "PremonitionChecks.h"
 #include "DoppelgangerChecks.h"
+#include "AfterglowChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -184,12 +185,15 @@ int main() {
     vortex_checks::run(&require);
     premonition_checks::run(&require);
     doppel_checks::run(&require);
+    afterglow_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };
         require(make() != nullptr, juce::String("no factory for ") + info.id);
         if (make()->deviceText() == nullptr) continue;
-        const auto found = harness::check(make);
+        harness::Budget budget;
+        if (juce::String(info.id) == "afterglow") budget.letGo = {"hold"};
+        const auto found = harness::check(make, budget);
         for (const auto& failure : found) std::cerr << "  " << info.id << ": " << failure << '\n';
         require(found.empty(), juce::String(info.id) + " passes the device checks");
         ++checked;

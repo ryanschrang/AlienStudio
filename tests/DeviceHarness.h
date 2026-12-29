@@ -51,6 +51,7 @@ struct Budget {
     double cpu{0.05};                        // seconds of work per second of audio at 48 kHz, Release builds only
     std::size_t bytes{16 * 1024 * 1024};     // taken to build the device and prepare it at 192 kHz
     float peak{4.0f};                        // +12 dBFS, with inputs and controls at their worst
+    std::vector<const char*> letGo{};        // switches that sound past any tail: turned off before listening for it
 };
 
 class Checker {
@@ -186,6 +187,7 @@ private:
                 if (device->acceptsMidi() && b == 47) notes(midi, false);
                 device->processBlock(buffer, midi);
             }
+            for (const auto* id : budget.letGo) device->parameters.getParameter(id)->setValueNotifyingHost(0.0f);
             const double seconds = device->getTailLengthSeconds();
             require(seconds >= 0.0 && seconds <= 30.0, "tail is not between 0 and 30 s");
             const int wait = static_cast<int>(std::min(30.0, std::max(0.0, seconds)) * rate / size) + 2;
