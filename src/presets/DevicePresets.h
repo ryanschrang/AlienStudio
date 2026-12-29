@@ -25,10 +25,15 @@ inline constexpr Value doppelTwin[]{{"voice1", 11}, {"mix", 0.4f}};
 inline constexpr Value doppelChoir[]{{"voice1", 11}, {"voice2", 13}, {"voice3", 2}, {"spread", 1}, {"drift", 0.35f}, {"mix", 0.5f}};
 inline constexpr Value doppelUnder[]{{"voice1", 2}, {"voice2", 5}, {"tone", 0.25f}, {"spread", 0.3f}};
 inline constexpr Value doppelFlicker[]{{"voice1", 11}, {"voice2", 9}, {"drift", 0.9f}, {"lag", 0.8f}, {"glide", 90}};
+// shift: 0 -12, 1 none, 2 +7, 3 +12
+inline constexpr Value afterglowSunset[]{{"blur", 0.7f}, {"tilt", 0.35f}, {"mix", 0.5f}};
+inline constexpr Value afterglowVapour[]{{"blur", 0.9f}, {"shimmer", 0.6f}, {"mix", 0.35f}};
+inline constexpr Value afterglowCathedral[]{{"shift", 3}, {"tilt", 0.8f}, {"width", 1}, {"shimmer", 0.45f}};
+inline constexpr Value afterglowHangar[]{{"shift", 0}, {"tilt", 0.2f}, {"melt", 0.35f}, {"blur", 0.75f}};
 } // namespace device
 
 using DL = locale::Id;
-inline constexpr std::array<Preset, 16> devicePresets{{
+inline constexpr std::array<Preset, 20> devicePresets{{
     {"leylines", "harp-behind-the-drums", DL::leyHarp, DL::leyHarpTip, device::leyHarp},
     {"leylines", "temple-floor", DL::leyTemple, DL::leyTempleTip, device::leyTemple},
     {"leylines", "fifth-gate", DL::leyFifth, DL::leyFifthTip, device::leyFifth},
@@ -45,5 +50,9 @@ inline constexpr std::array<Preset, 16> devicePresets{{
     {"doppelganger", "ghost-choir", DL::doppelChoir, DL::doppelChoirTip, device::doppelChoir},
     {"doppelganger", "under-the-floor", DL::doppelUnder, DL::doppelUnderTip, device::doppelUnder},
     {"doppelganger", "flicker", DL::doppelFlicker, DL::doppelFlickerTip, device::doppelFlicker},
+    {"afterglow", "hold-the-sunset", DL::afterglowSunset, DL::afterglowSunsetTip, device::afterglowSunset},
+    {"afterglow", "vapour-trail", DL::afterglowVapour, DL::afterglowVapourTip, device::afterglowVapour},
+    {"afterglow", "ice-cathedral", DL::afterglowCathedral, DL::afterglowCathedralTip, device::afterglowCathedral},
+    {"afterglow", "low-hum-from-the-hangar", DL::afterglowHangar, DL::afterglowHangarTip, device::afterglowHangar},
 }};
 } // namespace alien::stock_presets

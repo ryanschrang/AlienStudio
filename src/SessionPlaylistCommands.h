@@ -4,7 +4,7 @@
 // PARITY-32 (Session playlists, format 132): create, switch, rename and delete the alternative clip columns of a Session
 // track. One shared apply/refusal pair serves Preview and the live document, as in track_structure.
 // A switch changes what the track's column launches, so it is refused while a Song region plays a cell of that track.
-// Slice 1 parks MIDI clips only: a column with an audio or rack-bound clip cannot be parked.
+// MIDI and audio clips can be parked; a column with a rack-bound clip cannot.
 namespace alien::session_playlist {
 enum class Kind { create, switchTo, rename, remove };
 struct Edit { Kind kind{}; int track{-1}, playlist{-1}; juce::String name; };   // playlist: its place among the track's playlists
@@ -16,6 +16,10 @@ inline bool songPlaysTrack(const ProjectDocument& d, int track) {
         for (const auto& r : *list) if (r.playsCell() && r.row == track) return true;
     return false;
 }
+inline bool playsRackPattern(const ProjectDocument& d, int track) {
+    for (int s = 0; s < d.sceneCount(); ++s) if (d.clip(track, s).rackClip != 0) return true;
+    return false;
+}
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.track < 0 || e.track >= d.trackCount())
         return "There is no track " + juce::String(e.track + 1) + " (the project has " + juce::String(d.trackCount()) + ").";
@@ -25,11 +29,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::create) {
         if (list.size() >= maxSessionPlaylistsPerTrack) return "A track can have at most " + juce::String(static_cast<int>(maxSessionPlaylistsPerTrack)) + " playlists.";
         if (list.empty() && clean(e.name).isEmpty() && e.name.isNotEmpty()) return "A playlist name cannot be blank.";
-        for (int s = 0; s < d.sceneCount(); ++s) {
-            const auto& clip = d.clip(e.track, s);
-            if (clip.rackClip != 0) return "A track with a Channel Rack clip cannot have playlists yet.";
-            if (clip.isAudioClip()) return "A track with audio clips cannot have playlists yet. Playlists hold MIDI clips.";
-        }
+        if (playsRackPattern(d, e.track)) return "A track with a Channel Rack clip cannot have playlists yet.";
         if (songPlaysTrack(d, e.track)) return "A Song clip plays this track's Session clips. Remove it before adding a playlist.";
         return {};
     }
@@ -38,6 +38,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::remove) return list[static_cast<std::size_t>(e.playlist)]->active ? juce::String("Switch to another playlist before deleting this one.") : juce::String{};
     if (list[static_cast<std::size_t>(e.playlist)]->active) return {};   // already showing: nothing to do
     if (songPlaysTrack(d, e.track)) return "A Song clip plays this track's Session clips. Remove it before switching playlists.";
+    if (playsRackPattern(d, e.track)) return "A playlist cannot keep a Channel Rack clip yet. Clear it before switching playlists.";
     return {};
 }
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
