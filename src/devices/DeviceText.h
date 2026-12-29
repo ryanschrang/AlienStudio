@@ -16,5 +16,6 @@ struct Control {
 struct DeviceText {
     locale::Id tip;                          // what the device does, shown on its panel
     std::span<const Control> controls;       // every parameter, in panel order
+    int cellWidth{104};                      // wider where a menu's entries need it
 };
 } // namespace alien::stock

@@ -30,8 +30,9 @@ public:
             const int span = cells[i].span;
             const int column = place(static_cast<int>(at), span, columns) % columns;
             const int row = place(static_cast<int>(at), span, columns) / columns;
+            const int wide = text.cellWidth;
             at = static_cast<std::size_t>(place(static_cast<int>(at), span, columns) + span);
-            auto box = juce::Rectangle<int>(area.getX() + column * cell, area.getY() + row * cell, span * cell, cell).reduced(4, 2);
+            auto box = juce::Rectangle<int>(area.getX() + column * wide, area.getY() + row * cell, span * wide, cell).reduced(4, 2);
             if (cells[i].caption != nullptr) {
                 cells[i].caption->setBounds(box.removeFromTop(14));
                 box = box.withSizeKeepingCentre(box.getWidth(), 26);
@@ -62,7 +63,7 @@ private:
         for (const auto& control : t.controls) total += control.span;
         return juce::jlimit(4, columnsAtMost, total);
     }
-    static int widthFor(const DeviceText& t) { return 2 * margin + columnsFor(t) * cell; }
+    static int widthFor(const DeviceText& t) { return 2 * margin + columnsFor(t) * t.cellWidth; }
     static int heightFor(const DeviceText& t) {
         const int rows = (cellsFor(t, columnsFor(t)) + columnsFor(t) - 1) / columnsFor(t);
         return headerHeight + 2 * margin + tipHeight + rows * cell;

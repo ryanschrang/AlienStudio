@@ -84,7 +84,7 @@ inline constexpr Control controls[] = {
     {spread, locale::Id::doppelSpread},            {tone, locale::Id::doppelTone},
     {mix, locale::Id::doppelMix},
 };
-inline constexpr DeviceText text{locale::Id::doppelTip, controls};
+inline constexpr DeviceText text{locale::Id::doppelTip, controls, 144};   // room for an interval's name
 } // namespace doppel
 
 class DoppelgangerEffect final : public Effect {
