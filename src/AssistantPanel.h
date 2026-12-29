@@ -6,6 +6,7 @@
 #include "Assistant.h"
 #include "ChordAudition.h"
 #include "ChordIdeaRow.h"
+#include "CircleOfFifths.h"
 #include "UiLocale.h"
 #include "TrackRegistry.h"
 #include "VoiceLeading.h"
@@ -112,6 +113,22 @@ public:
         sent.setReadOnly(true);
         part.addItemList({"Any", "Intro", "Verse", "Chorus", "Bridge"}, 1);
         mood.addItemList({"Any", "Happy", "Sad", "Dreamy", "Tense", "Hopeful"}, 1);
+        mood.addItem(locale::tr(locale::Id::moodDark), 7);
+        mood.addItem(locale::tr(locale::Id::moodUplifting), 8);
+        genre.addItem(locale::tr(locale::Id::styleAny), 1);
+        genre.addItem("Pop", 2); genre.addItem("Rock", 3); genre.addItem("House", 4); genre.addItem("Hip-hop", 5); genre.addItem("Jazz", 6);
+        genre.setSelectedId(1, juce::dontSendNotification);
+        genreLabel.setText(locale::tr(locale::Id::styleLabel), juce::dontSendNotification);
+        keyChoiceLabel.setText(locale::tr(locale::Id::chordPadsKey), juce::dontSendNotification);
+        keyChoice.addItem(locale::tr(locale::Id::chordPadsProjectKey), 1);
+        for (int i = 0; i < 24; ++i)
+            keyChoice.addItem(juce::String(timeline::chordRootName(i % 12)) + " " + locale::tr(i < 12 ? locale::Id::chordPadsMajor : locale::Id::chordPadsMinor), i + 2);
+        keyChoice.setSelectedId(1, juce::dontSendNotification);
+        circleButton.setButtonText(locale::tr(locale::Id::circleButton));
+        circleButton.setTooltip(locale::tr(locale::Id::circleTip));
+        dragButton.setButtonText(locale::tr(locale::Id::dragMidi));
+        dragButton.setTooltip(locale::tr(locale::Id::dragMidiTip));
+        dragButton.file = [this] { return midiOfChosenRow(); };
         for (const int bars : {4, 8, 16}) length.addItem(juce::String(bars) + " bars", bars);
         part.setSelectedId(1, juce::dontSendNotification);
         mood.setSelectedId(1, juce::dontSendNotification);
@@ -125,10 +142,11 @@ public:
             {&settingsButton, "Assistant settings"}, {&sharedButton, "Assistant shared toggle"}, {&part, "Assistant part"}, {&mood, "Assistant mood"},
             {&length, "Assistant length"}, {&start, "Assistant start"}, {&hear, "Assistant hear on"}, {&heading, "Assistant key"},
             {&lockButton, "Lock chord"}, {&swapButton, "Swap chord"}, {&reason, "Chord reason"}, {&moreButton, "More ideas"},
-            {&backingButton, "Add backing track"}};
+            {&backingButton, "Add backing track"}, {&genre, "Assistant style"}, {&keyChoice, "Assistant key choice"},
+            {&circleButton, "Circle of fifths"}, {&dragButton, "Drag chords as MIDI"}};
         for (const auto& [component, name] : names) { component->setName(name); addAndMakeVisible(component); }
         for (auto* label : std::initializer_list<juce::Label*>{&steps, &providerLabel, &modelLabel, &keyLabel, &note, &partLabel, &moodLabel,
-                 &lengthLabel, &startLabel, &hearLabel, &sharedNote})
+                 &lengthLabel, &startLabel, &hearLabel, &sharedNote, &genreLabel, &keyChoiceLabel})
             addAndMakeVisible(label);
         for (auto& board : boards) {
             addAndMakeVisible(board.view);
@@ -183,7 +201,8 @@ public:
         prompt.onTextChange = [this] { refresh(); };
         askButton.onClick = [this] { ask(); };
         cancelButton.onClick = [this] { stopAsking(); say("Stopped."); refresh(); };
-        part.onChange = mood.onChange = length.onChange = [this] { write(); };
+        part.onChange = mood.onChange = length.onChange = genre.onChange = keyChoice.onChange = [this] { write(); };
+        circleButton.onClick = [this] { showCircle(); };
         start.onChange = [this] {
             if (const auto i = start.getSelectedItemIndex(); i >= 0 && i < static_cast<int>(starts.size())) chosenStart = starts[static_cast<std::size_t>(i)].key;
             refresh();
@@ -224,14 +243,16 @@ public:
             box.setBounds(r.removeFromLeft(width));
             r.removeFromLeft(12);
         };
-        r = row(26); field(partLabel, 40, part, 110); field(moodLabel, 48, mood, 120); field(lengthLabel, 56, length, 100);
-        r = row(26); field(startLabel, 40, start, 290); field(hearLabel, 60, hear, 260);
+        r = row(26); field(partLabel, 40, part, 90); field(moodLabel, 48, mood, 110); field(genreLabel, 40, genre, 100); field(lengthLabel, 56, length, 90);
+        r = row(26); field(startLabel, 40, start, 220); field(hearLabel, 60, hear, 190); field(keyChoiceLabel, 36, keyChoice, 140);
         r = area.removeFromBottom(28);
         askButton.setBounds(r.removeFromRight(120)); r.removeFromRight(6);
         cancelButton.setBounds(askButton.getBounds());
         sharedButton.setBounds(r.removeFromRight(150)); r.removeFromRight(6);
         moreButton.setBounds(r.removeFromLeft(120)); r.removeFromLeft(6);
         if (host.backing) { backingButton.setBounds(r.removeFromLeft(170)); r.removeFromLeft(6); }
+        dragButton.setBounds(r.removeFromLeft(110)); r.removeFromLeft(6);
+        circleButton.setBounds(r.removeFromLeft(80)); r.removeFromLeft(6);
         prompt.setBounds(r);
         area.removeFromBottom(8);
         r = area.removeFromBottom(38);
@@ -316,8 +337,9 @@ private:
         request.mood = static_cast<music::IdeaMood>(mood.getSelectedId() - 1);
         request.bars = bars();
         request.take = take;
+        request.style = static_cast<music::IdeaStyle>(genre.getSelectedId() - 1);
         writtenStart = startBar();
-        request.song = host.ideas(writtenStart, request.bars);
+        request.song = ideasAt(writtenStart, request.bars);
         for (int i = 0; i < online; ++i) {
             auto& board = boards[static_cast<std::size_t>(i)];
             board.chords = music::chordIdea(request, static_cast<music::IdeaKind>(i), board.chords);
@@ -398,6 +420,53 @@ private:
             safe->refresh();
             safe->say(error.isNotEmpty() ? error : locale::tr(locale::Id::backingDone));
         });
+    }
+
+    // REQ-34: the key picker replaces the project's key for the ideas; the project keeps its own.
+    music::IdeaContext ideasAt(int startBar, int bars) const {
+        auto out = host.ideas(startBar, bars);
+        const int picked = keyChoice.getSelectedId() - 2;
+        if (picked >= 0) out.scale = {true, picked % 12, picked >= 12 ? ScaleType::naturalMinor : ScaleType::major};
+        return out;
+    }
+    void showCircle() {
+        auto circle = std::make_unique<CircleOfFifths>(request.song.scale);
+        juce::Component::SafePointer<Panel> safe(this);
+        circle->onChord = [safe](int root, ChordType quality) {
+            if (safe != nullptr) safe->begin(-1, -1, {{nearestVoicing(root, quality, {}), 900.0}});
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(circle), circleButton.getScreenBounds(), nullptr);
+    }
+    // The row being looked at (or the first one with chords), or -1.
+    int chosenOrFirstRow() const {
+        if (chosenRow >= 0 && !boards[static_cast<std::size_t>(chosenRow)].chords.empty()) return chosenRow;
+        for (int i = 0; i < static_cast<int>(boards.size()); ++i)
+            if (!boards[static_cast<std::size_t>(i)].chords.empty()) return i;
+        return -1;
+    }
+    // A temporary MIDI file of that row, four beats a bar, to drop on the Piano Roll or another program.
+    juce::File midiOfChosenRow() const {
+        const int index = chosenOrFirstRow();
+        if (index < 0) return {};
+        juce::MidiMessageSequence sequence;
+        const int quarter = 960;
+        ChordPitches before;
+        for (const auto& c : boards[static_cast<std::size_t>(index)].chords) {
+            before = nearestVoicing(c.root, c.quality, before);
+            const double from = (c.bar - 1) * 4.0 * quarter, to = from + c.bars * 4.0 * quarter;
+            for (std::size_t i = 0; i < before.count; ++i) {
+                sequence.addEvent(juce::MidiMessage::noteOn(1, before.values[i], 0.8f), from);
+                sequence.addEvent(juce::MidiMessage::noteOff(1, before.values[i]), to);
+            }
+        }
+        sequence.sort();
+        juce::MidiFile midi;
+        midi.setTicksPerQuarterNote(quarter);
+        midi.addTrack(sequence);
+        const auto target = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Alien Studio chords.mid");
+        target.deleteFile();
+        juce::FileOutputStream out(target);
+        return out.openedOk() && midi.writeTo(out, 0) ? target : juce::File();
     }
 
     // ---- Hearing them ----
@@ -546,7 +615,7 @@ private:
         fill(hear, trackNames, shownTracks, trackIndex);
         hear.setEnabled(!tracks.empty());
         // The rows were written for one place and one key. Elsewhere, what they say about the melody would be wrong.
-        if (startBar() != writtenStart || !(host.ideas(startBar(), 0).scale == request.song.scale)) { write(); return; }
+        if (startBar() != writtenStart || !(ideasAt(startBar(), 0).scale == request.song.scale)) { write(); return; }
 
         const bool busy = cancelled != nullptr, sharing = sharedButton.getToggleState() && !settingsOpen;
         for (auto* c : std::initializer_list<juce::Component*>{&provider, &model, &key, &saveKeyButton}) c->setEnabled(prefs.enabled && !busy);
@@ -569,7 +638,7 @@ private:
                  &saveKeyButton, &note})
             c->setVisible(settingsOpen);
         for (auto* c : std::initializer_list<juce::Component*>{&partLabel, &part, &moodLabel, &mood, &lengthLabel, &length, &startLabel, &start,
-                 &hearLabel, &hear, &moreButton})
+                 &hearLabel, &hear, &moreButton, &genreLabel, &genre, &keyChoiceLabel, &keyChoice, &dragButton, &circleButton})
             c->setVisible(!settingsOpen);
         backingButton.setVisible(!settingsOpen && host.backing != nullptr);
         backingButton.setEnabled(!backingBusy && std::any_of(boards.begin(), boards.end(), [](const Board& b) { return !b.chords.empty(); }));
@@ -604,7 +673,26 @@ private:
     juce::ToggleButton enable;
     juce::Label heading, steps, providerLabel{{}, "Service"}, modelLabel{{}, "Model"}, keyLabel{{}, "Key"}, note, partLabel{{}, "Part"},
         moodLabel{{}, "Mood"}, lengthLabel{{}, "Length"}, startLabel{{}, "Start"}, hearLabel{{}, "Hear on"}, reason, sharedNote, status;
-    juce::ComboBox provider, part, mood, length, start, hear;
+    // Dragged out of the window as a MIDI file.
+    class DragMidi final : public juce::TextButton {
+    public:
+        std::function<juce::File()> file;
+        void mouseDrag(const juce::MouseEvent& event) override {
+            if (dragging || event.getDistanceFromDragStart() < 6 || !file) return;
+            const auto made = file();
+            if (!made.existsAsFile()) return;
+            dragging = true;
+            juce::Component::SafePointer<DragMidi> safe(this);
+            juce::DragAndDropContainer::performExternalDragDropOfFiles({made.getFullPathName()}, false, this,
+                [safe] { if (safe != nullptr) safe->dragging = false; });
+        }
+    private:
+        bool dragging{};
+    };
+    juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice;
+    juce::Label genreLabel, keyChoiceLabel;
+    juce::TextButton circleButton;
+    DragMidi dragButton;
     juce::TextEditor model, key, prompt, sent;
     juce::TextButton settingsButton{"Settings"}, sharedButton{"What gets shared"}, saveKeyButton{"Save key"}, askButton{"Ask online AI"},
         cancelButton{"Stop asking"}, moreButton{"More ideas"}, lockButton{"Lock"}, swapButton{"Swap"}, backingButton;

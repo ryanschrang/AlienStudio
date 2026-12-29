@@ -1,5 +1,6 @@
 // REQ-40: the chord pads window: its pads name the chords of the key, and presses and number keys reach the engine.
 #include "ChordPadsPanel.h"
+#include "CircleOfFifths.h"
 #include <cstdlib>
 #include <iostream>
 #include <set>
@@ -50,6 +51,14 @@ int main() {
     }
     require(!state.keys && !last.keys, "closing the window turns one-key chords off");
     require(chord_pads::scaleFor({13, false, false, true, 0, 0}, {}) == ProjectMusicalScale({true, 0, ScaleType::naturalMinor}), "a chosen minor key");
+    {   // REQ-34: the circle of fifths lights the key's chords and names the one clicked.
+        CircleOfFifths circle({true, 0, ScaleType::major});
+        require(circle.isHome(0, false) && circle.inKey(1, false) && circle.inKey(0, true) && !circle.inKey(3, false), "C major's chords are lit");
+        int index = -1; bool minor = true;
+        require(circle.chordAt({150.0f, 20.0f}, index, minor) && index == 0 && !minor, "the top outer wedge is C");
+        require(circle.chordAt({150.0f, 70.0f}, index, minor) && minor && CircleOfFifths::rootAt(index, minor) == 9, "inside it, A minor");
+        require(!circle.chordAt({150.0f, 150.0f}, index, minor), "the middle is nothing");
+    }
     std::cout << "PASS: chord pads window\n";
     return 0;
 }

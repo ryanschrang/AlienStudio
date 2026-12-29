@@ -692,6 +692,8 @@ enum class Id {
     menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
     // REQ-42 backing track and hints (src/AssistantPanel.h)
     backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
+    // REQ-34 discovery (src/AssistantPanel.h)
+    moodDark, moodUplifting, styleAny, styleLabel, circleButton, circleTip, dragMidi, dragMidiTip,
     count
 };
 
@@ -1340,6 +1342,14 @@ inline constexpr Wording wordings[] = {
     {Id::ideaSafeTip, "Safe: plain chords that belong to the key.", "Seguro: acordes sencillos propios de la tonalidad."},
     {Id::ideaColourTip, "Colour: richer chords of the key, such as 7ths.", "Color: acordes más ricos de la tonalidad, como las séptimas."},
     {Id::ideaBoldTip, "Bold: at least one chord borrowed from outside the key.", "Atrevido: al menos un acorde de fuera de la tonalidad."},
+    {Id::moodDark, "Dark", "Oscuro"},
+    {Id::moodUplifting, "Uplifting", "Animado"},
+    {Id::styleAny, "Any", "Cualquiera"},
+    {Id::styleLabel, "Style", "Estilo"},
+    {Id::circleButton, "Circle", "Círculo"},
+    {Id::circleTip, "The circle of fifths for this key. Click a chord to hear it.", "El círculo de quintas de esta tonalidad. Haz clic en un acorde para oírlo."},
+    {Id::dragMidi, "Drag MIDI", "Arrastrar MIDI"},
+    {Id::dragMidiTip, "Drag this onto the Piano Roll or into another program to copy the row as notes.", "Arrástralo al Piano Roll o a otro programa para copiar la fila como notas."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

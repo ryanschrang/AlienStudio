@@ -196,6 +196,24 @@ void auditionTests() {
 }
 } // namespace
 
+// REQ-34: a style and the new moods lean the chords their way.
+void styleTests() {
+    int jazzSevenths = 0, popSevenths = 0, darkMinor = 0, upliftingMinor = 0;
+    for (std::uint32_t take = 1; take <= 6; ++take) {
+        auto r = ask({true, 0, ScaleType::major}, 8, take);
+        r.style = music::IdeaStyle::jazz;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::colour)) jazzSevenths += c.quality == ChordType::major7 || c.quality == ChordType::minor7 || c.quality == ChordType::dominant7;
+        r.style = music::IdeaStyle::pop;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::colour)) popSevenths += c.quality == ChordType::major7 || c.quality == ChordType::minor7 || c.quality == ChordType::dominant7;
+        r.style = music::IdeaStyle::any;
+        r.mood = music::IdeaMood::dark;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::safe)) darkMinor += c.quality == ChordType::minor;
+        r.mood = music::IdeaMood::uplifting;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::safe)) upliftingMinor += c.quality == ChordType::minor;
+    }
+    if (!(jazzSevenths > popSevenths) || !(darkMinor > upliftingMinor)) { std::cerr << "style and mood lean\n"; std::exit(1); }
+}
+
 int main() {
     rowTests();
     takeTests();
@@ -206,6 +224,7 @@ int main() {
     swapTests();
     voicingTests();
     auditionTests();
+    styleTests();
     for (const auto& scale : {cMajor, aMinor}) for (std::uint32_t take = 1; take <= 3; ++take) for (const auto kind : kinds) {   // for a person to read
         std::cout << music::ideaKindName(kind) << ":";
         for (const auto& c : music::chordIdea(ask(scale, 8, take), kind)) std::cout << ' ' << music::chordSymbol(c.root, c.quality);
