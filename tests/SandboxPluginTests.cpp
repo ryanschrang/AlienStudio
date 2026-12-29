@@ -1,5 +1,6 @@
 // B7 / roadmap 8.2 part 2: a real VST3 (AlienTestPlugin) hosted out-of-process through
 // SandboxTransport + AlienPluginWorker. Arguments from CTest: worker executable, VST3 bundle.
+#include "PluginHost.h"
 #include "SandboxPlugin.h"
 #include "PluginScan.h"
 #include <algorithm>
@@ -467,6 +468,41 @@ static void testHostRequestIsNotBlamed(const juce::File& worker, const juce::Fil
     check(!blamed, "but the plugin is not bypassed for them");
 }
 
+// The app's host says which plugin was bypassed, once, and the plugin's slot shows it.
+static void testTheUserIsTold(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+    auto runtime = std::make_unique<PluginRuntime>();
+    PluginHost host(*runtime);
+    host.sandboxWorker = worker;
+    host.sandboxEnabled = true;
+    int reports = 0;
+    juce::String told;
+    host.onProblem = [&](const juce::String& text) { ++reports; told = text; };
+    std::vector<PluginRackState> racks(1);
+    racks[0].effects.push_back(stateFrom(description));
+    setTestBehaviour("slow-process=20");
+    const auto errors = host.restore(racks, {}, ReturnRacks{}, smallRate);
+    clearTestBehaviour();
+    auto* plugin = dynamic_cast<SandboxedPlugin*>(runtime->racks[0].effects[0].processor.get());
+    check(errors.isEmpty() && plugin != nullptr, "the host loads the slow plugin in a worker: " + errors);
+    if (plugin == nullptr) return;
+    check(waitAvailable(*plugin), "its worker serves audio");
+    host.poll();
+    check(reports == 0 && host.health(0, 0).isEmpty(), "nothing is said while it keeps up: " + told);
+    for (int i = 0; i < 1500 && !plugin->bypassedAsLate(); ++i) {
+        runtime->callbackDeadline.begin(smallBlock, smallRate);
+        runtime->begin(smallBlock, 120.0, true, 0.0);
+        runtime->useTracks(1);
+        runtime->tracks[0].clear();
+        runtime->effectsAndAlign(smallBlock);
+    }
+    host.poll(); host.poll();
+    check(reports == 1 && told.contains(description.name) && told.contains("bypassed"), "the user is told once which plugin was bypassed: " + told);
+    check(host.health(0, 0).contains("TOO SLOW"), "and its slot says so: " + host.health(0, 0));
+}
+
 static void testInstrumentMismatchRefused(const juce::File& worker) {
     PluginState state;
     state.descriptionXml = "<PLUGIN name=\"Fake\" format=\"VST3\" category=\"Synth\"/>";
@@ -500,6 +536,7 @@ int main(int argc, char* argv[]) {
     testStalledWorkersStayInsideTheCallback(worker, bundle);
     testSlowWorkerIsBypassedAlone(worker, bundle);
     testHostRequestIsNotBlamed(worker, bundle);
+    testTheUserIsTold(worker, bundle);
     testMissingWorker();
     testInstrumentMismatchRefused(worker);
     testLoadAndProcess(worker, bundle);
