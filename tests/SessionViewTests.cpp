@@ -2055,6 +2055,72 @@ static void controllerMappingChecks() {
     require(std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene} == selected, "a clip that is not there is ignored");
 }
 
+// PARITY-32: a track's playlists from its menu: add, switch, rename and delete, one Undo step each, and a refusal says why.
+static void trackPlaylistMenuChecks() {
+    Rig rig;
+    rig.fillClip(0, 0);
+    rig.controller.commit("Baseline");
+    const auto& d = rig.controller.document();
+    const auto baseline = d;
+    struct Item { int id; juce::String text; bool ticked; };
+    std::vector<Item> items;
+    std::function<void(int)> menuResult;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        items.clear();
+        juce::PopupMenu::MenuItemIterator all(menu, true);
+        while (all.next()) { const auto& i = all.getItem(); if (i.isEnabled && i.subMenu == nullptr) items.push_back({i.itemID, i.text, i.isTicked}); }
+        menuResult = std::move(done);
+    };
+    juce::String offered;
+    std::function<void(const juce::String&)> named;
+    rig.view.namePrompt = [&](const juce::String&, const juce::String& current, std::function<void(const juce::String&)> done) { offered = current; named = std::move(done); };
+    const auto open = [&](int track) { rig.view.rebuildGrid(); rig.click(centre(rig.strip().nameRect(track)), rightButton); };
+    // The nth enabled item of that text: a playlist's name appears to switch to it, then again to delete it.
+    const auto choose = [&](const juce::String& text, int nth = 0) {
+        for (const auto& i : items) if (i.text == text && nth-- == 0) { menuResult(i.id); return true; }
+        return false;
+    };
+    const auto ticked = [&](const juce::String& text) { return std::any_of(items.begin(), items.end(), [&](const Item& i) { return i.text == text && i.ticked; }); };
+    const auto list = [&] { return d.playlistsOf(d.tracks[0].id); };
+    const auto hasNotes = [&] { return !d.clip(0, 0).notes().notes.empty(); };
+    const auto statusSays = [&](const juce::String& text) {
+        for (auto* child : rig.view.getChildren()) if (auto* label = dynamic_cast<juce::Label*>(child)) if (label->getText().contains(text)) return true;
+        return false;
+    };
+
+    open(0);
+    require(choose("New playlist...") && offered == "Playlist 2" && sameContent(d, baseline), "New playlist asks for a name first");
+    named("Verse idea");
+    require(list().size() == 2 && list()[1]->name == "Verse idea" && list()[1]->active && !hasNotes(), "the new playlist shows, empty");
+    require(rig.controller.undo() && sameContent(d, baseline) && rig.controller.redo(), "adding a playlist is one Undo step");
+
+    open(0);
+    require(ticked("Verse idea") && !ticked("Playlist 1"), "the menu ticks the showing playlist");
+    const auto stale = menuResult;
+    int playlistOneId = 0; for (const auto& i : items) if (playlistOneId == 0 && i.text == "Playlist 1") playlistOneId = i.id;
+    require(choose("Playlist 1") && list()[0]->active && hasNotes(), "choosing a playlist brings its clips back");
+
+    open(0);
+    require(choose("Rename this playlist...") && offered == "Playlist 1", "rename offers the showing playlist's name");
+    named("Main");
+    require(list()[0]->name == "Main", "the showing playlist is renamed");
+    const auto renamed = d;
+    stale(playlistOneId);
+    require(sameContent(d, renamed), "a menu opened before the list changed does nothing");
+
+    open(0);
+    require(choose("Verse idea", 1) && list().empty() && hasNotes(), "deleting the other playlist leaves the showing clips");
+    require(rig.controller.undo() && list().size() == 2, "and Undo brings it back");
+
+    alien::test::setNotes(rig.controller, 1, 0, oneNote());
+    require(command::CommandEngine(rig.controller).execute(command::PlaceSongClip{1, 0, 0, 3840}).changed, "a Song clip plays track 2");
+    const auto placed = d;
+    named = {};
+    open(1);
+    require(choose("New playlist...") && !named && sameContent(d, placed) && statusSays("A Song clip plays this track"), "a refusal says why instead of asking for a name");
+    rig.view.trackMenuLauncher = {}; rig.view.namePrompt = {};
+}
+
 // REQ-12: colours chosen from track names, from the menu in one Undo step and optionally on rename.
 static void trackColourByNameChecks() {
     using colour_names::colourFor;
@@ -2189,6 +2255,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     midiEnvelopeMenuChecks();
     trackColourByNameChecks();
+    trackPlaylistMenuChecks();
     wheelLockChecks();
     trackNotesChecks();
     controllerMappingChecks();
