@@ -116,7 +116,7 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO), **Alien Vocoder** (shapes one sound with another, see below) |
 | Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect), **Alien Denoise** (learns a steady noise and takes it out, see below) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
-| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below) |
+| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below), **Alien Premonition** (reversed swells on the beat, see below) |
 | Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz), **Alien Vortex** (a sweep that only goes one way, see below) |
 | Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
@@ -140,6 +140,12 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 **Alien Vortex** sweeps a sound up, or down, without ever reaching the end. **Direction** picks which way. With **Sync** set to a number of bars the sweep follows the song; one turn moves it one octave. Set **Sync** to **Free** to use **Speed** instead.
 
 **Shape** chooses bright peaks or hollow notches and **Focus** how narrow they are. **Spiral** feeds an echo back into the sweep and **Stereo offset** puts the right side ahead of the left.
+
+### Using Alien Premonition
+
+**Alien Premonition** plays the last stretch of your track backwards, so it swells up and ends exactly on the next grid line. **Length** sets that stretch, from an eighth note to two bars (at most eight seconds; a longer one is halved). Nothing is heard until one whole stretch has played.
+
+**Swell** shapes the rise, **Octave** adds a second reversed layer an octave up, **Feedback** stacks swells, **Tone** darkens them and **Duck** lowers them while you play. Moving the playhead or looping clears what was recorded.
 
 ### Using Alien Denoise
 
