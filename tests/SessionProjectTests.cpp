@@ -151,6 +151,28 @@ static void pluginStateLimitTests() {
     require(root.deleteRecursively(), "remove plugin limit directory");
 }
 
+// PARITY-32 (format 163): a parked playlist keeps an audio clip's file, loop and pitch; loop or pitch without audio is refused.
+static void parkedAudioTests() {
+    alien::SessionProjectData source(2, 2), loaded;
+    alien::SessionPlaylistData active{1, "A", true, {}}, parked{1, "B", false, std::vector<alien::SessionProjectClip>(2)};
+    parked.column[1].audioFilePath = "C:/songs/take.wav";
+    parked.column[1].audioLoop = true;
+    parked.column[1].audioPitch = {3, -20};
+    parked.column[1].link = 9;
+    source.sessionPlaylists = {active, parked};
+    juce::String error;
+    const auto text = alien::serializeSessionProject(source);
+    require(source.valid() && alien::parseSessionProject(text, loaded, error), "parked audio saves and opens");
+    const auto& clip = loaded.sessionPlaylists[1].column[1];
+    require(clip.audioFilePath == "C:/songs/take.wav" && clip.audioLoop && clip.audioPitch == source.sessionPlaylists[1].column[1].audioPitch
+        && alien::serializeSessionProject(loaded) == text, "with its file, loop and pitch");
+    require(alien::serializeSessionProject(alien::toProjectData(alien::fromProjectData(loaded))).contains("take.wav"), "the open project saves it again");
+    auto bad = source; bad.sessionPlaylists[1].column[1].audioFilePath.clear();
+    require(!bad.valid(), "a loop or pitch without audio is refused");
+    bad = source; bad.sessionPlaylists[1].column[1].rackClip = 5;
+    require(!bad.valid(), "a Channel Rack clip is still refused");
+}
+
 // LIVE-04 (format 162): the supported profile is 128 scenes and 4,096 notes a clip.
 static void capacityLimitTests() {
     require(alien::supportedSessionScenes == 128, "the supported profile has 128 scenes");
@@ -1698,7 +1720,8 @@ int main() {
     automationFormatTests();
     controllerMappingFormatTests();
     recordingSettingsFormatTests();
-    capacityLimitTests(); masterVolumeFormatTests();
+    capacityLimitTests();
+    parkedAudioTests(); masterVolumeFormatTests();
     pluginStateLimitTests();
     parameterPersistenceTests();
     portableProjectTests();

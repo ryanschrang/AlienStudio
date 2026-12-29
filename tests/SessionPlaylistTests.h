@@ -136,6 +136,49 @@ static void sessionPlaylistChecks() {
         require(made == static_cast<int>(alien::maxSessionPlaylistsPerTrack) && d.playlistsValid(), "a track holds at most sixteen playlists");
     }
 
+    // Audio clips (format 163): parked and brought back whole, kept by prune, one Undo step each.
+    {
+        auto audio = std::make_shared<alien::SessionAudioClip>();
+        audio->sampleRate = 8000; audio->channels = 1; audio->frames = 80; audio->left.assign(80, 0.2f); audio->buildWaveform();
+        const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("playlist-loop.wav");
+        require(cmd::installDecodedAudio(c, file, 1, 0, audio).ok && d.clip(1, 0).audio == audio, "an audio clip on a track without playlists");
+        const auto before = c.document();
+        const auto preview = commands.preview(cmd::Command{create(1, "Take")});
+        require(preview.ok && alien::sameContent(before, c.document()), "Preview allows an audio column and changes nothing");
+        require(commands.execute(create(1, "Take")).changed && !d.clip(1, 0).isAudioClip() && d.playlistsValid(), "the audio column is parked");
+        const auto parked = [&] { return d.contentOf(playlists(1)[0]->column[0]); };
+        require(parked().audio == audio && parked().audioFilePath == file.getFullPathName() && parked().audioFileName == file.getFileName(), "with its audio and file");
+        alien::test::setNotes(c, 1, 1, patternWith(64), "Notes");
+        auto pruned = c.document(); pruned.prune();
+        require(parked().audio == audio && pruned.contentOf(playlists(1)[0]->column[0]).audio == audio, "a later edit keeps the parked audio");
+        auto lost = c.document();
+        auto silent = parked(); silent.audio.reset();
+        lost.setClipContent(playlists(1)[0]->column[0], silent);
+        require(!alien::sameContent(lost, c.document()), "a change to parked audio is a change to the project");
+
+        const auto data = alien::toProjectData(c.document());
+        require(data.sessionPlaylists.size() >= 2 && data.valid(), "the project can be saved");
+        alien::SessionProjectData loaded; juce::String error;
+        const auto text = alien::serializeSessionProject(data);
+        require(alien::parseSessionProject(text, loaded, error), "and opened");
+        const auto reopened = alien::fromProjectData(loaded);
+        const auto list = reopened.playlistsOf(reopened.tracks[1].id);
+        require(list.size() == 2 && reopened.contentOf(list[0]->column[0]).audioFilePath == file.getFullPathName() && reopened.playlistsValid(), "the parked clip still names its file");
+        auto older = juce::JSON::parse(text);
+        older.getDynamicObject()->setProperty("version", 162);
+        require(!alien::parseSessionProject(juce::JSON::toString(older), loaded, error) && error.contains("163"), "format 162 refuses parked audio");
+
+        require(commands.execute(toPlaylist(1, 0)).changed && d.clip(1, 0).audio == audio && !playlists(1)[1]->active, "switching back shows the audio clip");
+        require(c.undo() && !d.clip(1, 0).isAudioClip() && parked().audio == audio && c.redo() && d.clip(1, 0).audio == audio, "Undo and Redo of the switch");
+
+        const auto rackClip = d.channelRack.clips[0];
+        require(commands.execute(cmd::AssignRackClip{1, 2, rackClip}).changed && d.clip(1, 2).rackClip == rackClip, "a Channel Rack clip in the showing playlist");
+        const auto withRack = c.document();
+        const auto refused = commands.execute(toPlaylist(1, 1));
+        require(!refused.ok && !commands.execute(create(1, "More")).ok && alien::sameContent(withRack, c.document()), "it stops a switch and a new playlist instead of being lost");
+        require(c.undo() && commands.execute(toPlaylist(1, 1)).changed, "without it the switch works again");
+    }
+
     // Deleting the track drops its playlists.
     {
         require(commands.execute(cmd::DeleteTrack{0}).changed && d.sessionPlaylists.empty() && d.playlistsValid(), "deleting the track drops its playlists");
