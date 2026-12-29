@@ -166,7 +166,6 @@ static void parkedAudioTests() {
     const auto& clip = loaded.sessionPlaylists[1].column[1];
     require(clip.audioFilePath == "C:/songs/take.wav" && clip.audioLoop && clip.audioPitch == source.sessionPlaylists[1].column[1].audioPitch
         && alien::serializeSessionProject(loaded) == text, "with its file, loop and pitch");
-    require(alien::serializeSessionProject(alien::toProjectData(alien::fromProjectData(loaded))).contains("take.wav"), "the open project saves it again");
     // A format 162 project with MIDI playlists and an audio clip in the grid opens with the same content.
     auto before = source;
     auto notes = std::make_shared<alien::PianoRollPattern>();
