@@ -1393,6 +1393,27 @@ void musicalContextTests() {
     std::cout << "PASS: musical context and Play in key\n";
 }
 
+// REQ-33 and REQ-40: one typing key, or a chord pad, records the whole chord of the key.
+void chordKeyTests() {
+    for (const bool pad : {false, true}) {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.engine.chordKey.store(ToneEngine::chordKeyValue({true, 0, alien::ScaleType::major}));
+        rig.engine.chordSmooth.store(false);
+        rig.engine.chordKeys.store(!pad);   // pads play chords whether or not one-key chords are on
+        rig.playClip();
+        require(c.startRecording().started, "a take with chords");
+        rig.render(25000 - rig.total);
+        auto& queue = pad ? rig.engine.chordPads : rig.engine.notes;
+        queue.push(62, 0.8f); rig.render(6000);
+        queue.push(62, 0.0f); rig.render(256);
+        c.stopRecording(); rig.render(512);
+        require(rig.find(62) != nullptr && rig.find(65) != nullptr && rig.find(69) != nullptr && rig.find(66) == nullptr,
+                "D in C major records D minor");
+    }
+    std::cout << "PASS: chord keys and chord pads\n";
+}
+
 // MIDI-07 Note repeat: held live notes strike again on the beat grid, and stop with their release.
 void noteRepeatTests() {
     {   // The grid, without the engine.
@@ -1669,6 +1690,7 @@ int main() {
     overdubTests();
     loopRecordingTests();
     musicalContextTests();
+    chordKeyTests();
     noteRepeatTests();
     arpeggiatorTests();
     songMidiTakeTests();

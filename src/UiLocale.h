@@ -688,6 +688,8 @@ enum class Id {
     fxpGrainShimmerTip, fxpGrainCloud, fxpGrainCloudTip, fxpGrainOctave, fxpGrainOctaveTip, fxpBeatRepeatFill,
     fxpBeatRepeatFillTip, fxpBeatRepeatStutter, fxpBeatRepeatStutterTip, fxpBeatRepeatGlitch, fxpBeatRepeatGlitchTip,
     // The standard panel of the new stock devices (src/devices/DeviceEditor.h)
+    // REQ-40 chord pads (src/ChordPadsPanel.h)
+    menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
     count
 };
 
@@ -1316,6 +1318,20 @@ inline constexpr Wording wordings[] = {
     {Id::fxpBeatRepeatStutterTip, "A fast sixteenth-note stutter.", "Un tartamudeo rápido de semicorcheas."},
     {Id::fxpBeatRepeatGlitch, "Occasional glitch", "Fallo ocasional"},
     {Id::fxpBeatRepeatGlitchTip, "A surprise repeat now and then.", "Una repetición sorpresa de vez en cuando."},
+    {Id::menuChordPads, "Chord pads...", "Pads de acordes..."},
+    {Id::chordPadsTitle, "Chord pads", "Pads de acordes"},
+    {Id::chordPadsKey, "Key", "Tonalidad"},
+    {Id::chordPadsProjectKey, "Project key", "Tonalidad del proyecto"},
+    {Id::chordPadsMajor, "major", "mayor"},
+    {Id::chordPadsMinor, "minor", "menor"},
+    {Id::chordPadsSevenths, "7th chords", "Acordes de 7.ª"},
+    {Id::chordPadsSmooth, "Smooth voicing", "Enlace suave"},
+    {Id::chordPadsSmoothTip, "Plays each chord close to the one before it.", "Toca cada acorde cerca del anterior."},
+    {Id::chordPadsKeys, "One key plays a chord", "Una tecla toca un acorde"},
+    {Id::chordPadsKeysTip, "While this window is open, one note from a MIDI controller or the typing keyboard plays the chord of the key on it.", "Mientras esta ventana está abierta, una nota de un controlador MIDI o del teclado toca el acorde de la tonalidad en ella."},
+    {Id::chordPadsStrum, "Strum", "Rasgueo"},
+    {Id::chordPadsHumanize, "Humanize", "Humanizar"},
+    {Id::chordPadsHint, "Click a pad or press 1 to 7. Record a clip to keep what you play.", "Haz clic en un pad o pulsa 1 a 7. Graba un clip para conservar lo que tocas."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);
