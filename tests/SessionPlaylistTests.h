@@ -179,9 +179,13 @@ static void sessionPlaylistChecks() {
         require(c.undo() && commands.execute(toPlaylist(1, 1)).changed, "without it the switch works again");
     }
 
-    // Deleting the track drops its playlists.
+    // Deleting the track drops its playlists and leaves another track's alone.
     {
-        require(commands.execute(cmd::DeleteTrack{0}).changed && d.sessionPlaylists.empty() && d.playlistsValid(), "deleting the track drops its playlists");
-        require(c.undo() && !d.sessionPlaylists.empty() && d.playlistsValid(), "Undo brings the playlists back with the track");
+        const auto gone = d.tracks[0].id, other = d.tracks[1].id;
+        const auto had = d.playlistsOf(gone).size(), kept = d.playlistsOf(other).size();
+        require(had > 0 && kept > 0, "both tracks have playlists");
+        require(commands.execute(cmd::DeleteTrack{0}).changed && d.playlistsOf(gone).empty() && d.playlistsValid(), "deleting the track drops its playlists");
+        require(d.sessionPlaylists.size() == kept && d.playlistsOf(other).size() == kept, "and keeps the other track's");
+        require(c.undo() && d.playlistsOf(gone).size() == had && d.playlistsOf(other).size() == kept && d.playlistsValid(), "Undo brings the playlists back with the track");
     }
 }
