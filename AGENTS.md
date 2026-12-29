@@ -13,7 +13,7 @@ Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 wi
 
 ## Development rules
 - Make incremental changes in feature branches and open pull requests; do not push directly to main.
-- Preserve the working 16-step prototype and existing CMake configuration.
+- Preserve the existing CMake configuration. The 16-step sequencer may be improved or moved into the clip editor (REQ-38); projects that use it must still open and sound the same.
 - Prioritize reliable, real-time-safe audio: no blocking I/O, heap allocation, locks, or logging in audio callbacks.
 - Keep MIDI/audio processing separate from the GUI. Use deterministic scheduling and explicit note-off handling.
 - Add focused tests for timing, MIDI parsing, voice allocation, and DSP as functionality grows.
