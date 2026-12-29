@@ -8,7 +8,7 @@
 // track there are none (the usual case) or at least two with exactly one active. The active playlist's clips are the
 // track's column in `ProjectDocument::cells`, so everything that reads the grid is unchanged; a parked playlist keeps
 // its clips here, one entry per scene in scene order (an empty id for an empty cell).
-// Slice 1 parks MIDI clips only: a column holding audio or a rack pattern cannot be parked (see session_playlist::refusal).
+// Parked clips are MIDI or audio (audio since format 163). A column holding a rack pattern cannot be parked (see session_playlist::refusal).
 namespace alien {
 struct SessionPlaylist {
     std::uint64_t track{};            // SessionTrack::id (the track's own identity, so moving a track changes nothing)

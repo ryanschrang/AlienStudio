@@ -12,6 +12,7 @@
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
+#include "LiveChords.h"
 #include "MusicalContext.h"
 #include "SessionAudioLoop.h"
 #include "SpectrumAnalyser.h"
@@ -353,6 +354,17 @@ public:
     // classes, set by the message thread when the scale changes.
     std::atomic<int> liveKeyMode{static_cast<int>(alien::music::KeyLock::off)};
     std::atomic<std::uint16_t> liveScaleMask{alien::music::allClasses};
+    // REQ-33 and REQ-40 (LiveChords.h): with chordKeys on, one note from MIDI or the typing keyboard plays the chord of
+    // the key on it; chordPads takes the chord pads' presses, which play chords either way. chordKey is the scale the
+    // chords come from (chordKeyValue). Message thread sets all of them; nothing here is saved in a project.
+    std::atomic<bool> chordKeys{false}, chordSevenths{false}, chordSmooth{true};
+    std::atomic<int> chordStrumMs{0}, chordHumanize{0};
+    std::atomic<int> chordKey{0};
+    static int chordKeyValue(const alien::ProjectMusicalScale& scale) noexcept {
+        const auto used = alien::music::chordScale(scale);
+        return used.rootPitchClass * 16 + static_cast<int>(used.type);
+    }
+    NoteQueue chordPads;
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};
@@ -903,6 +915,13 @@ private:
     std::unique_ptr<alien::music::LiveKeyLock> liveKeyLock = std::make_unique<alien::music::LiveKeyLock>();   // heap: 2 KB
     // MIDI-07 Note repeat: the held live notes, and the beat clock their repeats follow.
     static constexpr int keyboardRepeatSource = 100;
+    std::unique_ptr<alien::music::LiveChords> liveChords = std::make_unique<alien::music::LiveChords>();
+    // True when the chord player took this note-on or note-off, so it is not to be played as it is.
+    bool takeChordNote(int note, float velocity, int route, int source, bool pad) noexcept;
+    void emitChordNote(int note, float velocity, int route, int source) noexcept;
+    alien::music::LiveChordSettings chordSettings() const noexcept;
+    void playKeyboardInput(int note, float velocity) noexcept;
+    void routeMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept;
     alien::NoteRepeat noteRepeat;
     alien::Arpeggiator arpeggiator;   // INTEL-01
     double repeatBlockBeat{}, repeatFreeBeat{};

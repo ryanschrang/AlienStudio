@@ -87,7 +87,7 @@ bool SessionProjectData::validTrackRegistry() const {
 bool SessionProjectData::valid() const noexcept {
     if (!trackRegistry.entries().empty() && !validTrackRegistry()) return false;
     if (!trackFolders.valid()) return false;
-    {   // PARITY-32 (format 134): at least two playlists per track, exactly one active, parked columns one clip per scene and MIDI only
+    {   // PARITY-32 (format 134): at least two playlists per track, exactly one active, parked columns one clip per scene, MIDI or audio (audio: format 163)
         std::map<int, std::pair<int, int>> perTrack;   // total, active
         for (const auto& playlist : sessionPlaylists) {
             if (playlist.track < 0 || playlist.track >= trackCount() || playlist.name.isEmpty() || playlist.name.length() > static_cast<int>(maxSessionPlaylistNameChars)) return false;
@@ -96,7 +96,7 @@ bool SessionProjectData::valid() const noexcept {
             if (playlist.active) { if (!playlist.column.empty()) return false; continue; }
             if (static_cast<int>(playlist.column.size()) != sceneCount()) return false;
             for (const auto& clip : playlist.column)
-                if (clip.rackClip != 0 || clip.audioFilePath.isNotEmpty() || clip.audioLoop || clip.audioPitch.active()) return false;
+                if (clip.rackClip != 0 || !clip.audioPitch.valid() || (clip.audioFilePath.isEmpty() && (clip.audioLoop || clip.audioPitch.active()))) return false;
         }
         for (const auto& [track, counts] : perTrack)
             if (counts.first < 2 || counts.first > static_cast<int>(maxSessionPlaylistsPerTrack) || counts.second != 1) return false;
@@ -2888,6 +2888,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 for (const auto& cell : *column) {
                     SessionProjectClip clip;
                     if (!parseProjectClip(cell.getDynamicObject(), clip, error)) return false;
+                    if (formatVersion < 163 && clip.audioFilePath.isNotEmpty()) { error = "Audio clips in Session playlists require format 163."; return false; }
                     playlist.column.push_back(std::move(clip));
                 }
             }
