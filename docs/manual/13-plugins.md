@@ -49,6 +49,8 @@ You can automate the filter and effect settings of a Session track's synth in th
 
 In the preset browser, **Favourite** stars the selected sound (the button then reads **Unstar**), and **Favourites** shows only starred sounds. Starred sounds are listed first and are found by searching *fav*. **Use on track** plays a saved sound of yours on the selected Session track, and **Use on rack** plays it on the selected Channel Rack channel. Choosing a factory sound, sample or plugin in its place clears the saved sound.
 
+To rename, tag or delete a saved sound, select it and click **Manage...**. Tags are your own search words, separated by spaces. Deleting a saved sound can't be undone.
+
 Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel can have its own synth, sample or plugin.
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
