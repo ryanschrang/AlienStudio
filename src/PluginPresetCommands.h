@@ -36,15 +36,29 @@ inline std::pair<int, int> resolve(const ProjectDocument& d, const Target& targe
         if (devices->effects[static_cast<std::size_t>(slot)].instanceId == target.instance) return {rack, slot};
     return {-1, -1};
 }
+// The device a resolved target names (targetRefusal first).
+inline const PluginState& deviceAt(const ProjectDocument& d, const Target& target) {
+    const auto [rack, slot] = resolve(d, target);
+    const auto* devices = sidechain_edit::rackOf(d, target.stage, rack);
+    return slot == -1 ? devices->instrument : devices->effects[static_cast<std::size_t>(slot)];
+}
+// Whether preset state may be installed there: a VST3 plugin, or a stock effect (INST-08 factory presets).
 inline juce::String targetRefusal(const ProjectDocument& d, const Target& target) {
     const auto [rack, slot] = resolve(d, target);
     if (rack < 0) return "That plugin is no longer available. Open its presets again.";
     if (target.stage == RackStage::track && d.tracks[static_cast<std::size_t>(rack)].settings.frozen())
         return "Unfreeze the track before loading a preset.";
-    const auto* devices = sidechain_edit::rackOf(d, target.stage, rack);
-    const auto& device = slot == -1 ? devices->instrument : devices->effects[static_cast<std::size_t>(slot)];
     juce::PluginDescription description;
-    const auto xml = juce::parseXML(device.descriptionXml);
+    const auto xml = juce::parseXML(deviceAt(d, target).descriptionXml);
+    return xml && description.loadFromXml(*xml)
+        && (description.pluginFormatName == "VST3" || (stock::isStock(description) && !description.isInstrument))
+        ? juce::String{} : juce::String("Only VST3 plugins load plugin presets.");
+}
+// Preset files and programs stay VST3 only.
+inline juce::String fileTargetRefusal(const ProjectDocument& d, const Target& target) {
+    if (const auto why = targetRefusal(d, target); why.isNotEmpty()) return why;
+    juce::PluginDescription description;
+    const auto xml = juce::parseXML(deviceAt(d, target).descriptionXml);
     return xml && description.loadFromXml(*xml) && description.pluginFormatName == "VST3"
         ? juce::String{} : juce::String("Only VST3 plugins load plugin presets.");
 }

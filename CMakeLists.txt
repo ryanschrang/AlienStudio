@@ -501,6 +501,15 @@ if(BUILD_TESTING)
     target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 180)   # a Debug run on CI took 43 s of the old 60 s before PARITY-32 added its checks
+    add_executable(StockPresetTests tests/StockPresetTests.cpp)
+    target_include_directories(StockPresetTests PRIVATE src)
+    target_compile_definitions(StockPresetTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        "ALIEN_FIXTURES=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures\"")
+    target_link_libraries(StockPresetTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics juce::juce_audio_utils juce::juce_gui_extra)
+    target_link_options(StockPresetTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
+    add_test(NAME StockPresetTests COMMAND StockPresetTests)
+    set_tests_properties(StockPresetTests PROPERTIES TIMEOUT 300)
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
     target_include_directories(RackProjectTests PRIVATE src)
     target_compile_definitions(RackProjectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -1374,7 +1383,7 @@ if(BUILD_TESTING)
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
-        TimelineViewTests TrackCapacityTests)
+        StockPresetTests TimelineViewTests TrackCapacityTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
             continue()
@@ -1404,7 +1413,7 @@ if(BUILD_TESTING)
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests SandboxAraExportTests RackPluginInstrumentTests RackProjectTests
         ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
-        TrackCapacityTests)
+        StockPresetTests TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
         AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
