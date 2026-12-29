@@ -1383,12 +1383,37 @@ private:
             return;
         }
         if (!PluginRuntime::isPad(rack)) applySidechain(slot,state,index);
-        runtime.prepareSlot(slot,rack,index); slot.processor->addListener(this);
+        runtime.prepareSlot(slot,rack,index);
+        // The saved state is what later reports are compared with: asking the plugin for one here would run its
+        // saving code at every load, and switch off a plugin that only fails when saving.
+        if (!slot.knownState.fromBase64Encoding(state.stateBase64)) slot.knownState.reset();
+        slot.processor->addListener(this);
+    }
+    // False when the plugin crashed saving its state; it is then switched off.
+    bool readState(PluginRuntime::Slot& slot,int rack,int index,juce::MemoryBlock& bytes) {
+        if (!slot.processor || slot.faulted.get()) return false;
+        fault::Fault fault;
+        if (fault::guarded([&]{ slot.processor->getStateInformation(bytes); },fault)) return true;
+        runtime.markFaulted(slot,rack,index,PluginPhase::saveState,fault);
+        return false;
+    }
+    // A plugin's report that its program or parameter list changed says nothing by itself: a VST3 one arrives for
+    // any restart the plugin asks for, and some ask every time they are prepared, which Save does (T1-09). It is an
+    // edit only if the state the project would save is different. When that cannot be told, it counts.
+    bool stateDiffers(juce::AudioProcessor* processor) {
+        if (!juce::MessageManager::existsAndIsCurrentThread()) return true;
+        const auto found=findSlot(processor);
+        juce::MemoryBlock bytes;
+        if (!found || !readState(*found->slot,found->rack,found->index,bytes)) return true;
+        if (bytes==found->slot->knownState) return false;
+        found->slot->knownState=std::move(bytes);
+        return true;
     }
     void capture(PluginRuntime::Slot& slot,PluginState& state,int rack,int index) {
         if (!slot.processor || slot.faulted.get()) return;
-        juce::MemoryBlock bytes; fault::Fault fault;
-        if (!fault::guarded([&]{ slot.processor->getStateInformation(bytes); },fault)) { runtime.markFaulted(slot,rack,index,PluginPhase::saveState,fault); return; }
+        juce::MemoryBlock bytes;
+        if (!readState(slot,rack,index,bytes)) return;
+        slot.knownState=bytes;
         // T1-04 D21: an unchanged state keeps the string it already has. juce::String copies share
         // their text, so every undo step and autosave that copies the document shares this one
         // buffer, instead of holding its own copy of every plugin's state.
@@ -1396,6 +1421,11 @@ private:
         if (encoded!=state.stateBase64) state.stateBase64=std::move(encoded);
     }
     void audioProcessorParameterChanged(juce::AudioProcessor* processor,int index,float value) override {
+        // A read-only value moving off the message thread is the plugin's own output, such as a meter, not an edit.
+        if (!juce::MessageManager::existsAndIsCurrentThread()) {
+            const auto& all=processor->getParameters();
+            if (index>=0 && index<all.size() && !all.getUnchecked(index)->isAutomatable()) return;
+        }
         changed.store(true);
         noteEdit(processor,index,&value,0);
     }
@@ -1464,8 +1494,8 @@ private:
         }
         return std::nullopt;
     }
-    void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails& details) override {
-        if (details.parameterInfoChanged || details.programChanged || details.nonParameterStateChanged) changed.store(true);
+    void audioProcessorChanged(juce::AudioProcessor* processor,const juce::AudioProcessorListener::ChangeDetails& details) override {
+        if (details.nonParameterStateChanged || ((details.parameterInfoChanged || details.programChanged) && stateDiffers(processor))) changed.store(true);
     }
     PluginRuntime& runtime;
     std::uint32_t reportedShortfalls{runtime.alignmentShortfalls()};   // D13: alignment shortfalls already reported
