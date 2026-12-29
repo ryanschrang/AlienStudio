@@ -657,6 +657,7 @@ enum class Id {
     plgBadVelocity, plgBadLevel, plgBadTranspose, plgLayerHelp, plgLowKey, plgHighKey, plgLowVel, plgHighVel,
     plgLevelPercent, plgTranspose, plgLayerTitle, plgEmpty, plgBypassed, plgKeyedBy, plgABus, plgAReturn,
     plgTrackN, plgAfterFader,
+    devStockEffect, devStockInstrument, devResetTip,
     // INST-08: factory presets for the stock effects (src/presets/)
     fxpTitle, fxpLoaded, plgNoPresetsTip, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
     fxpEqWarmLowsTip, fxpEqLessMud, fxpEqLessMudTip, fxpEqPresence, fxpEqPresenceTip, fxpCompVocal,
@@ -686,6 +687,7 @@ enum class Id {
     fxpEchoTapeTip, fxpEchoDub, fxpEchoDubTip, fxpEchoWobble, fxpEchoWobbleTip, fxpGrainShimmer,
     fxpGrainShimmerTip, fxpGrainCloud, fxpGrainCloudTip, fxpGrainOctave, fxpGrainOctaveTip, fxpBeatRepeatFill,
     fxpBeatRepeatFillTip, fxpBeatRepeatStutter, fxpBeatRepeatStutterTip, fxpBeatRepeatGlitch, fxpBeatRepeatGlitchTip,
+    // The standard panel of the new stock devices (src/devices/DeviceEditor.h)
     count
 };
 
@@ -1144,6 +1146,9 @@ inline constexpr Wording wordings[] = {
     {Id::plgAReturn, "a return", "un retorno"},
     {Id::plgTrackN, "Track %1", "Pista %1"},
     {Id::plgAfterFader, "%1 after its fader", "%1 tras su fader"},
+    {Id::devStockEffect, "Stock effect", "Efecto integrado"},
+    {Id::devStockInstrument, "Stock instrument", "Instrumento integrado"},
+    {Id::devResetTip, "%1: double-click to reset", "%1: doble clic para restablecer"},
     {Id::fxpTitle, "%1 presets", "Presets de %1"},
     {Id::fxpLoaded, "Loaded \"%1\".", "\"%1\" cargado."},
     {Id::plgNoPresetsTip, "This effect has no factory presets.", "Este efecto no tiene presets de fábrica."},

@@ -3537,6 +3537,12 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> snapAttachment;
 };
 
+} // namespace alien::stock
+
+#include "devices/DeviceEditor.h"
+
+namespace alien::stock {
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) {
@@ -3683,6 +3689,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new RemoteCraftEditor(static_cast<ExternalInstrument&>(effect));
         return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     }
+    if (effect.deviceText() != nullptr) return new DeviceEditor(effect);
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.

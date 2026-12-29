@@ -1131,6 +1131,13 @@ if(BUILD_TESTING)
     add_test(NAME StockEffectsTests COMMAND StockEffectsTests)
     set_tests_properties(StockEffectsTests PROPERTIES TIMEOUT 300)
 
+    add_executable(StockDevicesTests tests/StockDevicesTests.cpp)
+    target_include_directories(StockDevicesTests PRIVATE src)
+    target_compile_definitions(StockDevicesTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(StockDevicesTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
+    add_test(NAME StockDevicesTests COMMAND StockDevicesTests)
+    set_tests_properties(StockDevicesTests PROPERTIES TIMEOUT 300)
+
     add_executable(ExternalDeviceTests tests/ExternalDeviceTests.cpp)
     target_include_directories(ExternalDeviceTests PRIVATE src)
     target_compile_definitions(ExternalDeviceTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -1415,7 +1422,7 @@ if(BUILD_TESTING)
         ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         StockPresetTests TrackCapacityTests)
     set(ALIEN_SESSION_PROJECT_TESTS
-        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
+        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockDevicesTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
