@@ -1,2 +1,0 @@
-roadmap-id: T1-11
-roadmap: Localisation third slice: the Mixer strips and panel (track, return, bus, VCA and Master strips, header buttons, help line, tooltips, menus and rename dialogs) read in Spanish and follow a language change; GroupBusTests covers it. The routing and sidechain graphs, the CPU cost lines and the control names read by screen readers are still English; no native speaker has checked the wording.

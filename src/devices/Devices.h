@@ -8,7 +8,12 @@
 
 #include "Instrument.h"
 
+#include "LeyLines.h"
+
 namespace alien::stock {
-inline std::unique_ptr<Effect> createDevice(const juce::String&) { return {}; }
+inline std::unique_ptr<Effect> createDevice(const juce::String& id) {
+    if (id == catalog[35].id) return std::make_unique<LeyLinesEffect>();
+    return {};
+}
 inline std::unique_ptr<Effect> createDeviceInstrument(const juce::String&) { return {}; }
 } // namespace alien::stock

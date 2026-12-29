@@ -4,6 +4,7 @@
 // result is installed with SetPluginPreset, one Undo step. The project stores only the effect's state.
 #include "ColourPresets.h"
 #include "CorePresets.h"
+#include "DevicePresets.h"
 #include "DynamicsPresets.h"
 #include "ModulationPresets.h"
 #include "../PluginState.h"
@@ -30,6 +31,7 @@ inline std::vector<const Preset*> forEffect(std::string_view effect) {
     add(dynamicsPresets);
     add(modulationPresets);
     add(colourPresets);
+    add(devicePresets);
     return found;
 }
 
