@@ -167,6 +167,20 @@ static void parkedAudioTests() {
     require(clip.audioFilePath == "C:/songs/take.wav" && clip.audioLoop && clip.audioPitch == source.sessionPlaylists[1].column[1].audioPitch
         && alien::serializeSessionProject(loaded) == text, "with its file, loop and pitch");
     require(alien::serializeSessionProject(alien::toProjectData(alien::fromProjectData(loaded))).contains("take.wav"), "the open project saves it again");
+    // A format 162 project with MIDI playlists and an audio clip in the grid opens with the same content.
+    auto before = source;
+    auto notes = std::make_shared<alien::PianoRollPattern>();
+    require(notes->add(64, 2.0, 1.5) != 0, "a note");
+    before.sessionPlaylists[1].column[1] = {};
+    before.sessionPlaylists[1].column[1].pattern = *notes;
+    before.sessionPlaylists[1].column[1].link = 9;
+    before.clips[0][0].audioFilePath = "C:/songs/grid.wav";
+    before.clips[0][0].audioLoop = true;
+    const auto current = alien::serializeSessionProject(before);
+    auto older = juce::JSON::parse(current);
+    older.getDynamicObject()->setProperty("version", 162);
+    require(alien::parseSessionProject(juce::JSON::toString(older), loaded, error) && alien::serializeSessionProject(loaded) == current,
+        "a format 162 project opens unchanged");
     auto bad = source; bad.sessionPlaylists[1].column[1].audioFilePath.clear();
     require(!bad.valid(), "a loop or pitch without audio is refused");
     bad = source; bad.sessionPlaylists[1].column[1].rackClip = 5;
