@@ -21,7 +21,7 @@ inline constexpr DeviceText text{locale::Id::premonitionTip, controls};
 
 class PremonitionEffect final : public Effect {
 public:
-    static constexpr double longestSeconds = 8.0;
+    static constexpr double longestSeconds = 16.0;   // two bars in full down to 30 BPM
 
     PremonitionEffect() : Effect(catalog[37], layout()) {
         length = source(premonition::length); swell = source(premonition::swell); octave = source(premonition::octave);
@@ -30,7 +30,8 @@ public:
     }
     const DeviceText* deviceText() const noexcept override { return &premonition::text; }
     // The slice being recorded, the one playing, and one more for each round of feedback that is still heard. A round
-    // passes the swell twice, early and late, so it keeps at most half of the feedback.
+    // passes the swell twice, early and late, so it keeps at most half of the feedback. 30 seconds is the most the app
+    // renders after a song, so under 32 BPM a two-bar slice can lose its last two seconds there.
     double getTailLengthSeconds() const override {
         const double slice = sliceQuarters(tempo.load()) * 60.0 / tempo.load(), again = value(feedback);
         const double rounds = again > 0.001 ? std::ceil(-3.0 / std::log10(0.5 * again)) : 0.0;
@@ -40,7 +41,7 @@ public:
     void prepareToPlay(double sampleRate, int) override {
         rate = sampleRate;
         capacity = static_cast<int>(longestSeconds * sampleRate) + 1;
-        // 16 bits and four times full scale: two slices of eight seconds stay under 13 MB at 192 kHz.
+        // 16 bits and four times full scale: two slices of sixteen seconds stay under 25 MB at 192 kHz.
         for (auto& slice : slices) slice.assign(static_cast<std::size_t>(capacity) * 2, 0);
         clock.prepare(sampleRate);
         mixGlide.prepare(sampleRate, 0.02);
