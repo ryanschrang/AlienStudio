@@ -14,6 +14,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 // The in-memory song: everything the user edits, independent of the GUI and of
@@ -405,16 +406,17 @@ struct ProjectDocument {
         const bool nothing = !content.isAudioClip() && (content.pattern == nullptr
             || (content.pattern->empty() && content.pattern->loopSteps == blank.loopSteps));
         if (nothing && !keepEmpty) { clearClip(track, scene); return; }
-        auto data = std::make_shared<library::PatternData>();
-        const auto& notes = content.pattern != nullptr ? content.pattern : emptyPattern();
-        data->lengthTicks = library::PatternData::loopTicks(*notes);
-        data->lanes.push_back({library::LaneId{1}, library::NoteLane{notes}});
-        if (content.isAudioClip()) data->lanes.push_back({library::LaneId{2}, library::AudioLane{mediaFor(track, scene, content), content.audioLoop}});
         auto& cell = cells[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
-        if (const auto* existing = library.clip(cell)) {
-            const auto* pattern = library.pattern(existing->pattern);
-            library.editPattern(existing->pattern, pattern->revision, std::move(data));
-        } else cell = library.addClip(std::shared_ptr<const library::PatternData>(std::move(data)));
+        if (library.clip(cell) != nullptr) { setClipContent(cell, content); return; }
+        cell = library.addClip(patternDataFor({}, content));
+        prune();
+    }
+    // New content for a clip that exists, in the grid or in a parked playlist: every use of it changes.
+    void setClipContent(library::ClipId id, const SessionClip& content) {
+        const auto* existing = library.clip(id);
+        if (existing == nullptr || content.rackClip != 0) return;
+        const auto* pattern = library.pattern(existing->pattern);
+        library.editPattern(existing->pattern, pattern->revision, patternDataFor(id, content));
         prune();
     }
     void clearClip(int track, int scene) {
@@ -432,15 +434,16 @@ struct ProjectDocument {
         for (int p = 0; p < channelRack.patternCount; ++p)
             if (const auto id = channelRack.clips[static_cast<std::size_t>(p)]) roots.push_back(library::ClipId{id});
         library.prune(roots);
-        std::erase_if(media, [&](const auto& entry) {
-            for (const auto& scene : cells) for (const auto id : scene) {
-                const auto content = library.content(id);
-                if (content == nullptr) continue;
-                for (const auto& lane : content->lanes)
-                    if (const auto* audio = std::get_if<library::AudioLane>(&lane.content); audio != nullptr && audio->media.value == entry.first) return false;
-            }
-            return true;
-        });
+        std::set<std::uint64_t> played;
+        const auto note = [&](library::ClipId id) {
+            const auto content = library.content(id);
+            if (content == nullptr) return;
+            for (const auto& lane : content->lanes)
+                if (const auto* audio = std::get_if<library::AudioLane>(&lane.content)) played.insert(audio->media.value);
+        };
+        for (const auto& scene : cells) for (const auto id : scene) note(id);
+        for (const auto& playlist : sessionPlaylists) for (const auto id : playlist.column) note(id);
+        std::erase_if(media, [&](const auto& entry) { return !played.contains(entry.first); });
     }
 
     // ---- Session playlists (PARITY-32, format 132): keep every parked column in step with the grid -----------------
@@ -468,7 +471,7 @@ struct ProjectDocument {
         std::erase_if(sessionPlaylists, [&](const SessionPlaylist& p) { return p.track == track; });
     }
     // The playlists are well formed: a known Session track, at least two per track and exactly one active, parked
-    // columns as long as the grid has scenes and holding only MIDI clips.
+    // columns as long as the grid has scenes and holding no Channel Rack clip.
     bool playlistsValid() const {
         std::map<std::uint64_t, std::pair<int, int>> perTrack;   // total, active
         for (const auto& p : sessionPlaylists) {
@@ -481,7 +484,7 @@ struct ProjectDocument {
             for (const auto id : p.column) {
                 if (!id) continue;
                 const auto content = contentOf(id);
-                if (library.clip(id) == nullptr || content.rackClip != 0 || content.isAudioClip()) return false;
+                if (library.clip(id) == nullptr || content.rackClip != 0) return false;
             }
         }
         for (const auto& [track, counts] : perTrack)
@@ -648,9 +651,18 @@ struct ProjectDocument {
         selectedScene = juce::jlimit(0, juce::jmax(0, sceneCount() - 1), selectedScene);
     }
 private:
-    // The media entry for `content`'s audio: the cell's own entry when it already plays that audio
+    // `content` as library data, for the clip `current` (or a new clip when there is none).
+    std::shared_ptr<const library::PatternData> patternDataFor(library::ClipId current, const SessionClip& content) {
+        auto data = std::make_shared<library::PatternData>();
+        const auto& notes = content.pattern != nullptr ? content.pattern : emptyPattern();
+        data->lengthTicks = library::PatternData::loopTicks(*notes);
+        data->lanes.push_back({library::LaneId{1}, library::NoteLane{notes}});
+        if (content.isAudioClip()) data->lanes.push_back({library::LaneId{2}, library::AudioLane{mediaFor(current, content), content.audioLoop}});
+        return data;
+    }
+    // The media entry for `content`'s audio: the clip's own entry when it already plays that audio
     // from that file, otherwise a new one.
-    library::MediaId mediaFor(int track, int scene, const SessionClip& content) {
+    library::MediaId mediaFor(library::ClipId current, const SessionClip& content) {
         auto render = content.audioPitchRender;
         auto pitch = content.audioPitch;
         // Replacing a source must never reuse the previous source's rendered samples.
@@ -659,7 +671,7 @@ private:
             pitch = {};
         }
         const SessionMedia wanted{content.audio, content.audioFileName, content.audioFilePath, pitch, std::move(render)};
-        if (const auto existing = library.content(cellClip(track, scene)))
+        if (const auto existing = library.content(current))
             for (const auto& lane : existing->lanes)
                 if (const auto* audio = std::get_if<library::AudioLane>(&lane.content)) {
                     const auto found = media.find(audio->media.value);
@@ -726,7 +738,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             if (!x.column[s]) continue;
             const auto cx = a.contentOf(x.column[s]), cy = b.contentOf(y.column[s]);
             const auto* ix = a.library.clip(x.column[s]); const auto* iy = b.library.clip(y.column[s]);
-            if (cx.pattern != cy.pattern || cx.audioLoop != cy.audioLoop || ix == nullptr || iy == nullptr
+            if (cx.pattern != cy.pattern || cx.audio != cy.audio || cx.audioLoop != cy.audioLoop || cx.audioPitch != cy.audioPitch || ix == nullptr || iy == nullptr
                 || ix->info.follow != iy->info.follow || ix->info.launch != iy->info.launch) return false;
         }
     }
@@ -835,7 +847,11 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
         for (const auto id : playlist.column) {
             SessionProjectClip clip;
             if (const auto* held = doc.library.clip(id)) {
-                clip.pattern = doc.contentOf(id).pattern;
+                const auto content = doc.contentOf(id);
+                clip.pattern = content.pattern;
+                clip.audioFilePath = content.audioFilePath;   // format 163
+                clip.audioLoop = content.isAudioClip() && content.audioLoop;
+                clip.audioPitch = content.audioPitch;
                 clip.follow = held->info.follow;
                 clip.launch = held->info.launch;
                 clip.link = held->pattern.value;   // nonzero: the cell holds a clip; equal values share content
@@ -974,6 +990,9 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
                 else {
                     SessionClip clip;
                     clip.pattern = source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern();
+                    clip.audioFilePath = source.audioFilePath;
+                    clip.audioLoop = source.audioLoop;
+                    clip.audioPitch = source.audioPitch;
                     doc.setClip(saved.track, s, clip, true);
                     if (!source.follow.isDefault()) doc.setClipFollow(saved.track, s, source.follow);
                     if (!source.launch.isDefault()) doc.setClipLaunch(saved.track, s, source.launch);
