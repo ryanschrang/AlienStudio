@@ -1,2 +1,0 @@
-roadmap-id: T1-09
-roadmap: a saved project no longer shows as unsaved because a plugin reported "program and parameter list changed" by itself (Steinberg Tranceformer does each time it is prepared, which Save does); such a report counts only when the plugin's state differs from the saved one, and a read-only value moving off the message thread is ignored (PluginAutomationPlaybackTests; checked against the real Tranceformer in a test program, not yet in the app)
