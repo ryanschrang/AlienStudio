@@ -40,12 +40,12 @@ inline void run(void (*require)(bool, const juce::String&)) {
             for (int i = 0; i < size; ++i) sung.push_back(buffer.getSample(0, i));
     }
     // The two-tap shifter puts its lines a few hertz beside the note, so take the strongest within 8 Hz.
-    const auto near = [&](double hz) {
+    const auto around = [&](double hz) {
         double best = 0.0;
         for (double at = hz - 8.0; at <= hz + 8.0; at += 0.25) best = std::max(best, strength(sung, at, rate));
         return best;
     };
-    const double e = near(329.6276), c = near(261.6256), g = near(391.9954);
+    const double e = around(329.6276), c = around(261.6256), g = around(391.9954);
     require(e > 0.03 && e > 3.0 * c && e > 3.0 * g,
             "Doppelganger sings E over C: E " + juce::String(e, 4) + ", C " + juce::String(c, 4) + ", G " + juce::String(g, 4));
 
