@@ -8,12 +8,13 @@ static_assert(std::atomic<int>::is_always_lock_free);
 static_assert(std::atomic<std::size_t>::is_always_lock_free);
 class NoteQueue {
 public:
-    struct Event { int note; float velocity; };
-    void push(int note, float velocity) noexcept {
+    struct Event { int note; float velocity; double arrivalMs{}; };
+    // arrivalMs is when the key was struck, on juce::Time::getMillisecondCounterHiRes; 0 when not known.
+    void push(int note, float velocity, double arrivalMs = 0.0) noexcept {
         const auto w = write.load(std::memory_order_relaxed);
         const auto next = (w + 1) % events.size();
         if (next == read.load(std::memory_order_acquire)) { panic.store(true); return; }
-        events[w] = {note, velocity}; write.store(next, std::memory_order_release);
+        events[w] = {note, velocity, arrivalMs}; write.store(next, std::memory_order_release);
     }
     bool pop(Event& event) noexcept {
         const auto r = read.load(std::memory_order_relaxed);

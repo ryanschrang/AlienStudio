@@ -97,7 +97,8 @@ public:
         sourceResetMask.fetch_or(static_cast<std::uint32_t>(1u << source), std::memory_order_acq_rel);
     }
     void requestReset() noexcept { revision.fetch_add(1, std::memory_order_acq_rel); }
-    bool push(Token token, int status, int a, int b) noexcept {
+    // arrivalMs is when the message came in, on the engine's millisecond clock; 0 when not known.
+    bool push(Token token, int status, int a, int b, double arrivalMs = 0.0) noexcept {
         if (!active(token) || token == 0
             || !MidiNoteState::supported(status, a, b)) return false;
         received.fetch_add(1, std::memory_order_relaxed);
@@ -108,7 +109,7 @@ public:
         if (next == read.load(std::memory_order_acquire)) {
             writer.clear(std::memory_order_release); overflow(); return false;
         }
-        events[w] = {token, eventRevision, sourceFor(token), status, a, b};
+        events[w] = {token, eventRevision, sourceFor(token), status, a, b, arrivalMs};
         write.store(next, std::memory_order_release);
         writer.clear(std::memory_order_release);
         return true;
@@ -253,7 +254,7 @@ private:
             if (activeTokens[i].load(std::memory_order_acquire) == token) return static_cast<std::uint8_t>(i);
         return 0;
     }
-    struct Event { Token token{}, revision{}; std::uint8_t source{}; int status{}, a{}, b{}; };
+    struct Event { Token token{}, revision{}; std::uint8_t source{}; int status{}, a{}, b{}; double arrivalMs{}; };
     std::array<SystemEvent, 256> systemEvents{};
     std::atomic<std::size_t> systemRead{}, systemWrite{};
     std::atomic_flag systemWriter = ATOMIC_FLAG_INIT;
