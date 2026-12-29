@@ -2,6 +2,7 @@
 // Alien Doppelganger (docs/NEW_DEVICES_PLAN.md, E4): up to three voices singing in the project scale beside a monophonic
 // line. The tracker and the shifters are Pitch Correct's (PitchCorrect.h). Include StockEffects.h, not this file.
 #include "DeviceSupport.h"
+#include <algorithm>
 
 namespace alien::stock {
 namespace doppel {
@@ -14,14 +15,76 @@ inline constexpr std::array<locale::Id, 18> intervals{locale::Id::doppelOff,
     locale::Id::doppelUnison,
     locale::Id::doppelUp1, locale::Id::doppelUp2, locale::Id::doppelUp3, locale::Id::doppelUp4,
     locale::Id::doppelUp5, locale::Id::doppelUp6, locale::Id::doppelUp7, locale::Id::doppelUp8};
+
+// What an interval of `semitones` (0 to 20) is called; `number` counts the letter names it spans, 1 to 13.
+inline juce::String numberName(int number) {
+    constexpr std::array<locale::Id, 13> numbers{locale::Id::doppelFirst, locale::Id::doppelSecond, locale::Id::doppelThird,
+        locale::Id::doppelFourth, locale::Id::doppelFifth, locale::Id::doppelSixth, locale::Id::doppelSeventh,
+        locale::Id::doppelOctave, locale::Id::doppelNinth, locale::Id::doppelTenth, locale::Id::doppelEleventh,
+        locale::Id::doppelTwelfth, locale::Id::doppelThirteenth};
+    return locale::tr(numbers[static_cast<std::size_t>(juce::jlimit(1, 13, number) - 1)]);
+}
+inline juce::String qualityName(int semitones, int number) {
+    constexpr std::array<int, 7> major{0, 2, 4, 5, 7, 9, 11};
+    const int degree = (number - 1) % 7, off = semitones - major[static_cast<std::size_t>(degree)] - 12 * ((number - 1) / 7);
+    const bool perfect = degree == 0 || degree == 3 || degree == 4;
+    if (off == 0) return locale::tr(perfect ? locale::Id::doppelPerfect : locale::Id::doppelMajor);
+    if (off == 1) return locale::tr(locale::Id::doppelAugmented);
+    if (off == -1 && !perfect) return locale::tr(locale::Id::doppelMinor);
+    if (off == (perfect ? -1 : -2)) return locale::tr(locale::Id::doppelDiminished);
+    return {};
+}
+inline juce::String named(const juce::String& quality, int number) {
+    return locale::tr(locale::Id::doppelNamed).replace("%1", quality).replace("%2", numberName(number)).trim();
+}
+// "+4 (major third up)". In a seven-note scale a step is an interval number and the quality depends on the note sung, so
+// both qualities are given; in other scales the intervals are named by their size, or given as a range when many differ.
+inline juce::String intervalLabel(int choice, std::uint16_t classes) {
+    const int steps = choice - unison;
+    if (choice <= 0) return {};
+    const auto figure = locale::tr(intervals[static_cast<std::size_t>(choice)]);
+    if (steps == 0) return figure + " (" + numberName(1) + ")";
+    std::vector<int> sizes;
+    int notes = 0;
+    for (int note = 60; note < 72; ++note) {
+        if (classes != 0 && ((classes >> (note % 12)) & 1) == 0) continue;
+        ++notes;
+        sizes.push_back(std::abs(devices::scaleStep(note, steps, classes) - note));
+    }
+    if (notes == 0) return figure;
+    std::sort(sizes.begin(), sizes.end());
+    sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+    const auto either = [](const juce::String& a, const juce::String& b) {
+        return locale::tr(locale::Id::doppelEither).replace("%1", a).replace("%2", b);
+    };
+    constexpr std::array<int, 21> numberOf{1, 2, 2, 3, 3, 4, 4, 5, 6, 6, 7, 7, 8, 9, 9, 10, 10, 11, 11, 12, 13};
+    juce::String name;
+    const bool few = sizes.size() <= 2 && sizes.back() <= 20;
+    if (few && notes == 7) {
+        const int number = std::abs(steps) + 1;
+        const auto low = qualityName(sizes.front(), number), high = qualityName(sizes.back(), number);
+        if (number == 8 && sizes.size() == 1 && sizes.front() == 12) name = numberName(8);
+        else if (low.isNotEmpty() && high.isNotEmpty()) name = named(sizes.size() == 1 ? low : either(low, high), number);
+    } else if (few) {
+        const auto bySize = [&](int size) {
+            const int number = numberOf[static_cast<std::size_t>(size)];
+            return size == 12 ? numberName(8) : named(qualityName(size, number), number);
+        };
+        name = sizes.size() == 1 ? bySize(sizes.front()) : either(bySize(sizes.front()), bySize(sizes.back()));
+    }
+    if (name.isEmpty())
+        name = locale::tr(locale::Id::doppelRange).replace("%1", juce::String(sizes.front())).replace("%2", juce::String(sizes.back()));
+    return figure + " (" + locale::tr(steps > 0 ? locale::Id::doppelAbove : locale::Id::doppelBelow).replace("%1", name) + ")";
+}
+
 inline constexpr Control controls[] = {
-    {voice1, locale::Id::doppelVoice1, intervals}, {voice2, locale::Id::doppelVoice2, intervals},
-    {voice3, locale::Id::doppelVoice3, intervals}, {glide, locale::Id::doppelGlide},
+    {voice1, locale::Id::doppelVoice1, intervals, 2, intervalLabel}, {voice2, locale::Id::doppelVoice2, intervals, 2, intervalLabel},
+    {voice3, locale::Id::doppelVoice3, intervals, 2, intervalLabel}, {glide, locale::Id::doppelGlide},
     {drift, locale::Id::doppelDrift},              {lag, locale::Id::doppelLag},
     {spread, locale::Id::doppelSpread},            {tone, locale::Id::doppelTone},
     {mix, locale::Id::doppelMix},
 };
-inline constexpr DeviceText text{locale::Id::doppelTip, controls};
+inline constexpr DeviceText text{locale::Id::doppelTip, controls, 144};   // room for an interval's name
 } // namespace doppel
 
 class DoppelgangerEffect final : public Effect {

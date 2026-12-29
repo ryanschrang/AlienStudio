@@ -112,7 +112,7 @@ controls, name or look.
   40%); *Star Echo* (octave 60%, 1 bar).
 - **Skin:** a waveform screen read by a hand sweeping anticlockwise, with a countdown ring to the beat.
 - **Engine:** tempo and song position. A transport jump or loop clears the slice. Tail = 2 slices plus
-  feedback. CPU low; about 3 MB at 48 kHz, 12 MB at 192 kHz (longest slice capped at 8 s).
+  feedback. CPU low; about 6 MB at 48 kHz, 25 MB at 192 kHz (longest slice capped at 16 s).
 
 ### E4. Alien Doppelganger (`doppelganger`, strings `doppel*`)
 

@@ -4,7 +4,7 @@
 
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
-> **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 64-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+> **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
 
 ## User documentation — December 18, 2026
 
@@ -13,7 +13,7 @@ Alien Studio is an **independent, original application**, not affiliated with or
 - [Editable manual sources and regeneration](docs/manual/README.md) • [Release highlights source](docs/RELEASE_HIGHLIGHTS.md).
 - [Historical feature summary (October 2026)](docs/Alien_Studio_Feature_Summary.pdf).
 
-The documentation covers main commit 5ffeb3fe and the supported 32-track / 64-scene Session profile. See the current manual for newer controls and hardware verification status.
+Those PDFs were written from main commit 5ffeb3fe, when the supported Session profile was 32 tracks / 64 scenes; it is now 32 tracks / 128 scenes, with 4,096 notes a clip.
 
 ## Product vision: three connected workspaces
 
@@ -89,7 +89,7 @@ See [warp-marker controls, limits and verification](docs/WARP_MARKERS.md).
 ### Factory preset browser
 
 Open **View > Factory preset browser...** (also available on the Devices page).
-Search the twelve built-in sounds by name or type, such as `bass square`, `pad`,
+Search the built-in sounds by name or type, such as `bass square`, `pad`,
 or `keys`. Select a result, then **Audition C4** to hear a short preview; double-click
 or Enter also auditions it. **Stop** ends the preview. Selecting/searching and
 previewing leave the project sounds unchanged.
@@ -101,14 +101,13 @@ independent synth voice after project processing, follows master volume/output
 limiting, and stops on hide, panic, transport stop or device reset. Search text
 keeps ordinary text entry rather than playing the typing piano.
 
-This is the first browser slice: factory synth presets only. Sample libraries,
-plugin presets and tempo/key-synced sample auditioning remain future work.
+This browser lists synth presets only: the factory sounds and your own saved ones.
 
 ### Implemented foundations
 - [x] C++20/JUCE/CMake project, Windows Debug/Release CI, and automated tests.
 - [x] Polyphonic lead/bass/pluck synth, USB MIDI input/sustain/reconnection, typing and mouse piano.
 - [x] Editable 16-step pitch/velocity sequence and four-bar piano roll with processing, clipboard, and local undo/redo.
-- [x] Session clip launching with up to 16 tracks and 32 scenes (add, rename, reorder, duplicate, delete), beat/bar timing, MIDI CC scene mapping, and WAV/MP3 audio clips.
+- [x] Session clip launching with up to 32 tracks and 128 scenes (add, rename, reorder, duplicate, delete), up to 4,096 notes a clip, beat/bar timing, MIDI CC scene mapping, and audio clips.
 - [x] Independent 16-voice Session synths, per-track preset/volume/balance/mute/solo and output meters.
 - [x] Versioned project save/open and portable project copies with collected audio.
 - [x] Project-wide undo/redo, unsaved-changes prompts, one-minute autosave and crash recovery.
@@ -119,20 +118,20 @@ plugin presets and tempo/key-synced sample auditioning remain future work.
 - [x] Song view in the main top bar, and a **Song mode** switch that plays the whole song (drums, synths, audio) from Steps, Piano Roll, Session, Song or Rack.
 - [x] GPL-3.0 license file. Dependency attribution/distribution review remains required before releases.
 
-### Next implementation sequence
-1. Reliable long-file playback, waveforms and missing-media errors.
-2. Non-destructive audio editing: slip, loop, reverse, normalize, fades and crossfades on the timeline.
-3. Multitrack recording, monitoring, punch and takes.
-4. MIDI recording follow-ups: controller data, quantize-on-record, loop-record takes and punch in/out.
-5. Mixer routing and plugin reliability, including sidechains and multi-output routing.
-6. Automation lanes for track volume/pan and stock/plugin parameters (on the timeline), tempo maps, tempo-warped audio clips and interactive warp markers.
-7. Freeze, stems and final delivery.
+### Next steps
+
+The first round of implementation (long-file playback, audio editing, recording and takes,
+mixer routing, automation, tempo maps and warping, freeze, stems and export) is in the code.
+[What is finished in code](docs/ROADMAP_STATUS.md) lists what is still partly done or not
+started; it is generated from the roadmap documents by `python tools/roadmap_status.py`.
+Listening, hardware, commercial-plugin and second-computer checks are still open for much of
+it, and no automated test replaces them.
 
 Track implementation and verification in [the feature checklist](docs/FEATURE_CHECKLIST.md).
 Use [the representative projects](examples/README.md) for production, live and recording checks.
 The [feature summary PDF](docs/Alien_Studio_Feature_Summary.pdf) is a dated snapshot;
-the checklist is the maintained source of status. The first streaming increment
-adds a buffer primitive with focused tests; Session long-file integration remains unfinished.
+the checklist is the maintained source of status. Audio too large to hold in memory is read
+from disk during playback.
 See [the milestone acceptance plan](docs/LONG_PLAYBACK_PLAN.md).
 
 ## Build from source (Windows 11)
@@ -308,7 +307,7 @@ smaller displays.
 Save the session before closing to retain MIDI patterns, track settings, and audio
 references. Unsaved edits are autosaved once a minute and offered for recovery after an
 abnormal exit (see Undo, saving and recovery below).
-MIDI recording remains future work. The **Song** view (arrangement playback) is a main view in the top bar; VST3 instruments are under **More...**.
+The **Song** view (arrangement playback) is a main view in the top bar; VST3 instruments are under **More...**.
 Same-pitch overlaps share one gate until the last overlap ends; velocity changes
 to a sounding note apply at its next trigger. Notes end at the clip's loop boundary.
 Edits publish at audio-block boundaries; stop, source changes, preset changes and
@@ -413,7 +412,7 @@ focus is inside the piano roll:
 The **Session** tab is a grid of independent MIDI or audio clips laid out like FL Studio's
 Performance mode, with a few touches from Ableton Live: tracks are rows down the left and
 scenes are columns across the top. It starts with four tracks and four scenes; use **+ Track**
-and **+ Scene** to add more (up to 16 tracks and 32 scenes), and right-click a track header or
+and **+ Scene** to add more (up to 32 tracks and 128 scenes), and right-click a track header or
 scene button to rename, move, duplicate or delete it. The grid scrolls when it is larger than
 the window; the track headers stay at the left and the scene buttons stay at the top. Clip
 columns stop growing at 220 px in a wide window.
@@ -432,7 +431,7 @@ Clip tiles are raised buttons: an occupied tile takes its track's colour (bright
 playing) and has a darker launch button with a play triangle at its left; an empty slot is a
 dark tile with a dim triangle. Left-clicking a tile queues that clip for the selected boundary
 and the scene buttons launch a whole column; **Stop all** (top-left corner) stops every track.
-Each clip holds up to 1,024 notes. Use **Launch at** to choose the next beat or bar boundary
+Each clip holds up to 4,096 notes. Use **Launch at** to choose the next beat or bar boundary
 (bar is the default). Right-clicking a tile opens it in the piano roll without changing
 playback. **Edit selected clip** provides the same editing path for keyboard
 and touch users. Launching a scene queues that column across all tracks for the
@@ -796,7 +795,7 @@ key for a very short time still records a short note (at least 1/10 of a 16th no
 key still held when the take ends is closed at that moment, and a note that
 runs past the end of the loop is cut there. There is no quantize-on-record yet.
 
-**Limits.** A clip holds at most 1024 notes; if a take fills it, the extra notes
+**Limits.** A clip holds at most 4,096 notes; if a take fills it, the extra notes
 are left out and the status bar says so. Only notes and their velocity are recorded:
 pitch bend, mod wheel, sustain and other controllers are not stored. The take is
 kept in memory until it ends and is written to the project (and autosave) only then,
@@ -837,9 +836,9 @@ and keeps its saved state. Older Alien Studio builds treat the entry as a missin
 
 Settings changes are smoothed (no zipper noise or clicks), non-finite input (NaN/infinity from
 a misbehaving plugin) is replaced by silence so feedback paths cannot lock up, and the
-audio path never allocates, locks or blocks. The effects are stereo in and stereo out;
-there is no sidechain input yet, and parameter changes made while playing are not yet
-recorded as automation.
+audio path never allocates, locks or blocks. The effects are stereo in and stereo out.
+The compressor and gate can be keyed from a sidechain, and automation has write, latch and
+touch modes.
 
 ### Channel Rack: FL-style step sequencer and pattern bank
 
@@ -934,9 +933,9 @@ red-labelled channel that **Relink audio** can repair, like a missing clip.
 - The rack plays by itself **only while the Rack tab is shown**, unless **Song mode** is on (top bar).
   To hear patterns in a song, place them on the Song view's four pattern lanes (see below): they then
   play in the Song and are in **Export WAV**.
-- Pitch is set per step (+-24 semitones, which also changes the sample's speed). There is no
-  per-channel root note, sample envelope or start/end trim, and no
-  per-step note length, flam or sample offset yet; every hit is a one-shot.
+- Pitch is set per step (+-24 semitones, which also changes the sample's speed). A sample
+  channel also has its own start point, reverse, fine tune, envelope, filter and loop points.
+  There is no flam or per-step sample offset.
 - Channel routing reaches Session mixer strips (volume/pan/mute/solo/FX/meters). Instrument-plugin
   tracks keep their own audio; the rack is mixed into the same strip afterwards.
 - Changing the order or the sounds of channels while it plays can glitch for one audio block.
@@ -1071,11 +1070,9 @@ can be 128 markers.
 stereo 48 kHz/24-bit WAV, including the Channel Rack patterns.
 
 **Limits (honest list).**
-- Audio is not tempo-warped on the timeline: audio plays at its original speed, so changing the
-  project tempo changes where a placed audio clip ends but not how fast it plays.
-- Fades are straight lines and crossfades equal-power; there is no choice of curve. A crossfade
-  needs the clips to touch; the outgoing clip is silent in it if its file ends at the join. Reverse
-  and source looping are not available for streamed (very long) clips.
+- Audio plays at its original speed unless you warp it (see **Song warp markers** above).
+- Fades and crossfades have a choice of shape. A crossfade needs the clips to touch; the
+  outgoing clip is silent in it if its file ends at the join.
 - At most 1,024 clips, 128 markers, 16,384 bars (18 h 12 min at 60 BPM) and four pattern lanes. A Session clip lives on its
   own track's lane; to move music to another track, copy it there from the Session grid.
 - Automation covers track volume and pan only; there is one loop range and no per-clip pitch.
@@ -1101,8 +1098,7 @@ Session, Song, Mixer and Rack views have buttons of their own.
   Takes are loaded into Session when they fit the existing 128 MiB decoded-clip
   and 512 MiB session budgets. Larger takes remain safely saved at the selected
   WAV destination, with an explicit message; long-file streaming playback is a
-  separate milestone. Full waveform editing, recording latency compensation and
-  live warp markers remain future work.
+  separate milestone.
   Tempo matching reads a chosen WAV/MP3 source in bounded blocks and streams a
   separate WAV with no 60-second input cap, a 0.5–2x duration ratio and linked-stereo
   WSOLA processing. Sources too large for Session can be selected directly. Large
@@ -1166,10 +1162,10 @@ WAV export uses isolated plugin instances, trims initial reported processing
 latency, and includes reported effect tails up to 30 seconds. Export refuses
 missing/unsupported plugins instead of silently omitting them.
 
-Initial scope is stereo-output VST3 instruments and stereo FX without sidechains.
-No VST2, AU, CLAP, multi-output routing, plugin automation lanes, MIDI output from
-plugins, freeze, or bridging of 32-bit plugins is provided. Running processors
-are in-process: the safety check and fault trapping described above contain the common
+VST3 instruments and effects are hosted, including multi-output instruments, effect
+sidechains and automation lanes; CLAP instruments and effects too, and Audio Units on Apple
+builds. No VST2 or bridging of 32-bit plugins is provided. Running processors are in-process
+unless you turn on the optional VST3 sandbox: the safety check and fault trapping described above contain the common
 failures, but not heap corruption, plugin-created threads or hangs. Rack changes and project loads detach/restart the audio callback; native
 parameter adjustments themselves remain live. Plugin state is only read back (which
 also detaches the callback) when it can matter: Save captures it whenever playback is

@@ -14,6 +14,23 @@ inline double strength(const std::vector<float>& x, double hz, double rate) {
 }
 inline void run(void (*require)(bool, const juce::String&)) {
     using namespace alien;
+    using stock::doppel::intervalLabel;
+    using stock::doppel::unison;
+    const auto says = [&](int steps, int scale, const juce::String& wanted) {
+        const auto got = intervalLabel(unison + steps, static_cast<std::uint16_t>(scale));
+        require(got == wanted, "Doppelganger interval " + juce::String(steps) + ": " + got);
+    };
+    says(4, 0x0fff, "+4 (major third up)");
+    says(4, 0, "+4 (major third up)");
+    says(2, 0x0ab5, "+2 (minor or major third up)");
+    says(-4, 0x0ab5, "-4 (diminished or perfect fifth down)");
+    says(7, 0x0ab5, "+7 (octave up)");
+    says(2, 0x0295, "+2 (major third or perfect fourth up)");   // C major pentatonic
+    says(0, 0x0ab5, "0 (unison)");
+    locale::setLanguage(locale::Language::spanish);
+    says(4, 0x0fff, juce::String::fromUTF8("+4 (tercera mayor arriba)"));
+    says(2, 0x0ab5, juce::String::fromUTF8("+2 (tercera menor o mayor arriba)"));
+    locale::setLanguage(locale::Language::english);
     constexpr double rate = 48000.0;
     constexpr int size = 512;
     const auto before = stock::projectScaleClasses.load();

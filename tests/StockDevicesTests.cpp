@@ -9,6 +9,7 @@
 #include "PremonitionChecks.h"
 #include "DoppelgangerChecks.h"
 #include "AfterglowChecks.h"
+#include "WhistlerChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -313,6 +314,7 @@ int main() {
     premonition_checks::run(&require);
     doppel_checks::run(&require);
     afterglow_checks::run(&require);
+    whistler_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };
@@ -320,6 +322,8 @@ int main() {
         if (make()->deviceText() == nullptr) continue;
         harness::Budget budget;
         if (juce::String(info.id) == "afterglow") budget.letGo = {"hold"};
+        // Two slices of sixteen seconds, stereo, 16 bits: 25 MB at 192 kHz.
+        if (juce::String(info.id) == "premonition") budget.bytes = 26 * 1024 * 1024;
         const auto found = harness::check(make, budget);
         for (const auto& failure : found) std::cerr << "  " << info.id << ": " << failure << '\n';
         require(found.empty(), juce::String(info.id) + " passes the device checks");

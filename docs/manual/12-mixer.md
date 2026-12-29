@@ -143,13 +143,13 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 
 ### Using Alien Premonition
 
-**Alien Premonition** plays the last stretch of your track backwards, so it swells up and ends exactly on the next grid line. **Length** sets that stretch, from an eighth note to two bars (at most eight seconds; a longer one is halved). Nothing is heard until one whole stretch has played.
+**Alien Premonition** plays the last stretch of your track backwards, so it swells up and ends exactly on the next grid line. **Length** sets that stretch, from an eighth note to two bars (at most sixteen seconds, which is two bars at 30 BPM; a longer one is halved). Nothing is heard until one whole stretch has played.
 
 **Swell** shapes the rise, **Octave** adds a second reversed layer an octave up, **Feedback** stacks swells, **Tone** darkens them and **Duck** lowers them while you play. Moving the playhead or looping clears what was recorded.
 
 ### Using Alien Doppelganger
 
-**Alien Doppelganger** adds up to three voices that sing along with a voice or lead. Each **Voice** is a number of steps of the project scale above or below the note you play, so +2 is a third; without a scale the steps are semitones. It follows one note at a time, from 70 Hz to 1 kHz, and stays silent on chords, noise and very quiet sound.
+**Alien Doppelganger** adds up to three voices that sing along with a voice or lead. Each **Voice** is a number of steps of the project scale above or below the note you play, so +2 is a third; without a scale the steps are semitones. The menu names each one, such as **+4 (major third up)** in semitones, or **+2 (minor or major third up)** in a scale, where the quality depends on the note you play. It follows one note at a time, from 70 Hz to 1 kHz, and stays silent on chords, noise and very quiet sound.
 
 **Glide** smooths the voices' jumps, **Drift** and **Lag** make them unsteady and late, **Spread** and **Tone** place and colour them. The voices are about 20 ms late; your own sound is not delayed.
 

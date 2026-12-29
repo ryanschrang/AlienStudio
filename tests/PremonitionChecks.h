@@ -52,5 +52,25 @@ inline void run(void (*require)(bool, const juce::String&)) {
     float after = 0.0f;
     for (std::size_t i = static_cast<std::size_t>(slice); i < out.size(); ++i) after = std::max(after, std::abs(out[i]));
     require(after < 1.0e-6f, "Premonition forgets the slice at a jump");
+
+    // Two bars at 30 BPM is sixteen seconds, and all of it plays: a click near its start comes back near the end of the next.
+    constexpr int longest = 16 * 48000, click = 2400;
+    auto* length = device->parameters.getParameter("length");
+    length->setValueNotifyingHost(length->convertTo0to1(4.0f));
+    head.info.setBpm(30.0);
+    device->prepareToPlay(rate, size);
+    float heard = 0.0f;
+    int where = 0;
+    for (int b = 0; b < 2 * longest / size; ++b) {
+        head.info.setPpqPosition(b * 0.005);
+        buffer.clear();
+        if (b == click / size) buffer.setSample(0, click % size, 0.8f);
+        device->processBlock(buffer, midi);
+        for (int i = 0; i < size && b * size + i >= longest; ++i)
+            if (std::abs(buffer.getSample(0, i)) > heard) { heard = std::abs(buffer.getSample(0, i)); where = b * size + i; }
+    }
+    require(std::abs(where - (2 * longest - 1 - click)) <= 2,
+            "Premonition plays all of two bars at 30 BPM: heard at " + juce::String(where));
+    require(std::abs(device->getTailLengthSeconds() - 30.0) < 1.0e-9, "Premonition's tail stays within 30 seconds");
 }
 } // namespace premonition_checks

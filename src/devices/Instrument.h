@@ -79,6 +79,7 @@ protected:
     virtual void resetDevice() {}                            // anything shared by the voices, such as an echo
     virtual void beginBlock(int) {}                          // read the parameters here
     virtual void finishBlock(float*, float*, int) {}         // effects on the mix of the voices
+    virtual void silenceTails() {}                           // all sound off: whatever rings on after the voices
 
 private:
     struct Voice {
@@ -194,6 +195,7 @@ private:
             c.sustain = false;
             for (int v = 0; v < voiceCount; ++v)
                 if (voices[static_cast<std::size_t>(v)].active && reaches(channelNumber, voices[static_cast<std::size_t>(v)].note.channel)) stop(v);
+            silenceTails();
             break;
         case 123: case 124: case 125: case 126: case 127:   // all notes off
             c.sustain = false;

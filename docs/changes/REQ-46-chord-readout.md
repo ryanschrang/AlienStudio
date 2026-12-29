@@ -1,0 +1,2 @@
+checklist-id: CHORD-01
+checklist: REQ-46: the status bar names the chord held on the computer keyboard, the on-screen keys or a MIDI controller, and the Piano Roll status line names the chord the selected notes spell, with a Roman numeral when it belongs to the project seven-note key (ChordNameTests; not tried in the app). With one-key chords on, the readout follows the key pressed, not the chord it plays.

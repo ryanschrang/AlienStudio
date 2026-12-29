@@ -641,6 +641,56 @@ static void exportTests() {
 }
 
 // P0-04 part 3: the export dialog's From bar / To bar follow meter changes and stay inside the song.
+// P0-04: stems are rendered at the chosen sample rate, as a Song export is, and so are their compressed copies.
+static void stemRateTests() {
+    Song s;
+    const auto root = tempFile("alien-export-stem-rate", "");
+    check(root.createDirectory().wasOk(), "create the stem rate test directory");
+    juce::String error;
+    std::atomic<bool> never{false};
+    alien::DrumSamplePointers noDrums{};
+    const auto ffmpeg = juce::SystemStats::getEnvironmentVariable("ALIEN_TEST_FFMPEG", {});
+    if (ffmpeg.isEmpty()) std::cout << "MP3 and M4A stem rates skipped. Set ALIEN_TEST_FFMPEG to check them.\n";
+    for (const int rate : {44100, 88200, 96000, 48000}) {
+        auto options = s.options;
+        options.stems = true;
+        options.file.sampleRate = rate;
+        options.delivery.oggCopy = true;
+        if (ffmpeg.isNotEmpty()) {
+            options.delivery.mp3Copy = options.delivery.aacCopy = true;
+            options.delivery.ffmpeg = juce::File(ffmpeg);
+        }
+        const auto stems = root.getChildFile("Stems " + juce::String(rate));
+        check(alien::exportArrangementWav(stems, *s.project, *s.song, noDrums, never, error, nullptr, options), error.toRawUTF8());
+        const auto wavs = stems.findChildFiles(juce::File::findFiles, false, "*.wav");
+        check(!wavs.isEmpty(), "stems were written");
+        float loudest = 0.0f;
+        for (const auto& file : wavs) {
+            const auto stem = readBack(file), ogg = readBack(file.withFileExtension(".ogg"));
+            check(stem.rate == rate && stem.bits == 24, "each stem is a 24-bit WAV at the chosen rate");
+            check(stem.frames == 6 * rate, "three bars at 120 bpm are six seconds of the chosen rate");
+            check(ogg.rate == rate && ogg.frames == stem.frames, "the Ogg copy has the stem's rate and length");
+            loudest = std::max(loudest, stem.samples.getMagnitude(0, 0, static_cast<int>(stem.frames)));
+            if (ffmpeg.isEmpty()) continue;
+            for (const auto* extension : {".mp3", ".m4a"}) {
+                const auto decoded = root.getChildFile("decoded.wav");
+                decoded.deleteFile();
+                juce::ChildProcess process;
+                check(process.start(juce::StringArray{ffmpeg, "-nostdin", "-loglevel", "error", "-i",
+                          file.withFileExtension(extension).getFullPathName(), decoded.getFullPathName()}, 0)
+                      && process.waitForProcessToFinish(30000) && process.getExitCode() == 0, "the stem copy decodes");
+                // MP3 halves 88.2 and 96 kHz; M4A keeps the stem's rate.
+                const bool halved = juce::String(extension) == ".mp3" && rate > 48000;
+                check(readBack(decoded).rate == (halved ? rate / 2 : rate), "the MP3 and M4A copies follow the stem's rate");
+            }
+        }
+        check(loudest > 0.1f, "the pattern is in the stems");
+        check(stems.getChildFile("README.txt").loadFileAsString().contains(alien::ExportFileSettings::rateName(rate) + ", 24-bit"),
+              "the stem notes name the rate");
+    }
+    check(root.deleteRecursively(), "clean up stem rate exports");
+}
+
 static void rangeTests() {
     namespace er = alien::export_range;
     alien::timeline::Timeline t;
@@ -666,6 +716,7 @@ int main() {
     ditherTests();
     meterRateTests();
     exportTests();
+    stemRateTests();
     batchDeliveryTests();
     externalCodecTests();
     std::cout << "ExportFormatTests passed\n";
