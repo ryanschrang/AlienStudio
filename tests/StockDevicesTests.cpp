@@ -193,6 +193,8 @@ int main() {
         if (make()->deviceText() == nullptr) continue;
         harness::Budget budget;
         if (juce::String(info.id) == "afterglow") budget.letGo = {"hold"};
+        // Two slices of sixteen seconds, stereo, 16 bits: 25 MB at 192 kHz.
+        if (juce::String(info.id) == "premonition") budget.bytes = 26 * 1024 * 1024;
         const auto found = harness::check(make, budget);
         for (const auto& failure : found) std::cerr << "  " << info.id << ": " << failure << '\n';
         require(found.empty(), juce::String(info.id) + " passes the device checks");
