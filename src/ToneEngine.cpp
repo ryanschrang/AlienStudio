@@ -505,6 +505,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (int n = 0; n < 256 && notes.pop(event); ++n) {
         if (!panic) keyboardNote(event.note, event.velocity);
     }
+    for (int n = 0; n < 64 && chordPads.pop(event); ++n)   // REQ-40 chord pads
+        if (!panic) takeChordNote(event.note, event.velocity, 0, 1, true);
+    if (chordPads.panic.exchange(false))
+        liveChords->releaseRoute(0, [this](int note, float v, int route, int source) noexcept { emitChordNote(note, v, route, source); });
     {   // Piano-roll key previews, on the edited track's instrument.
         NoteQueue::Event preview{};
         for (int n = 0; n < 64 && trackAuditions.pop(preview); ++n) {
@@ -546,6 +550,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         allSoundOff(); cancelRackRequests(); midi.requestReset();
         noteRepeat.releaseAll();
         arpeggiator.reset();
+        liveChords->reset();
         if (modeNow == 2) resetTransport();
     }
     for (std::size_t t = 0; t < sessionTracks; ++t) {
@@ -624,6 +629,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             routeLiveChannelVoice(status, data1, data2, source);
         });
     flushExpressionChanges();   // MIDI-08 part 2
+    // REQ-35: the strummed notes of held chords that fall due in this block.
+    liveChords->advance(samples, [this](int note, float v, int route, int source) noexcept { emitChordNote(note, v, route, source); });
     {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
         const double to = repeatBlockBeat + (sampleRate > 0.0 ? samples * clockTempo(modeNow) / (sampleRate * 60.0) : 0.0);
         noteRepeat.advance(repeatBlockBeat, to, noteRepeatRate.load(std::memory_order_relaxed), [this](int n, float v, int source) {
@@ -2576,8 +2583,37 @@ std::uint16_t ToneEngine::liveKeyMask() const noexcept {
     return liveScaleMask.load(std::memory_order_relaxed);
 }
 
+alien::music::LiveChordSettings ToneEngine::chordSettings() const noexcept {
+    return {chordSevenths.load(std::memory_order_relaxed), chordSmooth.load(std::memory_order_relaxed),
+            chordStrumMs.load(std::memory_order_relaxed), chordHumanize.load(std::memory_order_relaxed)};
+}
+
+void ToneEngine::emitChordNote(int note, float velocity, int route, int source) noexcept {
+    if (route == 0) playKeyboardInput(note, velocity);
+    else routeMidiInputNote(note, velocity, route, static_cast<std::uint8_t>(source));
+}
+
+bool ToneEngine::takeChordNote(int note, float velocity, int route, int source, bool pad) noexcept {
+    if (note < 0 || note > 127) return false;
+    const auto emit = [this](int n, float v, int r, int s) noexcept { emitChordNote(n, v, r, s); };
+    // A release ends the chord its key made, whether or not chord keys are still on.
+    if (!(velocity > 0.0f)) return liveChords->release(note, route, source, emit);
+    if (!pad && !chordKeys.load(std::memory_order_relaxed)) return false;
+    const int key = chordKey.load(std::memory_order_relaxed);
+    const alien::ProjectMusicalScale scale{true, key / 16, static_cast<alien::ScaleType>(key % 16)};
+    auto settings = chordSettings();
+    settings.followOctave = !pad;
+    liveChords->press(note, route, source, velocity, scale, settings, sampleRate, emit);
+    return true;
+}
+
 void ToneEngine::keyboardNote(int note, float velocity) noexcept {
+    if (takeChordNote(note, velocity, 0, 0, false)) return;   // REQ-33: one key plays the chord
     note = liveKeyLock->map(note, velocity, 0, liveKeyMask());   // INTEL-01 Play in key
+    playKeyboardInput(note, velocity);
+}
+
+void ToneEngine::playKeyboardInput(int note, float velocity) noexcept {
     if (arpeggiate(note, velocity, keyboardRepeatSource)) return;
     if (velocity > 0.0f) noteRepeat.press(note, velocity, keyboardRepeatSource, repeatBlockBeat);   // MIDI-07
     else noteRepeat.release(note, keyboardRepeatSource);
@@ -2646,6 +2682,13 @@ void ToneEngine::playMidiNote(int note, float velocity, int channel) noexcept {
 }
 
 void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept {
+    if (note < 0)   // a hard silence on that MIDI channel also ends the chords its keys hold
+        liveChords->releaseRoute(channel, [this](int n, float v, int route, int src) noexcept { emitChordNote(n, v, route, src); });
+    else if (takeChordNote(note, velocity, channel, source, false)) return;
+    routeMidiInputNote(note, velocity, channel, source);
+}
+
+void ToneEngine::routeMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept {
     bool routed = false, hasListeners = false;
     for (std::size_t track = 0; track < sessionTracks; ++track) {
         const auto& controls = tracks[track];

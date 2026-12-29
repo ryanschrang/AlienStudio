@@ -259,6 +259,7 @@ public:
             case 6:
                 item(scriptConsole);
                 item(chordAssistant);
+                item(chordPads);
                 item(sessionPlayers);
                 item(djModule);
                 break;
