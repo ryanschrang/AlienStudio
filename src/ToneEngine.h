@@ -970,6 +970,11 @@ public:
     // The millisecond clock for live arrival times and MIDI output timestamps. Tests replace it.
     double (*clockMs)() noexcept = [] () noexcept { return juce::Time::getMillisecondCounterHiRes(); };
 private:
+    // Live timing, audio thread only. callbackStartMs is the clock when the device callback began. liveAgeSamples is
+    // how long before the current slice's start the live event being handled arrived; 0 for everything else.
+    double callbackStartMs{}, liveAgeSamples{};
+    int callbackSamples{};
+    void setLiveArrival(double arrivalMs, int sliceOffset) noexcept;
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};
     double linkSeekTick{-1.0};   // PARITY-19: audio thread only; a Link phase correction for this block

@@ -178,6 +178,7 @@ public:
     template<class Send, class Control, class NoteTap, class ChannelVoice>
     void processRoutedWithToken(Send&& send, Control&& control, NoteTap&& noteTap, ChannelVoice&& channelVoice) noexcept {
         auto resetSources = [&]() noexcept {
+            currentArrivalMs = 0.0;
             for (std::size_t source = 0; source < states.size(); ++source)
                 states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
         };
@@ -194,6 +195,7 @@ public:
             read.store((r + 1) % events.size(), std::memory_order_release);
             if (active(e.token) && e.revision == appliedRevision
                 && e.revision == revision.load(std::memory_order_acquire)) {
+                currentArrivalMs = e.arrivalMs;
                 if ((e.status & 0xf0) == 0xb0)
                     control(e.status & 15, e.a, e.b, e.source, e.token);
                 else if ((e.status & 0xf0) == 0xe0)
@@ -215,9 +217,12 @@ public:
                     [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
             }
         }
+        currentArrivalMs = 0.0;
         if (synchronize(resetSources)) control(-1, -1, -1, 0, 0);
         publish();
     }
+    // Inside a process callback: when the message being handled came in, or 0 (not known, or a reset's release).
+    double eventArrivalMs() const noexcept { return currentArrivalMs; }
     template<class Send> void resetAudio(Send&& send) noexcept {
         requestReset();
         synchronize([]() noexcept { });
@@ -268,6 +273,7 @@ private:
     std::array<std::atomic<std::uint16_t>, 128> published{};
     std::array<MidiNoteState, maxSources> states{};
     Token appliedRevision{};
+    double currentArrivalMs{};   // consumer only
     static_assert(std::atomic<Token>::is_always_lock_free && std::atomic<std::uint16_t>::is_always_lock_free
         && std::atomic<std::size_t>::is_always_lock_free);
 };
