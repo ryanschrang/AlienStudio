@@ -90,6 +90,38 @@ int main() {
         alien::clip_tempo::analyse(*clip);
         const auto fromClip = alien::groove::extractFromClip(*clip);
         require(fromClip.value && fromClip.value->groove.grid[1].timingTicks > 10, "extractFromClip on a SessionAudioClip");
+        // The same audio streamed from disk (WARP-04 clips), mono and stereo.
+        struct Disk final : alien::DiskAudioFile {
+            Disk(const Audio& a, int channelCount, bool works) : DiskAudioFile(rate, channelCount, static_cast<std::int64_t>(a.size())), data(a), good(works) {}
+            struct Reader final : alien::DiskAudioReader {
+                explicit Reader(const Disk& d) : disk(d) {}
+                bool read(std::int64_t start, float* left, float* right, int count) override {
+                    if (!disk.good || start < 0 || start + count > disk.frames || (right != nullptr) != (disk.channels == 2)) return false;
+                    std::copy_n(disk.data.begin() + start, count, left);
+                    if (right != nullptr) std::copy_n(disk.data.begin() + start, count, right);
+                    return true;
+                }
+                const Disk& disk;
+            };
+            std::unique_ptr<alien::DiskAudioReader> open() const override { return std::make_unique<Reader>(*this); }
+            const Audio& data; const bool good;
+        };
+        const auto fromDisk = [&](int channels, bool good) {
+            alien::SessionAudioClip streamed;
+            streamed.sampleRate = rate; streamed.channels = channels; streamed.frames = audio.size();
+            streamed.streamSource = std::make_shared<Disk>(audio, channels, good);
+            return alien::groove::extractFromClip(streamed, bpm);
+        };
+        const auto inMemory = [&] { alien::SessionAudioClip c; c.sampleRate = rate; c.channels = 1; c.frames = audio.size(); c.left = audio; c.buildWaveform(); return alien::groove::extractFromClip(c, bpm); }();
+        require(inMemory.value.has_value(), "the clip in memory gives a groove: " + inMemory.error.toStdString());
+        for (const int channels : {1, 2}) {
+            const auto streamed = fromDisk(channels, true);
+            require(streamed.value.has_value(), "a streamed clip gives a groove: " + streamed.error.toStdString());
+            for (std::size_t i = 0; i < 16; ++i)
+                require(streamed.value->groove.grid[i].timingTicks == inMemory.value->groove.grid[i].timingTicks, "the same groove as the clip in memory");
+        }
+        const auto unreadable = fromDisk(2, false);
+        require(!unreadable.value && unreadable.error.contains("could not be read"), "a file that cannot be read says so");
         folder.deleteRecursively();
         std::cout << "fixture WAV and Session clip extract OK\n";
     }

@@ -44,6 +44,7 @@
 #include "SongPlacementEdit.h"
 #include "DrumPadEdit.h"
 #include "ArrangementWarp.h"
+#include "StreamedClipView.h"
 #include "AudioRelink.h"
 #include "PortableProject.h"
 #include "DocumentHistory.h"
@@ -1214,6 +1215,7 @@ private:
     PublishedSong published;
     std::atomic<bool> warpCancelled{};
     bool warpWorkActive{}; // message thread only
+    StreamedClipViews streamedClipViews;   // reversed and looped disk clips, as the last published song plays them
     // Decoded Channel Rack samples by path, kept (with `retained`) while the open project uses them, so the
     // engine can hold raw pointers to them. An open or New lets go of the rest (forgetUnusedRackAudio, D14).
     std::map<std::string, std::shared_ptr<const SessionAudioClip>> rackAudio;

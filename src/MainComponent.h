@@ -399,6 +399,8 @@ public:
         rackPresets.host.applyMacros = [this](bool all) { applyMacros(all); };
         rackPresets.host.refreshPlugins = [this] { refreshPlugins(); };
         rackPresets.host.dialogParent = this;
+        rackPresets.host.audition = &engine.deviceAudition;
+        rackPresets.host.deviceRate = [this] { return engine.deviceRate(); };
         pluginPanel.onRackPreset = [this] { rackPresets.showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         // UISCALE-08: macro knobs, menus and the channel macro window (src/coordinators/MacroCoordinator.h).
@@ -4002,6 +4004,7 @@ private:
         exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
         setProjectBusy(true); timelineView.setExporting(true);
         realtimeExport = true;
+        rackPresets.stopAudition();   // the export records the project, not the device being tried
         // Set the engine to play the range and hear it. The song is the Arrangement's, with its loop off; it is put back after.
         releaseNotes();
         const auto previousMode = engine.patternMode.load();

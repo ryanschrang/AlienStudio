@@ -17,14 +17,15 @@ public:
     int blockCount() const noexcept { return static_cast<int>(current.rack.effects.size()); }
     bool dirty() const noexcept { return !(current == saved); }
 
-    // Adds a stock tool (an index into stock::catalog) at the end of the chain.
-    bool addTool(int catalogIndex) {
+    // Adds a stock tool (an index into stock::catalog) at `at` in the chain, or at its end.
+    bool addTool(int catalogIndex, int at = -1) {
         if (catalogIndex < 0 || catalogIndex >= static_cast<int>(stock::catalog.size())) return false;
         const auto description = stock::describe(stock::catalog[static_cast<std::size_t>(catalogIndex)]);
         if (description.isInstrument || stock::catalog[static_cast<std::size_t>(catalogIndex)].id == std::string_view("external")) return false;   // outboard hardware is a project setting, not a tool for a device
         if (current.rack.effects.size() >= static_cast<std::size_t>(maxEffectSlots)) return false;
         push();
-        current.rack.effects.push_back(PluginState{description.createXml()->toString(), {}, false});
+        auto& e = current.rack.effects;
+        e.insert(at >= 0 && at < blockCount() ? e.begin() + at : e.end(), PluginState{description.createXml()->toString(), {}, false});
         return true;
     }
     bool move(int from, int to) {

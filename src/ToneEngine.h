@@ -37,8 +37,10 @@
 #include "SessionProject.h"
 #include "DrumSampler.h"
 #include "Arrangement.h"
+#include "StreamedClipView.h"
 #include "AudioCapture.h"
 #include "PluginRuntime.h"
+#include "DeviceAudition.h"
 #include "StemCapture.h"
 #include "MidiRecording.h"
 #include "MidiCapture.h"
@@ -180,6 +182,7 @@ public:
     // and an armed track while recording, take precedence.
     std::atomic<int> liveRackChannel{-1};
     alien::ArrangementMailbox arrangementMailbox;
+    alien::DeviceAudition deviceAudition;   // REQ-21: the device open in Plug Studio, heard on one track
     // The arrangement timeline. The GUI asks for a position with timelineSeek (the
     // song starts there when playback starts, or jumps there if it is playing) and
     // reads where the song is from timelinePosition. Both count ticks (960 to a
@@ -606,7 +609,7 @@ private:
     const alien::timeline::Region* crossfadePartner(std::size_t track, const alien::timeline::Region& region) const noexcept;
     // Starts a crossfade's outgoing clip part-way through (the song started or jumped inside the crossfade).
     void startTail(std::size_t track, const alien::timeline::Region& region) noexcept;
-    double tailFrame(const CrossfadeTail& tail, bool reversed) const noexcept;
+    double tailFrame(const CrossfadeTail& tail, bool reversed, bool looped) const noexcept;
     // Whether the clip on `lane` crosses into `next`, which starts where it ends.
     bool crossesInto(const TimelineLane& lane, const alien::timeline::Region& next) const noexcept;
     // The voice just handed to the tail player plays on as the outgoing side of `next`'s crossfade.

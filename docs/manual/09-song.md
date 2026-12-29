@@ -157,6 +157,10 @@ In the menu of an audio clip, open **Warp mode** to choose how the clip follows 
 
 The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on long files that stream from disk, and on reversed, transposed and detuned clips. Live Re-Pitch needs audio that is loaded into memory. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
 
+### Looping and reversing audio
+
+In the menu of an audio clip, choose **Loop source** to repeat the audio for as long as the clip lasts. It repeats from the point where the clip starts in its file to the end of the file. Choose **Reverse** to play the audio backwards. You can use both together, and both work on long files that stream from disk. The file itself doesn't change.
+
 ### Quantizing audio
 
 In the menu of a warped audio clip, choose **Quantize audio to grid (from transients)**. Alien Studio detects the transients and moves warp markers toward the nearest grid lines. The original file and the clip boundaries do not change, and the operation is one undo step.

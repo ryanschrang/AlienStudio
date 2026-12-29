@@ -115,10 +115,12 @@ struct Preset {
     juce::String name;
     int base{};
     Patch patch{presets[0]};
+    juce::String tags{};   // INST-08: the user's own search words, saved with the patch
 };
+inline constexpr int maxNameLength = 64, maxTagsLength = 128;
 
 inline bool valid(const Preset& preset) noexcept {
-    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch) || !validOperators(preset.patch) || !validInts(preset.patch)) return false;
+    if (preset.name.isEmpty() || preset.name.length() > maxNameLength || preset.tags.length() > maxTagsLength || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch) || !validOperators(preset.patch) || !validInts(preset.patch)) return false;
     if (preset.patch.wtUser != 0 && wavetable::userTables().get(preset.patch.wtUser) == nullptr) return false;
     for (const auto& control : controls) {
         const auto value = preset.patch.*control.field;
@@ -143,6 +145,7 @@ inline std::optional<std::vector<Preset>> load(const juce::File& file) {
         const int index = static_cast<int>(base);
         if (index < 0 || index >= presetCount) return std::nullopt;
         Preset preset{name.toString(), index, presets[static_cast<std::size_t>(index)]};
+        if (const auto tags = entry.getProperty("tags", {}); tags.isString()) preset.tags = tags.toString().substring(0, maxTagsLength);
         for (std::size_t i = 0; i < controls.size(); ++i) {
             const auto& control = controls[i];
             if (i >= requiredControlCount && !entry.hasProperty(control.key)) continue;
@@ -164,6 +167,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         juce::var value(new juce::DynamicObject());
         auto* object = value.getDynamicObject();
         object->setProperty("name", preset.name);
+        if (preset.tags.isNotEmpty()) object->setProperty("tags", preset.tags);
         object->setProperty("base", preset.base);
         for (const auto& control : controls) if (written(control.key, preset.patch)) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);

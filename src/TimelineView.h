@@ -873,24 +873,13 @@ public:
         const auto ids = selected;
         return clipCommand(command::SlipSongClips{ids, ticks}, ticks < 0 ? "Slip clips left" : "Slip clips right", "timeline-slip").changed;
     }
-    bool selectedStreamedAudio() const {
-        const auto& d = controller.document();
-        for (const auto id : selected) if (const auto* r = committed().find(id); r != nullptr && !r->isPattern()
-            && d.isValidCell(r->row, r->source)) {
-            const auto& clip = d.clip(r->row, r->source);
-            if (clip.audio != nullptr && clip.audio->streamed()) return true;
-        }
-        return false;
-    }
     bool toggleSourceLoopSelection() {
         if (selected.empty()) return false;
-        if (selectedStreamedAudio()) { say("Source looping for streamed clips is not available yet."); return false; }
         bool all = true; for (const auto id : selected) { const auto* r = committed().find(id); all = all && r != nullptr && r->loopSource; }
         const auto ids = selected; return clipCommand(command::LoopSongClips{ids, !all}, all ? "Disable clip loop" : "Loop clip source").changed;
     }
     bool toggleReverseSelection() {
         if (selected.empty()) return false;
-        if (selectedStreamedAudio()) { say("Reverse for streamed clips is not available yet."); return false; }
         bool all = true; for (const auto id : selected) { const auto* r = committed().find(id); all = all && r != nullptr && r->reversed; }
         const auto ids = selected; return clipCommand(command::ReverseSongClips{ids, !all}, all ? "Forward clips" : "Reverse clips").changed;
     }
@@ -2861,7 +2850,7 @@ private:
         case cmdExtractAudioGroove: {
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
-            return shownItem(source.audio != nullptr && !source.audio->streamed() && onAddGrooveToPool != nullptr);
+            return shownItem(source.audio != nullptr && onAddGrooveToPool != nullptr);
         }
         case cmdRebuildWarp: return when(audioClip && one, audioClip && r->needsWarpCache());
         case cmdFade: return when(audioClip);
@@ -4281,15 +4270,25 @@ private:
             const int first = static_cast<int>(std::floor(visibleLeft)), last = static_cast<int>(std::ceil(visibleRight));
             const auto tempo = controller.songTempo();
             const double start = static_cast<double>(r.start);
+            // WARP-04: a reversed or looped region is drawn as it plays.
+            const double loopStart = std::clamp(r.warp.empty() ? r.audioOffset
+                : timeline::warpSeconds(r.warp, static_cast<double>(std::min(r.offset, r.warp.front().tick))), 0.0, duration);
+            const auto played = [&](double at) {
+                return playedSourceFrame(at, duration, loopStart, r.reversed, r.loopSource, [](double a, double b) { return std::fmod(a, b); })
+                    + (r.reversed ? 1.0 : 0.0);   // the helper counts frames, whose last is one before the end; seconds have no such step
+            };
             for (int px = first; px <= last; ++px) {
                 const double tickInRegion = (static_cast<double>(px) - x0) / ppt;
                 if (tickInRegion < 0 || tickInRegion >= static_cast<double>(r.length)) continue;
                 const double seconds = r.warp.empty() ? r.audioOffset + tempo.secondsBetween(start, start + tickInRegion) : timeline::warpSeconds(r.warp, r.offset + tickInRegion);
                 if (seconds < 0) continue;
-                if (seconds >= duration) break;
+                if (seconds >= duration && !r.loopSource) break;
                 const double secondsNext = r.warp.empty() ? r.audioOffset + tempo.secondsBetween(start, start + tickInRegion + 1.0 / ppt) : timeline::warpSeconds(r.warp, r.offset + tickInRegion + 1.0 / ppt);
-                const auto b0 = std::min(audio.waveformCount - 1, static_cast<std::size_t>(seconds / duration * static_cast<double>(audio.waveformCount)));
-                const auto b1 = std::min(audio.waveformCount - 1, std::max(b0, static_cast<std::size_t>(std::min(secondsNext, duration) / duration * static_cast<double>(audio.waveformCount))));
+                const double from = std::clamp(played(seconds), 0.0, duration);
+                double to = std::clamp(r.loopSource || secondsNext < duration ? played(secondsNext) : played(duration), 0.0, duration);
+                if (r.reversed ? to > from : to < from) to = from;   // this pixel is where the loop goes round
+                const auto b0 = std::min(audio.waveformCount - 1, static_cast<std::size_t>(std::min(from, to) / duration * static_cast<double>(audio.waveformCount)));
+                const auto b1 = std::min(audio.waveformCount - 1, std::max(b0, static_cast<std::size_t>(std::max(from, to) / duration * static_cast<double>(audio.waveformCount))));
                 float amp = 0.0f;
                 for (auto b = b0; b <= b1; ++b) {
                     const auto& peak = audio.waveform[b];

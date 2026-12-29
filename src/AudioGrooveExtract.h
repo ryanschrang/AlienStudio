@@ -133,12 +133,12 @@ inline AudioExtractResult extractFromAudio(const float* mono, std::size_t frames
     }
 }
 
-// Session/Song decoded clip. Streamed and key-mapped clips are refused. Uses the clip's heard tempo
+// Session/Song clip, in memory or streamed from disk (its first minute is read here, so never on the audio thread).
+// Key-mapped clips are refused. Uses the clip's heard tempo
 // when present; otherwise estimates, then optionally fits whole bars like TEMPO-02.
 inline AudioExtractResult extractFromClip(const SessionAudioClip& clip, double projectBpm = 0.0,
                                           const std::atomic<bool>* cancel = nullptr) {
     if (!clip.valid()) return audio_groove_detail::refuse("Cannot read this audio.");
-    if (clip.streamed()) return audio_groove_detail::refuse("Streamed audio cannot be analysed for a groove yet.");
     if (clip.keyZones) return audio_groove_detail::refuse("A key-mapped sample has no single groove.");
     if (clip.frames == 0 || !(clip.sampleRate >= 1000.0))
         return audio_groove_detail::refuse("Cannot read this audio.");
@@ -152,7 +152,19 @@ inline AudioExtractResult extractFromClip(const SessionAudioClip& clip, double p
     try {
         const auto frames = std::min(clip.frames, static_cast<std::size_t>(tempodetect::maxSeconds * clip.sampleRate));
         std::vector<float> mono(frames);
-        for (std::size_t i = 0; i < frames; ++i)
+        if (clip.streamed()) {
+            const auto reader = clip.streamSource->open();
+            constexpr std::size_t block = 65536;
+            std::vector<float> left(std::min(frames, block)), right(left.size());
+            for (std::size_t done = 0; done < frames;) {
+                if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return audio_groove_detail::refuse("Groove extraction stopped.");
+                const auto count = std::min(frames - done, block);
+                if (!reader || !reader->read(static_cast<std::int64_t>(done), left.data(), clip.channels == 2 ? right.data() : nullptr, static_cast<int>(count)))
+                    return audio_groove_detail::refuse("This audio's file could not be read.");
+                for (std::size_t i = 0; i < count; ++i) mono[done + i] = clip.channels == 2 ? 0.5f * (left[i] + right[i]) : left[i];
+                done += count;
+            }
+        } else for (std::size_t i = 0; i < frames; ++i)
             mono[i] = clip.channels == 2 ? 0.5f * (clip.sampleAt(0, i) + clip.sampleAt(1, i)) : clip.sampleAt(0, i);
         auto result = extractFromAudio(mono.data(), mono.size(), clip.sampleRate, bpmHint, cancel);
         if (!result.value) return result;

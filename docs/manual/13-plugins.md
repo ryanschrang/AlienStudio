@@ -49,6 +49,8 @@ You can automate the filter and effect settings of a Session track's synth in th
 
 In the preset browser, **Favourite** stars the selected sound (the button then reads **Unstar**), and **Favourites** shows only starred sounds. Starred sounds are listed first and are found by searching *fav*. **Use on track** plays a saved sound of yours on the selected Session track, and **Use on rack** plays it on the selected Channel Rack channel. Choosing a factory sound, sample or plugin in its place clears the saved sound.
 
+To rename, tag or delete a saved sound, select it and click **Manage...**. Tags are your own search words, separated by spaces. Deleting a saved sound can't be undone.
+
 Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel can have its own synth, sample or plugin.
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
@@ -105,10 +107,11 @@ Click **Presets...** beside the slot selector in the **Plugins** workspace to se
 **Plug Studio** combines stock effects into one device with its own name, colour and macros.
 
 1. In the **Plugins** workspace, open the rack preset menu and choose **Plug Studio...**.
-2. Add tools from the **Stock tools** list to the canvas. The signal passes through them in order. Use the arrow buttons to change the order.
+2. Add tools from the **Stock tools** list to the canvas. The signal passes through them in order. You can also drag a tool onto the canvas to choose where it goes. To change the order, drag a tool by its name or use the arrow buttons. To remove a tool, click its name and press **Delete**.
 3. Click **Edit** on a tool to change its settings, and set its dry/wet mix.
 4. Name a macro and click **Map...** to choose the settings that it controls. A device has up to eight macros.
-5. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
+5. Click **Audition** and play the project to hear the device on the track that the **Plugins** workspace shows. You hear each change as you make it, and the project doesn't change. Click **Stop** to end the audition.
+6. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
 
 Devices are saved in `Documents/Alien Studio/User Devices`. To turn an existing rack into a device, choose **Save rack as user device...**.
 

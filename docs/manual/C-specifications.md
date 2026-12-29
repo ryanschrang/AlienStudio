@@ -41,7 +41,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 | Item | Specification |
 | --- | --- |
 | MIDI 1.0 | Notes, controllers, pressure, program change, pitch bend, MPE, SysEx (librarian) |
-| MIDI 2.0 | UMP input and output through Windows MIDI Services, where available |
+| MIDI 2.0 | Not available in this version; use the device's MIDI 1.0 port if it has one |
 | Control surfaces | Mackie Control (MCU), HUI, Launchpad X, Ableton Push 2 (clips and scenes); dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
 | Synchronisation | Ableton Link, MIDI clock, MIDI Time Code (sent at 30 fps, non-drop), OSC |
 | MIDI file exchange | Standard MIDI File (.mid), MusicXML |
@@ -55,7 +55,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 
 - The hardware profiles for the Akai MPD218 and the Novation FLkey 2 Mini have been tested with automated MIDI tests, not with every physical unit.
 - The Ableton Push 2 profile has not been tried on Push hardware.
-- MIDI 2.0, Ableton Link, MIDI clock, MIDI Time Code and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
+- Ableton Link, MIDI clock, MIDI Time Code and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
 - Of the MDA plugin suite, DX10 and Delay have passed the Windows compatibility check. The other plugins in the suite have not yet been checked individually.
 - Live Stretch, the plugin library, separate-process plugin hosting, synth sound editors, Session envelopes and note-pitch editing, and track grooves have been tested with automated tests. They have not all been listened to or tried on real recordings, hardware or plugin collections.
 - The Drum Bus, Echo, Frequency Shifter, Looper and Vocoder effects, parallel chains, the macro modulation sources, the synth filter, modulation and effect settings, and note timing editing have passed automated tests but have not been checked by ear.

@@ -1,7 +1,78 @@
 #pragma once
+#include "DeviceAuditionBuild.h"
 #include "PlugStudioModel.h"
 // REQ-21 slice 1: user devices and the Plug Studio model. A device is a named, coloured chain of stock effects with
 // macros, saved to a file and inserted into a rack as one Undo step. Needs deviceEffect() from DeviceCommandTests.h.
+// REQ-21: the device under construction is heard on its track, follows edits, and leaves nothing behind when it stops.
+static void plugStudioAuditionChecks() {
+    namespace ps = alien::plug_studio;
+    const auto toolNamed = [](std::string_view id) {
+        for (int i = 0; i < static_cast<int>(alien::stock::catalog.size()); ++i)
+            if (std::string_view(alien::stock::catalog[static_cast<std::size_t>(i)].id) == id) return i;
+        return -1;
+    };
+    ps::Model m;
+    require(m.addTool(0) && m.addTool(1) && m.addTool(toolNamed("utility"), 1) && m.device().rack.effects[1].descriptionXml.contains("Utility"), "a tool goes in where it is dropped");
+    require(m.remove(2) && m.remove(0) && m.blockCount() == 1, "fixture: a device of one Utility");
+    require(m.setParameter(0, alien::stock::utility::gain, 0.0f), "fixture: turned right down");
+
+    auto song = std::make_unique<alien::ArrangementPlayback>();
+    alien::timeline::Region region; region.id = 1; region.row = 0; region.start = 0; region.length = 3840 * 8;
+    song->timeline.regions.push_back(region);
+    alien::PianoRollPattern held; held.add(69, 0, 32, 0.8f);
+    song->clips[0][0].pattern = held;
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000); engine->patternMode.store(2);
+    require(engine->arrangementMailbox.publish(*song), "fixture: a Song with a note"); engine->playing.store(true);
+    // The energy of the Song's first half second, from its start each time: the note does not last for all the checks below.
+    const auto listen = [&] {
+        std::array<float, 256> left{}, right{};
+        double energy = 0.0;
+        engine->timelineSeek.store(0);
+        for (int block = 0; block < 94; ++block) {
+            float* output[]{left.data(), right.data()};
+            engine->audioDeviceIOCallbackWithContext(nullptr, 0, output, 2, 256, {});
+            for (const float x : left) { require(std::isfinite(x), "finite output"); energy += static_cast<double>(x) * x; }
+        }
+        return energy;
+    };
+    listen();
+    const double plain = listen();
+    require(plain > 1.0e-3, "fixture: the note sounds");
+    juce::String error;
+    const auto start = [&](int track) {
+        auto chain = alien::DeviceAuditionChain::build(m.device().rack, track, engine->deviceRate(), error);
+        require(chain != nullptr, "the device can be auditioned");
+        engine->deviceAudition.play(chain);
+        listen();
+        return chain;
+    };
+    auto other = start(1);
+    require(std::abs(listen() / plain - 1.0) < 0.2, "an audition on another track leaves this one alone");
+    auto chain = start(0);
+    require(listen() < plain * 0.5, "the track plays through the device");
+    require(m.setBypass(0, true) && chain->follow(m.device().rack), "an edit is followed without a new chain");
+    listen();
+    require(std::abs(listen() / plain - 1.0) < 0.2, "a bypassed block passes the track through");
+    require(m.setBypass(0, false) && m.setWet(0, 0.0f) && chain->follow(m.device().rack), "so is the mix");
+    listen();
+    require(std::abs(listen() / plain - 1.0) < 0.2, "fully dry is the track as it is");
+    require(m.setWet(0, 1.0f) && chain->follow(m.device().rack), "and back");
+    listen();
+    require(listen() < plain * 0.5, "it is heard again");
+    require(m.mapMacro(0, 0, alien::stock::utility::gain, 0.0f, 0.0f) && m.setParameter(0, alien::stock::utility::gain, 0.9f) && chain->follow(m.device().rack), "a macro holds the gain down");
+    listen();
+    require(listen() < plain * 0.5, "a macro moves its parameter, as in an inserted device");
+    require(m.addTool(0) && !chain->follow(m.device().rack), "another tool needs a new chain");
+    chain->stop();
+    listen();
+    require(std::abs(listen() / plain - 1.0) < 0.2, "Stop gives the track back");
+    alien::PluginRackState outside;
+    juce::PluginDescription description; description.name = "Outside"; description.pluginFormatName = "VST3"; description.fileOrIdentifier = "C:/x/Outside.vst3";
+    outside.effects.push_back(alien::PluginState{description.createXml()->toString(), {}});
+    require(alien::DeviceAuditionChain::build(outside, 0, 48000, error) == nullptr && error.isNotEmpty(), "a hosted plugin is not auditioned");
+    std::cout << "PASS: Plug Studio auditions a device on a track" << std::endl;
+}
+
 static void plugStudioChecks() {
     using alien::RackStage;
     namespace ud = alien::user_device;
@@ -120,5 +191,6 @@ static void plugStudioChecks() {
     require(!ud::insert(c, RackStage::track, 0, ud::Device{}, [] {}, [] {}).ok, "an empty device is refused");
     require(!ud::insert(c, RackStage::bus, 99, opened.device(), [] {}, [] {}).ok, "a rack that is not there is refused");
     folder.deleteRecursively();
+    plugStudioAuditionChecks();
     std::cout << "PASS: Plug Studio builds, saves and inserts a user device" << std::endl;
 }

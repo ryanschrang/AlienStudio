@@ -3,6 +3,7 @@
 // lanes for plugins that are missing, replaced or switched off do nothing; a plugin that crashes while receiving
 // automation is switched off like any other failure. The automation editor offers the track's plugin parameters.
 // RACK-01 part 2: a rack macro's Song lane moves every parameter mapped to the macro the same way.
+#include <thread>
 #include "ToneEngine.h"
 #include "PluginHost.h"
 #include "ProjectController.h"
@@ -104,6 +105,68 @@ static void lookups() {
     automation::sortBindings(bindings);
     require(automation::findSorted({7, "a"}, bindings) == nullptr, "an ambiguous target drives nothing");
     std::puts("PASS: bindings are found by instance and parameter ID");
+}
+
+// A plugin that reports things by itself, as real ones do (T1-09): Steinberg's Tranceformer reports "program and
+// parameter list changed" every time it is prepared, and a meter reports values from the audio thread.
+class SelfReportingEffect final : public juce::AudioProcessor {
+public:
+    SelfReportingEffect() : AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())) {
+        addParameter(depth = new juce::AudioParameterFloat(juce::ParameterID{"depth", 1}, "Depth", 0.0f, 1.0f, 0.5f));
+        addParameter(meter = new juce::AudioParameterFloat(juce::ParameterID{"meter", 1}, "Meter", juce::NormalisableRange<float>(0.0f, 1.0f), 0.0f,
+                                                           juce::AudioParameterFloatAttributes().withAutomatable(false)));
+    }
+    void report() { updateHostDisplay(ChangeDetails().withProgramChanged(true).withParameterInfoChanged(true)); }
+    const juce::String getName() const override { return "Self-reporting effect"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock& out) override { juce::MemoryOutputStream stream(out, false); stream.writeInt(patch); stream.writeFloat(depth->get()); }
+    void setStateInformation(const void*, int) override {}
+    juce::AudioParameterFloat* depth{};
+    juce::AudioParameterFloat* meter{};
+    int patch{};   // state that is not a parameter, such as which sound a sampler has loaded
+};
+
+static void selfReports() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, [](const juce::PluginDescription&, double, int, juce::String&) -> std::unique_ptr<juce::AudioProcessor> {
+        return std::make_unique<SelfReportingEffect>();
+    });
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("reporter")};
+    juce::MemoryBlock saved; SelfReportingEffect().getStateInformation(saved);   // a saved project, opened
+    racks[0].effects[0].stateBase64 = saved.toBase64Encoding();
+    require(host.restore(racks, master, 48000).isEmpty(), "the reporting effect loads");
+    auto& plugin = *dynamic_cast<SelfReportingEffect*>(rt->racks[0].effects[0].processor.get());
+    const auto reported = [&](auto&& action) { host.changed.store(false); action(); return host.changed.load(); };
+    const auto elsewhere = [](auto&& action) { std::thread(action).join(); };
+
+    require(!reported([&] { plugin.report(); }), "a report with nothing different is not an edit");
+    require(!reported([&] { rt->prepare(48000); plugin.report(); }), "nor is the report a plugin makes when Save prepares it again");
+    require(!reported([&] { elsewhere([&] { plugin.meter->setValueNotifyingHost(0.7f); }); }), "a meter moving on the audio thread is not an edit");
+    require(reported([&] { elsewhere([&] { plugin.depth->setValueNotifyingHost(0.2f); }); }), "a parameter a MIDI controller moves on the audio thread is");
+    require(reported([&] { plugin.depth->setValueNotifyingHost(0.9f); }), "so is one set in the plugin's window or by a MIDI mapping");
+    require(reported([&] { plugin.patch = 5; plugin.report(); }), "a program change that alters the state is an edit");
+    require(!reported([&] { plugin.report(); }), "and is counted once");
+    require(reported([&] { plugin.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true)); }),
+            "a plugin that says its state changed is believed");
+    plugin.patch = 8;
+    host.snapshot(racks, master);
+    require(!reported([&] { plugin.report(); }), "a state that has just been saved is the one later reports are compared with");
+    std::puts("PASS: what a plugin reports by itself does not count as an edit");
 }
 
 static void runtime() {
@@ -915,6 +978,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     midiFxEditor();
     lookups();
+    selfReports();
     runtime();
     macros();
     macroLanes();

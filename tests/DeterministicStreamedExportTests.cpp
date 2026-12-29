@@ -252,8 +252,30 @@ static void warpedExportChecks() {
     check(!alien::exportArrangementWav(failed,*song.project,*song.playback,drums,cancel,error) && !failed.exists(),"cancelled warp publishes no export");
 }
 
+// WARP-04: a reversed and/or looped clip exports the same from disk as from memory, whatever the block size.
+static void directionExportChecks() {
+    auto material = makeMaterial(48000, 2, 1.5, 9);
+    for (const bool reversed : {false, true}) for (const bool looped : {false, true}) {
+        if (!reversed && !looped) continue;
+        Song song; song.project->bpm = 120; song.playback->timeline.setLengthBars(3);
+        auto r = region(0, 0, 0, 2 * ticksPerBar, 0.25);
+        r.reversed = reversed; r.loopSource = looped;
+        check(song.playback->timeline.place(r), "place a reversed or looped clip");
+        put(song, 0, 0, *material, 0); finish(song);
+        const auto original = song.playback->timeline;
+        const auto decoded = render(song);
+        put(song, 0, 0, *material, 1);
+        alien::WavExportOptions odd; odd.blockFrames = 113;
+        const auto streamed = render(song, odd);
+        check(maxDifference(decoded, streamed) < 3e-7, "a reversed or looped clip exports the same from disk as from memory");
+        check((energy(streamed, 100000, 180000) > 100) == looped, "only a looped clip goes on past its end");
+        check(song.playback->timeline == original && song.playback->warped.empty(), "the export leaves the song's flags alone");
+    }
+}
+
 int main() {
     warpedExportChecks();
+    directionExportChecks();
     freezeBuiltinRelease();
     stemTests();
     std::atomic<bool> cancelled{false};
