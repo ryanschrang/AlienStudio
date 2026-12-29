@@ -1455,7 +1455,7 @@ void arrivalTimingTests() {
     require(first != nullptr && second != nullptr && third != nullptr, "all three notes are recorded");
     const double perMs = 48.0 * alien::ticksPerSample(120.0, 48000.0);
     const auto ticks = [](double steps) { return steps * PianoRollPattern::ticksPerStep; };
-    require(closeTo(ticks(second->start - first->start), 3.0 * perMs, 1.5) && closeTo(ticks(third->start - second->start), 3.0 * perMs, 1.5),
+    require(closeTo(ticks(second->startStep - first->startStep), 3.0 * perMs, 1.5) && closeTo(ticks(third->startStep - second->startStep), 3.0 * perMs, 1.5),
         "two notes in one block record at different positions");
 
     // A stale arrival time cannot drag a note far back, and an unknown one stays at the block start.
