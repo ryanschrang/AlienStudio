@@ -150,6 +150,7 @@ private:
     }
     void synthesise() noexcept {
         const bool held = value(hold) > 0.5;
+        // Taking the moment tells the host nothing: turning Hold is the edit, and automation turning it is not one.
         if (held && !holding) {
             holding = true;
             frames = 0;
@@ -157,9 +158,7 @@ private:
                 for (int c = 0; c < 2; ++c)
                     for (int k = 0; k < bins; ++k)
                         kept[static_cast<std::size_t>(c * bins + k)].store(smooth[c][static_cast<std::size_t>(k)], std::memory_order_relaxed);
-                heldRate.store(currentSampleRate(), std::memory_order_relaxed);
-                updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
-            }
+                heldRate.store(currentSampleRate(), std::memory_order_relaxed);            }
         } else if (!held && holding) {
             holding = false;
             heldRate.store(0.0, std::memory_order_relaxed);
