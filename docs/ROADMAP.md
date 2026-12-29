@@ -242,6 +242,18 @@ Public wishes for other DAWs, quoted by the owner on 2026-12-20, ranked by effor
 | REQ-31 | Record plugin versions in the project and warn on mismatch | Low | Owner-quoted forum reports 2026-12-20; no counts. Installing or sandboxing old versions depends on vendors and is out of scope. | Plugin library; blocklist |
 | REQ-32 | Real-time online co-editing of one session | Low | Owner-quoted forum reports 2026-12-20; no counts. Tier 4 research only. | PARITY-42; CLOUD-01 |
 
+## Beginner experience (added 2026-12-29, not scheduled)
+
+Goals from a producer walk-through of a test build, added at the owner's request. The aim is that a new
+producer can get from opening Alien Studio to a finished loop without knowing how it is built, while a
+professional keeps every control. (REQ-33 to REQ-36 are the chord assistant goals, proposed separately.)
+
+| ID | Request | Priority | Evidence | Builds on |
+| --- | --- | --- | --- | --- |
+| REQ-37 | Genre starter templates (EDM, Pop, Rock, Punk) that open with drum, bass, chord and vocal or guitar tracks ready and audible | High | Owner request 2026-12-29. Already there: File > New from template with an empty session and the user's own saved and default templates, and the bundled Starter Pack. Missing: built-in genre templates. A new project's four tracks all use Lead (saw) and its drum rack is empty. | File templates; Starter Pack; rack and track presets |
+| REQ-38 | One place to sequence: fold the Steps workspace into the clip editor, or remove it | High | Owner request 2026-12-29. Steps is a separate one-bar sequencer for the built-in synth, so its notes differ from the Piano Roll clip and nothing on screen says why. The Channel Rack stays. Old projects with Steps notes must open and sound the same. AGENTS.md currently says to preserve the 16-step prototype, so the owner must change that rule before this is built. | Piano Roll; Channel Rack; project loading |
+| REQ-39 | Simple / Pro switch: Simple hides routing, sync and other advanced controls until wanted | High | Owner request 2026-12-29. In the walk-through the toolbar and status bar showed sync and clock controls, and every Mixer strip showed phase, delay and VCA controls. Switching must not change the sound or the project. To decide: which controls Simple hides and which mode a new install starts in. | Mixer; toolbar; Appearance settings; window layouts |
+
 ## Earlier roadmap notes
 
 The integration branch combines the redesigned project/controller UI with drum kits,
