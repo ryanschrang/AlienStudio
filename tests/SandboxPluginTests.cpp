@@ -306,6 +306,167 @@ static void testEditorWindow(const juce::File& worker, const juce::File& bundle)
    #endif
 }
 
+// ---- PLUG-01: one deadline for the whole audio callback ---------------------------------------------
+static constexpr int smallBlock = 64;
+static constexpr double smallRate = 48000.0;
+static constexpr std::int64_t smallPeriod = 1333;   // 64 frames at 48 kHz, in microseconds
+
+static void testDeadlineRules() {
+    CallbackDeadline deadline;
+    check(!deadline.running(), "no deadline before the first callback");
+    deadline.begin(smallBlock, smallRate, 1'000'000);
+    check(deadline.running() && deadline.period() == smallPeriod, "the period comes from the block size and the rate");
+    const auto whole = deadline.remaining(1'000'000);
+    check(whole > smallPeriod / 2 && whole < smallPeriod, "the wait leaves part of the period for everything else (" + juce::String(whole) + ")");
+    check(deadline.remaining(1'000'400) == whole - 400, "what one plugin waited is gone for the next");
+    check(deadline.remaining(1'002'000) == 0, "never negative");
+    check(deadline.takeBlame() && !deadline.takeBlame(), "only the first late plugin of a callback is blamed");
+    deadline.begin(512, smallRate, 2'000'000);
+    check(deadline.takeBlame(), "the next callback starts clean");
+    check(deadline.remaining(2'000'000) == 7'999 || deadline.remaining(2'000'000) == 8'000, "512 frames at 48 kHz keep the 8 ms they had");
+
+    LatenessMeter meter;
+    bool tripped = false;
+    for (int i = 0; i < 100; ++i) tripped = meter.late(smallPeriod) || tripped;
+    check(!tripped, "a short hiccup (133 ms) does not bypass");
+    for (int i = 0; i < 400; ++i) tripped = meter.late(smallPeriod) || tripped;
+    check(tripped, "being late for most of a second does");
+    meter.reset(); tripped = false;
+    for (int i = 0; i < 20000; ++i) { if (i % 10 == 0) tripped = meter.late(smallPeriod) || tripped; else meter.onTime(smallPeriod); }
+    check(!tripped, "one late block in ten is only counted");
+    for (int i = 0; i < 20000; ++i) { if (i % 2 == 0) tripped = meter.late(smallPeriod) || tripped; else meter.onTime(smallPeriod); }
+    check(tripped, "every second block late is too many");
+}
+
+// A session's audio with sandboxed effects on the first tracks, driven as the engine drives it.
+struct SmallCallbacks {
+    std::unique_ptr<PluginRuntime> runtime = std::make_unique<PluginRuntime>();
+    std::vector<SandboxedPlugin*> plugins;
+    std::vector<std::int64_t> micros;
+
+    SmallCallbacks() { runtime->prepare(smallRate); }
+    bool add(const juce::File& worker, const PluginState& state, const char* behaviour) {
+        setTestBehaviour(behaviour);
+        juce::String error;
+        auto made = instantiateSandboxedPlugin(state, false, smallRate, worker, error);
+        clearTestBehaviour();
+        auto* sandboxed = dynamic_cast<SandboxedPlugin*>(made.get());
+        check(sandboxed != nullptr, "load with " + juce::String(behaviour) + ": " + error);
+        if (sandboxed == nullptr) return false;
+        const auto track = plugins.size();
+        auto& rack = runtime->racks[track];
+        rack.effects[0].processor = std::move(made);
+        rack.effectCount = 1;
+        runtime->prepareSlot(rack.effects[0], static_cast<int>(track), 0);
+        plugins.push_back(sandboxed);
+        check(waitAvailable(*sandboxed), "its worker serves audio");
+        return true;
+    }
+    void run() {
+        const auto start = sandbox::nowMicros();
+        runtime->callbackDeadline.begin(smallBlock, smallRate);
+        runtime->begin(smallBlock, 120.0, true, 0.0);
+        runtime->useTracks(std::max<std::size_t>(1, plugins.size()));
+        for (std::size_t t = 0; t < plugins.size(); ++t)
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < smallBlock; ++i) runtime->tracks[t].setSample(c, i, 0.4f);
+        runtime->effectsAndAlign(smallBlock);
+        micros.push_back(sandbox::nowMicros() - start);
+    }
+    float heard(std::size_t track) const { return runtime->tracks[track].getSample(0, smallBlock - 1); }
+};
+
+// Two workers that never answer again. Judged by the 90th percentile: any process can lose the CPU for a moment.
+static void testStalledWorkersStayInsideTheCallback(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+    SmallCallbacks audio;
+    if (!audio.add(worker, stateFrom(description), "hang-process") || !audio.add(worker, stateFrom(description), "hang-process")) return;
+    // The first blocks, while the rings still take them, are where the whole wait is spent.
+    for (int i = 0; i < 4; ++i) audio.run();
+    const auto first = *std::max_element(audio.micros.begin(), audio.micros.end());
+    for (int i = 0; i < 1500; ++i) audio.run();
+    auto sorted = audio.micros;
+    std::sort(sorted.begin(), sorted.end());
+    const auto typical = sorted[sorted.size() * 9 / 10];
+    std::sort(audio.micros.begin(), audio.micros.begin() + 4);
+    std::cout << "two stalled workers, 64 frames at 48 kHz: first blocks " << audio.micros[1] << " us (worst " << first
+              << "), 90th percentile " << typical << " us, period " << smallPeriod << " us\n";
+    check(audio.micros[1] < smallPeriod, "the callback waits less than its period while the workers stall (" + juce::String(audio.micros[1]) + " us)");
+    check(typical < smallPeriod, "and stays inside it (" + juce::String(typical) + " us)");
+    for (auto* plugin : audio.plugins) {
+        check(plugin->lateBlocks() > 0, "late blocks are counted");
+        check(plugin->bypassedAsLate(), "a plugin that never answers is bypassed");
+    }
+    check(std::abs(audio.heard(0) - 0.4f) < 1.0e-6f && std::abs(audio.heard(1) - 0.4f) < 1.0e-6f, "and its track plays on without it");
+
+    // The watchdog still replaces the stalled worker, and the replacement gets a fresh try.
+    auto& plugin = *audio.plugins[0];
+    check(plugin.takeLateNotice() && !plugin.takeLateNotice(), "the user is told once");
+    const auto until = juce::Time::getMillisecondCounter() + 30000;
+    while (plugin.restartCount() < 1 && !plugin.hasFailed() && juce::Time::getMillisecondCounter() < until) {
+        audio.run(); plugin.service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(plugin.restartCount() == 1 && !plugin.bypassedAsLate(), "a replaced worker is used again");
+}
+
+// A worker that is alive but too slow is bypassed on its own; the plugin after it on the same deadline is not blamed.
+static void testSlowWorkerIsBypassedAlone(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+    SmallCallbacks audio;
+    if (!audio.add(worker, stateFrom(description), "slow-process=20,latency=64") || !audio.add(worker, stateFrom(description), "")) return;
+    auto& slow = *audio.plugins[0];
+    auto& good = *audio.plugins[1];
+    check(slow.getLatencySamples() == 64, "the slow plugin reports its latency while it runs");
+    for (int i = 0; i < 1500 && !slow.bypassedAsLate(); ++i) audio.run();
+    check(slow.bypassedAsLate(), "a worker that is always late is bypassed");
+    check(!good.bypassedAsLate(), "the healthy plugin that ran out of time behind it is not");
+    int heard = 0;
+    for (int i = 0; i < 100; ++i) { audio.run(); if (std::abs(audio.heard(1) - 0.3f) < 1.0e-5f) ++heard; }
+    check(heard > 50, "the healthy plugin is heard again (" + juce::String(heard) + " of 100 blocks)");
+    slow.service();
+    check(slow.getLatencySamples() == 0, "a bypassed plugin holds nobody back");
+    slow.prepareToPlay(smallRate, PluginRuntime::blockSize);
+    check(!slow.bypassedAsLate() && slow.getLatencySamples() == 64, "restarting the audio device gives it another try");
+
+    // An export still waits as long as it takes (it has its own instance, so no live blocks are queued ahead of it).
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    slow.setNonRealtime(true);
+    const auto lateBefore = slow.lateBlocks();
+    juce::AudioBuffer<float> buffer(2, smallBlock);
+    juce::MidiBuffer midi;
+    for (int block = 0; block < 5; ++block) {
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < smallBlock; ++i) buffer.setSample(c, i, 0.4f);
+        slow.processBlock(buffer, midi);
+    }
+    check(std::abs(buffer.getSample(0, smallBlock - 1) - 0.3f) < 1.0e-5f && slow.lateBlocks() == lateBefore, "an offline render waits for the slow worker");
+}
+
+// Saving a plugin's state holds its audio up. That is the host's doing: the blocks count as late but do not bypass it.
+static void testHostRequestIsNotBlamed(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+    SmallCallbacks audio;
+    if (!audio.add(worker, stateFrom(description), "slow-save=900")) return;
+    auto& plugin = *audio.plugins[0];
+    std::atomic<bool> stop{false};
+    std::thread device([&] { while (!stop.load()) { audio.run(); std::this_thread::sleep_for(std::chrono::microseconds(500)); } });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto before = plugin.lateBlocks();
+    juce::MemoryBlock state;
+    plugin.getStateInformation(state);   // gives up after 250 ms; the worker is held for the whole 900
+    std::this_thread::sleep_for(std::chrono::milliseconds(900));
+    const auto during = plugin.lateBlocks();
+    const bool blamed = plugin.bypassedAsLate();
+    stop.store(true); device.join();
+    check(during > before, "the held blocks are counted");
+    check(!blamed, "but the plugin is not bypassed for them");
+}
+
 static void testInstrumentMismatchRefused(const juce::File& worker) {
     PluginState state;
     state.descriptionXml = "<PLUGIN name=\"Fake\" format=\"VST3\" category=\"Synth\"/>";
@@ -335,6 +496,10 @@ int main(int argc, char* argv[]) {
     check(bundle.exists(), "bundle exists: " + bundle.getFullPathName());
     if (!worker.existsAsFile() || !bundle.exists()) return 1;
 
+    testDeadlineRules();
+    testStalledWorkersStayInsideTheCallback(worker, bundle);
+    testSlowWorkerIsBypassedAlone(worker, bundle);
+    testHostRequestIsNotBlamed(worker, bundle);
     testMissingWorker();
     testInstrumentMismatchRefused(worker);
     testLoadAndProcess(worker, bundle);

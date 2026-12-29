@@ -1,5 +1,6 @@
 #pragma once
 #include "BusRouting.h"
+#include "CallbackDeadline.h"
 #include "CrossoverFilter.h"
 #include "EffectSlotMix.h"
 #include "InternalInput.h"
@@ -35,6 +36,7 @@ public:
     // Racks: one per Session track, then the master, then the return slots (A-H), then the group buses.
     static constexpr int blockSize = 512, maxDelay = 96000, masterIndex = maxSessionTracks;
     HardwareIO hardware;   // the audio device's channels for the block being rendered; external devices read it
+    CallbackDeadline callbackDeadline;   // the engine starts it at the top of each device callback; sandboxed plugins share it
     static constexpr int maxPluginChannels = 64;   // the most channels a hosted instrument may keep (T1-09)
     static constexpr int returnBase = masterIndex + 1, busBase = returnBase + maxReturns, rackCount = busBase + maxBuses;
     static constexpr int returnIndex(int r) noexcept { return returnBase + r; }

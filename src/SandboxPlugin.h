@@ -232,6 +232,9 @@ public:
         return false;
     }
 
+    std::uint64_t lateBlocks() const noexcept { return 0; }
+    bool bypassedAsLate() const noexcept { return false; }
+    bool takeLateNotice() noexcept { return false; }
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }
     sandbox::Sandbox* supervisor() noexcept { return sandbox.get(); }
 

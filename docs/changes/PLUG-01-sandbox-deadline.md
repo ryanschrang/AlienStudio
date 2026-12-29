@@ -1,0 +1,4 @@
+roadmap-id: T1-09
+roadmap: sandboxed plugins share one wait per audio callback, sized from the sample rate and buffer, and a plugin that keeps missing it is bypassed with a notice (real plugins and small buffers on hardware not tried)
+checklist-id: PLUG-01
+checklist: Sandbox deadline: every sandboxed plugin in an audio callback shares one wait of 75% of the callback's length instead of 8 ms each; late blocks are counted; a plugin that is late more than about a fifth of the time for long enough is bypassed (dry signal, or silence for an instrument) and the user is told; restarting the audio device, reloading the plugin or a replaced worker tries it again. Offline renders keep the 2 s wait. SandboxPluginTests and RackIntegrationTests cover it. Not tried with commercial plugins or on an audio interface.

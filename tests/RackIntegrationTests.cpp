@@ -153,6 +153,20 @@ struct Rig {
     }
 };
 
+// PLUG-01: sandboxed plugins share one deadline for the whole device callback, however many blocks it is cut into.
+static void callbackDeadlineCoversTheWholeCallback() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000.0);
+    require(!engine->plugins->callbackDeadline.running(), "no deadline before the first callback");
+    std::vector<float> left(1024), right(1024);
+    float* outputs[]{left.data(), right.data()};
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 1024, {});
+    require(engine->plugins->callbackDeadline.running() && engine->plugins->callbackDeadline.period() == 21333,
+            "the callback starts one deadline for all 1024 frames");
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(engine->plugins->callbackDeadline.period() == 1333, "and a new one each time, from its own size");
+}
+
 static void silentInEveryOtherMode() {
     for (const int mode : {0, 1, 2}) {
         Rig rig;
@@ -1226,6 +1240,7 @@ int main(int argc, char** argv) {
         pluginInstrumentCapacityWorkload(alien::maxSessionTracks);
     }
 
+    callbackDeadlineCoversTheWholeCallback();
     performLaunches();
     overlappingPerformCallback();
     timelineOverlapLifecycle();
