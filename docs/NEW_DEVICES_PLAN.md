@@ -1,6 +1,7 @@
 # Five new stock effects and five new instruments: plan
 
-Status: **plan only, waiting for the owner's review**. No app code has changed. IDs: `FX-02` (effects),
+Status: **the owner approved all ten ideas and names on 2026-12-29** (question 1 in section 8). Questions 2 to 7
+were not answered, so their proposals are not decisions yet. This document changes no app code. IDs: `FX-02` (effects),
 `INST-12` (instruments, a new ID; `INST-11` is already used for the PWM and unison synth sounds).
 Surveyed at `origin/main` 42c6b671 (2026-12-28).
 
@@ -295,9 +296,9 @@ short list of what to try.
 - **Priority:** this is new scope beside the Tier 1 roadmap work; the roadmap has a large instrument collection
   in Tier 3, unscheduled.
 
-## 8. Open questions for the owner
+## 8. Questions for the owner
 
-1. Do you like the ten ideas and names? Drop, swap or rename any.
+1. Do you like the ten ideas and names? **Answered 2026-12-29: all ten approved.**
 2. Should device names be translated in Spanish (existing effect names stay English)? Labels, tooltips and
    preset names are translated either way. Proposal: keep device names English, for consistency.
 3. Should Afterglow's Hold keep sounding when the transport stops? Proposal: yes, until Hold is switched off.
