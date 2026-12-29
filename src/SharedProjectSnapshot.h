@@ -60,6 +60,9 @@ inline bool mediaAvailable(const juce::File& file, const SessionProjectData& pro
     for (const auto& scene : project.clips)
         for (const auto& clip : scene)
             if (!check(clip.audioFilePath)) return false;
+    for (const auto& playlist : project.sessionPlaylists)
+        for (const auto& clip : playlist.column)
+            if (!check(clip.audioFilePath)) return false;
     for (const auto& kit : project.drumPaths)
         for (const auto& path : kit)
             if (!check(path)) return false;

@@ -12,11 +12,13 @@ inline juce::File resolveProjectAudio(const juce::File& projectFile, const juce:
     return file.isAChildOf(parent) ? file : juce::File{};
 }
 
-// Every file a project names, in one list: clip audio, the video reference, drum pads and Channel Rack samples.
+// Every file a project names, in one list: clip audio (parked playlists included), the video reference, drum pads and Channel Rack samples.
 // `visit(path)` may change the path; it answers false to stop, and then so does this.
 template <class Visit>
 bool forEachProjectFile(SessionProjectData& project, Visit&& visit) {
     for (auto& scene : project.clips) for (auto& clip : scene)
+        if (!visit(clip.audioFilePath)) return false;
+    for (auto& playlist : project.sessionPlaylists) for (auto& clip : playlist.column)   // PARITY-32: parked clips too
         if (!visit(clip.audioFilePath)) return false;
     if (!visit(project.scoring.videoPath)) return false;   // PARITY-43: the video travels too
     for (auto& kit : project.drumPaths) for (auto& path : kit)

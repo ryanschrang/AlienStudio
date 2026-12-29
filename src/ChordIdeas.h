@@ -16,7 +16,8 @@ namespace alien::music {
 
 enum class IdeaKind { safe, colour, bold };
 enum class IdeaPart { any, intro, verse, chorus, bridge };
-enum class IdeaMood { any, happy, sad, dreamy, tense, hopeful };
+enum class IdeaMood { any, happy, sad, dreamy, tense, hopeful, dark, uplifting };
+enum class IdeaStyle { any, pop, rock, house, hipHop, jazz };
 inline constexpr int maxIdeaBars = 64;
 
 inline const char* ideaKindName(IdeaKind kind) noexcept {
@@ -36,6 +37,7 @@ struct IdeaRequest {
     IdeaMood mood{IdeaMood::any};
     int bars{8};
     std::uint32_t take{1};
+    IdeaStyle style{IdeaStyle::any};
 };
 struct IdeaChord {
     int bar{1}, bars{1}, root{};               // bar 1 is the first bar of the row
@@ -168,6 +170,20 @@ inline double ideaFit(const IdeaRequest& r, const IdeaOption& o, int index, cons
     case IdeaMood::dreamy: score += (open ? 9.0 : 0.0) + (o.degree == 3 || o.degree == 5 ? 5.0 : 0.0); break;
     case IdeaMood::tense: score += (minor || o.quality == ChordType::dominant7 || o.quality == ChordType::halfDiminished7 ? 8.0 : 0.0) + (o.degree == 0 ? -6.0 : 0.0); break;
     case IdeaMood::hopeful: score += (major ? 5.0 : 0.0) + (o.degree == 3 || o.degree == 4 ? 5.0 : 0.0); break;
+    case IdeaMood::dark: score += (minor || o.quality == ChordType::halfDiminished7 || o.quality == ChordType::diminished ? 10.0 : major ? -6.0 : 0.0)
+                                  + (o.degree == 5 || o.degree == 3 ? 3.0 : 0.0); break;
+    case IdeaMood::uplifting: score += (major ? 8.0 : minor ? -3.0 : 0.0) + (o.degree == 3 || o.degree == 4 ? 7.0 : 0.0); break;
+    }
+    // REQ-34: what a style of music usually leans on.
+    const bool seventh = o.quality == ChordType::major7 || o.quality == ChordType::minor7 || o.quality == ChordType::dominant7;
+    const bool main = o.degree == 0 || o.degree == 3 || o.degree == 4 || o.degree == 5;
+    switch (r.style) {
+    case IdeaStyle::any: break;
+    case IdeaStyle::pop: score += (o.plain() ? 5.0 : -3.0) + (main ? 6.0 : 0.0); break;
+    case IdeaStyle::rock: score += (seventh ? -8.0 : 0.0) + (major ? 4.0 : 0.0) + (o.degree == 3 || o.degree == 4 || o.degree == 6 ? 6.0 : 0.0); break;
+    case IdeaStyle::house: score += o.quality == ChordType::minor7 || o.quality == ChordType::major7 ? 9.0 : minor ? 6.0 : 0.0; break;
+    case IdeaStyle::hipHop: score += (minor ? 7.0 : 0.0) + (seventh ? 6.0 : 0.0); break;
+    case IdeaStyle::jazz: score += (seventh || o.quality == ChordType::halfDiminished7 ? 10.0 : -4.0) + (o.degree == 1 || o.degree == 4 ? 8.0 : 0.0); break;
     }
 
     const bool first = index == 0, last = index == r.bars - 1;

@@ -116,9 +116,9 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO), **Alien Vocoder** (shapes one sound with another, see below) |
 | Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect), **Alien Denoise** (learns a steady noise and takes it out, see below) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
-| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below) |
-| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz) |
-| Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
+| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below), **Alien Premonition** (reversed swells on the beat, see below), **Alien Afterglow** (holds a moment of sound, see below) |
+| Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz), **Alien Vortex** (a sweep that only goes one way, see below) |
+| Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Doppelganger** (harmony voices in the project scale, see below), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
 
 ### Using the Alien Vocoder
@@ -134,6 +134,30 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 **Alien Ley Lines** puts up to 24 tuned strings behind a track. Drums, noise, a voice or a dull chord ring them, always in the project scale. Set a scale for the project first; without one, the strings are tuned to every semitone.
 
 **Ring** sets how long the strings sound, **Brightness** their tone, **Low note** and **Span** the range they cover. **Tuning** chooses the project scale, only the root in octaves, or root and fifths. **Drift** detunes the strings slowly and **Width** spreads them left and right. The effect adds no delay to the dry sound.
+
+### Using Alien Vortex
+
+**Alien Vortex** sweeps a sound up, or down, without ever reaching the end. **Direction** picks which way. With **Sync** set to a number of bars the sweep follows the song; one turn moves it one octave. Set **Sync** to **Free** to use **Speed** instead.
+
+**Shape** chooses bright peaks or hollow notches and **Focus** how narrow they are. **Spiral** feeds an echo back into the sweep and **Stereo offset** puts the right side ahead of the left.
+
+### Using Alien Premonition
+
+**Alien Premonition** plays the last stretch of your track backwards, so it swells up and ends exactly on the next grid line. **Length** sets that stretch, from an eighth note to two bars (at most eight seconds; a longer one is halved). Nothing is heard until one whole stretch has played.
+
+**Swell** shapes the rise, **Octave** adds a second reversed layer an octave up, **Feedback** stacks swells, **Tone** darkens them and **Duck** lowers them while you play. Moving the playhead or looping clears what was recorded.
+
+### Using Alien Doppelganger
+
+**Alien Doppelganger** adds up to three voices that sing along with a voice or lead. Each **Voice** is a number of steps of the project scale above or below the note you play, so +2 is a third; without a scale the steps are semitones. It follows one note at a time, from 70 Hz to 1 kHz, and stays silent on chords, noise and very quiet sound.
+
+**Glide** smooths the voices' jumps, **Drift** and **Lag** make them unsteady and late, **Spread** and **Tone** place and colour them. The voices are about 20 ms late; your own sound is not delayed.
+
+### Using Alien Afterglow
+
+**Alien Afterglow** keeps the tone of a moment sounding. Switch **Hold** on while the sound you want is playing: it hangs on until you switch **Hold** off, also when the transport is stopped. With **Hold** off, **Blur** leaves a soft trail behind everything.
+
+**Melt** lets the high notes of a held sound fade first, **Shimmer** keeps it moving, **Shift** transposes it, **Tilt** makes it darker or brighter and **Width** spreads it. The project saves what is held. **Hold** can be automated.
 
 ### Using Alien Denoise
 

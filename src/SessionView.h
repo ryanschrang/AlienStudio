@@ -1881,7 +1881,7 @@ private:
         else showNoteBox(*this, title, current.notes, timeline::maxNoteCharacters, std::move(apply));
     }
 
-    // PARITY-32: a track's playlists, alternative columns of MIDI clips of which one is showing.
+    // PARITY-32: a track's playlists, alternative columns of clips of which one is showing.
     std::vector<juce::String> playlistNames(int track) const {
         std::vector<juce::String> names;
         const auto& d = controller.document();
