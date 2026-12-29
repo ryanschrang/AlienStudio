@@ -31,6 +31,7 @@ public:
     static constexpr int perLine = 8;
     static int linesFor(std::size_t chords) { return juce::jmax(1, (static_cast<int>(chords) + perLine - 1) / perLine); }
 
+    void setHelp(const juce::String& text) { title.setTooltip(text); }
     void setColour(juce::Colour c) { colour = c; title.setColour(juce::Label::textColourId, c); repaint(); }
     void setChords(const std::vector<music::IdeaChord>& chords, int startBar) {
         while (cells.size() > static_cast<int>(chords.size())) cells.removeLast();

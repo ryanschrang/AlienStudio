@@ -684,6 +684,8 @@ enum class Id {
     afterglowCathedralTip, afterglowHangar, afterglowHangarTip,
     // REQ-40 chord pads (src/ChordPadsPanel.h)
     menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
+    // REQ-42 backing track and hints (src/AssistantPanel.h)
+    backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
     // INST-08: factory presets for the stock effects (src/presets/)
     fxpTitle, fxpLoaded, plgNoPresetsTip, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
     fxpEqWarmLowsTip, fxpEqLessMud, fxpEqLessMudTip, fxpEqPresence, fxpEqPresenceTip, fxpCompVocal,
@@ -1315,6 +1317,12 @@ inline constexpr Wording wordings[] = {
     {Id::chordPadsStrum, "Strum", "Rasgueo"},
     {Id::chordPadsHumanize, "Humanize", "Humanizar"},
     {Id::chordPadsHint, "Click a pad or press 1 to 7. Record a clip to keep what you play.", "Haz clic en un pad o pulsa 1 a 7. Graba un clip para conservar lo que tocas."},
+    {Id::backingButton, "Add backing track", "Añadir acompañamiento"},
+    {Id::backingTip, "Puts this row on the chord track with drums, bass and keys on new tracks. One Undo removes it all.", "Pone esta fila en la pista de acordes con batería, bajo y teclas en pistas nuevas. Un solo Deshacer lo quita todo."},
+    {Id::backingDone, "Added the chords with drums, bass and keys. Press Play to hear them.", "Añadidos los acordes con batería, bajo y teclas. Pulsa Reproducir para oírlos."},
+    {Id::ideaSafeTip, "Safe: plain chords that belong to the key.", "Seguro: acordes sencillos propios de la tonalidad."},
+    {Id::ideaColourTip, "Colour: richer chords of the key, such as 7ths.", "Color: acordes más ricos de la tonalidad, como las séptimas."},
+    {Id::ideaBoldTip, "Bold: at least one chord borrowed from outside the key.", "Atrevido: al menos un acorde de fuera de la tonalidad."},
     {Id::fxpTitle, "%1 presets", "Presets de %1"},
     {Id::fxpLoaded, "Loaded \"%1\".", "\"%1\" cargado."},
     {Id::plgNoPresetsTip, "This effect has no factory presets.", "Este efecto no tiene presets de fábrica."},

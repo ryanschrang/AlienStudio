@@ -6,6 +6,7 @@
 #include "Assistant.h"
 #include "ChordAudition.h"
 #include "ChordIdeaRow.h"
+#include "UiLocale.h"
 #include "TrackRegistry.h"
 #include "VoiceLeading.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -83,6 +84,8 @@ public:
         std::function<juce::String(const juce::String& request, int startBar, int bars)> summary;   // exactly what would be sent
         std::function<Plan(const std::vector<ProposedChord>&, int startBar)> plan;                  // against the song as it is now
         std::function<juce::String(const Plan&)> apply;                    // empty on success, else why not
+        // REQ-42: the chords plus drums, bass and keys on new tracks, as one Undo step. `done` gets why not, or nothing.
+        std::function<void(const Plan&, int startBar, int bars, std::function<void(juce::String)> done)> backing;
         std::function<std::vector<HearChoice>()> tracks;                   // that can sound a chord, the usual one first
         std::function<int(TrackId)> trackRow;                              // -1 when it can no longer sound
         std::function<bool()> canPlay;                                     // false while the song plays
@@ -121,7 +124,8 @@ public:
             {&sent, "What will be sent"}, {&askButton, "Send to assistant"}, {&cancelButton, "Cancel assistant request"}, {&status, "Assistant status"},
             {&settingsButton, "Assistant settings"}, {&sharedButton, "Assistant shared toggle"}, {&part, "Assistant part"}, {&mood, "Assistant mood"},
             {&length, "Assistant length"}, {&start, "Assistant start"}, {&hear, "Assistant hear on"}, {&heading, "Assistant key"},
-            {&lockButton, "Lock chord"}, {&swapButton, "Swap chord"}, {&reason, "Chord reason"}, {&moreButton, "More ideas"}};
+            {&lockButton, "Lock chord"}, {&swapButton, "Swap chord"}, {&reason, "Chord reason"}, {&moreButton, "More ideas"},
+            {&backingButton, "Add backing track"}};
         for (const auto& [component, name] : names) { component->setName(name); addAndMakeVisible(component); }
         for (auto* label : std::initializer_list<juce::Label*>{&steps, &providerLabel, &modelLabel, &keyLabel, &note, &partLabel, &moodLabel,
                  &lengthLabel, &startLabel, &hearLabel, &sharedNote})
@@ -150,6 +154,14 @@ public:
         lockButton.setTooltip("Keeps this chord when you press More ideas");
         moreButton.setTooltip("Writes new chords, except the ones you locked");
         moreButton.getProperties().set("style", "accent");
+        backingButton.setButtonText(locale::tr(locale::Id::backingButton));
+        backingButton.setTooltip(locale::tr(locale::Id::backingTip));
+        backingButton.getProperties().set("style", "accent");
+        // Short explanations for someone new to chords.
+        boards[0].view.setHelp(locale::tr(locale::Id::ideaSafeTip));
+        boards[1].view.setHelp(locale::tr(locale::Id::ideaColourTip));
+        boards[2].view.setHelp(locale::tr(locale::Id::ideaBoldTip));
+        backingButton.onClick = [this] { addBacking(); };
         sharedButton.setClickingTogglesState(true);
 
         enable.onClick = [this] { prefs.enabled = enable.getToggleState(); changedSettings(); };
@@ -219,6 +231,7 @@ public:
         cancelButton.setBounds(askButton.getBounds());
         sharedButton.setBounds(r.removeFromRight(150)); r.removeFromRight(6);
         moreButton.setBounds(r.removeFromLeft(120)); r.removeFromLeft(6);
+        if (host.backing) { backingButton.setBounds(r.removeFromLeft(170)); r.removeFromLeft(6); }
         prompt.setBounds(r);
         area.removeFromBottom(8);
         r = area.removeFromBottom(38);
@@ -363,6 +376,28 @@ private:
         say(error.isNotEmpty() ? error
             : "Added to the chord track" + (replaced == 0 ? juce::String() : ", replacing " + juce::String(replaced) + (replaced == 1 ? " chord" : " chords"))
                   + ". One Undo removes it.");
+    }
+
+    // REQ-42: the row being looked at (or the first one), with a simple band under it.
+    void addBacking() {
+        refresh();
+        if (backingBusy || !host.backing) return;
+        int index = chosenRow;
+        for (int i = 0; (index < 0 || boards[static_cast<std::size_t>(index)].chords.empty()) && i < static_cast<int>(boards.size()); ++i)
+            index = boards[static_cast<std::size_t>(i)].chords.empty() ? -1 : i;
+        if (index < 0) return;
+        const auto plan = host.plan(proposal(boards[static_cast<std::size_t>(index)].chords), startBar());
+        if (!plan.ok) { say(plan.error); return; }
+        stopPlaying();
+        backingBusy = true;
+        backingButton.setEnabled(false);
+        juce::Component::SafePointer<Panel> safe(this);
+        host.backing(plan, startBar(), bars(), [safe](juce::String error) {
+            if (safe == nullptr) return;
+            safe->backingBusy = false;
+            safe->refresh();
+            safe->say(error.isNotEmpty() ? error : locale::tr(locale::Id::backingDone));
+        });
     }
 
     // ---- Hearing them ----
@@ -536,6 +571,8 @@ private:
         for (auto* c : std::initializer_list<juce::Component*>{&partLabel, &part, &moodLabel, &mood, &lengthLabel, &length, &startLabel, &start,
                  &hearLabel, &hear, &moreButton})
             c->setVisible(!settingsOpen);
+        backingButton.setVisible(!settingsOpen && host.backing != nullptr);
+        backingButton.setEnabled(!backingBusy && std::any_of(boards.begin(), boards.end(), [](const Board& b) { return !b.chords.empty(); }));
         for (auto* c : std::initializer_list<juce::Component*>{&reason, &lockButton, &swapButton}) c->setVisible(!settingsOpen && !sharing);
         // The online assistant's own controls stay out of the way until it is turned on.
         for (auto* c : std::initializer_list<juce::Component*>{&prompt, &sharedButton}) c->setVisible(!settingsOpen && prefs.enabled);
@@ -570,7 +607,8 @@ private:
     juce::ComboBox provider, part, mood, length, start, hear;
     juce::TextEditor model, key, prompt, sent;
     juce::TextButton settingsButton{"Settings"}, sharedButton{"What gets shared"}, saveKeyButton{"Save key"}, askButton{"Ask online AI"},
-        cancelButton{"Stop asking"}, moreButton{"More ideas"}, lockButton{"Lock"}, swapButton{"Swap"};
+        cancelButton{"Stop asking"}, moreButton{"More ideas"}, lockButton{"Lock"}, swapButton{"Swap"}, backingButton;
+    bool backingBusy{};
 };
 
 } // namespace alien::assistant
