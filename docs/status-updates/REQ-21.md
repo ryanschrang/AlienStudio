@@ -1,2 +1,2 @@
 status-state: done
-status-evidence: Plug Studio window with per-block editor, save, insert, audition and drag and drop (#941, #953); CommandEngineTests. Renaming and deleting saved devices in the window and the one-slot device (format bump) are not built. Windows hand check pending.
+status-evidence: Plug Studio window with per-block editor, save, insert, audition and drag and drop (#941, #953); CommandEngineTests. Manage... renames saved devices and moves them to the recycle bin. The one-slot device (format bump) is not built. Windows hand check pending.

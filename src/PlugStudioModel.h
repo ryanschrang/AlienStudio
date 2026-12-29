@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginHost.h"
 #include "UserDevice.h"
+#include <functional>
 #include <vector>
 
 // REQ-21 slice 1: the model behind the Plug Studio window. It holds the device being built (stock tools in a chain, a
@@ -161,8 +162,8 @@ public:
     }
 
     // Starts again from an empty canvas, or from a rack's stock effects (Save rack as user device).
-    void clear() { current = {}; saved = current; history.clear(); }
-    void startFrom(user_device::Device device) { current = std::move(device); saved = {}; history.clear(); }
+    void clear() { current = {}; saved = current; savedFile = juce::File{}; history.clear(); }
+    void startFrom(user_device::Device device) { current = std::move(device); saved = {}; savedFile = juce::File{}; history.clear(); }
 
     // Why the device cannot be saved yet, or an empty string.
     juce::String saveProblem() const {
@@ -178,14 +179,51 @@ public:
         if (name.isEmpty()) { error = "That name cannot be used as a file name."; return false; }
         written = folder.getChildFile(name + user_device::extension);
         if (!written.replaceWithText(user_device::toJson(current), false, false, nullptr)) { error = "Could not write " + written.getFullPathName() + "."; return false; }
-        saved = current;
+        saved = current; savedFile = written;
         return true;
     }
     bool load(const juce::File& file, juce::String& error) {
         if (file.getSize() > user_device::maxFileBytes) { error = "That user device is too large to load."; return false; }
         auto device = user_device::fromJson(file.loadFileAsString(), error);
         if (!device) return false;
-        current = std::move(*device); saved = current; history.clear();
+        current = std::move(*device); saved = current; savedFile = file; history.clear();
+        return true;
+    }
+    // Gives a saved device another name, inside its file and as its file name. The new file is written before the old one
+    // goes, so a failure leaves the device as it was. A device open here follows, so its next Save goes to the same file.
+    bool renameSaved(const juce::File& file, const juce::String& wanted, juce::File& renamed, juce::String& error) {
+        const auto name = wanted.trim();
+        if (name.isEmpty()) { error = "A device needs a name."; return false; }
+        if (name.length() > user_device::maxNameChars) { error = "The name can be at most " + juce::String(user_device::maxNameChars) + " characters."; return false; }
+        const auto fileName = juce::File::createLegalFileName(name);
+        if (fileName.isEmpty()) { error = "That name cannot be used as a file name."; return false; }
+        if (!file.existsAsFile()) { error = "That device is no longer in the folder."; return false; }
+        if (file.getSize() > user_device::maxFileBytes) { error = "That user device is too large to load."; return false; }
+        auto device = user_device::fromJson(file.loadFileAsString(), error);
+        if (!device) return false;
+        const auto oldName = device->name;
+        renamed = file.getSiblingFile(fileName + user_device::extension);
+        const bool sameFile = renamed == file;   // the same name, or on Windows another case of it
+        if (!sameFile && renamed.exists()) { error = "Another saved device is called " + renamed.getFileNameWithoutExtension() + "."; return false; }
+        device->name = name;
+        if (!renamed.replaceWithText(user_device::toJson(*device), false, false, nullptr)) { error = "Could not write " + renamed.getFullPathName() + "."; return false; }
+        if (sameFile ? !file.moveFileTo(renamed) : !file.deleteFile()) {
+            if (!sameFile) renamed.deleteFile();
+            error = "Could not rename " + file.getFullPathName() + "."; return false;
+        }
+        if (savedFile != juce::File{} && savedFile == file) {
+            savedFile = renamed; saved.name = name;
+            if (current.name == oldName) current.name = name;
+            for (auto& step : history) if (step.name == oldName) step.name = name;
+        }
+        return true;
+    }
+    // Takes a saved device out of the folder with `discard` (the window moves it to the recycle bin). A device open here
+    // stays on the canvas, unsaved.
+    bool removeSaved(const juce::File& file, const std::function<bool(const juce::File&)>& discard, juce::String& error) {
+        if (!file.existsAsFile()) { error = "That device is no longer in the folder."; return false; }
+        if (!discard(file)) { error = "Could not delete " + file.getFullPathName() + "."; return false; }
+        if (savedFile != juce::File{} && savedFile == file) { savedFile = juce::File{}; saved = {}; }
         return true;
     }
     // The saved devices in a folder, by name.
@@ -202,6 +240,7 @@ private:
         if (history.size() > maxHistory) history.erase(history.begin());
     }
     user_device::Device current, saved;
+    juce::File savedFile;   // where `saved` is; none for a device never saved
     std::vector<user_device::Device> history;
 };
 } // namespace alien::plug_studio

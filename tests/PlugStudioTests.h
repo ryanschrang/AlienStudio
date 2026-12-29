@@ -147,6 +147,33 @@ static void plugStudioChecks() {
     require(o.effects[0].instanceId != m.device().rack.effects[0].instanceId, "the effects come back as new devices");
     require(std::as_const(o.macros)[2].name == "Squeeze" && std::as_const(o.macros)[2].value == 0.4f && std::as_const(o.macros)[2].targets.size() == 1
             && std::as_const(o.macros)[2].targets[0].instance == o.effects[0].instanceId && std::as_const(o.macros)[2].targets[0].parameterId == firstParameter, "and its macro on the same parameter");
+    // Renaming and deleting saved devices.
+    {
+        ps::Model studio; juce::File other, renamed;
+        require(studio.load(written, error) && studio.save(folder, written, error), "fixture: an open saved device");
+        ps::Model second; second.addTool(0); second.setName("Other one");
+        require(second.save(folder, other, error) && ps::Model::library(folder).size() == 2, "fixture: a second saved device");
+        require(!studio.renameSaved(written, "   ", renamed, error) && error.contains("needs a name"), "a blank name is refused");
+        require(!studio.renameSaved(written, juce::String::repeatedString("n", ud::maxNameChars + 1), renamed, error) && error.contains("at most"), "a long one too");
+        require(!studio.renameSaved(written, "Other one", renamed, error) && error.contains("Another saved device") && written.existsAsFile(), "and the name of another device");
+        require(second.load(other, error) && second.device().name == "Other one", "which is not overwritten");
+        studio.setName("Draft"); studio.undo(); studio.setWet(0, 0.25f);
+        require(studio.renameSaved(written, " Glue ", renamed, error) && renamed.getFileName() == "Glue" + juce::String(ud::extension) && renamed.existsAsFile() && !written.existsAsFile(),
+                "Rename gives the file the new name");
+        require(second.load(renamed, error) && second.device().name == "Glue" && second.blockCount() == 2 && second.device().rack.effects[0].wet == 0.5f, "and the device in it, which keeps its sound");
+        require(studio.device().name == "Glue" && studio.device().rack.effects[0].wet == 0.25f && studio.dirty(), "the open device follows and keeps its unsaved edit");
+        juce::File again;
+        require(studio.save(folder, again, error) && again == renamed && ps::Model::library(folder).size() == 2, "so Save goes to the same file");
+        require(studio.renameSaved(renamed, "GLUE", again, error) && again.existsAsFile() && ps::Model::library(folder).size() == 2
+                && studio.device().name == "GLUE" && !studio.dirty(), "a change of case alone is a rename");
+        require(second.load(other, error) && studio.renameSaved(other, "Third", other, error) && studio.device().name == "GLUE", "renaming another device leaves the open one alone");
+        const auto discard = [](const juce::File& f) { return f.deleteFile(); };
+        require(!studio.removeSaved(again, [](const juce::File&) { return false; }, error) && error.contains("Could not delete") && !studio.dirty(), "a delete that fails is reported");
+        require(studio.removeSaved(again, discard, error) && ps::Model::library(folder).size() == 1 && studio.blockCount() == 2 && studio.dirty(), "a deleted device stays open, unsaved");
+        require(!studio.removeSaved(again, discard, error) && error.contains("no longer"), "deleting it twice is refused");
+        require(!studio.renameSaved(again, "Gone", renamed, error) && error.contains("no longer"), "and so is renaming it");
+        require(studio.save(folder, again, error) && again.existsAsFile(), "Save writes it again");
+    }
     juce::String refusal;
     require(!ud::fromJson("not json", refusal) && refusal.contains("not an Alien Studio user device"), "a file that is not a device is refused");
     require(!ud::fromJson(ud::toJson(m.device()).replace("\"version\": 1", "\"version\": 99"), refusal) && refusal.contains("newer"), "a newer file is refused");
