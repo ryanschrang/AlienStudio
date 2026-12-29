@@ -699,6 +699,11 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                 error="Reading streamed source failed for track " + juce::String(static_cast<int>(t) + 1) + ".";
                 return false;
             }
+        if (!live) for (const auto& [id, window] : song->streamWindows) if (window->failed()) {   // live-warped clips read from disk
+            const auto* region = song->timeline.find(id);
+            error="Reading streamed source failed for track " + juce::String(region != nullptr ? region->row + 1 : 0) + ".";
+            return false;
+        }
         const int start=static_cast<int>(std::clamp<std::int64_t>(skip-offset,0,count));
         if ((capture || options.consolidate || batch || live) && engine->plugins->faultCount.load() != faultsBefore) {
             error=live ? "A plugin failed during the export; no output published." : "Plugin failed during offline capture; no output published."; return false;

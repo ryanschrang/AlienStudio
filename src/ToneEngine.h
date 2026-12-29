@@ -420,7 +420,7 @@ public:
     }
     // For a render's own engine, before it plays anything: disk-streamed clips are then read on the
     // rendering thread, so the same project always renders to the same samples.
-    void renderStreamsDeterministically() noexcept { diskStreams.setDeterministic(); }
+    void renderStreamsDeterministically() noexcept { diskStreams.setDeterministic(); streamWindows.setDeterministic(); }
     std::uint64_t sessionStreamUnderruns(std::size_t track) const noexcept {
         return track < sessionTracks ? audioPlayers[track].underrunCount() + tailPlayers[track].underrunCount() : 0;
     }
@@ -822,7 +822,10 @@ private:
     // PARITY-16: one per flavour (Tones, Beats, Texture), since a row's regions may use different ones.
     static constexpr std::size_t stretchFlavours = 3;
     std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
-    alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed Live Stretch regions filled
+    alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed live-warped regions filled
+    // Message thread: the windows of the last published song, so an edit goes on with the one a region already has.
+    struct OpenWindow { std::uint32_t region{}; std::weak_ptr<const alien::DiskAudioFile> file; std::weak_ptr<alien::StreamWindow> window; };
+    std::vector<OpenWindow> openWindows;
     static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
         return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
     }

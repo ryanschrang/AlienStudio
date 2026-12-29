@@ -1,6 +1,6 @@
 #pragma once
 // PARITY-16: a window of a streamed (disk-read) audio file that the audio thread can read at any position, so Live Stretch
-// can play audio that is too long to hold in memory. The audio thread says where it is reading (want) and copies frames
+// and Live Re-Pitch can play audio that is too long to hold in memory. The audio thread says where it is reading (want) and copies frames
 // out (read); a service thread keeps a few seconds around that position loaded. Neither side blocks or allocates on the
 // audio thread: a frame the window does not hold yet reads as silence and is counted, and the stretch carries on.
 #include "DiskAudioStream.h"
@@ -45,6 +45,7 @@ public:
     // Audio thread: `count` frames from `start` into both outputs; what the window does not hold reads as silence.
     void read(std::int64_t start, int count, float* left, float* right, bool towardsStart = false) noexcept {
         want(start, towardsStart);
+        if (onReader) service();
         std::fill(left, left + count, 0.0f);
         std::fill(right, right + count, 0.0f);
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -70,7 +71,13 @@ public:
     std::uint64_t missedReads() const noexcept { return misses.load(std::memory_order_relaxed); }
     bool ready() const noexcept { return front.load(std::memory_order_acquire) >= 0; }
 
-    // Service thread: reloads the window when the wanted position is not well inside it. True when it read the disk.
+    // Before the window is shared: the thread that reads it also loads it, so an offline render, which runs faster than
+    // the service thread can follow, never finds a gap. Reading then blocks on the disk.
+    void loadOnReader() noexcept { onReader = true; }
+    // True once the file could not be read.
+    bool failed() const noexcept { return broken.load(std::memory_order_relaxed); }
+
+    // Service thread (or the reading one, after loadOnReader): reloads the window when the wanted position is not well inside it. True when it read the disk.
     bool service() {
         const auto at = wanted.load(std::memory_order_relaxed);
         const bool reverse = backwards.load(std::memory_order_relaxed);
@@ -82,7 +89,7 @@ public:
             const auto& block = blocks[static_cast<std::size_t>(current)];
             const bool endOfFile = block.start + block.count >= file->frames;
             if ((at - before >= block.start || block.start == 0) && at >= block.start
-                && (at + after <= block.start + block.count || endOfFile) && at <= block.start + block.count) return false;
+                && (at + after <= block.start + block.count || endOfFile) && (at <= block.start + block.count || endOfFile)) return false;
             if (at < 0 && block.start == 0) return false;
         }
         const auto span = static_cast<std::int64_t>(seconds * file->sampleRate);
@@ -94,7 +101,7 @@ public:
         const int inUse = busy.load(std::memory_order_seq_cst);
         while (target == current || target == inUse) ++target;   // three blocks: one is always free
         auto& block = blocks[static_cast<std::size_t>(target)];
-        if (!reader->read(start, block.left.data(), file->channels == 2 ? block.right.data() : nullptr, count)) return false;
+        if (!reader->read(start, block.left.data(), file->channels == 2 ? block.right.data() : nullptr, count)) { broken.store(true, std::memory_order_relaxed); return false; }
         if (file->channels != 2) std::copy_n(block.left.begin(), count, block.right.begin());
         block.start = start; block.count = count;
         front.store(target, std::memory_order_seq_cst);
@@ -113,7 +120,8 @@ private:
     std::array<Block, 3> blocks;
     std::atomic<int> front{-1}, busy{-1};
     std::atomic<std::int64_t> wanted{0};
-    std::atomic<bool> backwards{false};
+    std::atomic<bool> backwards{false}, broken{false};
+    bool onReader{};   // set before the window is shared
     std::atomic<std::uint64_t> misses{0};
 };
 
@@ -126,15 +134,23 @@ public:
     StreamWindowService& operator=(const StreamWindowService&) = delete;
 
     // Message thread. A window created through the service is serviced until the returned pointer is released.
-    std::shared_ptr<StreamWindow> open(std::shared_ptr<const DiskAudioFile> file) {
+    // It loads around `frame` first (`towardsStart` as in want()).
+    std::shared_ptr<StreamWindow> open(std::shared_ptr<const DiskAudioFile> file, std::int64_t frame = 0, bool towardsStart = false) {
         auto window = StreamWindow::make(std::move(file));
         if (!window) return {};
+        window->want(frame, towardsStart);
+        if (deterministic) { window->loadOnReader(); return window; }
         std::lock_guard lock(mutex);
         windows.push_back(window);
         return window;
     }
+    // Message thread, before any window is opened: windows opened from now on are loaded by the thread that reads them
+    // (offline rendering, as DiskAudioStreamService::setDeterministic).
+    void setDeterministic() noexcept { deterministic = true; }
+    bool isDeterministic() const noexcept { return deterministic; }
 
 private:
+    bool deterministic{};   // message thread
     void run() {
         std::vector<std::shared_ptr<StreamWindow>> work;
         while (!stopping.load()) {

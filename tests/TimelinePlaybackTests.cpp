@@ -1982,6 +1982,59 @@ static void streamedLiveStretchChecks() {
     require(std::abs(turned - 40) <= 3, "a reversed streamed Live Stretch region plays at its pitch");
 }
 
+// PARITY-16: Live Re-Pitch of a streamed clip, against the same clip decoded.
+static void streamedLiveRepitchChecks() {
+    const auto input = makeSine(4, 400);
+    alien::SessionAudioClip streamed;
+    streamed.sampleRate = 48000; streamed.channels = 1; streamed.frames = 48000 * 4;
+    streamed.streamSource = std::make_shared<SineFile>(static_cast<std::int64_t>(streamed.frames));
+    const auto waitFor = [](const alien::ArrangementPlayback& song) {
+        for (const auto& [id, window] : song.streamWindows)
+            for (int i = 0; i < 400 && !window->ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    // Two clips with a crossfade, the first running from 1x to 2x and the second reversed.
+    const auto made = [&](const alien::SessionAudioClip& audio) {
+        auto song = newSong(4);
+        song->clips[0][0].audio = &audio;
+        auto first = regionOf(0, 0, 0, 2 * ticksPerBeat);
+        first.warp = {{0, 0}, {ticksPerBeat, .5}, {2 * ticksPerBeat, 1.5}}; first.warpMode = WarpMode::repitch;
+        auto second = regionOf(0, 0, 2 * ticksPerBeat, 2 * ticksPerBeat);
+        second.warp = {{0, 1}, {2 * ticksPerBeat, 1.8}}; second.warpMode = WarpMode::repitch; second.reversed = true; second.crossfade = ticksPerBeat / 2;
+        place(*song, first); place(*song, second);
+        return song;
+    };
+    const auto song = made(streamed);
+    require(alien::ArrangementMailbox::validSnapshot(*song), "a streamed Re-Pitch song publishes");
+    Rig disk, memory;
+    disk.publish(song); memory.publish(made(input));
+    require(song->streamWindows.size() == 2, "each streamed Re-Pitch region has a disk window");
+    waitFor(*song);
+    disk.seek(0); disk.play(); disk.render(96000);
+    memory.seek(0); memory.play(); memory.render(96000);
+    double worst = 0, energy = 0;
+    for (std::size_t i = 0; i < disk.out.size(); ++i) {
+        worst = std::max(worst, std::abs(static_cast<double>(disk.out[i]) - memory.out[i]));
+        energy += static_cast<double>(memory.out[i]) * memory.out[i];
+    }
+    std::cout << "streamed Re-Pitch: worst difference from memory " << worst << '\n';
+    // The two sources are the same sine made in different ways, so they agree to rounding only.
+    require(energy > 1000 && worst < 1.0e-3, "a streamed Re-Pitch clip plays as the decoded one does, reversed and through a crossfade");
+
+    // An edit keeps the window that is loaded, so nothing drops out.
+    auto edited = std::make_shared<alien::ArrangementPlayback>(*song);
+    edited->streamWindows.clear();
+    edited->timeline.regions[0].gain = 0.5f;
+    disk.publish(edited);
+    require(edited->streamWindows.size() == 2 && edited->streamWindows == song->streamWindows, "an edit carries the loaded windows on");
+
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    disk.seek(0);
+    disk.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    const auto allocations = allocationCount;
+    disk.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "streamed Re-Pitch does not allocate on the callback");
+}
+
 static void warpedPlaybackChecks() {
     auto input=makeSine(2);
     auto song=newSong(2);song->clips[0][0].audio=&input;
@@ -2055,6 +2108,7 @@ int main() {
     timed("live Stretch (Beats)", [] { liveStretchChecks(WarpMode::beats); });
     timed("live Stretch (Texture)", [] { liveStretchChecks(WarpMode::texture); });
     timed("live Stretch (streamed)", streamedLiveStretchChecks);
+    timed("live Re-Pitch (streamed)", streamedLiveRepitchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("track playlists", playlistPlaybackTests);
