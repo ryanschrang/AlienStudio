@@ -24,8 +24,9 @@ inline constexpr const char* formatName = "AlienStock";
 
 struct Info { const char* id; const char* name; const char* summary; };
 // Stock instruments: devices for the instrument slot. Kept apart from the effects, which many lists loop over.
-inline constexpr std::array<Info, 1> instrumentCatalog{{
+inline constexpr std::array<Info, 2> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
+    {"whistler", "Alien Whistler", "A gliding one-voice lead with a breath of static"},
 }};
 inline constexpr std::array<Info, 36> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},

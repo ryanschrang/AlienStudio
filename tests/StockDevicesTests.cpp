@@ -5,6 +5,7 @@
 #include "DeviceHarness.h"
 #include "TestInstrument.h"
 #include "LeyLinesChecks.h"
+#include "WhistlerChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -305,6 +306,7 @@ int main() {
     panicChecks();
     instrumentHostChecks();
     leylines_checks::run(&require);
+    whistler_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };

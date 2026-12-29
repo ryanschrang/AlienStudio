@@ -6,6 +6,7 @@
 #include "CorePresets.h"
 #include "DevicePresets.h"
 #include "DynamicsPresets.h"
+#include "InstrumentPresets.h"
 #include "ModulationPresets.h"
 #include "../PluginState.h"
 #include "../StockEffects.h"
@@ -32,6 +33,7 @@ inline std::vector<const Preset*> forEffect(std::string_view effect) {
     add(modulationPresets);
     add(colourPresets);
     add(devicePresets);
+    add(instrumentPresets);
     return found;
 }
 

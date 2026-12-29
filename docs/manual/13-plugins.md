@@ -55,6 +55,14 @@ Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
 
+## Stock instruments
+
+Choose these in a track's instrument slot; they are not available in Channel Rack channels yet. Each has four factory presets and follows velocity, sustain, pitch bend (MPE included), the mod wheel and pressure.
+
+### Alien Whistler
+
+A one-voice eerie lead. Notes that overlap slide into each other (**Glide**); a note played on its own can start above its pitch and drop into it (**Fall**). **Static** adds a whistle of noise that follows the note, **Colour** folds the tone to brighten it, and **Space** adds a short echo.
+
 ## Installing and scanning plugins
 
 Alien Studio hosts 64-bit (x64) VST3 and CLAP plugins. On Windows, a VST3 plugin can be a single `.vst3` file or a folder ending in `.vst3`. Always keep the complete bundle. A CLAP plugin is a file ending in `.clap`. VST2 plugins are not supported.
