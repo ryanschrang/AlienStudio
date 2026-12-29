@@ -9,7 +9,7 @@
 // show them together and the user can filter to what needs attention.
 //
 // Pure data, built on the message thread from copies; it loads no plugin and touches no disk
-// (a missing file is one `exists()` check per VST3 row when the list is built, not per paint).
+// (a missing file is one `exists()` check per VST3 or CLAP row when the list is built, not per paint).
 #include "PluginBlocklist.h"
 #include "PluginLibrarySettings.h"
 #include <algorithm>
@@ -77,6 +77,9 @@ inline juce::String folderFor(const juce::File& path, const std::vector<juce::Fi
     return best != nullptr ? best->getFullPathName() : juce::String("Elsewhere");
 }
 
+// Formats whose plugins are files in a folder, so a file can be missing, blocked or moved.
+inline bool isFileFormat(const juce::String& format) { return format == scan::vst3FormatName || format == scan::clapFormatName; }
+
 // One row per plugin file. `roots` are the folders that are searched or listed (offline ones too), used only to
 // say where a plugin came from. `blocked` is the blocklist's entries.
 inline std::vector<Row> build(const juce::KnownPluginList& known, const scan::ScanDatabase& database,
@@ -93,7 +96,7 @@ inline std::vector<Row> build(const juce::KnownPluginList& known, const scan::Sc
         Row r;
         r.name = d.name; r.maker = d.manufacturerName; r.category = d.category.replace("|", " / "); r.format = d.pluginFormatName;
         r.instrument = d.isInstrument; r.choice = i + 1; r.path = d.fileOrIdentifier;
-        const bool fileBacked = d.pluginFormatName == "VST3" && r.path.isNotEmpty();
+        const bool fileBacked = isFileFormat(d.pluginFormatName) && r.path.isNotEmpty();
         if (fileBacked) {
             described.insert(juce::File(r.path).getFullPathName().toLowerCase());
             r.folder = folderFor(juce::File(r.path), roots);
@@ -196,7 +199,7 @@ inline std::vector<ProjectPlugin> missingFromLibrary(const std::vector<ProjectPl
     std::vector<ProjectPlugin> missing;
     std::set<juce::String> reported;
     for (const auto& u : used) {
-        if (u.format != "VST3") continue;                      // stock devices and other formats are not files in a folder
+        if (!isFileFormat(u.format)) continue;                  // stock devices and other formats are not files in a folder
         const auto key = u.path.isNotEmpty() ? juce::File(u.path).getFullPathName().toLowerCase() : u.name.toLowerCase();
         bool present = false;
         for (const auto& r : rows) {
