@@ -3453,12 +3453,14 @@ private:
         const auto target = alien::freeze_edit::capture(assets, track);
         auto project=std::make_shared<alien::SessionProjectData>(alien::toProjectData(assets));
         alien::WavExportOptions options;options.freezeTrack=track;options.toTick=controller.freezeEndTick(track);
-        auto renderEngine=std::make_shared<ToneEngine>();renderEngine->prepare(48000);
+        options.file.sampleRate=assets.exportSettings.sampleRate;   // as Export song last chose
+        const double renderRate=static_cast<double>(options.file.sampleRate);
+        auto renderEngine=std::make_shared<ToneEngine>();renderEngine->prepare(renderRate);
         auto renderHost=std::make_shared<alien::PluginHost>(*renderEngine->plugins,alien::PluginLibraryCoordinator::hostLogFile());
         std::vector<alien::PluginRackState> racks(static_cast<std::size_t>(assets.trackCount()));
         racks[static_cast<std::size_t>(track)]=assets.tracks[static_cast<std::size_t>(track)].plugins;
-        auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},48000);
-        errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);   // rack instruments played on this track
+        auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},renderRate);
+        errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);   // rack instruments played on this track
         std::shared_ptr<alien::ara::Coordinator> renderAra=newAraCoordinator();
         if(errors.isEmpty())errors=decorateAra(*song,*renderHost,*renderAra);
         if(errors.isNotEmpty()){timelineView.setStatus("Freeze stopped: "+errors);return;}

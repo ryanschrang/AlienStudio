@@ -641,6 +641,36 @@ static void exportTests() {
 }
 
 // P0-04 part 3: the export dialog's From bar / To bar follow meter changes and stay inside the song.
+// P0-04: a freeze renders at the chosen sample rate too, so an export at that rate does not convert the frozen audio.
+static void freezeRateTests() {
+    using namespace alien::timeline;
+    juce::String error;
+    std::atomic<bool> never{false};
+    alien::DrumSamplePointers noDrums{};
+    double seconds48k = 0.0;
+    for (const int rate : {48000, 44100, 88200, 96000}) {
+        Song s;
+        Region region; region.row = 0; region.source = 0; region.start = 0; region.length = ticksPerBar;
+        check(s.song->timeline.place(region), "place a clip on track one");
+        alien::PianoRollPattern notes; notes.loopSteps = 16; notes.add(60, 0, 16, 1);
+        s.song->clips[0][0].pattern = notes;
+        s.project->timeline = s.song->timeline;
+        auto options = s.options;
+        options.freezeTrack = 0;
+        options.toTick = ticksPerBar;
+        options.file.sampleRate = rate;
+        const auto file = tempFile("alien-freeze-rate", ".wav");
+        check(alien::exportArrangementWav(file, *s.project, *s.song, noDrums, never, error, nullptr, options), error.toRawUTF8());
+        const auto frozen = readBack(file);
+        file.deleteFile();
+        check(frozen.rate == rate && frozen.bits == 32 && frozen.floating, "a freeze is a 32-bit float WAV at the chosen rate");
+        const double seconds = static_cast<double>(frozen.frames) / rate;
+        if (rate == 48000) seconds48k = seconds;
+        check(std::abs(seconds - seconds48k) < 0.01, "a freeze lasts as long at every rate");
+        check(frozen.samples.getMagnitude(0, 0, rate) > 0.01f, "the frozen notes are audible");
+    }
+}
+
 // P0-04: stems are rendered at the chosen sample rate, as a Song export is, and so are their compressed copies.
 static void stemRateTests() {
     Song s;
@@ -717,6 +747,7 @@ int main() {
     meterRateTests();
     exportTests();
     stemRateTests();
+    freezeRateTests();
     batchDeliveryTests();
     externalCodecTests();
     std::cout << "ExportFormatTests passed\n";

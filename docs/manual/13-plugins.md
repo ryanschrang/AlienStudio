@@ -142,7 +142,7 @@ To turn the notes that the plugin has detected into MIDI, right-click the clip i
 
 Plugins can use a lot of processing power. To reduce the load:
 
-- **Freeze track** renders a track to audio and temporarily switches off its plugins. Unfreeze the track to edit it again.
+- **Freeze track** renders a track to audio and temporarily switches off its plugins. The audio has the sample rate last used in **Export song** (48 kHz if you have not chosen one). Unfreeze the track to edit it again.
 - Increase the buffer size in **Audio settings**.
 - Watch the CPU and latency readouts on the Mixer strips (see Section 12.9).
 

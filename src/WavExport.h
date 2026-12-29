@@ -162,9 +162,9 @@ inline std::unique_ptr<juce::AudioFormatWriter> openOggExportWriter(const juce::
         .withMetadataValues(delivery.tags({juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist,
                                            juce::OggVorbisAudioFormat::id3album, nullptr})));
 }
-// Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze.
-inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false) {
-    return openExportWriter(file, ExportFileSettings{ExportFormat::wav, floatingPoint ? 32 : 24, false});
+// Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze, at the rate they were rendered at.
+inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false, int sampleRate=48000) {
+    return openExportWriter(file, ExportFileSettings{ExportFormat::wav, floatingPoint ? 32 : 24, false, sampleRate});
 }
 
 // The length a finished export file says it holds, or -1 when it does not open as that format.
@@ -359,8 +359,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     const auto cancelMessage = options.stems ? "Stem export cancelled; no folder published."
         : batch ? "Export cancelled. No folder was published." : "Export cancelled; existing file unchanged.";
-    // P0-04: the Song file and the stems are rendered at the chosen rate (the engine and its plugins run at it); freezes stay 48 kHz.
-    const double exportRate = freezing ? 48000.0 : static_cast<double>(options.file.sampleRate);
+    // P0-04: every render (Song file, stems, freeze) runs the engine and its plugins at the chosen rate.
+    const double exportRate = static_cast<double>(options.file.sampleRate);
     if(options.freezeTrack < -1 || options.freezeTrack>=project.trackCount() || (freezing && options.stems)
         || (freezing && project.trackSettings[static_cast<std::size_t>(options.freezeTrack)].frozen())) {
         error="Invalid freeze target.";return false;
@@ -624,7 +624,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             staging = std::make_unique<juce::TemporaryFile>(floatTarget);
             writer = openExportWriter(staging->getFile(), ExportFileSettings{ExportFormat::wav, 32, false, options.file.sampleRate}, channels);
         } else {
-            writer = freezing ? openExportWriter(losslessFile, true) : openExportWriter(losslessFile, options.file, channels, delivery);
+            writer = freezing ? openExportWriter(losslessFile, true, options.file.sampleRate) : openExportWriter(losslessFile, options.file, channels, delivery);
         }
         if (!writer) { error=juce::String("Cannot create the ")+(freezing ? "WAV" : options.file.formatName())+" writer."; return false; }
     }
