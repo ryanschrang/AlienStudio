@@ -1,6 +1,7 @@
 #pragma once
 #include "DrumStretch.h"
 #include "ArrangementWarp.h"
+#include "StreamedClipView.h"
 #include "ToneEngine.h"
 #include "SessionProject.h"
 #include "TruePeak48k.h"
@@ -391,6 +392,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (to <= from) { error="Nothing to export in that range."; return false; }
     const auto renderFrom = options.consolidate ? std::int64_t{0} : from;
     if (!live && !prepareArrangementWarps(*song, cancelled, error, renderFrom, to)) return false;   // the live engine has its own
+    if (!live) { StreamedClipViews views; views.apply(*song); }   // reversed and looped disk clips; kept and retained with song->warped
 
     // Open every streamed source this render will play before touching the destination, so a missing
     // file is reported up front. Each voice later opens its own reader, so a clip placed twice is read

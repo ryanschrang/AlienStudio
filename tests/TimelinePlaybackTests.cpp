@@ -1095,6 +1095,93 @@ static void streamedTests() {
     }
 }
 
+// WARP-04: reversed and looped clips that play from disk sound like the same clips in memory.
+static void streamedDirectionTests() {
+    const auto remainder = [](std::int64_t a, std::int64_t b) { return a % b; };
+    require(alien::playedSourceFrame<std::int64_t>(9, 10, 4, false, true, remainder) == 9
+         && alien::playedSourceFrame<std::int64_t>(10, 10, 4, false, true, remainder) == 4
+         && alien::playedSourceFrame<std::int64_t>(16, 10, 4, false, true, remainder) == 4, "a loop goes from the end to its start");
+    require(alien::playedSourceFrame<std::int64_t>(0, 10, 4, true, true, remainder) == 9
+         && alien::playedSourceFrame<std::int64_t>(5, 10, 4, true, true, remainder) == 4
+         && alien::playedSourceFrame<std::int64_t>(6, 10, 4, true, true, remainder) == 9, "a reversed loop goes from its start to the end");
+    {   // Reads that cross the ends of the loop, in one go and from any frame.
+        const auto file = std::make_shared<GatedFile>(1000, true);
+        for (const bool reversed : {false, true}) for (const bool looped : {false, true}) {
+            const alien::StreamedClipView view(file, reversed, looped, 700);
+            require(view.valid() && (looped ? view.frames > 1000000 : view.frames == 1000), "a view is a disk file of the length it plays");
+            const auto reader = view.open();
+            std::vector<float> got(looped ? 1500 : 600);
+            require(reader->read(333, got.data(), nullptr, static_cast<int>(got.size())), "a view reads");
+            for (std::size_t i = 0; i < got.size(); ++i) {
+                std::int64_t at = 333 + static_cast<std::int64_t>(i);
+                if (looped) at = reversed ? at % 300 : at < 1000 ? at : 700 + (at - 700) % 300;
+                require(got[i] == GatedFile::value(reversed ? 999 - at : at), "a view reads the frames in the order the region plays them");
+            }
+            require(!reader->read(view.frames - 10, got.data(), nullptr, 11), "a view does not read past its end");
+        }
+    }
+    const auto decoded = makeSine(2);
+    const auto regionWith = [](bool reversed, bool looped) {
+        auto r = regionOf(0, 0, 0, 2 * ticksPerBar + ticksPerBar / 2);   // five seconds of a two second clip
+        r.audioOffset = 0.25; r.reversed = reversed; r.loopSource = looped;
+        return r;
+    };
+    const auto inMemory = [&](const Region& r, std::int64_t from, long frames) {
+        Rig rig; auto song = newSong(4); song->clips[0][0].audio = &decoded; place(*song, r);
+        rig.publish(song); rig.seek(from); rig.play(); rig.render(frames);
+        return rig.out;
+    };
+    for (const bool reversed : {false, true}) for (const bool looped : {false, true}) {
+        if (!reversed && !looped) continue;
+        const auto r = regionWith(reversed, looped);
+        StreamedRig s(true);
+        place(*s.song, r);
+        alien::StreamedClipViews views;
+        for (auto& file : views.apply(*s.song)) s.rig.engine.retainDiskAudioSource(std::move(file));
+        require(s.song->warped.size() == 1 && !s.song->timeline.regions[0].reversed && !s.song->timeline.regions[0].loopSource,
+                "the snapshot plays a stand-in, forwards");
+        s.start();
+        s.rig.render(10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        s.rig.renderPaced(200000);
+        const long heard = s.rig.firstAbove(0, s.rig.frames());
+        const auto reference = inMemory(r, 0, s.rig.frames());
+        require(heard >= 0 && heard < 3000, "the streamed region starts");
+        require(s.rig.engine.sessionStreamUnderruns(0) == 0 && !s.rig.engine.sessionStreamFailed(0), "with no underruns");
+        require(worstDifference(s.rig.out, reference, heard + 100, s.rig.frames()) < 1.0e-5,
+                "a reversed or looped clip from disk is the same sound as the clip in memory");
+        require((s.rig.energy(120000, 190000) > 100) == looped, "only a looped clip goes on past its end");
+    }
+    // Joining a looped region after its first time round: the same sound as having played up to there.
+    for (const bool reversed : {false, true}) {
+        const auto r = regionWith(reversed, true);
+        const auto whole = inMemory(r, 0, 2 * barFrames + 20000);
+        const auto joined = inMemory(r, 2 * ticksPerBar, 20000);
+        require(worstDifference(joined, std::vector<float>(whole.begin() + 2 * barFrames, whole.end()), 100, 20000) < 1.0e-5,
+                "a looped clip can be joined after its first time round");
+    }
+    // A stand-in lasts from publish to publish, so an edit elsewhere does not restart what is playing.
+    {
+        StreamedRig s(true);
+        place(*s.song, regionWith(true, true));
+        const auto original = std::make_shared<const alien::ArrangementPlayback>(*s.song);   // snapshots are large: on the heap
+        const auto copy = [&] { return std::make_shared<alien::ArrangementPlayback>(*original); };
+        alien::StreamedClipViews views;
+        require(views.apply(*s.song).size() == 1, "a new stand-in is handed over to be kept");
+        const auto again = copy();
+        again->timeline.regions[0].gain = 0.5f;
+        require(views.apply(*again).empty() && again->warped[0].owner == s.song->warped[0].owner, "the same region keeps its stand-in");
+        const auto moved = copy();
+        moved->timeline.regions[0].audioOffset = 0.5;
+        require(views.apply(*moved).size() == 1 && moved->warped[0].owner != again->warped[0].owner, "a different loop start needs another");
+        const auto live = copy();
+        live->timeline.regions[0].warp = {{0, 0}, {4 * ticksPerBeat, 2}};
+        live->timeline.regions[0].warpMode = WarpMode::beats;
+        require(views.apply(*live).empty() && live->warped.empty() && live->timeline.regions[0].reversed, "Live Stretch turns round by itself");
+        auto plain = newSong(4); plain->clips[0][0].audio = &decoded; place(*plain, regionWith(true, true));
+        require(views.apply(*plain).empty() && plain->warped.empty(), "a clip in memory needs none");
+    }
+}
 
 // Set ALIEN_TEST_TIMING to see how long each group takes (a Debug build is much slower than Release).
 template <class Test> static void timed(const char* name, Test test) {
@@ -1990,5 +2077,6 @@ int main() {
     timed("details", detailTests);
     timed("real time", realTimeTests);
     timed("streamed", streamedTests);
+    timed("streamed, reversed and looped", streamedDirectionTests);
     std::cout << "Timeline playback passed\n";
 }

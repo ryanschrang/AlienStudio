@@ -2732,6 +2732,32 @@ static std::shared_ptr<SessionAudioClip> toneClip(int seconds, float level) {
     audio->buildWaveform();
     return audio;
 }
+// WARP-04: Loop source and Reverse work on a clip that streams from disk; both were refused before.
+struct SilentFile final : alien::DiskAudioFile {
+    SilentFile() : DiskAudioFile(8000.0, 1, 32000) {}
+    struct Reader final : alien::DiskAudioReader {
+        bool read(std::int64_t, float* left, float* right, int count) override {
+            std::fill_n(left, count, 0.0f);
+            if (right != nullptr) std::fill_n(right, count, 0.0f);
+            return true;
+        }
+    };
+    std::unique_ptr<alien::DiskAudioReader> open() const override { return std::make_unique<Reader>(); }
+};
+static void streamedDirectionChecks() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto streamed = std::make_shared<SessionAudioClip>();
+    streamed->sampleRate = 8000; streamed->channels = 1; streamed->frames = 32000; streamed->streamSource = std::make_shared<SilentFile>();
+    require(streamed->valid() && alien::command::installDecodedAudio(rig->controller,
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-streamed.wav"), 2, 0, streamed).ok, "install a streamed clip");
+    rig->view.refresh();
+    rig->c.setSelection({rig->id.au});
+    const auto region = [&] { return *rig->t().find(rig->id.au); };
+    require(rig->c.toggleReverseSelection() && region().reversed, "a streamed clip can be reversed");
+    require(rig->c.toggleSourceLoopSelection() && region().loopSource && region().reversed, "...and looped as well");
+    require(rig->controller.undo() && !region().loopSource && region().reversed && rig->controller.undo() && !region().reversed, "each is one Undo step");
+}
 static void takeCompChecks() {
     auto rig = std::make_unique<Rig>();
     rig->sources();
@@ -3576,6 +3602,7 @@ int main() {
     automationClipboardSkipsDeletedSources();
     inlineAutomationAlignment();
     takeCompChecks();
+    streamedDirectionChecks();
     takeLaneChecks();
     loopPassLaneChecks();
     geometryChecks();
