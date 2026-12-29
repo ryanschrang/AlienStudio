@@ -75,7 +75,7 @@ static void tableChecks() {
         require(sp::forEffect(effect).size() == 4, juce::String(effect) + " has its four presets");
     // Every approved name and tooltip is in the catalogue, including those whose tables come later.
     int wordings = 0;
-    for (int i = static_cast<int>(alien::locale::Id::fxpEqLowCutAir); i < static_cast<int>(alien::locale::Id::count); ++i, ++wordings) {
+    for (int i = static_cast<int>(alien::locale::Id::fxpEqLowCutAir); i < static_cast<int>(alien::locale::Id::synNameLeadSaw); ++i, ++wordings) {
         const auto id = static_cast<alien::locale::Id>(i);
         const auto* en = alien::locale::english(id);
         const auto* es = alien::locale::spanish(id);

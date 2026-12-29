@@ -5,6 +5,7 @@
 // brings the panel back in step after any change, including undo.
 #include "MidiFx.h"
 #include "MidiFxPresets.h"
+#include "presets/PresetNames.h"
 #include "SessionCapacity.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -210,7 +211,7 @@ private:
         menu.addSeparator();
         menu.addSectionHeader("Built in");
         const auto& factory = midifx_presets::factoryPresets();
-        for (std::size_t i = 0; i < factory.size(); ++i) menu.addItem(100 + static_cast<int>(i), factory[i].name);
+        for (std::size_t i = 0; i < factory.size(); ++i) menu.addItem(100 + static_cast<int>(i), preset_names::midiFxName(static_cast<int>(i)));
         const auto saved = midifx_presets::list(presetFolder);
         if (!saved.empty()) {
             menu.addSeparator();

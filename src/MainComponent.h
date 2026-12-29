@@ -123,6 +123,7 @@ public:
         pianoRoll.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -2750,6 +2751,7 @@ private:
         pianoRoll.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
         refreshPlugins();   // the target and slot lists and the macro knobs take the new language
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
