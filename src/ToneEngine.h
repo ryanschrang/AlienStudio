@@ -37,6 +37,7 @@
 #include "SessionProject.h"
 #include "DrumSampler.h"
 #include "Arrangement.h"
+#include "StreamedClipView.h"
 #include "AudioCapture.h"
 #include "PluginRuntime.h"
 #include "StemCapture.h"
@@ -606,7 +607,7 @@ private:
     const alien::timeline::Region* crossfadePartner(std::size_t track, const alien::timeline::Region& region) const noexcept;
     // Starts a crossfade's outgoing clip part-way through (the song started or jumped inside the crossfade).
     void startTail(std::size_t track, const alien::timeline::Region& region) noexcept;
-    double tailFrame(const CrossfadeTail& tail, bool reversed) const noexcept;
+    double tailFrame(const CrossfadeTail& tail, bool reversed, bool looped) const noexcept;
     // Whether the clip on `lane` crosses into `next`, which starts where it ends.
     bool crossesInto(const TimelineLane& lane, const alien::timeline::Region& next) const noexcept;
     // The voice just handed to the tail player plays on as the outgoing side of `next`'s crossfade.

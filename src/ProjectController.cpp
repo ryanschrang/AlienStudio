@@ -2921,7 +2921,10 @@ void ProjectController::publishArrangement() {
     if (!songDiffersFromPublished()) { if(!warpWorkActive)engine.arrangementPreparing.store(false); return; }
     auto song = captureArrangement();
     const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
-    if (!warped) { if(decorateSong)decorateSong(*song); if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
+    const auto turnStreamsRound = [this](ArrangementPlayback& playback) {   // WARP-04: reversed and looped disk clips
+        for (auto& file : streamedClipViews.apply(playback)) engine.retainDiskAudioSource(std::move(file));
+    };
+    if (!warped) { turnStreamsRound(*song); if(decorateSong)decorateSong(*song); if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
     // The document is committed immediately; edits wait while a private cache
     // is rendered. Never publish mismatched tempo/audio or do DSP in the GUI.
     engine.arrangementPreparing.store(true); engine.playing.store(false);
@@ -2929,12 +2932,12 @@ void ProjectController::publishArrangement() {
     status("Preparing warped audio...", "Press Play when ready; Escape cancels preparation.");
     const auto revision=history.currentId();
     std::weak_ptr<int> token = alive;
-    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, song, revision] {
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, song, revision, turnStreamsRound] {
         juce::String error;
         bool ok = false;
         try { ok = prepareArrangementWarps(*song, warpCancelled, error); }
         catch (...) { error = "Not enough resources to render warped audio."; }
-        juce::MessageManager::callAsync([this, token, song, ok, error, revision] {
+        juce::MessageManager::callAsync([this, token, song, ok, error, revision, turnStreamsRound] {
             if (!token.lock()) return;
             if(history.currentId()!=revision && !warpCancelled.load()) {
                 warpWorkActive=false;setBusy(false);published.known=false;publishArrangement();return;
@@ -2951,6 +2954,7 @@ void ProjectController::publishArrangement() {
                 // A failed warp is silent, never silently played unstretched.
                 for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
+            turnStreamsRound(*song);
             if(decorateSong)decorateSong(*song);
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;

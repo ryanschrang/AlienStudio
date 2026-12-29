@@ -1678,7 +1678,7 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
     const auto* left = crossfadePartner(track, region);
     if (left == nullptr || left->araRendered) return;
     const auto* audio = song->clipFor(*left, track).audio;
-    if (audio->streamed() && (left->reversed || left->loopSource)) return;   // as startTrackRegion: no reverse/loop streaming
+    if (audio->streamed() && (left->reversed || left->loopSource)) return;   // as startTrackRegion: not from a published song
     auto& tail = tails[track];
     tail = {}; tail.active = true; tail.start = static_cast<double>(region.start);
     tail.end = static_cast<double>(region.start + region.crossfade); tail.gain = left->gain; tail.curve = region.crossfadeCurve;
@@ -1691,7 +1691,7 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
         resetLiveStretch(track, true);
         return;
     }
-    const double frame = tailFrame(tail, left->reversed);
+    const double frame = tailFrame(tail, left->reversed, left->loopSource);
     if (frame < 0.0 || frame >= static_cast<double>(audio->frames)) { tail = {}; return; }
     auto& player = tailPlayers[track];
     player.queue(audio, 1, frame);
@@ -1699,10 +1699,18 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
                                  left->audioOffset * audio->sampleRate) && player.hasPending()) tail.waiting = true;
 }
 
-double ToneEngine::tailFrame(const CrossfadeTail& tail, bool reversed) const noexcept {
+// Where in its source a region is, `forward` frames after the source's start (its audio offset included). A looped
+// region joined after its first time round starts inside the loop.
+static double playedFrame(const alien::SessionAudioClip& clip, double forward, double audioOffset, bool reversed, bool looped) noexcept {
+    const double frames = static_cast<double>(clip.frames);
+    const double loopStart = std::clamp(audioOffset * clip.sampleRate, 0.0, std::max(0.0, frames - 1.0));
+    return alien::playedSourceFrame(forward, frames, loopStart, reversed, looped, [](double a, double b) { return std::fmod(a, b); });
+}
+
+double ToneEngine::tailFrame(const CrossfadeTail& tail, bool reversed, bool looped) const noexcept {
     const double seconds = tail.audioOffset + songTempo().secondsBetween(static_cast<double>(tail.origin), timelineTick);
     const double forward = seconds * tail.audio->sampleRate;
-    return reversed ? static_cast<double>(tail.audio->frames - 1) - forward : forward;
+    return playedFrame(*tail.audio, forward, tail.audioOffset, reversed, looped);
 }
 
 void ToneEngine::advanceTail(std::size_t track, double at) noexcept {
@@ -1713,7 +1721,7 @@ void ToneEngine::advanceTail(std::size_t track, double at) noexcept {
     auto& player = tailPlayers[track];
     if (!player.hasPending()) { tail.waiting = false; return; }
     if (player.pendingReady() || player.pendingFailed()) {
-        player.launchPendingNow(sampleRate, tailFrame(tail, false), timelineFadeSamples);
+        player.launchPendingNow(sampleRate, tailFrame(tail, false, false), timelineFadeSamples);
         if (!player.hasPending()) tail.waiting = false;
     }
 }
@@ -1872,16 +1880,15 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         return;
     }
     if (clip.audio != nullptr) {
-        // DiskAudioStream currently reads forward. Older or externally edited projects may
-        // nevertheless contain these flags, so keep their audio audible as a forward one-shot
-        // until reverse/loop-aware streaming is available.
+        // The stream service reads forward. A published song gives a reversed or looped disk clip a stand-in that is
+        // already in playing order (StreamedClipView.h), with the flags cleared; a snapshot without one plays forward once.
         const bool reverse = region.reversed && !clip.audio->streamed();
         const bool loopSource = region.loopSource && !clip.audio->streamed();
         lane.reversed = reverse; lane.loopSource = loopSource;
         const double seconds = region.audioOffset
             + songTempo().secondsBetween(static_cast<double>(region.start), static_cast<double>(region.start) + into);
         const double forwardFrame = seconds * clip.audio->sampleRate;
-        const double startFrame = reverse ? static_cast<double>(clip.audio->frames - 1) - forwardFrame : forwardFrame;
+        const double startFrame = playedFrame(*clip.audio, forwardFrame, region.audioOffset, reverse, loopSource);
         if (startFrame >= 0.0 && startFrame < static_cast<double>(clip.audio->frames)) {
             auto& player = audioPlayers[track];
             // A streamed clip asked for ahead of time is ready now; one that is not waits, and
