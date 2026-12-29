@@ -4,7 +4,7 @@ title: Plan five new stock effects and five new instruments
 agent: claude
 branch: claude/intelligent-cray-f64e77
 status: in-progress
-pr: 
+pr: 1193
 cloud-agent: 
 files: docs/NEW_DEVICES_PLAN.md
 format-bump: none
