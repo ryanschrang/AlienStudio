@@ -23,10 +23,11 @@ static void plugStudioAuditionChecks() {
     song->clips[0][0].pattern = held;
     auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000); engine->patternMode.store(2);
     require(engine->arrangementMailbox.publish(*song), "fixture: a Song with a note"); engine->playing.store(true);
-    // The energy of the next half second.
+    // The energy of the Song's first half second, from its start each time: the note does not last for all the checks below.
     const auto listen = [&] {
         std::array<float, 256> left{}, right{};
         double energy = 0.0;
+        engine->timelineSeek.store(0);
         for (int block = 0; block < 94; ++block) {
             float* output[]{left.data(), right.data()};
             engine->audioDeviceIOCallbackWithContext(nullptr, 0, output, 2, 256, {});
