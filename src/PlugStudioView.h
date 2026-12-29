@@ -1,13 +1,14 @@
 #pragma once
 #include "PlugStudioModel.h"
 #include "StudioTheme.h"
+#include "UiDialogs.h"
 #include <functional>
 #include <memory>
 
 // REQ-21 slice 1: the Plug Studio window. Left: Alien Studio's stock tools (searchable; double-click appends). Middle: the
 // canvas, the device as a left-to-right list of blocks, each with bypass, a dry/wet mix, move left and right and remove.
 // Right: the face, with the device's name, colour and eight macros (each pointed at block parameters). Bottom: New, Open
-// from the library, Save, Undo, and Insert into the rack the Plugins page shows. Edits are undone in here until Save; after
+// from the library, Save, Undo, Manage (rename or delete a saved device), and Insert into the rack the Plugins page shows. Edits are undone in here until Save; after
 // Save the project's Undo stack is untouched until Insert, which is one project Undo step. It arranges stock processors
 // only. Tools are dragged onto the canvas and blocks are dragged to reorder them. Audition plays the shown track through
 // the device without changing the project; edits are heard as they are made.
@@ -48,7 +49,10 @@ public:
             row.value.onValueChange = [this, m] { if (!refreshing) model.setMacroValue(m, static_cast<float>(macroRows[static_cast<std::size_t>(m)].value.getValue())); followAudition(); };
             for (auto* c : std::array<juce::Component*, 3>{&row.name, &row.map, &row.value}) addAndMakeVisible(c);
         }
-        buttons = {&newButton, &openButton, &saveButton, &undoButton, &insertButton, &auditionButton};
+        buttons = {&newButton, &openButton, &saveButton, &undoButton, &insertButton, &auditionButton, &manageButton};
+        manageButton.setButtonText("Manage...");
+        manageButton.setTooltip("Rename or delete a saved device");
+        manageButton.onClick = [this] { showManageMenu(); };
         auditionButton.setButtonText("Audition");
         auditionButton.setTooltip("Play the track shown in the Plugins workspace through this device. The project does not change.");
         auditionButton.onClick = [this] { if (auditioning) stopAudition(); else startAudition(); };
@@ -109,6 +113,10 @@ public:
     // Opens a chain already built (Save rack as user device).
     void startFrom(user_device::Device device) { model.startFrom(std::move(device)); refresh(); }
     plug_studio::Model& studio() noexcept { return model; }
+    // Tests replace these: the pop-up, the name prompt, and how a deleted device's file goes (to the recycle bin).
+    std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;
+    std::function<void(const juce::String& title, const juce::String& initial, std::function<void(const juce::String&)>)> textPrompt;
+    std::function<bool(const juce::File&)> discardFile = [](const juce::File& file) { return file.moveToTrash(); };
     void setStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 
     void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
@@ -141,6 +149,11 @@ private:
     static constexpr int colourCount = 6;
     static constexpr juce::uint32 colours[colourCount] = {0xff4aa3df, 0xff5fbf7f, 0xffe0b04a, 0xffd9695f, 0xffa77bd6, 0xff8a9199};
     static constexpr int rowHeight = 34;
+#if JUCE_WINDOWS
+    static constexpr const char* trashName = "Recycle Bin";
+#else
+    static constexpr const char* trashName = "Trash";
+#endif
 
     // Under the blocks; shows the gap a dragged tool or block would go in.
     struct Canvas final : juce::Component, juce::DragAndDropTarget {
@@ -375,6 +388,50 @@ private:
         });
     }
 
+    // Each saved device has a submenu: Rename, and Delete behind a second step, as the project's Undo does not cover files.
+    void showManageMenu() {
+        const auto folder = folderCallback ? folderCallback() : user_device::libraryFolder();
+        const auto files = plug_studio::Model::library(folder);
+        juce::PopupMenu menu;
+        for (int i = 0; i < files.size(); ++i) {
+            const auto name = files[i].getFileNameWithoutExtension();
+            juce::PopupMenu device, remove;
+            device.addItem(2 * i + 1, "Rename...");
+            remove.addItem(2 * i + 2, "Move \"" + name + "\" to the " + trashName);
+            device.addSubMenu("Delete", remove);
+            menu.addSubMenu(name, device);
+        }
+        if (files.isEmpty()) menu.addItem(-1, "No saved devices yet", false);
+        juce::Component::SafePointer<PlugStudioView> safe(this);
+        std::function<void(int)> done = [safe, files](int id) {
+            if (safe == nullptr || id <= 0 || id > 2 * files.size()) return;
+            const auto file = files[(id - 1) / 2];
+            if (id % 2 == 0) safe->deleteSaved(file);
+            else safe->askNewName(file);
+        };
+        if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&manageButton), std::move(done));
+    }
+    void askNewName(const juce::File& file) {
+        juce::Component::SafePointer<PlugStudioView> safe(this);
+        std::function<void(const juce::String&)> accept = [safe, file](const juce::String& text) { if (safe != nullptr) safe->renameSaved(file, text); };
+        const auto name = file.getFileNameWithoutExtension();
+        if (textPrompt) textPrompt("Rename device", name, std::move(accept));
+        else ui::promptText("Rename device", "Name", name, this, std::move(accept), user_device::maxNameChars);
+    }
+    void renameSaved(const juce::File& file, const juce::String& name) {
+        juce::File renamed; juce::String error;
+        if (!model.renameSaved(file, name, renamed, error)) { setStatus(error); return; }
+        refresh();
+        setStatus("Renamed " + file.getFileNameWithoutExtension() + " to " + renamed.getFileNameWithoutExtension() + ".");
+    }
+    void deleteSaved(const juce::File& file) {
+        juce::String error;
+        if (!model.removeSaved(file, discardFile, error)) { setStatus(error); return; }
+        refresh();
+        setStatus("Moved " + file.getFileNameWithoutExtension() + " to the " + trashName + ".");
+    }
+
     plug_studio::Model model;
     std::function<juce::String(const user_device::Device&)> insertCallback;
     std::function<juce::File()> folderCallback;
@@ -390,8 +447,8 @@ private:
     std::vector<std::unique_ptr<BlockRow>> rows;
     std::array<juce::TextButton, colourCount> colourButtons;
     std::array<MacroRow, rackMacroCount> macroRows;
-    juce::TextButton newButton, openButton, saveButton, undoButton, insertButton, auditionButton;
-    std::array<juce::TextButton*, 6> buttons{};
+    juce::TextButton newButton, openButton, saveButton, undoButton, insertButton, auditionButton, manageButton;
+    std::array<juce::TextButton*, 7> buttons{};
 };
 
 } // namespace alien
