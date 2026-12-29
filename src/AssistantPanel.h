@@ -245,14 +245,15 @@ public:
         };
         r = row(26); field(partLabel, 40, part, 90); field(moodLabel, 48, mood, 110); field(genreLabel, 40, genre, 100); field(lengthLabel, 56, length, 90);
         r = row(26); field(startLabel, 40, start, 220); field(hearLabel, 60, hear, 190); field(keyChoiceLabel, 36, keyChoice, 140);
+        r = row(26);   // the bottom row has no room for these beside More ideas and the backing track
+        circleButton.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
+        dragButton.setBounds(r.removeFromLeft(150));
         r = area.removeFromBottom(28);
         askButton.setBounds(r.removeFromRight(120)); r.removeFromRight(6);
         cancelButton.setBounds(askButton.getBounds());
         sharedButton.setBounds(r.removeFromRight(150)); r.removeFromRight(6);
         moreButton.setBounds(r.removeFromLeft(120)); r.removeFromLeft(6);
         if (host.backing) { backingButton.setBounds(r.removeFromLeft(170)); r.removeFromLeft(6); }
-        dragButton.setBounds(r.removeFromLeft(110)); r.removeFromLeft(6);
-        circleButton.setBounds(r.removeFromLeft(80)); r.removeFromLeft(6);
         prompt.setBounds(r);
         area.removeFromBottom(8);
         r = area.removeFromBottom(38);
@@ -305,7 +306,7 @@ private:
     }
     // Just tall enough for the rows. Settings and What gets shared use the same space.
     int fittedHeight() const {
-        int height = 242;   // everything above and below the rows, see resized()
+        int height = 274;   // everything above and below the rows, see resized()
         for (const auto& board : boards) if (!board.chords.empty()) height += rowHeight(board) + rowGap;
         return height;
     }

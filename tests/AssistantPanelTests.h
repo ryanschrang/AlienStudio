@@ -98,6 +98,8 @@ static void assistantPanelTests() {
     require(c.timeline().chords.size() == 4 && text("Assistant status").contains("replacing 4 chords"), "chords in the way are replaced");
     c.undo(); c.undo(); require(c.timeline().chords.empty(), "Undo takes them away again");
 
+    require(child("Circle of fifths")->getWidth() >= 100 && child("Drag chords as MIDI")->getWidth() >= 100, "buttons keep their room");
+
     // REQ-42: one button writes the chords with drums, bass and keys, as one Undo step.
     const int tracksBefore = c.document().trackCount();
     click(button("Add backing track"));
