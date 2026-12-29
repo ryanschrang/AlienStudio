@@ -16,6 +16,7 @@ struct MissingMedia {
     juce::String path;   // absolute path as the project last knew it
     juce::String reason; // why it could not be loaded
     bool rackChannel{};  // true: a Channel Rack sample; track is then the channel index and slot is 0
+    juce::String playlist{}; // the parked Session playlist the clip is in; empty for the grid
 
     juce::String fileName() const { return fileNameOf(path); }
     static juce::String fileNameOf(const juce::String& path) {
