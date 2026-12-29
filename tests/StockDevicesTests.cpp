@@ -3,10 +3,12 @@
 #include "StockEffectEditors.h"
 #include "devices/DeviceSupport.h"
 #include "DeviceHarness.h"
+#include "TestInstrument.h"
 #include "LeyLinesChecks.h"
 #include "VortexChecks.h"
 #include "PremonitionChecks.h"
 #include "DoppelgangerChecks.h"
+#include "AfterglowChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -172,6 +174,127 @@ static void panelChecks() {
             "the panel follows automation");
 }
 
+using testing_instrument::TestSynth;
+
+// Plays `events` (all at the start of the block) into a prepared synth and renders one block.
+struct Rig {
+    TestSynth synth;
+    juce::AudioBuffer<float> buffer{2, 512};
+    juce::MidiBuffer midi;
+    Rig() {
+        synth.setRateAndBufferSizeDetails(48000.0, 512);
+        synth.prepareToPlay(48000.0, 512);
+    }
+    void send(const juce::MidiMessage& message, int at = 0) { midi.addEvent(message, at); }
+    void block() { synth.processBlock(buffer, midi); midi.clear(); }
+    void blocks(int n) { while (n-- > 0) block(); }
+    void on(int note, int channel = 1, int at = 0) { send(juce::MidiMessage::noteOn(channel, note, 1.0f), at); }
+    void off(int note, int channel = 1) { send(juce::MidiMessage::noteOff(channel, note)); }
+    void cc(int number, int value, int channel = 1) { send(juce::MidiMessage::controllerEvent(channel, number, value)); }
+    const TestSynth::Told& voice(int note) {
+        const int v = synth.voiceOf(note);
+        require(v >= 0, "note " + juce::String(note) + " is sounding");
+        return synth.told[static_cast<std::size_t>(v)];
+    }
+};
+
+static void voiceChecks() {
+    Rig r;
+    r.on(60, 1, 100);
+    r.block();
+    require(r.buffer.getMagnitude(0, 100) == 0.0f && r.buffer.getMagnitude(100, 412) > 0.01f, "a note starts where it falls in the block");
+    r.off(60); r.blocks(8);
+    require(r.synth.activeVoices() == 0 && r.buffer.getMagnitude(0, 512) == 0.0f, "a released voice ends and is freed");
+    for (int note : {60, 62, 64, 65}) r.on(note);
+    r.block();
+    r.on(67); r.block();
+    require(r.synth.activeVoices() == 4 && r.synth.voiceOf(60) < 0 && r.voice(67).stolen, "a fifth note takes the oldest voice");
+    r.off(64); r.block();
+    r.on(69); r.block();
+    require(r.synth.voiceOf(64) < 0 && r.synth.voiceOf(62) >= 0, "a released voice goes before a held one");
+    r.on(69); r.block();
+    require(r.synth.activeVoices() == 4, "the same key again reuses its voice");
+}
+
+static void pedalChecks() {
+    Rig r;
+    r.cc(64, 127); r.on(60); r.block();
+    r.off(60); r.blocks(8);
+    require(!r.voice(60).releasing && !r.voice(60).note.held, "the pedal holds a released key");
+    for (int note : {62, 64, 65}) r.on(note);
+    r.block();
+    r.on(67); r.block();
+    require(r.synth.voiceOf(60) < 0, "a pedal-held voice is taken before a finger-held one");
+    r.off(67); r.cc(64, 0); r.block();
+    require(r.voice(67).releasing && !r.voice(62).releasing, "lifting the pedal releases what only it held");
+    r.cc(64, 127, 1); r.on(70, 3); r.block();
+    r.off(70, 3); r.block();
+    require(!r.voice(70).releasing, "the master channel's pedal holds every channel");
+}
+
+static void expressionChecks() {
+    Rig r;
+    r.on(60); r.send(juce::MidiMessage::pitchWheel(1, 16383)); r.block();
+    require(std::abs(r.voice(60).note.bend - 2.0f) < 0.001f, "bend is two semitones unless told otherwise");
+    r.send(juce::MidiMessage::pitchWheel(1, 8192));
+    // MPE as the host sends it: a member channel's range of 48 semitones, its bend, pressure and slide, then the note.
+    for (const auto& pair : {std::pair{101, 0}, std::pair{100, 0}, std::pair{6, 48}, std::pair{38, 0}, std::pair{101, 127}, std::pair{100, 127}})
+        r.cc(pair.first, pair.second, 2);
+    r.send(juce::MidiMessage::pitchWheel(2, 8192 + 4096));
+    r.send(juce::MidiMessage::channelPressureChange(2, 127));
+    r.cc(74, 127, 2);
+    r.on(72, 2); r.on(76, 3); r.block();
+    require(std::abs(r.voice(72).note.pitch() - 96.0) < 0.001, "an MPE note bends by its channel's range");
+    require(r.voice(72).note.pressure == 1.0f && r.voice(72).note.slide == 1.0f, "pressure and slide reach their note");
+    require(r.voice(76).note.bend == 0.0f && r.voice(76).note.pressure == 0.0f && r.voice(76).note.slide == 0.0f, "and no other");
+    r.send(juce::MidiMessage::pitchWheel(1, 16383)); r.cc(1, 127); r.block();
+    require(std::abs(r.voice(76).note.bend - 2.0f) < 0.001f && std::abs(r.voice(72).note.bend - 26.0f) < 0.01f, "the master channel bends every note");
+    require(r.voice(76).note.modWheel == 1.0f, "and its mod wheel reaches every note");
+    r.off(72, 2); r.block();
+    r.send(juce::MidiMessage::pitchWheel(2, 0)); r.block();
+    require(std::abs(r.voice(72).note.bend - 26.0f) < 0.01f, "a released note keeps the bend it left with");
+    r.send(juce::MidiMessage::aftertouchChange(3, 76, 64)); r.block();
+    require(std::abs(r.voice(76).note.pressure - 64.0f / 127.0f) < 0.001f, "key pressure reaches its key");
+    r.cc(121, 0, 3); r.cc(121, 0); r.block();
+    require(r.voice(76).note.bend == 0.0f && r.voice(76).note.modWheel == 0.0f, "reset all controllers");
+}
+
+static void panicChecks() {
+    Rig r;
+    r.cc(64, 127); r.on(60); r.on(62, 2); r.block();
+    r.off(60); r.cc(123, 0); r.cc(123, 0, 2); r.block();
+    require(r.voice(60).releasing && r.voice(62).releasing, "all notes off releases held and pedalled notes");
+    r.blocks(8);
+    require(r.synth.activeVoices() == 0, "no stuck notes");
+    r.cc(64, 127); r.on(60); r.on(62, 5); r.block();
+    for (int channel = 1; channel <= 16; ++channel) {   // the host's panic
+        r.send(juce::MidiMessage::allSoundOff(channel));
+        r.send(juce::MidiMessage::allNotesOff(channel));
+    }
+    r.block();
+    require(r.synth.activeVoices() == 0 && r.buffer.getMagnitude(0, 512) == 0.0f, "panic silences at once");
+    r.on(60); r.block();
+    r.off(60); r.blocks(8);
+    require(r.synth.activeVoices() == 0, "and no pedal is left down");
+    r.on(60); r.block();
+    r.synth.reset();
+    require(r.synth.activeVoices() == 0, "reset ends every note");
+    const juce::uint8 sysex[] = {0xf0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xf7};
+    r.midi.addEvent(sysex, static_cast<int>(sizeof(sysex)), 0);
+    r.block();
+    require(r.synth.activeVoices() == 0, "system messages are passed over");
+}
+
+static void instrumentHostChecks() {
+    TestSynth synth;
+    require(synth.acceptsMidi() && synth.getTotalNumInputChannels() == 0 && synth.getTotalNumOutputChannels() == 2, "MIDI in, stereo out");
+    std::unique_ptr<juce::AudioProcessorEditor> editor(synth.createEditor());
+    require(dynamic_cast<stock::DeviceEditor*>(editor.get()) != nullptr, "an instrument gets the standard panel");
+    const auto found = harness::check([] { return std::make_unique<TestSynth>(); });
+    for (const auto& failure : found) std::cerr << "  test synth: " << failure << '\n';
+    require(found.empty(), "the test instrument passes every device check");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     harness::install();
@@ -180,13 +303,30 @@ int main() {
     randomAndSmoothingChecks();
     panelChecks();
     harnessChecks();
+    voiceChecks();
+    pedalChecks();
+    expressionChecks();
+    panicChecks();
+    instrumentHostChecks();
     leylines_checks::run(&require);
     vortex_checks::run(&require);
     premonition_checks::run(&require);
     doppel_checks::run(&require);
+    afterglow_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };
+        require(make() != nullptr, juce::String("no factory for ") + info.id);
+        if (make()->deviceText() == nullptr) continue;
+        harness::Budget budget;
+        if (juce::String(info.id) == "afterglow") budget.letGo = {"hold"};
+        const auto found = harness::check(make, budget);
+        for (const auto& failure : found) std::cerr << "  " << info.id << ": " << failure << '\n';
+        require(found.empty(), juce::String(info.id) + " passes the device checks");
+        ++checked;
+    }
+    for (const auto& info : stock::instrumentCatalog) {
+        const auto make = [&info] { return stock::createInstrument(info.id); };
         require(make() != nullptr, juce::String("no factory for ") + info.id);
         if (make()->deviceText() == nullptr) continue;
         const auto found = harness::check(make);

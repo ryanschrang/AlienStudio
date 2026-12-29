@@ -42,7 +42,7 @@ inline const PluginState& deviceAt(const ProjectDocument& d, const Target& targe
     const auto* devices = sidechain_edit::rackOf(d, target.stage, rack);
     return slot == -1 ? devices->instrument : devices->effects[static_cast<std::size_t>(slot)];
 }
-// Whether preset state may be installed there: a VST3 plugin, or a stock effect (INST-08 factory presets).
+// Whether preset state may be installed there: a VST3 plugin, or a stock effect or instrument (INST-08 factory presets).
 inline juce::String targetRefusal(const ProjectDocument& d, const Target& target) {
     const auto [rack, slot] = resolve(d, target);
     if (rack < 0) return "That plugin is no longer available. Open its presets again.";
@@ -51,7 +51,7 @@ inline juce::String targetRefusal(const ProjectDocument& d, const Target& target
     juce::PluginDescription description;
     const auto xml = juce::parseXML(deviceAt(d, target).descriptionXml);
     return xml && description.loadFromXml(*xml)
-        && (description.pluginFormatName == "VST3" || (stock::isStock(description) && !description.isInstrument))
+        && (description.pluginFormatName == "VST3" || stock::isStock(description))
         ? juce::String{} : juce::String("Only VST3 plugins load plugin presets.");
 }
 // Preset files and programs stay VST3 only.
