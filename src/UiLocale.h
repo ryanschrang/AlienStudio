@@ -694,6 +694,7 @@ enum class Id {
     backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
     // REQ-34 discovery (src/AssistantPanel.h)
     moodDark, moodUplifting, styleAny, styleLabel, circleButton, circleTip, dragMidi, dragMidiTip,
+    chordReadoutLabel, chordReadoutTip,
     count
 };
 
@@ -1350,6 +1351,8 @@ inline constexpr Wording wordings[] = {
     {Id::circleTip, "The circle of fifths for this key. Click a chord to hear it.", "El círculo de quintas de esta tonalidad. Haz clic en un acorde para oírlo."},
     {Id::dragMidi, "Drag MIDI", "Arrastrar MIDI"},
     {Id::dragMidiTip, "Drag this onto the Piano Roll or into another program to copy the row as notes.", "Arrástralo al Piano Roll o a otro programa para copiar la fila como notas."},
+    {Id::chordReadoutLabel, "Chord", "Acorde"},
+    {Id::chordReadoutTip, "The chord you are playing, and its Roman numeral in the project key.", "El acorde que estás tocando y su número romano en la tonalidad del proyecto."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

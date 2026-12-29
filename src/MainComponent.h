@@ -65,6 +65,7 @@
 #include "OscRemote.h"
 #include "AssistantHost.h"
 #include "ChordPadsPanel.h"
+#include "ChordName.h"
 #include "SessionPlayersPanel.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
@@ -2669,6 +2670,13 @@ private:
                 if (on) keyboardState.noteOn(4, note, 0.8f);
                 else keyboardState.noteOff(4, note, 0.0f);
             }
+        }
+        {   // REQ-46: name the chord held on any source (computer keys, on-screen keys, MIDI).
+            alien::music::ChordNotes held;
+            for (int note = 0; note < 128; ++note)
+                if (keyboardState.isNoteOnForChannels(0xffff, note)) held.add(note);
+            statusBar.setChordReadout(juce::String::fromUTF8(held.reading(d.musicalScale).c_str()),
+                                      alien::locale::tr(alien::locale::Id::chordReadoutTip));
         }
         if (rollTarget.rack) pianoRoll.setPlayheadStep(rackEditorPlaying ? engine.rackStep.load() : -1.0);
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);

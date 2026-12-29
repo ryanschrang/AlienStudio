@@ -16,6 +16,7 @@
 #include "PianoRollChordStamp.h"
 #include "SongChord.h"
 #include "MusicalContext.h"
+#include "ChordName.h"
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollSeedMelody.h"
@@ -1391,6 +1392,13 @@ public:
             + (pitchView == PitchView::used ? juce::String(" (used rows)") : pitchView == PitchView::scale ? " (" + scaleName() + " rows)" : juce::String()) + "  |  "
             + juce::String(static_cast<int>(pattern.notes.size())) + "/" + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + " notes";
         status += "  |  " + juce::String(static_cast<int>(selection.count)) + " selected";
+        if (selection.count >= 3) {   // REQ-46: the chord the selected notes spell, if they spell one.
+            music::ChordNotes chosen;
+            for (const auto& note : pattern.notes)
+                if (selection.contains(note.id)) chosen.add(note.pitch);
+            if (const auto chord = chosen.reading(projectMusicalScale); !chord.empty())
+                status += "  |  " + locale::tr(locale::Id::chordReadoutLabel) + " " + juce::String::fromUTF8(chord.c_str());
+        }
         status += "  |  Edit cursor: step " + juce::String(insertionStep + 1.0, 3);
         if (editingClips > 1) status += "  |  editing " + juce::String(editingClips) + " clips";
         if (pattern.groove.on()) status += "  |  Groove on: notes play shifted, shown as written";
