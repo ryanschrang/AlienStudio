@@ -4,6 +4,7 @@
 #include "Keymap.h"
 #include "PianoRollEditor.h"
 #include "UiLocale.h"
+#include "presets/PresetNames.h"
 #include <cstdlib>
 #include <iostream>
 #include <algorithm>
@@ -388,6 +389,19 @@ int main() {
         toolbarFits(roll, 960, true, "the English toolbar fits the smallest window with every word whole");
         toolbarFits(roll, 768, false, "the English toolbar stays in order and uncut at 125% of the smallest window");
     }
+
+    // INST-08 item H: the English shown for a factory sound is the name it is stored under.
+    alien::locale::setLanguage(alien::locale::Language::english);
+    for (int i = 0; i < alien::presetCount; ++i)
+        require(alien::preset_names::synthName(i) == alien::presetNames[static_cast<std::size_t>(i)], "every synth sound keeps its English name");
+    const auto& chains = alien::midifx_presets::factoryPresets();
+    require(chains.size() == alien::preset_names::midiFx.size(), "every built-in MIDI chain has a wording");
+    for (int i = 0; i < static_cast<int>(chains.size()); ++i)
+        require(alien::preset_names::midiFxName(i) == chains[static_cast<std::size_t>(i)].name, "and keeps its English name");
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    require(alien::preset_names::synthName(9) == juce::String::fromUTF8("\xc3\x93rgano")
+                && alien::preset_names::midiFxName(0) == juce::String::fromUTF8("Tr\xc3\xad" "ada mayor"),
+            "and has a Spanish one");
 
     alien::locale::setLanguage(alien::locale::Language::english);
     dir.deleteRecursively();

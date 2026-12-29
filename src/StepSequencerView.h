@@ -1,5 +1,6 @@
 #pragma once
 #include "ProjectController.h"
+#include "presets/PresetNames.h"
 #include "StepNoteGrid.h"
 #include "StudioWidgets.h"
 #include "SynthEngine.h"
@@ -81,7 +82,7 @@ public:
 private:
     juce::String presetName() const {
         const int index = juce::jlimit(0, static_cast<int>(presetNames.size()) - 1, controller.document().livePreset);
-        return presetNames[static_cast<std::size_t>(index)];
+        return preset_names::synthName(index);
     }
     // The bar runs top-down, so its start counts from the highest note.
     void syncScrollBar() {

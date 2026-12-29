@@ -1,5 +1,6 @@
 #pragma once
 #include "AccessibleCanvas.h"
+#include "presets/PresetNames.h"
 #include "ChannelMacroPanel.h"
 // The Channel Rack screen: one row per sound, a grid of steps for the selected
 // pattern, and a graph editor for velocity, pan, pitch and probability. It is
@@ -501,7 +502,7 @@ public:
             sound.addItem(builtinBase + static_cast<int>(i), rack::builtinSounds[i].name, true, info.sample == std::string("builtin:") + rack::builtinSounds[i].id);
         juce::PopupMenu synths;
         for (int preset = 0; preset < alien::presetCount; ++preset)
-            synths.addItem(synthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], true, channel.instrumentPreset == preset && !channel.customPatch.value);
+            synths.addItem(synthBase + preset, alien::preset_names::synthName(preset), true, channel.instrumentPreset == preset && !channel.customPatch.value);
         sound.addSubMenu("Built-in synth", synths);
         juce::PopupMenu instruments;
         const auto names = pluginInstruments ? pluginInstruments() : juce::StringArray();
@@ -2371,7 +2372,7 @@ public:
         for (std::size_t i = 0; i < rack::builtinSounds.size(); ++i) menu.addItem(addSoundBase + static_cast<int>(i), rack::builtinSounds[i].name);
         juce::PopupMenu synths;
         for (int preset = 0; preset < alien::presetCount; ++preset)
-            synths.addItem(addSynthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], controller.channelRack().channelCount < rack::maxChannels);
+            synths.addItem(addSynthBase + preset, alien::preset_names::synthName(preset), controller.channelRack().channelCount < rack::maxChannels);
         menu.addSubMenu("Built-in synth", synths);
         menu.addSeparator();
         menu.addItem(addSampler, "Sampler (load a file)...", controller.channelRack().channelCount < rack::maxChannels);

@@ -185,6 +185,7 @@ public:
     void setUserPatch(const user_synth::Preset& preset) { browser.setCurrentUserPatch(preset); }
     SampleBrowser& samples() noexcept { return sampleBrowser; }
     PresetBrowser& presets() noexcept { return browser; }
+    void applyLanguage() { browser.applyLanguage(); }
     MidiInputPanel& midi() noexcept { return midiInput; }
     MidiOutputPanel& midiOut() noexcept { return midiOutput; }
     MidiFxPanel& midiEffects() noexcept { return midiFx; }

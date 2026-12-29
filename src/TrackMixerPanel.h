@@ -1,5 +1,6 @@
 #pragma once
 #include <set>
+#include "presets/PresetNames.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "TrackLoad.h"
 #include "TrackMixer.h"
@@ -69,7 +70,7 @@ public:
         title.setJustificationType(juce::Justification::centred);
         title.setColour(juce::Label::textColourId, ui::colours::accentInk);
         title.setInterceptsMouseClicks(false, false);
-        for (std::size_t p = 0; p < presetNames.size(); ++p) preset.addItem(presetNames[p], static_cast<int>(p) + 1);
+        for (std::size_t p = 0; p < presetNames.size(); ++p) preset.addItem(preset_names::synthName(static_cast<int>(p)), static_cast<int>(p) + 1);
         preset.addItem("Drum kit", 100);
         preset.onChange = [this] {
             // A refused change (a busy project) puts the box back on the track's sound.
@@ -229,6 +230,7 @@ public:
         using Id = locale::Id;
         const auto tr = [](Id id) { return locale::tr(id); };
         preset.setTooltip(tr(Id::mixPresetTip));
+        for (int p = 0; p < presetCount; ++p) preset.changeItemText(p + 1, preset_names::synthName(p));
         preset.changeItemText(100, tr(Id::mixDrumKit));
         preset.setSelectedId(preset.getSelectedId(), juce::dontSendNotification);
         gainLabel.setText(tr(Id::mixVolume), juce::dontSendNotification);
