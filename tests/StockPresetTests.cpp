@@ -21,6 +21,8 @@ static std::vector<const sp::Preset*> everyPreset() {
     std::vector<const sp::Preset*> all;
     for (const auto& info : alien::stock::catalog)
         for (const auto* preset : sp::forEffect(info.id)) all.push_back(preset);
+    for (const auto& info : alien::stock::instrumentCatalog)
+        for (const auto* preset : sp::forEffect(info.id)) all.push_back(preset);
     return all;
 }
 
@@ -58,7 +60,7 @@ static void tableChecks() {
     for (const auto* preset : everyPreset()) {
         const auto key = juce::String(preset->effect) + "/" + preset->id;
         require(keys.insert(key).second, key + ": ids are unique within an effect");
-        auto effect = alien::stock::create(preset->effect);
+        auto effect = sp::makeDevice(preset->effect);
         require(effect != nullptr, key + ": names a real effect");
         std::set<juce::String> set;
         for (const auto& value : preset->values) {
@@ -85,13 +87,13 @@ static void tableChecks() {
 static void applyChecks() {
     for (const auto* preset : everyPreset()) {
         const auto key = juce::String(preset->effect) + "/" + preset->id;
-        auto live = alien::stock::create(preset->effect);
+        auto live = sp::makeDevice(preset->effect);
         for (auto* p : live->getParameters()) p->setValueNotifyingHost(1.0f);   // every knob moved away
         const alien::PluginState before{alien::stock::describe(live->effectInfo()).createXml()->toString(), encodedState(*live)};
         juce::String state;
         require(sp::prepare(before, *preset, false, state).isEmpty(), key + ": prepares");
         require(encodedState(*live) == before.stateBase64, key + ": the playing effect is not touched");
-        auto loaded = alien::stock::create(preset->effect);
+        auto loaded = sp::makeDevice(preset->effect);
         load(*loaded, state);
         require(sp::matches(*loaded, *preset, false), key + ": loads its values and the defaults");
         for (const auto& value : preset->values)
@@ -130,7 +132,7 @@ static void returnTrackChecks() {
     for (const auto* preset : everyPreset()) {
         const auto key = juce::String(preset->effect) + "/" + preset->id;
         juce::String state;
-        auto fresh = alien::stock::create(preset->effect);
+        auto fresh = sp::makeDevice(preset->effect);
         const alien::PluginState before{alien::stock::describe(fresh->effectInfo()).createXml()->toString(), {}};
         require(sp::prepare(before, *preset, true, state).isEmpty(), key + ": prepares on a return");
         load(*fresh, state);
@@ -151,7 +153,7 @@ static void audioChecks() {
     for (const auto* preset : everyPreset())
         for (const bool onReturn : {false, true}) {
             const auto key = juce::String(preset->effect) + "/" + preset->id;
-            auto effect = alien::stock::create(preset->effect);
+            auto effect = sp::makeDevice(preset->effect);
             juce::String state;
             require(sp::prepare({alien::stock::describe(effect->effectInfo()).createXml()->toString(), {}}, *preset, onReturn, state).isEmpty(),
                     key + ": prepares");
@@ -161,6 +163,9 @@ static void audioChecks() {
             juce::Random random(1);
             juce::AudioBuffer<float> buffer(effect->getTotalNumInputChannels() > 2 ? 4 : 2, block);
             juce::MidiBuffer midi;
+            // An instrument is heard through a chord held for the whole run.
+            if (dynamic_cast<alien::stock::Instrument*>(effect.get()) != nullptr)
+                for (const int note : {60, 64, 67}) midi.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
             float peak = 0.0f;
             double energy = 0.0;
             for (int b = 0; b < blocks; ++b) {
@@ -172,6 +177,7 @@ static void audioChecks() {
                     buffer.setSample(0, i, sample); buffer.setSample(1, i, sample);
                 }
                 effect->processBlock(buffer, midi);
+                midi.clear();
                 for (int c = 0; c < 2; ++c)
                     for (int i = 0; i < block; ++i) {
                         const float out = buffer.getSample(c, i);

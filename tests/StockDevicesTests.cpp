@@ -9,6 +9,7 @@
 #include "PremonitionChecks.h"
 #include "DoppelgangerChecks.h"
 #include "AfterglowChecks.h"
+#include "WhistlerChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -313,6 +314,7 @@ int main() {
     premonition_checks::run(&require);
     doppel_checks::run(&require);
     afterglow_checks::run(&require);
+    whistler_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };
