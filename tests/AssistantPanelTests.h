@@ -100,6 +100,19 @@ static void assistantPanelTests() {
 
     require(child("Circle of fifths")->getWidth() >= 100 && child("Drag chords as MIDI")->getWidth() >= 100, "buttons keep their room");
 
+    // REQ-44: a row kept as a file comes back as its own row.
+    panel.progressionFolder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("alien-progressions-" + juce::Uuid().toString());
+    require(panel.saveRow(), "the row is saved");
+    const auto kept = music::savedProgressions(panel.progressionFolder);
+    require(kept.size() == 1 && panel.loadRow(kept[0]), "and listed and loaded");
+    require(!panel.row(4).empty() && child("Mine chord 1")->isVisible(), "shown as my row");
+    const auto moved = music::loadProgression(kept[0], {true, 2, ScaleType::major});
+    require(moved && moved->size() == panel.row(4).size() && (*moved)[0].root == (panel.row(4)[0].root + 2) % 12, "it moves to the project's key");
+    require(kept[0].replaceWithText("{\"format\":\"alien-progression\",\"version\":1,\"chords\":[{\"bar\":0}]}")
+                && !music::loadProgression(kept[0], {}), "a damaged file is refused");
+    panel.progressionFolder.deleteRecursively();
+
     // REQ-42: one button writes the chords with drums, bass and keys, as one Undo step.
     const int tracksBefore = c.document().trackCount();
     click(button("Add backing track"));

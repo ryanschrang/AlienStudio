@@ -695,6 +695,7 @@ enum class Id {
     // REQ-34 discovery (src/AssistantPanel.h)
     moodDark, moodUplifting, styleAny, styleLabel, circleButton, circleTip, dragMidi, dragMidiTip,
     chordReadoutLabel, chordReadoutTip,
+    progressionMine, progressionMenu, progressionMenuTip, progressionSave, progressionFolderOpen, progressionSaved, progressionNotSaved, progressionUnreadable,
     count
 };
 
@@ -1353,6 +1354,14 @@ inline constexpr Wording wordings[] = {
     {Id::dragMidiTip, "Drag this onto the Piano Roll or into another program to copy the row as notes.", "Arrástralo al Piano Roll o a otro programa para copiar la fila como notas."},
     {Id::chordReadoutLabel, "Chord", "Acorde"},
     {Id::chordReadoutTip, "The chord you are playing, and its Roman numeral in the project key.", "El acorde que estás tocando y su número romano en la tonalidad del proyecto."},
+    {Id::progressionMine, "Mine", "Mías"},
+    {Id::progressionMenu, "My progressions", "Mis progresiones"},
+    {Id::progressionMenuTip, "Save the row you are looking at, or bring back one you saved, moved to this key.", "Guarda la fila que estás viendo o recupera una guardada, llevada a esta tonalidad."},
+    {Id::progressionSave, "Save this row", "Guardar esta fila"},
+    {Id::progressionFolderOpen, "Open the folder (to share files)", "Abrir la carpeta (para compartir archivos)"},
+    {Id::progressionSaved, "Saved:", "Guardada:"},
+    {Id::progressionNotSaved, "The progression could not be saved.", "No se pudo guardar la progresión."},
+    {Id::progressionUnreadable, "That file is not a progression this version can read.", "Ese archivo no es una progresión que esta versión pueda leer."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

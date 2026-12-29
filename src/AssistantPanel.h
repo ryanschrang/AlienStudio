@@ -5,6 +5,7 @@
 // background thread only when its button is pressed. Nothing changes the song before Add to song.
 #include "Assistant.h"
 #include "ChordAudition.h"
+#include "ProgressionLibrary.h"
 #include "ChordIdeaRow.h"
 #include "CircleOfFifths.h"
 #include "UiLocale.h"
@@ -124,6 +125,9 @@ public:
         for (int i = 0; i < 24; ++i)
             keyChoice.addItem(juce::String(timeline::chordRootName(i % 12)) + " " + locale::tr(i < 12 ? locale::Id::chordPadsMajor : locale::Id::chordPadsMinor), i + 2);
         keyChoice.setSelectedId(1, juce::dontSendNotification);
+        libraryButton.setButtonText(locale::tr(locale::Id::progressionMenu));
+        libraryButton.setTooltip(locale::tr(locale::Id::progressionMenuTip));
+        libraryButton.onClick = [this] { showLibrary(); };
         circleButton.setButtonText(locale::tr(locale::Id::circleButton));
         circleButton.setTooltip(locale::tr(locale::Id::circleTip));
         dragButton.setButtonText(locale::tr(locale::Id::dragMidi));
@@ -143,7 +147,7 @@ public:
             {&length, "Assistant length"}, {&start, "Assistant start"}, {&hear, "Assistant hear on"}, {&heading, "Assistant key"},
             {&lockButton, "Lock chord"}, {&swapButton, "Swap chord"}, {&reason, "Chord reason"}, {&moreButton, "More ideas"},
             {&backingButton, "Add backing track"}, {&genre, "Assistant style"}, {&keyChoice, "Assistant key choice"},
-            {&circleButton, "Circle of fifths"}, {&dragButton, "Drag chords as MIDI"}};
+            {&circleButton, "Circle of fifths"}, {&libraryButton, "My progressions"}, {&dragButton, "Drag chords as MIDI"}};
         for (const auto& [component, name] : names) { component->setName(name); addAndMakeVisible(component); }
         for (auto* label : std::initializer_list<juce::Label*>{&steps, &providerLabel, &modelLabel, &keyLabel, &note, &partLabel, &moodLabel,
                  &lengthLabel, &startLabel, &hearLabel, &sharedNote, &genreLabel, &keyChoiceLabel})
@@ -159,6 +163,8 @@ public:
         boards[1].view.setColour(ui::colours::solo);
         boards[2].view.setColour(ui::colours::warning);
         boards[online].view.setColour(ui::colours::text);
+        boards[mine].view.setColour(ui::colours::textDim);
+        boards[mine].view.setHeading(locale::tr(locale::Id::progressionMine));
 
         steps.setText("The three ideas need no setup. An online AI service can add a fourth:\n1. Turn on the online assistant.\n2. Make a key on "
                       "your provider's website. It is like a password for your account, and the provider charges that account for each "
@@ -247,7 +253,8 @@ public:
         r = row(26); field(startLabel, 40, start, 220); field(hearLabel, 60, hear, 190); field(keyChoiceLabel, 36, keyChoice, 140);
         r = row(26);   // the bottom row has no room for these beside More ideas and the backing track
         circleButton.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
-        dragButton.setBounds(r.removeFromLeft(150));
+        dragButton.setBounds(r.removeFromLeft(150)); r.removeFromLeft(6);
+        libraryButton.setBounds(r.removeFromLeft(160));
         r = area.removeFromBottom(28);
         askButton.setBounds(r.removeFromRight(120)); r.removeFromRight(6);
         cancelButton.setBounds(askButton.getBounds());
@@ -273,6 +280,29 @@ public:
         }
     }
 
+    // REQ-44: keeps the row being looked at as a file, and brings a kept one back as the "Mine" row, in this key.
+    juce::File progressionFolder{file.getSiblingFile("Progressions")};
+    bool saveRow() {
+        const int index = chosenOrFirstRow();
+        if (index < 0) return false;
+        const auto made = music::saveProgression(progressionFolder, boards[static_cast<std::size_t>(index)].chords, request.song.scale);
+        say(made == juce::File() ? locale::tr(locale::Id::progressionNotSaved)
+                                 : locale::tr(locale::Id::progressionSaved) + " " + made.getFileNameWithoutExtension());
+        return made != juce::File();
+    }
+    bool loadRow(const juce::File& saved) {
+        auto chords = music::loadProgression(saved, request.song.scale);
+        if (!chords) { say(locale::tr(locale::Id::progressionUnreadable)); return false; }
+        stopPlaying();
+        boards[mine].chords = std::move(*chords);
+        explain(mine);
+        showRow(mine);
+        chosenRow = mine;
+        chosenChord = 0;
+        refresh();
+        return true;
+    }
+
     // What could take the place of the selected chord, best first, and putting one there. The Swap menu uses these.
     std::vector<music::ChordSuggestion> swaps() {
         const auto* c = selected();
@@ -292,7 +322,7 @@ public:
     const std::vector<music::IdeaChord>& row(int index) const { return boards[static_cast<std::size_t>(index)].chords; }
 
 private:
-    static constexpr int online = 3, idleMs = 300, playingMs = 10;
+    static constexpr int online = 3, mine = 4, idleMs = 300, playingMs = 10;
     struct Board {
         IdeaRow view;
         std::vector<music::IdeaChord> chords;
@@ -346,7 +376,7 @@ private:
             board.chords = music::chordIdea(request, static_cast<music::IdeaKind>(i), board.chords);
         }
         explain(online);
-        for (int i = 0; i <= online; ++i) showRow(i);
+        for (int i = 0; i <= mine; ++i) showRow(i);
         if (selected() == nullptr) chosenRow = chosenChord = -1;
         say({});
         refresh();
@@ -369,6 +399,21 @@ private:
         chosenChord = chord;
         playChord(index, chord);
         refresh();
+    }
+    void showLibrary() {
+        const auto saved = music::savedProgressions(progressionFolder);
+        juce::PopupMenu menu;
+        menu.addItem(1, locale::tr(locale::Id::progressionSave), chosenOrFirstRow() >= 0);
+        menu.addItem(2, locale::tr(locale::Id::progressionFolderOpen));
+        if (!saved.isEmpty()) menu.addSeparator();
+        for (int i = 0; i < saved.size() && i < 200; ++i) menu.addItem(10 + i, saved[i].getFileNameWithoutExtension());
+        juce::Component::SafePointer<Panel> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(libraryButton), [safe, saved](int picked) {
+            if (safe == nullptr) return;
+            if (picked == 1) safe->saveRow();
+            else if (picked == 2) { safe->progressionFolder.createDirectory(); safe->progressionFolder.revealToUser(); }
+            else if (picked >= 10 && picked - 10 < saved.size()) safe->loadRow(saved[picked - 10]);
+        });
     }
     void showSwaps() {
         const auto choices = swaps();
@@ -639,7 +684,7 @@ private:
                  &saveKeyButton, &note})
             c->setVisible(settingsOpen);
         for (auto* c : std::initializer_list<juce::Component*>{&partLabel, &part, &moodLabel, &mood, &lengthLabel, &length, &startLabel, &start,
-                 &hearLabel, &hear, &moreButton, &genreLabel, &genre, &keyChoiceLabel, &keyChoice, &dragButton, &circleButton})
+                 &hearLabel, &hear, &moreButton, &genreLabel, &genre, &keyChoiceLabel, &keyChoice, &dragButton, &circleButton, &libraryButton})
             c->setVisible(!settingsOpen);
         backingButton.setVisible(!settingsOpen && host.backing != nullptr);
         backingButton.setEnabled(!backingBusy && std::any_of(boards.begin(), boards.end(), [](const Board& b) { return !b.chords.empty(); }));
@@ -658,7 +703,7 @@ private:
     Host host;
     juce::File file;
     Preferences prefs;
-    std::array<Board, 4> boards{Board{"Safe"}, Board{"Colour"}, Board{"Bold"}, Board{"Online"}};
+    std::array<Board, 5> boards{Board{"Safe"}, Board{"Colour"}, Board{"Bold"}, Board{"Online"}, Board{"Mine"}};
     music::IdeaRequest request;
     std::uint32_t projectShown{}, take{1};
     int writtenStart{-1}, chosenRow{-1}, chosenChord{-1};
@@ -692,7 +737,7 @@ private:
     };
     juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice;
     juce::Label genreLabel, keyChoiceLabel;
-    juce::TextButton circleButton;
+    juce::TextButton circleButton, libraryButton;
     DragMidi dragButton;
     juce::TextEditor model, key, prompt, sent;
     juce::TextButton settingsButton{"Settings"}, sharedButton{"What gets shared"}, saveKeyButton{"Save key"}, askButton{"Ask online AI"},
