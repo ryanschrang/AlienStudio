@@ -97,6 +97,6 @@ To send clock or time code, open the MIDI output settings in the **Devices** pan
 
 ## MIDI 2.0 and SysEx
 
-Alien Studio can send and receive MIDI 2.0 Universal MIDI Packets (UMP) through Windows MIDI Services. This requires a compatible Windows MIDI Services installation and a MIDI 2.0 device. If Windows MIDI Services is not available, Alien Studio uses MIDI 1.0 as normal. MIDI-CI, a SysEx librarian for UMP and high-resolution plugin delivery are not yet supported.
+Alien Studio uses MIDI 1.0 with all devices. If a MIDI 2.0 device also has a MIDI 1.0 port, choose that port. MIDI 2.0 connections (UMP), MIDI-CI and high-resolution plugin control aren't available in this version.
 
 The **SysEx librarian** captures, saves and sends MIDI 1.0 System Exclusive (.syx) data, for example to back up the patches of a hardware synth.
