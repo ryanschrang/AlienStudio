@@ -1,0 +1,62 @@
+#pragma once
+// Alien Doppelganger: a C in C major with a voice two steps up adds an E, and unpitched sound adds nothing.
+// StockDevicesTests only.
+#include "StockEffects.h"
+#include <cmath>
+#include <vector>
+
+namespace doppel_checks {
+inline double strength(const std::vector<float>& x, double hz, double rate) {
+    const double c = 2.0 * std::cos(2.0 * juce::MathConstants<double>::pi * hz / rate);
+    double a = 0.0, b = 0.0;
+    for (const float v : x) { const double s = v + c * a - b; b = a; a = s; }
+    return std::sqrt(std::max(0.0, a * a + b * b - c * a * b)) / static_cast<double>(x.size());
+}
+inline void run(void (*require)(bool, const juce::String&)) {
+    using namespace alien;
+    constexpr double rate = 48000.0;
+    constexpr int size = 512;
+    const auto before = stock::projectScaleClasses.load();
+    stock::projectScaleClasses = 0x0ab5;   // C major
+    auto device = stock::create("doppelganger");
+    for (const auto& [id, plain] : {std::pair<const char*, float>{"mix", 1.0f}, {"glide", 0.0f}, {"drift", 0.0f}, {"lag", 0.0f}}) {
+        auto* parameter = device->parameters.getParameter(id);
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(plain));
+    }
+    device->setRateAndBufferSizeDetails(rate, size);
+    device->prepareToPlay(rate, size);
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> buffer(2, size);
+    std::vector<float> sung;
+    double phase = 0.0;
+    for (int b = 0; b < 190; ++b) {
+        for (int i = 0; i < size; ++i) {
+            const float x = 0.4f * static_cast<float>(std::sin(phase));
+            phase += 2.0 * juce::MathConstants<double>::pi * 261.6256 / rate;
+            buffer.setSample(0, i, x); buffer.setSample(1, i, x);
+        }
+        device->processBlock(buffer, midi);
+        if (b >= 40)
+            for (int i = 0; i < size; ++i) sung.push_back(buffer.getSample(0, i));
+    }
+    const double e = strength(sung, 329.6276, rate), c = strength(sung, 261.6256, rate), eFlat = strength(sung, 311.127, rate);
+    require(e > 0.03 && e > 4.0 * c && e > 4.0 * eFlat,
+            "Doppelganger sings E over C: E " + juce::String(e, 4) + ", C " + juce::String(c, 4) + ", E flat " + juce::String(eFlat, 4));
+
+    device->reset();
+    juce::Random random(5);
+    double sum = 0.0;
+    for (int b = 0; b < 120; ++b) {
+        for (int i = 0; i < size; ++i) {
+            const float x = random.nextFloat() * 0.6f - 0.3f;
+            buffer.setSample(0, i, x); buffer.setSample(1, i, x);
+        }
+        device->processBlock(buffer, midi);
+        if (b >= 40)
+            for (int i = 0; i < size; ++i) sum += static_cast<double>(buffer.getSample(0, i)) * buffer.getSample(0, i);
+    }
+    const double level = std::sqrt(sum / (80 * size));
+    require(level < 0.005, "Doppelganger adds nothing to noise: " + juce::String(level, 5));
+    stock::projectScaleClasses = before;
+}
+} // namespace doppel_checks

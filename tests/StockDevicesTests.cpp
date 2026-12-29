@@ -6,6 +6,7 @@
 #include "LeyLinesChecks.h"
 #include "VortexChecks.h"
 #include "PremonitionChecks.h"
+#include "DoppelgangerChecks.h"
 
 using namespace alien;
 using stock::Effect;
@@ -182,6 +183,7 @@ int main() {
     leylines_checks::run(&require);
     vortex_checks::run(&require);
     premonition_checks::run(&require);
+    doppel_checks::run(&require);
     int checked = 0;
     for (const auto& info : stock::catalog) {   // every registered device with the standard wording
         const auto make = [&info] { return stock::create(info.id); };

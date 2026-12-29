@@ -118,7 +118,7 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
 | Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below), **Alien Premonition** (reversed swells on the beat, see below) |
 | Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz), **Alien Vortex** (a sweep that only goes one way, see below) |
-| Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
+| Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Doppelganger** (harmony voices in the project scale, see below), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
 
 ### Using the Alien Vocoder
@@ -146,6 +146,12 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 **Alien Premonition** plays the last stretch of your track backwards, so it swells up and ends exactly on the next grid line. **Length** sets that stretch, from an eighth note to two bars (at most eight seconds; a longer one is halved). Nothing is heard until one whole stretch has played.
 
 **Swell** shapes the rise, **Octave** adds a second reversed layer an octave up, **Feedback** stacks swells, **Tone** darkens them and **Duck** lowers them while you play. Moving the playhead or looping clears what was recorded.
+
+### Using Alien Doppelganger
+
+**Alien Doppelganger** adds up to three voices that sing along with a voice or lead. Each **Voice** is a number of steps of the project scale above or below the note you play, so +2 is a third; without a scale the steps are semitones. It follows one note at a time, from 70 Hz to 1 kHz, and stays silent on chords, noise and very quiet sound.
+
+**Glide** smooths the voices' jumps, **Drift** and **Lag** make them unsteady and late, **Spread** and **Tone** place and colour them. The voices are about 20 ms late; your own sound is not delayed.
 
 ### Using Alien Denoise
 
