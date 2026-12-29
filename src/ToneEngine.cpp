@@ -52,12 +52,17 @@ ToneEngine::ToneEngine() {
 }
 
 // Message thread. A stretcher for each track row that has a Live Stretch region in the snapshot, and one for its crossfade tail.
+// A disk window for each live-warped region of a streamed clip, Live Re-Pitch included.
 void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) {
+    // An offline render's song may be a copy of the one that is playing; it opens windows of its own.
+    if (streamWindows.isDeterministic()) snapshot.streamWindows.clear();
+    std::vector<OpenWindow> nowOpen;
+    const auto playhead = static_cast<double>(timelinePosition.load());
     for (const auto& region : snapshot.timeline.regions) {
-        if (!region.liveStretch() || region.row < 0 || static_cast<std::size_t>(region.row) >= sessionTracks) continue;
+        if (!region.liveWarp() || region.row < 0 || static_cast<std::size_t>(region.row) >= sessionTracks) continue;
         const auto row = static_cast<std::size_t>(region.row);
         const auto flavour = stretchFlavourOf(region.warpMode);
-        for (auto* slots : {&laneStretch, &tailStretch}) {
+        if (region.liveStretch()) for (auto* slots : {&laneStretch, &tailStretch}) {
             if ((*slots)[flavour][row].load(std::memory_order_acquire) != nullptr) continue;
             auto made = std::make_unique<alien::LiveStretcher>();
             made->prepare(sampleRate, static_cast<alien::StretchFlavour>(flavour));
@@ -67,20 +72,35 @@ void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) 
         }
         // A streamed clip is read through a window the service keeps loaded around the stretcher's position.
         const auto& content = snapshot.clipFor(region, row);
-        if (content.audio != nullptr && content.audio->streamed() && snapshot.windowFor(region.id) == nullptr) {
-            if (auto window = streamWindows.open(content.audio->streamSource)) {
+        if (content.audio == nullptr || !content.audio->streamed()) continue;
+        if (snapshot.windowFor(region.id) == nullptr) {
+            std::shared_ptr<alien::StreamWindow> window;
+            for (const auto& open : openWindows)
+                if (open.region == region.id && open.file.lock() == content.audio->streamSource) { window = open.window.lock(); break; }
+            if (window == nullptr) {   // it loads where the region plays next: at the playhead when that is inside it, else at its start
+                const double tick = std::clamp(playhead, static_cast<double>(region.start), static_cast<double>(region.end()));
+                window = streamWindows.open(content.audio->streamSource, alien::liveWindowFrame(*content.audio, region, tick), region.reversed);
+            }
+            if (window != nullptr) {
                 const auto at = std::lower_bound(snapshot.streamWindows.begin(), snapshot.streamWindows.end(), region.id,
                                                  [](const auto& entry, std::uint32_t id) { return entry.first < id; });
                 snapshot.streamWindows.insert(at, {region.id, std::move(window)});
             }
         }
+        for (const auto& [id, window] : snapshot.streamWindows)
+            if (id == region.id) nowOpen.push_back({id, content.audio->streamSource, window});
     }
+    openWindows = std::move(nowOpen);
 }
 
 // Audio thread. What a live-read region plays at `tick`: re-pitched by resampling, or stretched by the track's stretcher.
 std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
                                             const alien::timeline::Region& region, double tick) noexcept {
-    if (!region.liveStretch()) return alien::liveRepitchSample(clip, region, tick);
+    if (!region.liveStretch()) {
+        if (!clip.streamed()) return alien::liveRepitchSample(clip, region, tick);
+        auto* window = song->windowFor(region.id);
+        return window == nullptr ? std::array<float, 2>{} : alien::streamedRepitchSample(*window, clip, region, tick);
+    }
     if (clip.frames == 0 || track >= sessionTracks) return {};
     auto* stretcher = (tail ? tailStretch : laneStretch)[stretchFlavourOf(region.warpMode)][track].load(std::memory_order_acquire);
     if (stretcher == nullptr) return {};
@@ -1679,14 +1699,14 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
     const auto* left = crossfadePartner(track, region);
     if (left == nullptr || left->araRendered) return;
     const auto* audio = song->clipFor(*left, track).audio;
-    if (audio->streamed() && (left->reversed || left->loopSource)) return;   // as startTrackRegion: not from a published song
+    if (audio->streamed() && !left->liveWarp() && (left->reversed || left->loopSource)) return;   // as startTrackRegion: not from a published song
     auto& tail = tails[track];
     tail = {}; tail.active = true; tail.start = static_cast<double>(region.start);
     tail.end = static_cast<double>(region.start + region.crossfade); tail.gain = left->gain; tail.curve = region.crossfadeCurve;
     tail.audio = audio; tail.origin = left->start; tail.audioOffset = left->audioOffset;
     tail.offset = left->offset; tail.volume.set(left->volumeEnvelope, left->volumeLoop); tail.pan.set(left->panEnvelope, left->panLoop);
     if (left->liveWarp()) {
-        if (audio->streamed()) { tail = {}; return; }
+        if (audio->streamed() && song->windowFor(left->id) == nullptr) { tail = {}; return; }
         tailPlayers[track].stop();
         tail.liveWarp = left;
         resetLiveStretch(track, true);
@@ -1872,7 +1892,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         startTail(track, region);
     if (region.liveWarp()) {
         audioPlayers[track].stop();
-        if (clip.audio != nullptr && (!clip.audio->streamed() || (region.liveStretch() && song->windowFor(region.id) != nullptr))) {
+        if (clip.audio != nullptr && (!clip.audio->streamed() || song->windowFor(region.id) != nullptr)) {
             lane.liveWarp = &region;
             lane.liveFadeLeft = timelineFadeSamples;
             resetLiveStretch(track, false);
@@ -1913,8 +1933,14 @@ void ToneEngine::syncTrack(std::size_t track) noexcept {
 
 void ToneEngine::noteUpcoming(TimelineLane& lane, std::size_t track, const alien::timeline::Region* next) noexcept {
     lane.nextAudio = nullptr; lane.prefetchAt = -1.0; lane.prefetched = false;
-    if (next == nullptr || next->muted || next->araRendered || next->liveWarp()) return;
+    if (next == nullptr || next->muted || next->araRendered) return;
     const auto& clip = song->clipFor(*next, track);
+    if (next->liveWarp()) {   // its disk window goes to where it starts, unless it is still being heard
+        if (clip.audio != nullptr && clip.audio->streamed() && next != lane.liveWarp && next != tails[track].liveWarp)
+            if (auto* window = song->windowFor(next->id))
+                window->want(alien::liveWindowFrame(*clip.audio, *next, static_cast<double>(next->start)), next->reversed);
+        return;
+    }
     if (clip.audio == nullptr || !clip.audio->streamed()) return;
     lane.nextAudio = clip.audio; lane.nextAudioOffset = next->audioOffset;
     lane.prefetchAt = songTempo().tickAfter(static_cast<double>(next->start), -timelinePrefetchSeconds);
@@ -1966,8 +1992,10 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
     const auto& clip = song->clipFor(*region, track);
     // The same content keeps playing through any edit that does not move it: a region made longer or
     // shorter, or trimmed at the front, is the same sound starting or stopping elsewhere.
-    const bool effectiveReversed = region->reversed && (clip.audio == nullptr || !clip.audio->streamed());
-    const bool effectiveLoopSource = region->loopSource && (clip.audio == nullptr || !clip.audio->streamed());
+    // A live-warped streamed clip reads backwards and round its loop itself (its window follows), as startTrackRegion sets it.
+    const bool whole = clip.audio == nullptr || !clip.audio->streamed() || region->liveWarp();
+    const bool effectiveReversed = region->reversed && whole;
+    const bool effectiveLoopSource = region->loopSource && whole;
     const bool same = lane.active && lane.source == region->source && lane.clip == region->clip && lane.audio == clip.audio
         && lane.reversed == effectiveReversed && lane.loopSource == effectiveLoopSource
         && (lane.liveWarp != nullptr) == region->liveWarp()

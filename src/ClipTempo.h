@@ -1,8 +1,9 @@
 #pragma once
-// TEMPO-02: the tempo of a Session audio clip held in memory, from the same onset detector as the sample browser's
+// TEMPO-02: the tempo of a Session audio clip, in memory or streamed from disk, from the same onset detector as the sample browser's
 // Detect BPM (SampleTempoDetect.h). A loop cut to whole bars says more than its onsets do: when the clip is within
 // 3% of a power-of-two number of bars at the detected tempo, the tempo that makes it exactly that long is used.
 // Message thread or a worker; it allocates. Reads at most the first minute.
+#include "ClipMono.h"
 #include "SampleTempoDetect.h"
 #include "SessionAudioClip.h"
 #include <optional>
@@ -29,13 +30,14 @@ inline std::pair<double, int> fitToBars(double bpm, double seconds) noexcept {
 }
 
 inline std::optional<Estimate> estimate(const SessionAudioClip& clip) try {
-    if (clip.streamed() || clip.keyZones || clip.frames == 0 || !(clip.sampleRate >= 1000.0)) return {};
+    if (clip.keyZones || clip.frames == 0 || !(clip.sampleRate >= 1000.0)) return {};
     const auto frames = std::min<std::size_t>(clip.frames, static_cast<std::size_t>(tempodetect::maxSeconds * clip.sampleRate));
     tempodetect::OnsetEnvelope envelope(clip.sampleRate);
     std::vector<float> mono(std::min<std::size_t>(frames, 32768));
+    ClipMono source(clip);
     for (std::size_t done = 0; done < frames;) {
         const auto count = std::min(mono.size(), frames - done);
-        for (std::size_t i = 0; i < count; ++i) mono[i] = 0.5f * (clip.sampleAt(0, done + i) + clip.sampleAt(1, done + i));
+        if (!source.read(done, mono.data(), count)) return {};
         const float* const part[1]{mono.data()};
         envelope.push(part, 1, static_cast<int>(count));
         done += count;

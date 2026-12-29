@@ -1253,8 +1253,15 @@ public:
             if (end <= region->start) continue;
             std::vector<chord_detect::TimedNote> heard;
             if (content.isAudioClip()) {
-                if (!content.audio || content.audio->streamed()) { say("Chords can be read from audio that is decoded in memory; this clip streams from disk."); return false; }
+                if (!content.audio) { say("This clip's audio is not loaded."); return false; }
                 if (region->reversed || !region->warp.empty()) { say("Chords are read from audio that plays forward and unwarped."); return false; }
+                if (content.audio->streamed()) {
+                    if (!ClipMono(*content.audio).ok()) { say("This clip's audio file could not be read."); return false; }
+                    if (song.secondsBetween(static_cast<double>(region->start), static_cast<double>(end)) > chord_detect::audioMaxStreamedSeconds) {
+                        say("Chords can be read from up to 10 minutes of a clip that streams from disk. Split it and select a part.");
+                        return false;
+                    }
+                }
                 if (auto projected = chord_detect::audioRegionNotes(*region, *content.audio, song)) heard = std::move(*projected);
                 else if (regions.size() == 1) { say("Nothing clear enough was heard in this audio to read chords from."); return false; }
             } else {
@@ -2836,7 +2843,7 @@ private:
         case cmdLiveRepitch: {
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
-            return shownItem(source.audio != nullptr && !source.audio->streamed(), r->liveRepitch());
+            return shownItem(source.audio != nullptr, r->liveRepitch());
         }
         case cmdLiveStretch: case cmdLiveBeats: case cmdLiveTexture: {
             if (!(audioClip && one)) return notShown();

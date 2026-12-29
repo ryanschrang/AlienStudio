@@ -1,5 +1,6 @@
 #pragma once
 #include "ClipTempo.h"
+#include "StreamedCopy.h"
 #include <random>
 // Tempo from a clip (TEMPO-02): a Session audio clip's detected tempo, fitted to whole bars when it is a loop, sets the
 // project tempo as one Undo step.
@@ -50,6 +51,14 @@ static void clipTempoChecks() {
         const auto unlooped = alien::clip_tempo::estimate(*beatClip(96.0, 4, 48000.0, 0.9));
         require(unlooped && std::abs(unlooped->bpm - 96.0) < 1.0 && unlooped->bars == 0, "a clip that is not whole bars keeps the detected tempo");
     }
+    // A clip that streams from disk reads the same, over several reads.
+    {
+        const auto loop = beatClip(117.0, 32);
+        const auto memory = alien::clip_tempo::estimate(*loop), disk = alien::clip_tempo::estimate(*alien::test::streamedCopy(loop));
+        require(memory && disk && memory->bpm == disk->bpm && memory->detected == disk->detected && memory->bars == disk->bars && disk->bars == 32,
+                "a streamed clip gives the tempo the decoded one gives");
+        require(!alien::clip_tempo::estimate(*alien::test::streamedCopy(loop, false)), "a file that cannot be read gives none");
+    }
     // The command.
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);
@@ -68,6 +77,8 @@ static void clipTempoChecks() {
     require(c.undo() && c.document().bpm == before, "one Undo restores the tempo");
     require(!cmd::tempoFromClip(c, 0, 1).result.ok && c.document().bpm == before, "a clip under three seconds is refused");
     require(!cmd::tempoFromClip(c, 0, 2).result.ok, "a MIDI clip has no audio");
+    require(cmd::installDecodedAudio(c, folder.getChildFile("tempo-streamed-test.wav"), 1, 0, alien::test::streamedCopy(beatClip(104.0, 4))).ok, "a streamed loop at 104 BPM");
+    require(cmd::tempoFromClip(c, 1, 0).bpm == 104 && c.document().bpm == 104 && c.undo() && c.document().bpm == before, "a streamed loop sets the tempo too");
     // Match to the project tempo: the loop at 104 BPM is stretched to four bars at 120 (exactly 8 s), in the next empty
     // cell, as one Undo step; the 87 BPM loop (heard as 174 over eight bars) comes out as four bars at 120 too.
     {

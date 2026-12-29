@@ -273,7 +273,39 @@ static void directionExportChecks() {
     }
 }
 
+// Live-warped clips (PARITY-16, WARP-04) read the disk through a window. An export runs faster than the live engine's
+// loading thread, so it loads the window itself and must match the decoded clip.
+static void liveWarpExportChecks() {
+    auto material = makeMaterial(44100, 2, 11, 5);
+    alien::DrumSamplePointers noDrums{}; std::atomic<bool> cancelled{false};
+    for (const auto mode : {WarpMode::repitch, WarpMode::stretch}) for (const bool reversed : {false, true}) {
+        Song song; song.project->bpm = 120; song.playback->timeline.setLengthBars(6);
+        auto r = region(0, 0, 0, 5 * ticksPerBar);
+        r.warp = {{0, 0.25}, {2 * ticksPerBar, 5}, {5 * ticksPerBar, 10.5}}; r.warpMode = mode; r.reversed = reversed;
+        check(song.playback->timeline.place(r), "place a live-warped clip");
+        put(song, 0, 0, *material, 0); finish(song);
+        const auto decoded = render(song);
+        put(song, 0, 0, *material, 1);
+        alien::WavExportOptions odd; odd.blockFrames = 113;
+        // The song is playing in the app, whose engine has a window of its own on it.
+        auto playing = std::make_shared<alien::ArrangementPlayback>(*song.playback);
+        auto live = std::make_unique<ToneEngine>(); live->prepare(48000);
+        check(live->arrangementMailbox.publish(playing) && playing->streamWindows.size() == 1, "the live engine opens a window");
+        song.playback->streamWindows = playing->streamWindows;
+        const auto* before = playing->streamWindows[0].second.get();
+        const auto streamed = render(song, odd);
+        check(energy(decoded, 0, 480000) > 100 && maxDifference(decoded, streamed) < 3e-6, "a live-warped clip exports the same from disk as from memory");
+        check(song.playback->streamWindows[0].second.get() == before, "and leaves the live engine's window alone");
+        juce::String error; const auto target = tempWav("alien-live-warp-failure");
+        material->file->readsBeforeFailure = 1;
+        check(!alien::exportArrangementWav(target, *song.project, *song.playback, noDrums, cancelled, error)
+              && error.contains("Reading streamed source failed for track 1") && !target.exists(), "a file that fails part-way stops the export");
+        material->file->readsBeforeFailure = -1;
+    }
+}
+
 int main() {
+    liveWarpExportChecks();
     warpedExportChecks();
     directionExportChecks();
     freezeBuiltinRelease();

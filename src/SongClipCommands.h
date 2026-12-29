@@ -568,8 +568,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
             if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
                 const auto& audio = d.clip(r.row, r.source).audio;
-                const bool stretch = isLiveStretchMode(e.warpMode.value_or(r.warpMode));
-                if (!audio || (audio->streamed() && !stretch)) return refuse("Live Re-Pitch needs decoded audio.");
+                if (!audio) return refuse("Live warping needs the clip's audio.");
             }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");

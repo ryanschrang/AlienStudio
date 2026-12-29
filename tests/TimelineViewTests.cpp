@@ -2754,6 +2754,11 @@ static void streamedDirectionChecks() {
     rig->view.refresh();
     rig->c.setSelection({rig->id.au});
     const auto region = [&] { return *rig->t().find(rig->id.au); };
+    rig->rightClick(rig->at(bar, 2));   // PARITY-16
+    rig->menu.done(TimelineCanvas::cmdLiveRepitch);
+    require(region().liveRepitch() && !region().warp.empty() && rig->controller.undo() && region().warp.empty(), "a streamed clip can use Live Re-Pitch");
+    require(!rig->c.detectChords({rig->id.au}) && rig->messages.back().contains("Nothing clear enough"), "a streamed clip is listened to for chords");
+    rig->c.setSelection({rig->id.au});
     require(rig->c.toggleReverseSelection() && region().reversed, "a streamed clip can be reversed");
     require(rig->c.toggleSourceLoopSelection() && region().loopSource && region().reversed, "...and looped as well");
     require(rig->controller.undo() && !region().loopSource && region().reversed && rig->controller.undo() && !region().reversed, "each is one Undo step");
