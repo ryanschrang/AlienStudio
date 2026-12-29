@@ -4,8 +4,9 @@
 // third of a second, mixed to mono at about 12 kHz, Hann-windowed) is measured at each semitone from E2 to B6; the
 // pitches that stand out (a local peak at least a sixth of the loudest) become short notes for that sixteenth, louder
 // ones heavier. Overtones add some false tones, which the chord scoring tolerates (chord tones count for a chord,
-// others against it). Message thread only; it allocates.
+// others against it). Audio that streams from disk is read a few seconds at a time. Message thread only; it allocates.
 #include "ChordDetect.h"
+#include "ClipMono.h"
 #include "SessionAudioClip.h"
 #include "Timeline.h"
 #include <cmath>
@@ -16,25 +17,38 @@ namespace alien::chord_detect {
 
 inline constexpr int audioLowest = 40, audioHighest = 95;   // E2 to B6
 inline constexpr double audioWindowSeconds = 0.34, audioQuietRms = 0.003;
+inline constexpr double audioMaxStreamedSeconds = 600.0;   // the most of a streamed clip one region reads: the user waits for it
 
-// The notes an unwarped, forward audio region plays, in song ticks, or nothing when it cannot be read (streamed
-// audio, a reversed or warped region, nothing heard).
+// The notes an unwarped, forward audio region plays, in song ticks, or nothing when it cannot be read (a file
+// that fails, a reversed or warped region, a streamed one that is too long, nothing heard).
 inline std::optional<std::vector<TimedNote>> audioRegionNotes(const timeline::Region& region, const SessionAudioClip& clip,
                                                                const timeline::Timeline& song) {
-    if (clip.streamed() || clip.frames < 1024 || !(clip.sampleRate > 0.0) || region.reversed || !region.warp.empty()) return std::nullopt;
+    if (clip.frames < 1024 || !(clip.sampleRate > 0.0) || region.reversed || !region.warp.empty()) return std::nullopt;
     const int factor = std::max(1, static_cast<int>(std::lround(clip.sampleRate / 12000.0)));
     const double rate = clip.sampleRate / factor;
-    std::vector<float> mono(clip.frames / static_cast<std::size_t>(factor));
-    for (std::size_t i = 0; i < mono.size(); ++i) {
-        float sum = 0.0f;
-        for (int k = 0; k < factor; ++k) {
-            const auto at = i * static_cast<std::size_t>(factor) + static_cast<std::size_t>(k);
-            sum += clip.channels == 2 ? 0.5f * (clip.sampleAt(0, at) + clip.sampleAt(1, at)) : clip.sampleAt(0, at);
-        }
-        mono[i] = sum / static_cast<float>(factor);
-    }
-    const auto length = std::min<std::size_t>(mono.size(), static_cast<std::size_t>(audioWindowSeconds * rate));
+    const auto total = static_cast<std::int64_t>(clip.frames / static_cast<std::size_t>(factor));
+    const auto length = std::min(static_cast<std::size_t>(total), static_cast<std::size_t>(audioWindowSeconds * rate));
     if (length < 256) return std::nullopt;
+    // The part of the clip held at the lower rate: `mono` starts at `base`, and moves on when a sixteenth needs more.
+    ClipMono source(clip);
+    if (!source.ok()) return std::nullopt;
+    const auto held = std::max(static_cast<std::int64_t>(length), static_cast<std::int64_t>(8.0 * rate));
+    std::int64_t base = 0;
+    std::vector<float> mono, raw;
+    const auto hold = [&](std::int64_t from, std::int64_t to) {
+        from = std::clamp<std::int64_t>(from, 0, total); to = std::clamp<std::int64_t>(to, from, total);
+        if (from >= base && to <= base + static_cast<std::int64_t>(mono.size())) return true;
+        const auto count = static_cast<std::size_t>(std::min(std::max(held, to - from), total - from));
+        raw.resize(count * static_cast<std::size_t>(factor));
+        if (!source.read(static_cast<std::size_t>(from) * static_cast<std::size_t>(factor), raw.data(), raw.size())) return false;
+        mono.resize(count); base = from;
+        for (std::size_t i = 0; i < count; ++i) {
+            float sum = 0.0f;
+            for (int k = 0; k < factor; ++k) sum += raw[i * static_cast<std::size_t>(factor) + static_cast<std::size_t>(k)];
+            mono[i] = sum / static_cast<float>(factor);
+        }
+        return true;
+    };
     std::vector<double> window(length);
     for (std::size_t n = 0; n < length; ++n) window[n] = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * static_cast<double>(n) / static_cast<double>(length - 1));
     constexpr int count = audioHighest - audioLowest + 1;
@@ -46,13 +60,15 @@ inline std::optional<std::vector<TimedNote>> audioRegionNotes(const timeline::Re
     std::vector<TimedNote> notes;
     const double sourceSeconds = static_cast<double>(clip.frames) / clip.sampleRate;
     const auto end = std::min(region.end(), song.length());
+    if (clip.streamed() && song.secondsBetween(static_cast<double>(region.start), static_cast<double>(end)) > audioMaxStreamedSeconds) return std::nullopt;
     for (std::int64_t tick = region.start; tick < end; tick += timeline::ticksPerStep) {
         double seconds = region.audioOffset + song.secondsBetween(static_cast<double>(region.start), static_cast<double>(tick));
         if (region.loopSource && sourceSeconds > 0.0) seconds = std::fmod(seconds, sourceSeconds);
         const auto centre = static_cast<std::int64_t>(seconds * rate);
         const auto first = centre - static_cast<std::int64_t>(length / 2);
-        if (centre < 0 || centre >= static_cast<std::int64_t>(mono.size())) continue;
-        const auto at = [&](std::int64_t i) { return i >= 0 && i < static_cast<std::int64_t>(mono.size()) ? static_cast<double>(mono[static_cast<std::size_t>(i)]) : 0.0; };
+        if (centre < 0 || centre >= total) continue;
+        if (!hold(first, first + static_cast<std::int64_t>(length))) return std::nullopt;
+        const auto at = [&](std::int64_t i) { return i >= 0 && i < total ? static_cast<double>(mono[static_cast<std::size_t>(i - base)]) : 0.0; };
         double energy = 0.0;
         for (std::size_t n = 0; n < length; ++n) { const double v = at(first + static_cast<std::int64_t>(n)); energy += v * v; }
         if (std::sqrt(energy / static_cast<double>(length)) < audioQuietRms) continue;

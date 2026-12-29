@@ -152,6 +152,23 @@ int main() {
         check(static_cast<double>(close) / static_cast<double>(compared) > 0.97, "the reversed streamed stretch matches the in-memory one");
     }
 
+    // An offline render reads as fast as it can: with a deterministic service the reading thread loads the window.
+    {
+        alien::StreamWindowService offline;
+        offline.setDeterministic();
+        const auto window = offline.open(file);
+        check(window != nullptr, "an offline window opens");
+        std::vector<float> l(256), r(256);
+        bool same = true;
+        for (std::int64_t at = 0; at + 256 <= file->frames; at += 256) {
+            window->read(at, 256, l.data(), r.data());
+            for (int i = 0; i < 256; ++i) same = same && l[static_cast<std::size_t>(i)] == file->sample(at + i);
+        }
+        check(same && window->missedReads() == 0 && !window->failed(), "an offline window has every frame, however fast it is read");
+        window->read(file->frames / 2, 256, l.data(), r.data());
+        check(l[7] == file->sample(file->frames / 2 + 7), "and follows a jump at once");
+    }
+
     // The flavours differ: a short click is spread wider by Texture than by Beats.
     {
         std::vector<float> clicks(static_cast<std::size_t>(4 * rate), 0.0f);

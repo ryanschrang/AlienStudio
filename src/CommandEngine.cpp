@@ -2043,7 +2043,8 @@ AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int sce
     if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
     if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
     const auto clip = d.clip(track, scene);
-    if (!clip.audio || clip.audio->streamed()) return refuse("Chords to MIDI needs the clip's audio decoded in memory.");
+    if (!clip.audio) return refuse("Chords to MIDI needs the clip's audio.");
+    if (!ClipMono(*clip.audio).ok()) return refuse("This clip's audio file could not be read.");
     for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
         const int s = (scene + n) % d.sceneCount();
         if (!d.cellClip(track, s)) out.scene = s;
@@ -2291,7 +2292,8 @@ ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scen
     if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
     if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
     const auto clip = d.clip(track, scene);
-    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio decoded in memory.");
+    if (!clip.audio || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio.");
+    if (!ClipMono(*clip.audio).ok()) return refuse("This clip's audio file could not be read.");
     if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate < tempodetect::minSeconds)
         return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
     out.tempo = clip_tempo::knownOrEstimate(*clip.audio);   // heard on import when it could be

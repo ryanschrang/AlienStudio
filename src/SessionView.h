@@ -515,7 +515,7 @@ public:
             menu.addItem(tempoFromClip, sourceClip.audio != nullptr && sourceClip.audio->detectedBpm > 0.0
                              ? "Set the project tempo from this clip (heard " + juce::String(sourceClip.audio->detectedBpm, 1) + " BPM)"
                              : juce::String("Set the project tempo from this clip (detect)"),
-                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+                         canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())   // PARITY-29: audio → Groove Pool
             menu.addItem(extractAudioGroove, "Extract groove from audio to Groove Pool",
                          canEdit && sourceClip.audio != nullptr && onAddGrooveToPool != nullptr);

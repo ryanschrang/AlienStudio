@@ -57,5 +57,40 @@ static void plugStudioViewChecks() {
     require(row != nullptr && row->keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)), "a block takes the Delete key");
     juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
     require(names().size() == count - 1, "and goes from the canvas");
+    // Manage: rename and delete saved devices.
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-plug-studio-manage-test");
+    folder.deleteRecursively();
+    alien::PlugStudioView studio([](const alien::user_device::Device&) { return juce::String(); }, [folder] { return folder; });
+    juce::StringArray items; std::function<void(int)> choose; juce::String prompted;
+    std::function<void(const juce::PopupMenu&, const juce::String&)> list = [&](const juce::PopupMenu& menu, const juce::String& path) {
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+            const auto& item = it.getItem();
+            if (item.subMenu != nullptr) list(*item.subMenu, path + item.text + "/");
+            else items.add(juce::String(item.itemID) + ":" + path + item.text);
+        }
+    };
+    studio.menuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) { items.clear(); list(menu, {}); choose = std::move(done); };
+    studio.textPrompt = [&](const juce::String&, const juce::String& initial, std::function<void(const juce::String&)> accept) { prompted = initial; accept("Bright"); };
+    studio.discardFile = [](const juce::File& file) { return file.deleteFile(); };
+    const auto press = [&](const juce::String& text) {
+        juce::TextButton* found = nullptr;
+        each(studio, [&](juce::Component& c) { if (auto* b = dynamic_cast<juce::TextButton*>(&c); b && b->getButtonText() == text) found = b; });
+        require(found != nullptr, "the Plug Studio window has the button");
+        require(found->getRight() <= studio.getWidth() && found->getWidth() > 0, "inside the window");
+        found->onClick();
+    };
+    press("Manage...");
+    require(items.size() == 1 && items[0].contains("No saved devices yet"), "with nothing saved, Manage says so");
+    studio.dropped("tool:0", 0); studio.studio().setName("Warm"); press("Save");
+    press("Manage...");
+    require(items.size() == 2 && items[0] == "1:Warm/Rename..." && items[1].startsWith("2:Warm/Delete/Move \"Warm\" to the "), "each device has Rename, and Delete behind a second step");
+    choose(0); choose(99);
+    require(folder.getChildFile("Warm.aliendevice").existsAsFile(), "closing the menu changes nothing");
+    choose(1);
+    require(prompted == "Warm" && folder.getChildFile("Bright.aliendevice").existsAsFile() && !folder.getChildFile("Warm.aliendevice").existsAsFile()
+            && studio.studio().device().name == "Bright", "Rename asks for the name and renames the file and the open device");
+    press("Manage..."); choose(2);
+    require(alien::plug_studio::Model::library(folder).isEmpty() && studio.studio().blockCount() == 1, "Delete takes the file away and leaves the canvas");
+    folder.deleteRecursively();
     std::cout << "PASS: Plug Studio drags, deletes and auditions\n";
 }
