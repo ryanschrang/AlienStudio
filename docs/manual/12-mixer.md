@@ -116,7 +116,7 @@ Alien Studio includes the following stock effects. Each effect has a full editor
 | Equalisation and filters | **Alien EQ** (four bands with shelves and bells), **Alien Filter** (low-pass, high-pass, band-pass and notch, 12 or 24 dB/oct), **Alien Auto Filter** (filter with an LFO), **Alien Vocoder** (shapes one sound with another, see below) |
 | Dynamics | **Alien Compressor**, **Alien Multiband Compressor** (three bands), **Alien Gate** (can be keyed from another track), **Alien Limiter** (look-ahead peak limiter), **Alien Transient Shaper**, **Alien De-Esser**, **Alien Soft Clipper**, **Alien Drum Bus** (drive, compression, transients and low-end boost in one effect), **Alien Denoise** (learns a steady noise and takes it out, see below) |
 | Distortion and character | **Alien Saturator** (soft, warm or hard), **Alien Overdrive**, **Alien Cabinet/Amp**, **Alien Bit Crusher**, **Alien Vinyl** (wow, flutter and crackle) |
-| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below) |
+| Space and time | **Alien Reverb**, **Alien Convolution Reverb**, **Alien Delay** (tempo sync and ping-pong), **Alien Echo** (filtered, modulated repeats with stereo spread), **Alien Grain Delay**, **Alien Beat Repeat**, **Alien Looper** (four loops, see below), **Alien Ley Lines** (strings tuned to the project scale, see below) |
 | Modulation | **Alien Chorus**, **Alien Phaser**, **Alien Flanger**, **Alien Auto Pan**, **Alien Ring Modulator**, **Alien Frequency Shifter** (moves every frequency by the same number of hertz) |
 | Pitch and stereo | **Alien Pitch Correct** (pulls a monophonic voice to a key and scale), **Alien Stereo Imager**, **Alien Utility** (gain, balance, width, mono and polarity) |
 | Hardware | **External Audio Effect** (sends the chain to outboard gear and returns it with delay compensation), **External Instrument** (plays a hardware synth through MIDI and returns its audio) |
@@ -128,6 +128,12 @@ A vocoder gives one sound (the carrier) the changing tone of another (the modula
 1. Add the **Alien Vocoder** to the track that plays the carrier, such as a sustained synth chord.
 2. In the **Plugins** workspace, set the effect's sidechain input to the track that carries the voice.
 3. Play both tracks. **Bands** sets how much detail of the voice comes through. **Formant** moves its tone colour up or down.
+
+### Using Alien Ley Lines
+
+**Alien Ley Lines** puts up to 24 tuned strings behind a track. Drums, noise, a voice or a dull chord ring them, always in the project scale. Set a scale for the project first; without one, the strings are tuned to every semitone.
+
+**Ring** sets how long the strings sound, **Brightness** their tone, **Low note** and **Span** the range they cover. **Tuning** chooses the project scale, only the root in octaves, or root and fifths. **Drift** detunes the strings slowly and **Width** spreads them left and right. The effect adds no delay to the dry sound.
 
 ### Using Alien Denoise
 
