@@ -1322,7 +1322,38 @@ static void operatorFmTests() {
 }
 } // namespace
 
+// T1-04 D41: the Channel Rack reuses a voice's synth with allSoundOff() alone, so nothing an earlier note left
+// behind (voices, chorus memory, key pressure, controllers) may be heard in the next one.
+static void reusedSynthSoundsLikeANewOne() {
+    using namespace alien;
+    auto patch = presets[0];
+    patch.fxChorus = 0.8; patch.fxChorusRate = 1.5;
+    const auto render = [&](SynthEngine& synth, int channel) {
+        synth.setPatch(patch);
+        synth.noteOn(60, 1.0f, channel);
+        std::vector<float> out(4096);
+        for (auto& v : out) v = synth.nextSample();
+        return out;
+    };
+    for (const int channel : {0, SynthEngine::expressionChannel}) {
+        SynthEngine fresh; fresh.prepare(48000);
+        SynthEngine used; used.prepare(48000);
+        used.setPatch(patch);
+        for (int note = 40; note < 60; ++note) used.noteOn(note, 1.0f, channel);   // more notes than voices
+        used.setKeyPressure(channel, 60, 127); used.setPitchWheel(channel, 12000); used.setVolume(channel, 30);
+        used.setSustain(channel, 127); used.noteOff(59, channel);
+        for (int i = 0; i < 5000; ++i) used.nextSample();
+        used.allSoundOff();
+        require(used.activeVoices() == 0 && used.silent(), "a reset synth is silent");
+        require(render(used, channel) == render(fresh, channel), "a reused synth plays a note exactly as a new one does");
+        // And again: the second reset has only the second note to undo.
+        used.allSoundOff(); fresh.prepare(48000);
+        require(render(used, channel) == render(fresh, channel), "and so does the reuse after that");
+    }
+}
+
 int main() {
+    reusedSynthSoundsLikeANewOne();
     operatorFmTests();
     using namespace alien;
     controllerSmoothingTests();
