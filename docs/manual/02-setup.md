@@ -47,6 +47,8 @@ If the device stops working, reconnect it and select it again in **Audio setting
 
 ### ASIO drivers
 
+![ASIO Compatible logo](../../assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png)
+
 On Windows, you can use an audio interface through its ASIO® driver. Install the driver from the maker of the interface, then choose the driver type **ASIO** in **Audio settings**. Some drivers set the buffer size only in their own control panel, and some let only one program use the device at a time.
 
 If an ASIO device cannot be opened when Alien Studio starts, the app tries the Windows audio devices. Its own search for a replacement never picks another ASIO driver.

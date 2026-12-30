@@ -1003,15 +1003,22 @@ private:
                 case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
                 case Menu::djModule:openDjModule();break;
-                case Menu::about:
-                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
-                        "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
-                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects."
+                case Menu::about: {
+                    const juce::String about = juce::String("Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
+                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.")
                        #if JUCE_ASIO
                         + juce::String(juce::CharPointer_UTF8("\n\nASIO\xc2\xae support, used under the GNU GPL version 3.\n"
                             "ASIO is a registered trademark of Steinberg Media Technologies GmbH."))
                        #endif
-                        ,"OK",this);break;
+                        ;
+                   #if JUCE_ASIO
+                    constexpr bool asio = true;
+                   #else
+                    constexpr bool asio = false;
+                   #endif
+                    (new alien::branding::AboutBox(about, this, asio))->enterModalState(true, nullptr, true);
+                    break;
+                }
                 default:break;
             }
             applicationToolbar.refreshState();
@@ -3084,7 +3091,13 @@ private:
                 addAndMakeVisible(layout);
                 addAndMakeVisible(status);
                 addAndMakeVisible(selector);
+               #if JUCE_ASIO
+                // ASIO is chosen by hand here, so this dialog carries the logo.
+                addAndMakeVisible(asioLogo);
+                setSize(560, 480 + alien::branding::AsioLogo::height);
+               #else
                 setSize(560, 480);
+               #endif
             }
             void resized() override {
                 auto area = getLocalBounds().reduced(12);
@@ -3092,6 +3105,10 @@ private:
                 row.removeFromLeft(110);
                 layout.setBounds(row.removeFromLeft(160));
                 status.setBounds(area.removeFromTop(36).reduced(0, 4));
+               #if JUCE_ASIO
+                auto logoRow = area.removeFromBottom(alien::branding::AsioLogo::height);
+                asioLogo.setBounds(logoRow.removeFromRight(alien::branding::AsioLogo::width));
+               #endif
                 selector.setBounds(area);
             }
             juce::AudioDeviceManager& audio;
@@ -3099,6 +3116,9 @@ private:
             juce::Label layoutLabel, status;
             juce::ComboBox layout;
             juce::AudioDeviceSelectorComponent selector;
+           #if JUCE_ASIO
+            alien::branding::AsioLogo asioLogo;
+           #endif
         };
         auto* panel = new Panel(audio, engine);
         juce::DialogWindow::LaunchOptions options; options.content.setOwned(panel);

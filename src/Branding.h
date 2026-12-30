@@ -36,6 +36,35 @@ inline void drawArtwork(juce::Graphics& g, juce::Rectangle<float> area) {
         g.drawImage(image, area, juce::RectanglePlacement::centred);
 }
 
+// Steinberg's ASIO Compatible logo, unaltered, as its usage guidelines require wherever the app offers ASIO.
+// It is Steinberg's trademark artwork, not under the GPL (THIRD_PARTY_NOTICES.md).
+inline juce::Image asioCompatibleLogo() {
+    return juce::ImageCache::getFromMemory(BrandingData::ASIOcompatiblelogoSteinbergTMBW_png,
+                                           BrandingData::ASIOcompatiblelogoSteinbergTMBW_pngSize);
+}
+
+class AsioLogo final : public juce::ImageComponent {
+public:
+    static constexpr int width = 128, height = 120;   // the artwork's 474 x 443 shape
+    AsioLogo() {
+        setImage(asioCompatibleLogo(), juce::RectanglePlacement::centred);
+        setTitle("ASIO Compatible");
+        setSize(width, height);
+    }
+};
+
+class AboutBox final : public juce::AlertWindow {
+public:
+    AboutBox(const juce::String& message, juce::Component* owner, bool withAsioLogo)
+        : juce::AlertWindow("About Alien Studio", message, juce::MessageBoxIconType::InfoIcon, owner) {
+        if (withAsioLogo) addCustomComponent(&logo);
+        addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey), juce::KeyPress(juce::KeyPress::escapeKey));
+    }
+
+private:
+    AsioLogo logo;
+};
+
 // Top-bar logo.
 class LogoMark final : public juce::Component {
 public:

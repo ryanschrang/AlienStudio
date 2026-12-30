@@ -41,6 +41,10 @@ The Script Console's JavaScript engine is QuickJS, compiled from the copy inside
 
 ## Steinberg ASIO SDK (Windows)
 
+The ASIO Compatible logo (`assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png`) is Steinberg's trademark
+artwork from the ASIO SDK 2.3.5, used unaltered under the Steinberg ASIO Usage Guidelines. The GNU GPL does not
+cover it, and copies of this project may use it only as those guidelines allow.
+
 Windows builds include ASIO support, built from the ASIO SDK 2.3 headers by Steinberg
 Media Technologies GmbH that JUCE contains. The SDK is used under its GNU GPL version 3
 option (<https://github.com/audiosdk/asio>). Use of the ASIO name and logo follows
