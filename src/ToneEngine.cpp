@@ -49,6 +49,18 @@ ToneEngine::ToneEngine() {
     for (auto& voice : trackSynths) voice.setTuning(&tuning);
     rackPlayer.setTuning(&tuning);
     arrangementMailbox.beforePublish = [this](const alien::ArrangementPlayback& snapshot) { reserveLiveStretch(snapshot); };
+    timelineSeek.prepare = [this](std::int64_t tick) {
+        askedForTick = tick;
+        for (const auto& open : openWindows)
+            if (const auto window = open.window.lock()) holdAt(*window, open, alien::StreamWindow::Held::askedFor, tick);
+    };
+}
+
+// Message thread. Keeps what a region plays at `tick`, or at its start when that is later, loaded in its window.
+void ToneEngine::holdAt(alien::StreamWindow& window, const OpenWindow& open, alien::StreamWindow::Held which, std::int64_t tick) {
+    if (tick >= open.placed.end()) return;
+    const auto at = std::max<std::int64_t>(tick, open.placed.start);
+    window.hold(which, alien::liveWindowFrame(open.clip, open.placed, static_cast<double>(at)), open.placed.reversed);
 }
 
 // Message thread. A stretcher for each track row that has a Live Stretch region in the snapshot, and one for its crossfade tail.
@@ -88,7 +100,13 @@ void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) 
             }
         }
         for (const auto& [id, window] : snapshot.streamWindows)
-            if (id == region.id) nowOpen.push_back({id, content.audio->streamSource, window});
+            if (id == region.id) {
+                nowOpen.push_back({id, content.audio->streamSource, window, region, *content.audio});
+                // PARITY-16: where Play or the last jump goes, and where the loop wraps to, are loaded before they are needed.
+                holdAt(*window, nowOpen.back(), alien::StreamWindow::Held::askedFor, askedForTick);
+                if (snapshot.timeline.loopEnabled && region.start < snapshot.timeline.loopEnd)
+                    holdAt(*window, nowOpen.back(), alien::StreamWindow::Held::loopStart, snapshot.timeline.loopStart);
+            }
     }
     openWindows = std::move(nowOpen);
 }
@@ -2409,7 +2427,7 @@ void ToneEngine::consumeExternalSync(double nowMs) noexcept {
             if (command.action == alien::SyncAction::stop) {
                 if (playing.load(std::memory_order_relaxed)) {
                     const auto tick = static_cast<std::int64_t>(std::llround(timelineTick));
-                    timelineSeek.store(tick, std::memory_order_relaxed);
+                    timelineSeek.storeFromAudio(tick);
                     timecodePosition.store(tick, std::memory_order_relaxed);
                 }
                 playing.store(false, std::memory_order_relaxed);
@@ -2428,7 +2446,7 @@ void ToneEngine::consumeExternalSync(double nowMs) noexcept {
             // Hard seeks release notes. Let the Song clock run between timecode packets and correct only real drift.
             if (!run || !playing.load(std::memory_order_relaxed)
                 || std::abs(tempo.secondsBetween(timelineTick, target)) > 0.075)
-                timelineSeek.store(tick, std::memory_order_relaxed);
+                timelineSeek.storeFromAudio(tick);
             timecodePosition.store(tick, std::memory_order_relaxed);
             playing.store(run, std::memory_order_relaxed);
             continue;
@@ -2441,7 +2459,7 @@ void ToneEngine::consumeExternalSync(double nowMs) noexcept {
         case alien::SyncAction::setTimecode: break;
         case alien::SyncAction::setPosition:
         case alien::SyncAction::setBeatPhase:
-            if (patternMode.load(std::memory_order_relaxed) == 2) timelineSeek.store(static_cast<std::int64_t>(std::llround(command.position * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
+            if (patternMode.load(std::memory_order_relaxed) == 2) timelineSeek.storeFromAudio(static_cast<std::int64_t>(std::llround(command.position * alien::timeline::ticksPerBeat)));
             else transportBeat = command.position;
             break;
         }
