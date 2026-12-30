@@ -1882,14 +1882,21 @@ void routeAudioLoopRecording(ProjectController& controller) {
 }
 
 void routeDrumPadEdits(ProjectController& controller) {
-    controller.drumPadCommands = [&controller](const drum_pad::Edit& e, const juce::String& undoLabel) {
-        const Command command = e.kind == drum_pad::Kind::clear ? Command{ClearDrumPad{e.track, e.pad}}
+    const auto commandFor = [](const drum_pad::Edit& e) {
+        return e.kind == drum_pad::Kind::clear ? Command{ClearDrumPad{e.track, e.pad}}
             : e.kind == drum_pad::Kind::range ? Command{SetDrumPadSlice{e.track, e.pad, e.range.start, e.range.end}}
             : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
             : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
             : e.kind == drum_pad::Kind::sound ? Command{soundCommand(e.track, e.pad, e.sound)}
                                              : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
-        return CommandEngine(controller).batch({command}, undoLabel).error;
+    };
+    controller.drumPadCommands = [&controller, commandFor](const drum_pad::Edit& e, const juce::String& undoLabel) {
+        return CommandEngine(controller).batch({commandFor(e)}, undoLabel).error;
+    };
+    controller.drumKitCommands = [&controller, commandFor](const std::vector<drum_pad::Edit>& edits, const juce::String& undoLabel) {
+        std::vector<Command> commands;
+        for (const auto& e : edits) commands.push_back(commandFor(e));
+        return CommandEngine(controller).batch(commands, undoLabel).error;
     };
 }
 

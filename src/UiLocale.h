@@ -748,6 +748,8 @@ enum class Id {
     synNameFM6TowerBell, synNameFM6SlapBass, synNameFM6DrawbarOrgan, synNameFM4Brass, mfxNameMajorTriad,
     mfxNameMinor7thStabs, mfxNameOctaveDoubler, mfxNameUpArpeggio116, mfxNameChordArpeggio2Octaves,
     mfxNameKeepInCMinor, mfxNameStaccato, mfxNameLooseAndHuman,
+    drumKitButton, drumKitButtonTip, drumKitAcoustic, drumKitEdm, drumKitTrap, drumKitPopHouse, drumKitPercussion,
+    drumKitMissing, drumKitFailed, drumKitLoaded,
     count
 };
 
@@ -1667,6 +1669,16 @@ inline constexpr Wording wordings[] = {
     {Id::mfxNameKeepInCMinor, "Keep in C minor", "Mantener en Do menor"},
     {Id::mfxNameStaccato, "Staccato", "Staccato"},
     {Id::mfxNameLooseAndHuman, "Loose and human", "Suelto y humano"},
+    {Id::drumKitButton, "Load kit...", "Cargar kit..."},
+    {Id::drumKitButtonTip, "Put a Starter Pack drum kit on pads 1 to 16 of this track. Undo restores the pads.", "Pone un kit de batería del Starter Pack en los pads 1 a 16 de esta pista. Deshacer restaura los pads."},
+    {Id::drumKitAcoustic, "Acoustic (kick, snare, hats, toms, cymbals)", "Acústico (bombo, caja, hi-hats, toms, platos)"},
+    {Id::drumKitEdm, "EDM (big kick, snare, hats, clap, shaker, crash)", "EDM (bombo grande, caja, hi-hats, palmada, shaker, crash)"},
+    {Id::drumKitTrap, "Trap (kick, snare, hat, 808, snap)", "Trap (bombo, caja, hi-hat, 808, chasquido)"},
+    {Id::drumKitPopHouse, "Pop and house (two kicks, snare, hats, clap)", "Pop y house (dos bombos, caja, hi-hats, palmada)"},
+    {Id::drumKitPercussion, "Percussion (congas, bongos, agogos, shakers)", "Percusión (congas, bongós, agogós, shakers)"},
+    {Id::drumKitMissing, "Starter Pack not found next to Alien Studio. The pads are unchanged.", "No se encontró el Starter Pack junto a Alien Studio. Los pads no cambian."},
+    {Id::drumKitFailed, "Could not load the drum kit. The pads are unchanged.", "No se pudo cargar el kit de batería. Los pads no cambian."},
+    {Id::drumKitLoaded, "Drum kit loaded on pads 1 to 16. Undo restores the pads.", "Kit de batería cargado en los pads 1 a 16. Deshacer restaura los pads."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

@@ -2145,6 +2145,7 @@ static void transientHistoryTests() {
 #include "HistoryChecks.h"
 #include "FileNamingChecks.h"
 #include "DrumTransientControllerTests.h"
+#include "DrumKitTests.h"
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
 #include "BassLineEditorTests.h"
@@ -2189,6 +2190,7 @@ int main() {
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();
+    drumKitTests();
     projectScaleTests();
     audioImportPlanChecks();
     transientHistoryTests();
