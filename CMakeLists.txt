@@ -204,7 +204,9 @@ if(WIN32)
     # MIDI-10: WindowsUmpInputBackend probes Windows MIDI Services via COM.
     target_link_libraries(AlienStudio PRIVATE ole32)
     if(ALIEN_WINDOWS_MIDI_SERVICES)
+        file(TO_CMAKE_PATH "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}" ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE)
         set(JUCE_WINDOWS_MIDI_SERVICES_PACKAGE_LOCATION "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}")
+        list(APPEND CMAKE_MODULE_PATH "${juce_SOURCE_DIR}/extras/Build/CMake")   # JUCE's Find modules
         # JUCE looks for CppWinRT as a NuGet package. The Windows SDK already has the same tool, so use that one.
         if(NOT JUCE_CPPWINRT_PACKAGE_LOCATION)
             set(ALIEN_SDK_CPPWINRT "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64/cppwinrt.exe")
