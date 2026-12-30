@@ -6,6 +6,7 @@
 namespace sessionplayertests {
 
 static void drumsOnAChosenTrack();
+static void partsOnAKitTrack();
 static void project() {
     ToneEngine engine;
     ProjectController c(engine);
@@ -44,6 +45,7 @@ static void project() {
     for (int style = 0; style < 6; ++style)
         for (const auto player : {sp::Player::bass, sp::Player::keys}) require(sp::soundPreset(player, static_cast<sp::Style>(style)) >= 0, "every sound exists");
     drumsOnAChosenTrack();
+    partsOnAKitTrack();
 }
 
 static void window() {
@@ -141,6 +143,42 @@ static void drumsOnAChosenTrack() {
     require(sp::place(c, 0, 4 * bar, keys, first, {}, false, placed).isEmpty(), "keys on the first track");
     require(sp::place(c, 0, 4 * bar, {}, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 1,
             "a drum take in place of the only clips of a synth track turns it into a kit");
+}
+
+// A bassist or keys player on a drum kit track would hit its pads, so an empty one takes the part's synth sound and one
+// with other clips is left alone.
+static void partsOnAKitTrack() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    const auto& d = c.document();
+    const auto first = d.trackId(TrackRole::session, 0);
+    require(commands.batch({command::SetTrackSound{0, 0, true}, command::AddSongChord{0, 8 * bar, 9, ChordType::minor}}, "Kit and chords").ok, "an empty kit track");
+    for (const auto player : {sp::Player::bass, sp::Player::keys}) {
+        sp::Settings s;
+        s.player = player;
+        sp::Placed placed;
+        require(sp::place(c, 0, 4 * bar, s, first, {}, false, placed).isEmpty() && d.tracks[0].settings.instrument == 0
+                    && d.tracks[0].settings.preset == sp::soundPreset(player, s.style), "an empty kit track takes the part's synth sound");
+        c.undo();
+        require(d.tracks[0].settings.instrument == 1 && d.timeline.regions.empty(), "one Undo step gives the track its kit back");
+    }
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, false, placed).isEmpty(), "a drum take on the kit");
+    sp::Settings bass;
+    bass.player = sp::Player::bass;
+    sp::Placed other;
+    require(sp::place(c, 4 * bar, 8 * bar, bass, first, {}, false, other).contains("drum kit") && d.tracks[0].settings.instrument == 1
+                && d.timeline.regions.size() == 1, "a bass part is not written on the pads of a kit track with other clips");
+    require(sp::place(c, 0, 4 * bar, bass, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 0,
+            "a bass take in place of the only clips of a kit track turns it into a synth track");
+    c.undo();
+    c.undo();
+    alien::Patch patch = alien::presets[3];
+    patch.cutoff = 2345;
+    require(commands.batch({command::SetTrackUserPatch{0, 3, patch}, command::SetTrackSound{0, 0, true}}, "Own patch under a kit").ok, "a kit over the person's own patch");
+    require(sp::place(c, 0, 4 * bar, bass, first, {}, false, placed).contains("own synth patch") && d.tracks[0].settings.instrument == 1
+                && d.tracks[0].settings.usesCustomPatch && d.timeline.regions.empty(), "the person's own patch is not thrown away");
 }
 
 // Following a track in a real project.
