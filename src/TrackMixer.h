@@ -369,7 +369,7 @@ class SendRamp {
 public:
     void prepare(double sampleRate) noexcept {
         coefficient = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate * 0.005)));
-        level = target;
+        level = target = 0.0f;   // as new: a send left from earlier playback must not skip the fade-in
     }
     void setTarget(float value) noexcept { target = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f; }
     float next() noexcept {
