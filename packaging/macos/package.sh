@@ -10,7 +10,7 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 test -d "$app/Contents/Resources/Starter Pack"
 test -d "$app/Contents/Resources/Documentation"
 for binary in "Alien Studio" AlienPluginWorker; do
-    lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+    lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
 done
 # Local release builds can use an installed Developer ID and notarytool profile.
 identity=${MAC_SIGN_IDENTITY:--}

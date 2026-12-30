@@ -116,6 +116,9 @@ jobs:
         run: |
           c++ -std=c++20 -Isrc tests/EditorNumberTests.cpp -o "$RUNNER_TEMP/editor-numbers"
           "$RUNNER_TEMP/editor-numbers"
+      - name: Test universal DMG packaging on a small bundle
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/smoke-test.sh
       - name: Configure Release
         run: |
           args=()
