@@ -69,11 +69,16 @@ endif()
 # CommandEngine.h): together they are the largest compile in the project, so they are compiled once and split up.
 set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
-juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
+juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Alien Studio uses audio input to record and monitor tracks.")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp src/ScriptHost.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/VideoMedia.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
 # A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_JACK=1)
+endif()
 if(APPLE)
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
 endif()
@@ -106,8 +111,12 @@ endif()
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
 set(ALIEN_STARTER_PACK "${CMAKE_CURRENT_SOURCE_DIR}/content/Starter Pack")
+set(ALIEN_DATA_DIR "$<TARGET_FILE_DIR:AlienStudio>")
+if(APPLE)
+    set(ALIEN_DATA_DIR "$<TARGET_BUNDLE_CONTENT_DIR:AlienStudio>/Resources")
+endif()
 add_custom_command(TARGET AlienStudio POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ALIEN_STARTER_PACK}" "$<TARGET_FILE_DIR:AlienStudio>/Starter Pack"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ALIEN_STARTER_PACK}" "${ALIEN_DATA_DIR}/Starter Pack"
     VERBATIM)
 
 # Help > User manual and Help > What's New open these PDFs from a Documentation folder next to the executable
@@ -124,8 +133,8 @@ foreach(entry IN LISTS ALIEN_HELP_DOCUMENTS)
     set(source_file "${CMAKE_CURRENT_SOURCE_DIR}/docs/${source_name}")
     if(EXISTS "${source_file}")
         add_custom_command(TARGET AlienStudio POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:AlienStudio>/Documentation"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source_file}" "$<TARGET_FILE_DIR:AlienStudio>/Documentation/${installed_name}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ALIEN_DATA_DIR}/Documentation"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source_file}" "${ALIEN_DATA_DIR}/Documentation/${installed_name}"
             VERBATIM)
     else()
         message(STATUS "Help document docs/${source_name} not found; Help will open it on GitHub")
