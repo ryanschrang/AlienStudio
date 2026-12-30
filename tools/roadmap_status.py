@@ -255,9 +255,11 @@ def audit_gaps(text):
     for t in tables(text):
         if t["header"][:2] != ["#", "Gap"]:
             continue
+        status = col(t, "status")
         for r in t["rows"]:
             if re.fullmatch(r"[A-C]\d+", r[0]):
-                gaps.append({"id": r[0], "gap": r[1].replace("`", "")})
+                gaps.append({"id": r[0], "gap": r[1].replace("`", ""),
+                             "status": r[status].replace("`", "") if 0 <= status < len(r) else "no status recorded"})
     return gaps
 
 
@@ -405,11 +407,11 @@ def to_markdown(d):
     add("")
     add("## Competitive audit gaps (2026-12-06)")
     add("")
-    add("Gap ids from COMPETITIVE_AUDIT.md, listed so nothing in the audit is lost. Its tables do not carry a status; "
-        "see the P0 and parity sections above for what has been started.")
+    add("Gap ids from COMPETITIVE_AUDIT.md, listed so nothing in the audit is lost. Each shows the audit's Status column, "
+        "then the gap as it was found on 2026-12-06.")
     add("")
     for g in d["gaps"]:
-        add(f"- **{g['id']}** {g['gap']}")
+        add(f"- **{g['id']}** {md_cell(g['status'])}. Gap as found: {g['gap']}")
     add("")
     return "\n".join(o)
 
@@ -468,7 +470,7 @@ def to_html(d):
     ai = "".join(f"<tr><td>{escape(g['name'])}</td><td>{escape(g['want'])}</td><td>{escape(g['have'])}</td></tr>" for g in d["ai"]["groups"])
     merged = "".join(f"<li>#{p['number']} <span class='own'>{p['date']}</span> {escape(p['title'])}</li>" for p in d["merged"])
     opened = "".join(f"<li>#{p['number']} {escape(p['title'])}</li>" for p in d["open"])
-    gaps = "".join(f"<li><b>{escape(g['id'])}</b> {escape(g['gap'])}</li>" for g in d["gaps"])
+    gaps = "".join(f"<li><b>{escape(g['id'])}</b> {escape(g['status'])}. Gap as found: {escape(g['gap'])}</li>" for g in d["gaps"])
     checklist = "".join(f"<tr data-t='{escape((r['id'] + ' ' + r['cap']).lower())}'><td>{escape(r['id'])}</td><td>{escape(r['cap'])}</td>"
                         f"<td>{pill(r['state'])}{' <span class=own>owner check waiting</span>' if r['owner'] else ''}</td></tr>"
                         for r in d["checklist"])
@@ -486,7 +488,7 @@ a listening or hardware check waiting on you is shown separately and never count
 <section id="parity"><h2>FL Studio / Ableton parity backlog</h2><p class="sub">From FL_ABLETON_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
 <section id="merged"><h2>Recently merged</h2><p class="sub">The 40 most recent merged pull requests, so finished work shows even when a doc row has not caught up.</p><ul>{merged}</ul><h2>Open pull requests</h2><ul>{opened}</ul></section>
 <section id="ai"><h2>AI assistant (AI-01, not scheduled)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. The assistant is not built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
-<section id="gaps"><h2>Competitive audit gaps</h2><p class="sub">From COMPETITIVE_AUDIT.md (2026-12-06). The audit's tables carry no status; see the sections above for what has been started.</p><ul>{gaps}</ul></section>
+<section id="gaps"><h2>Competitive audit gaps</h2><p class="sub">From COMPETITIVE_AUDIT.md (2026-12-06). Each shows the audit's Status column, then the gap as it was found on that date.</p><ul>{gaps}</ul></section>
 <section id="checklist"><h2>Feature checklist</h2><input id="q" placeholder="Filter by ID or name" oninput="for(const r of document.querySelectorAll('#cl tr'))r.hidden=!r.dataset.t.includes(this.value.toLowerCase())"><div class="scroll"><table><thead><tr><th>ID</th><th>Capability</th><th>State</th></tr></thead><tbody id="cl">{checklist}</tbody></table></div></section>
 <footer>Regenerate with <code>python tools/roadmap_status.py</code>. Reads ROADMAP.md, FEATURE_CHECKLIST.md, FL_ABLETON_PARITY_AUDIT.md, COMPETITIVE_AUDIT.md, P0_IMPLEMENTATION_SPEC.md and docs/changes.</footer>
 </body></html>

@@ -1067,7 +1067,8 @@ drag it to move, double-click to rename; the right-click menu changes its colour
 can be 128 markers.
 
 **Export WAV** (button at the top right) renders the whole song, or only the loop range, to a
-stereo 48 kHz/24-bit WAV, including the Channel Rack patterns.
+stereo file in the format, bit depth and sample rate chosen in **Export song** (48 kHz/24-bit WAV
+unless you change them), including the Channel Rack patterns.
 
 **Limits (honest list).**
 - Audio plays at its original speed unless you warp it (see **Song warp markers** above).
@@ -1235,7 +1236,8 @@ In Piano Roll, choose **Chord progression** in the processing tools list and cli
 
 In **Song > Export WAV**, choose **Track and return stems** for the whole song
 or loop range, then choose a parent folder. Export creates a new numbered folder
-with 48 kHz / 24-bit stereo files: one per Session track, Return A–D, and Channel
+with 24-bit stereo WAV files at the sample rate last chosen in **Export song** (48 kHz
+if you have not chosen one): one per Session track, Return A–D, and Channel
 Rack channels routed directly to master. Track stems include track FX, faders,
 pan and volume/pan automation. Returns are separate, so shared effects are not
 duplicated into each track. Project mute/solo states apply. Each group bus is
@@ -1282,8 +1284,9 @@ This does not automate return faders, pre/post switches or plugin parameters.
 ### Freeze and unfreeze Session tracks
 
 Right-click a Session track header in **Song** and choose **Freeze track (render
-audio)**. Freeze renders its arranged clips and track effects into a 48 kHz,
-32-bit floating-point cache, before fader, pan, sends and volume/pan automation.
+audio)**. Freeze renders its arranged clips and track effects into a 32-bit
+floating-point cache at the sample rate last chosen in **Export song** (48 kHz if you
+have not chosen one), before fader, pan, sends and volume/pan automation.
 These mixer controls and shared return effects remain live. Original instrument
 and effect instances unload while frozen; saved plugin settings and source clips
 are retained. Choose **Unfreeze track** to restore them. Both actions undo/redo.
