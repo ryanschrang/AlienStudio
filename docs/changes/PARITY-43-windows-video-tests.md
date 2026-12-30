@@ -1,0 +1,2 @@
+checklist-id: PARITY-43
+checklist: VideoMediaTests (Windows) runs the real Media Foundation code on a small H.264 file it makes itself: frames decode the right way up and at the right times, a preview is scaled down, and export puts the mix on the video as AAC with the pictures copied. Camera and phone files (portrait, variable frame rate, H.265), the preview window and A/V sync by eye and ear are unchecked.

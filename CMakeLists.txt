@@ -235,6 +235,13 @@ if(BUILD_TESTING)
     target_link_libraries(VideoDecoderTests PRIVATE Threads::Threads)
     add_test(NAME VideoDecoderTests COMMAND VideoDecoderTests)
 
+    if(WIN32)
+        add_executable(VideoMediaTests tests/VideoMediaTests.cpp src/VideoMedia.cpp)
+        target_include_directories(VideoMediaTests PRIVATE src)
+        add_test(NAME VideoMediaTests COMMAND VideoMediaTests)
+        set_tests_properties(VideoMediaTests PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
     add_test(NAME SynthEngineTests COMMAND SynthEngineTests)
