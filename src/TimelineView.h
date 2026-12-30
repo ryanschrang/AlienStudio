@@ -2589,7 +2589,7 @@ public:
                 item(cmdQuickSliceBase);   // T2-01: two or more selected audio clips become one multisample
                 for (const int id : {cmdClipPitch, cmdStretch, cmdStretchHalf, cmdWarp}) item(id);
                 juce::PopupMenu warpMode;
-                for (const int id : {cmdCachedWarp, cmdLiveRepitch, cmdLiveStretch, cmdLiveBeats, cmdLiveTexture}) addCommand(warpMode, id);
+                for (const int id : {cmdCachedWarp, cmdLiveRepitch, cmdLiveStretch, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex}) addCommand(warpMode, id);
                 menu.addSubMenu("Warp mode", warpMode);
                 for (const int id : {cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio}) item(id);
                 {   // PARITY-29: a Groove Pool groove applied through the warp markers. The pool's grooves are rows, not commands.
@@ -2845,10 +2845,10 @@ private:
             const auto source = doc.placementContent(*r);
             return shownItem(source.audio != nullptr, r->liveRepitch());
         }
-        case cmdLiveStretch: case cmdLiveBeats: case cmdLiveTexture: {
+        case cmdLiveStretch: case cmdLiveBeats: case cmdLiveTexture: case cmdLiveComplex: {
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
-            const auto mode = id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : timeline::WarpMode::texture;
+            const auto mode = id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveComplex ? timeline::WarpMode::complex : timeline::WarpMode::texture;
             return shownItem(source.audio != nullptr, r->liveStretch() && r->warpMode == mode);
         }
         case cmdAddWarp: return when(audioClip && t.clicked, audioClip && !r->warp.empty());   // "here" is where the pointer was
@@ -2967,8 +2967,9 @@ private:
         case cmdLiveStretch:
         case cmdLiveBeats:
         case cmdLiveTexture:
+        case cmdLiveComplex:
             if (const auto* r = committed().find(region)) {
-                const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveTexture ? timeline::WarpMode::texture : timeline::WarpMode::pitchPreserving;
+                const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveTexture ? timeline::WarpMode::texture : id == cmdLiveComplex ? timeline::WarpMode::complex : timeline::WarpMode::pitchPreserving;
                 auto markers = r->warp.empty() ? controller.fittedWarp(region) : std::optional{r->warp};
                 if (markers) clipCommand(command::SetSongClipWarp{region, std::move(*markers), mode}, "Change warp mode");
             }
@@ -3971,7 +3972,7 @@ private:
             if (box.getWidth() > 24.0f) {
                 g.setColour(col::text.withAlpha(r.muted ? 0.5f : 0.95f));
                 g.setFont(ui::font(11.0f, true));
-                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? (r.warpMode == timeline::WarpMode::beats ? "Beats: " : r.warpMode == timeline::WarpMode::texture ? "Texture: " : "Stretch: ") : r.liveRepitch() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? (r.warpMode == timeline::WarpMode::beats ? "Beats: " : r.warpMode == timeline::WarpMode::texture ? "Texture: " : r.warpMode == timeline::WarpMode::complex ? "Complex: " : "Stretch: ") : r.liveRepitch() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
             }
             if (r.group != 0 && box.getWidth() > 16.0f) {
                 g.setColour(col::text.withAlpha(0.8f));
