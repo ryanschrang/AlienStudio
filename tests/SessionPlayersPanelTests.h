@@ -5,6 +5,7 @@
 // PLAYER-01: a Session Player's part in a real project, and the window that asks for it.
 namespace sessionplayertests {
 
+static void drumsOnAChosenTrack();
 static void project() {
     ToneEngine engine;
     ProjectController c(engine);
@@ -35,11 +36,14 @@ static void project() {
     require(sp::place(c, 3 * bar, 4 * bar, s, track, {}, false, placed).contains("already has clips"), "clips that are there are never written over");
     require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).contains("no chords"), "a bassist needs chords");
     s.player = sp::Player::drums;
-    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).isEmpty() && d.trackCount() == tracks + 1, "a part can go on a chosen track");
-    c.undo(); c.undo();
+    const auto steps = d.timeline.regions.size();
+    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).contains("synth sound") && d.timeline.regions.size() == steps
+                && d.tracks.back().settings.instrument == 0, "drums are not written as notes of a synth track that has other clips");
+    c.undo();
     require(d.trackCount() == tracks && d.timeline.regions.empty(), "each part is one Undo step");
     for (int style = 0; style < 6; ++style)
         for (const auto player : {sp::Player::bass, sp::Player::keys}) require(sp::soundPreset(player, static_cast<sp::Style>(style)) >= 0, "every sound exists");
+    drumsOnAChosenTrack();
 }
 
 static void window() {
@@ -94,11 +98,49 @@ static void window() {
     click(add);
     require(changes == 2 && status->getText().contains("no chords"), "the window says why nothing happened");
 
+    // An empty track chosen for the drummer gets the kit and its sounds.
+    player->setSelectedId(1, juce::sendNotificationSync);
+    range->setSelectedId(1, juce::sendNotificationSync);
+    track->setSelectedId(2, juce::sendNotificationSync);
+    changes = 0;
+    click(add);
+    for (int i = 0; i < 200 && changes == 0; ++i) pump(20);
+    require(changes == 1 && d.trackCount() == tracks && d.tracks[0].settings.instrument == 1 && d.tracks[0].drumAssets[0] && d.tracks[0].drumAssets[6],
+            "the chosen empty track plays the drum kit");
+    c.undo();
+    changes = 2;
+    player->setSelectedId(3, juce::sendNotificationSync);
+    track->setSelectedId(1, juce::sendNotificationSync);
+    panel.refresh();
+
     // No Starter Pack: the part is still written, and the window says the pads are empty.
     sp::Panel bare(c, {}, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such starter pack"));
     for (auto* component : bare.getChildren()) if (component->getName() == "Add part") click(dynamic_cast<juce::Button*>(component));
     require(d.trackCount() == tracks + 1 && !d.tracks.back().drumAssets[0], "no Starter Pack, no sounds");
     for (auto* component : bare.getChildren()) if (component->getName() == "Session player status") require(dynamic_cast<juce::Label*>(component)->getText().contains("pads are empty"), "...and it says so");
+}
+
+// A drummer on a track the user picks plays a drum kit there, never the track's synth sound.
+static void drumsOnAChosenTrack() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    const auto& d = c.document();
+    const auto first = d.trackId(TrackRole::session, 0);
+    require(d.tracks[0].settings.instrument == 0, "a new project's first track is a synth track");
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, false, placed).isEmpty() && d.tracks[0].settings.instrument == 1, "an empty synth track becomes a drum kit");
+    sp::Settings next;
+    next.take = 2;
+    require(sp::place(c, 0, 4 * bar, next, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 1, "another take stays on the kit");
+    c.undo(); c.undo();
+    require(d.tracks[0].settings.instrument == 0 && d.timeline.regions.empty(), "one Undo step gives the track its sound back");
+    require(commands.execute(command::AddSongChord{0, 4 * bar, 9, ChordType::minor}).ok, "a chord");
+    sp::Settings keys;
+    keys.player = sp::Player::keys;
+    require(sp::place(c, 0, 4 * bar, keys, first, {}, false, placed).isEmpty(), "keys on the first track");
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 1,
+            "a drum take in place of the only clips of a synth track turns it into a kit");
 }
 
 // Following a track in a real project.

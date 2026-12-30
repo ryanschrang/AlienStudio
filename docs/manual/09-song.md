@@ -242,7 +242,7 @@ Then click **Ask online AI**. The answer appears as the **Online** row, and you 
 1. For bass or keys, put some chords on the chord track first. Drums need none.
 2. Choose the **Player** and the **Style**: Pop, Rock, Hip-hop, House, Jazz or Ballad.
 3. In **Play in**, choose the song loop, the whole song or one section.
-4. In **Track**, choose **A new track**, or a track that is empty in that range. A new track gets a sound that suits the style. A new drum track gets a drum kit.
+4. In **Track**, choose **A new track**, or a track that is empty in that range. A new track gets a sound that suits the style. A new drum track gets a drum kit. An empty synth track you choose for the drummer also becomes a drum kit. A synth track that has other clips is refused for drums, because the drum hits would play as notes.
 5. To make the part strike where another track's notes start, choose that track in **Follow**. Leave it on **The chord track only** otherwise.
 6. Click **Add to Song**. Change the settings if you like, then click **Another take** to replace that part with a different performance.
 
