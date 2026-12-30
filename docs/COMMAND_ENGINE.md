@@ -645,7 +645,8 @@ edits.
 `RemoveSongChord {chord}` edit the Song's section and chord strips. They share the marker and loop reducer in
 `SongMarkerCommands.h`. A section or chord is named by its id, like a marker, and an add carries its new id, so Preview and
 execute agree; a script-read add gets a fresh one. A range runs from `start` to `end` in ticks (end exclusive). `root` is 0
-(C) to 11 (B) and `quality` is a chord type from 0 to 8. An edit sets the whole section or chord, so an unchanged one
+(C) to 11 (B) and `quality` is a chord type from 0 to 28 (`ChordType`, `PianoRollChordStamp.h`). Both chord commands also
+take, optionally, `inversion` (0-6), `voicing` (0 close, 1 open, 2 drop 2, 3 drop 3) and `bass` (0-11, a slash bass). An edit sets the whole section or chord, so an unchanged one
 changes nothing and keeps Redo.
 
 Refused: a range outside the song or shorter than one step, a range that overlaps another section (or chord), a section
