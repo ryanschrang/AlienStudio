@@ -77,7 +77,7 @@ public:
         for (int i = 0; i < whites; ++i) {
             const int note = low + i / 7 * 12 + whiteSteps[i % 7];
             const juce::Rectangle<float> key(area.getX() + width * static_cast<float>(i), area.getY(), width - 1.0f, area.getHeight());
-            g.setColour(held(note) ? ui::colours::accent : juce::Colour(0xffd8dbe0));
+            g.setColour(held(note) ? ui::colours::accent : ui::colours::raised);
             g.fillRect(key);
         }
         for (int i = 0; i < whites; ++i) {
@@ -85,7 +85,7 @@ public:
             if (step == 2 || step == 6) continue;   // no black key after E or B
             const int note = low + i / 7 * 12 + whiteSteps[step] + 1;
             const juce::Rectangle<float> key(area.getX() + width * static_cast<float>(i + 1) - width * 0.3f, area.getY(), width * 0.6f, area.getHeight() * 0.62f);
-            g.setColour(held(note) ? ui::colours::accent.darker(0.2f) : juce::Colour(0xff17191d));
+            g.setColour(held(note) ? ui::colours::accent.darker(0.2f) : ui::colours::inset);
             g.fillRect(key);
         }
     }
