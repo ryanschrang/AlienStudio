@@ -45,30 +45,30 @@ static void playerTests() {
     require(!player.isPlaying() && player.nextSample()[0] == 0.0f,
         "one-shot clip ends in silence without a stuck playback gate");
 
+    // A ramp, read away from its ends: a band-limited conversion reproduces it, so the positions read are plain to see.
     alien::SessionAudioClip stereo;
     stereo.sampleRate = 8000;
     stereo.channels = 2;
-    stereo.frames = 2;
-    stereo.left = {0.25f, 0.5f};
-    stereo.right = {-0.25f, -0.5f};
+    stereo.frames = 400;
+    for (int i = 0; i < 400; ++i) { stereo.left.push_back(0.001f * static_cast<float>(i)); stereo.right.push_back(-0.001f * static_cast<float>(i)); }
     stereo.buildWaveform();
     require(stereo.valid(), "decoded stereo clip validates");
-    player.queue(&stereo, 16);
-    player.launchPendingNow(16000);
+    player.queue(&stereo, 16, 200.0);
+    player.launchPendingNow(16000, 200.0);
     const auto first = player.nextSample();
     const auto second = player.nextSample();
-    require(std::abs(first[0] - 0.25f) < 1.0e-6f && std::abs(first[1] + 0.25f) < 1.0e-6f
-        && std::abs(second[0] - 0.375f) < 1.0e-6f && std::abs(second[1] + 0.375f) < 1.0e-6f,
-        "stereo playback preserves channels and linearly resamples to the device rate");
+    require(std::abs(first[0] - 0.2f) < 1.0e-4f && std::abs(first[1] + 0.2f) < 1.0e-4f
+        && std::abs(second[0] - 0.2005f) < 1.0e-4f && std::abs(second[1] + 0.2005f) < 1.0e-4f,
+        "stereo playback preserves channels and resamples to the device rate");
     player.stop();
     require(!player.isPlaying() && player.nextSample()[0] == 0.0f, "stop clears active playback immediately");
 
-    player.queue(&clip, 1);
-    require(player.launchPendingNow(16000, 2.5, 0, true), "decoded clip launches in reverse");
+    player.queue(&stereo, 1);
+    require(player.launchPendingNow(16000, 200.5, 0, true), "decoded clip launches in reverse");
     const auto reverseHalf = player.nextSample();
     const auto reverseWhole = player.nextSample();
-    require(std::abs(reverseHalf[0] + 0.5f) < 1.0e-6f && std::abs(reverseWhole[0]) < 1.0e-6f,
-        "reverse resampling interpolates the same source positions while moving backward");
+    require(std::abs(reverseHalf[0] - 0.2005f) < 1.0e-4f && std::abs(reverseWhole[0] - 0.2f) < 1.0e-4f,
+        "reverse resampling reads the same source positions while moving backward");
 }
 
 static void mailboxTests() {
