@@ -273,6 +273,11 @@ inline std::string ideaKeyText(const IdeaContext& song) {
     return key.name() + (!key.assumed ? "" : !song.chords.empty() ? " (read from your chords)" : melody ? " (read from your melody)" : " (no key set)");
 }
 
+// REQ-43: the key change of a finished row: its second half moves up. Locked chords keep their pitch.
+inline bool liftsAt(const IdeaRequest& request, std::size_t rowSize, std::size_t index) noexcept {
+    return request.lift != IdeaLift::none && rowSize >= 4 && index >= rowSize / 2;
+}
+
 // Why the chord at `index` is there, in plain words.
 inline std::string ideaReason(const IdeaRequest& request, const std::vector<IdeaChord>& row, std::size_t index) {
     if (index >= row.size()) return {};
@@ -299,9 +304,6 @@ inline bool passingChord(IdeaKind kind, const IdeaChord& from, const IdeaChord& 
 } // namespace detail
 
 // REQ-43: the key change of a finished row: its second half moves up. Locked chords keep their pitch.
-inline bool liftsAt(const IdeaRequest& request, std::size_t rowSize, std::size_t index) noexcept {
-    return request.lift != IdeaLift::none && rowSize >= 4 && index >= rowSize / 2;
-}
 inline void liftIdea(const IdeaRequest& request, std::vector<IdeaChord>& row) {
     for (std::size_t i = 0; i < row.size(); ++i)
         if (liftsAt(request, row.size(), i) && !row[i].locked) row[i].root = (row[i].root + static_cast<int>(request.lift)) % 12;
