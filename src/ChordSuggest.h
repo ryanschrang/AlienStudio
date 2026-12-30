@@ -208,6 +208,21 @@ inline std::vector<ChordSuggestion> suggestReplacements(const ProjectMusicalScal
         add(original.root, detail::diatonic(key, degree, true), 46, "the same chord with its seventh" + in);
         add(original.root, detail::diatonic(key, degree, false), 40, "the plain triad" + in);
     }
+    // REQ-43: extended and altered stand-ins.
+    if (original.quality == ChordType::major || original.quality == ChordType::major7) {
+        add(original.root, ChordType::addNine, 24, "an added ninth for a brighter shine");
+        add(original.root, ChordType::major9, 22, "a major ninth, lush and settled");
+    }
+    if (original.quality == ChordType::minor || original.quality == ChordType::minor7) {
+        add(original.root, ChordType::minor9, 24, "a minor ninth, deeper colour");
+        add(original.root, ChordType::minor11, 18, "a minor eleventh, wide and hazy");
+    }
+    if (original.quality == ChordType::dominant7) {
+        add(original.root, ChordType::dominant9, 30, "the same pull with a ninth on top");
+        add(original.root, ChordType::dominant13, 24, "a thirteenth, the jazz ending on a dominant");
+        add(original.root, ChordType::dominant7flat9, 22, "a flat ninth, a darker pull home");
+        add(original.root, ChordType::dominant7sharp9, 16, "a sharp ninth, gritty and bluesy");
+    }
     add(original.root, ChordType::suspended4, 26, "suspends the third, for tension before release");
     add(original.root, ChordType::suspended2, 20, "an open sound with no third");
     if (original.quality == ChordType::major) {

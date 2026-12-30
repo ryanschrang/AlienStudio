@@ -3571,6 +3571,7 @@ static void inlineAutomationAlignment() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
+    chordVoicingChecks();
     scoringViewChecks();
     chordSuggestionViewChecks();
     trackHeightChecks();

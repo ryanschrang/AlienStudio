@@ -242,20 +242,25 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) return (c->note.isEmpty() ? "Clear the note on " : "Write a note on ") + markerTitle(c->marker);
         if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) return (c->locked ? "Lock to its time " : "Unlock from its time ") + markerTitle(c->marker);
         const auto range = [](std::int64_t start, std::int64_t end) { return " from tick " + juce::String(start) + " to " + juce::String(end); };
-        const auto chordName = [](int root, ChordType quality) { return juce::String(timeline::chordRootName(root)) + " " + timeline::chordQualityName(quality); };
+        const auto chordName = [](int root, ChordType quality, const ChordShape& shape = {}) {
+            auto name = juce::String(timeline::chordText({0, 0, 0, root, quality, shape}));
+            if (shape.voicing != ChordVoicing::close) name << ", " << juce::String(timeline::chordVoicingName(shape.voicing)).toLowerCase() << " voicing";
+            if (shape.inversion != 0) name << ", inversion " << shape.inversion;
+            return name;
+        };
         const auto sectionTitle = [&](std::uint32_t id) {
             const auto* s = d.timeline.findSection(id);
             return s != nullptr ? "the section \"" + juce::String::fromUTF8(s->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(id));
         };
         const auto chordTitle = [&](std::uint32_t id) {
             const auto* c = d.timeline.findChord(id);
-            return c != nullptr ? "the " + chordName(c->root, c->quality) + " chord at tick " + juce::String(c->start) : "chord " + juce::String(static_cast<juce::int64>(id));
+            return c != nullptr ? "the " + chordName(c->root, c->quality, c->shape) + " chord at tick " + juce::String(c->start) : "chord " + juce::String(static_cast<juce::int64>(id));
         };
         if (const auto* c = std::get_if<AddSongSection>(&command)) return "Add the section \"" + c->name.trim() + "\"" + range(c->start, c->end);
         if (const auto* c = std::get_if<EditSongSection>(&command)) return "Make " + sectionTitle(c->section) + " \"" + c->name.trim() + "\", colour " + juce::String(c->colour) + "," + range(c->start, c->end);
         if (const auto* c = std::get_if<RemoveSongSection>(&command)) return "Delete " + sectionTitle(c->section);
-        if (const auto* c = std::get_if<AddSongChord>(&command)) return "Add " + chordName(c->root, c->quality) + range(c->start, c->end);
-        if (const auto* c = std::get_if<EditSongChord>(&command)) return "Make " + chordTitle(c->chord) + " " + chordName(c->root, c->quality) + range(c->start, c->end);
+        if (const auto* c = std::get_if<AddSongChord>(&command)) return "Add " + chordName(c->root, c->quality, c->shape) + range(c->start, c->end);
+        if (const auto* c = std::get_if<EditSongChord>(&command)) return "Make " + chordTitle(c->chord) + " " + chordName(c->root, c->quality, c->shape) + range(c->start, c->end);
         if (const auto* c = std::get_if<RemoveSongChord>(&command)) return "Delete " + chordTitle(c->chord);
         if (const auto* c = std::get_if<SetSongLength>(&command)) return "Make the song " + juce::String(c->bars) + (c->bars == 1 ? " bar long" : " bars long");
         const auto& loop = std::get<SetSongLoop>(command);
@@ -1751,8 +1756,8 @@ std::optional<song_edit::Edit> songEdit(const Command& command) {
     if (const auto* c = std::get_if<AddSongSection>(&command)) { e.kind = Kind::addSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
     if (const auto* c = std::get_if<EditSongSection>(&command)) { e.kind = Kind::editSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
     if (const auto* c = std::get_if<RemoveSongSection>(&command)) { e.kind = Kind::removeSection; e.marker = c->section; return e; }
-    if (const auto* c = std::get_if<AddSongChord>(&command)) { e.kind = Kind::addChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
-    if (const auto* c = std::get_if<EditSongChord>(&command)) { e.kind = Kind::editChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
+    if (const auto* c = std::get_if<AddSongChord>(&command)) { e.kind = Kind::addChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; e.shape = c->shape; return e; }
+    if (const auto* c = std::get_if<EditSongChord>(&command)) { e.kind = Kind::editChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; e.shape = c->shape; return e; }
     if (const auto* c = std::get_if<RemoveSongChord>(&command)) { e.kind = Kind::removeChord; e.marker = c->chord; return e; }
     return std::nullopt;
 }

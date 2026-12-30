@@ -356,8 +356,8 @@ struct RemoveSongSection { std::uint32_t section{}; };
 struct MoveSongSection { std::uint32_t section{}; std::int64_t start{}; };
 struct CopySongSection { std::uint32_t section{}; std::int64_t start{}; };   // a copy of the section and its clips and chords at `start` (T2-04)
 struct SwapSongSections { std::uint32_t first{}, second{}; };   // two sections trade places with their clips (T2-04)
-struct AddSongChord { std::int64_t start{}, end{}; int root{}; ChordType quality{}; std::uint32_t chord{timeline::newId()}; };
-struct EditSongChord { std::uint32_t chord{}; std::int64_t start{}, end{}; int root{}; ChordType quality{}; };
+struct AddSongChord { std::int64_t start{}, end{}; int root{}; ChordType quality{}; std::uint32_t chord{timeline::newId()}; ChordShape shape{}; };
+struct EditSongChord { std::uint32_t chord{}; std::int64_t start{}, end{}; int root{}; ChordType quality{}; ChordShape shape{}; };
 struct RemoveSongChord { std::uint32_t chord{}; };
 // Clips placed in the Song, named by their region ids (which last while the project is open). A move or slip is a
 // distance in ticks; trims, fade handles and crossfades act on one clip (a crossfade on a touching left and right pair).

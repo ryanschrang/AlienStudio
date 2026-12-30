@@ -56,6 +56,19 @@ static void songSectionChordCommandChecks() {
         require(c.redo() && song.findSection(verse.section)->name == "Bridge" && c.undo(), "so Redo still works");
     }
 
+    // REQ-43: a chord's shape survives the command script both ways, and a bad one is refused.
+    {
+        juce::String why;
+        const auto made = cmd::parse("EditSongChord", juce::JSON::parse(
+            "{\"chord\":1,\"start\":0,\"end\":3840,\"root\":0,\"quality\":16,\"inversion\":2,\"voicing\":2,\"bass\":7}"), why);
+        require(made.has_value(), "a shaped chord parses");
+        const auto& edit = std::get<cmd::EditSongChord>(*made);
+        require(edit.shape == alien::ChordShape{2, alien::ChordVoicing::drop2, 7}, "with its shape");
+        const auto back = cmd::parse("EditSongChord", cmd::arguments(*made), why);
+        require(back.has_value() && std::get<cmd::EditSongChord>(*back).shape == edit.shape, "and round-trips");
+        require(!cmd::parse("AddSongChord", juce::JSON::parse("{\"start\":0,\"end\":3840,\"root\":0,\"quality\":0,\"voicing\":9}"), why) && why.contains("voicing"), "a bad voicing is refused");
+    }
+
     // Refusals change nothing and say why.
     {
         const auto before = c.document();
@@ -78,7 +91,7 @@ static void songSectionChordCommandChecks() {
         says(cmd::RemoveSongSection{99999999}, "no section");
         says(cmd::AddSongChord{bar, 3 * bar, 0, alien::ChordType::major}, "overlap");
         says(cmd::AddSongChord{2 * bar, 3 * bar, 12, alien::ChordType::major}, "root");
-        says(cmd::AddSongChord{2 * bar, 3 * bar, 0, static_cast<alien::ChordType>(15)}, "quality");
+        says(cmd::AddSongChord{2 * bar, 3 * bar, 0, static_cast<alien::ChordType>(alien::timeline::chordQualityCount)}, "quality");
         says(cmd::AddSongChord{2 * bar, 2 * bar, 0, alien::ChordType::major}, "one step");
         says(cmd::AddSongChord{2 * bar, 3 * bar, 0, alien::ChordType::major, cMajor.chord}, "already");
         says(cmd::EditSongChord{99999999, 0, bar, 0, alien::ChordType::major}, "no chord");
@@ -119,7 +132,7 @@ static void songSectionChordCommandChecks() {
     const auto second = cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 0})"), error);
     require(first && second && std::get<cmd::AddSongChord>(*first).chord != std::get<cmd::AddSongChord>(*second).chord, "each read AddSongChord carries its own id");
     error.clear();
-    require(!cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 15})"), error) && error.contains("quality"), "a chord quality is 0 to 14");
+    require(!cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 29})"), error) && error.contains("quality"), "a chord quality is 0 to 28");
     error.clear();
     require(!cmd::parse("RemoveSongSection", juce::JSON::parse(R"({"section": 0})"), error) && error.contains("positive"), "a section id is positive");
     error.clear();

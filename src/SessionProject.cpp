@@ -1140,7 +1140,12 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         for (const auto& c : project.timeline.chords) {
             auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
             o->setProperty("start", static_cast<int>(c.start)); o->setProperty("end", static_cast<int>(c.end));
-            o->setProperty("root", c.root); o->setProperty("quality", static_cast<int>(c.quality)); chords.add(value);
+            o->setProperty("root", c.root); o->setProperty("quality", static_cast<int>(c.quality));
+            // REQ-43: only non-default values are written.
+            if (c.shape.inversion != 0) o->setProperty("inversion", c.shape.inversion);
+            if (c.shape.voicing != ChordVoicing::close) o->setProperty("voicing", static_cast<int>(c.shape.voicing));
+            if (c.shape.bass >= 0) o->setProperty("bass", c.shape.bass);
+            chords.add(value);
         }
         timelineObject->setProperty("chords", chords);
 
@@ -1555,8 +1560,20 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 || !c->getProperty("root").isInt() || !c->getProperty("quality").isInt()) {
                 error = "Invalid Song chord fields."; return false;
             }
+            ChordShape shape;
+            bool badField = false;   // our own flag: the caller's `error` may still hold an earlier refusal
+            const auto optional = [&](const char* name, int fallback) {
+                const auto value = c->getProperty(name);
+                if (value.isVoid()) return fallback;
+                if (!value.isInt()) { badField = true; return fallback; }
+                return static_cast<int>(value);
+            };
+            shape.inversion = optional("inversion", 0);
+            shape.voicing = static_cast<ChordVoicing>(optional("voicing", 0));
+            shape.bass = optional("bass", -1);
+            if (badField) { error = "Invalid Song chord fields."; return false; }
             parsed.chords.push_back({timeline::newId(), static_cast<int>(c->getProperty("start")), static_cast<int>(c->getProperty("end")),
-                static_cast<int>(c->getProperty("root")), static_cast<ChordType>(static_cast<int>(c->getProperty("quality")))});
+                static_cast<int>(c->getProperty("root")), static_cast<ChordType>(static_cast<int>(c->getProperty("quality"))), shape});
         }
     }
     // Absent before version 20: 4/4 throughout. Validated with the rest of the timeline.

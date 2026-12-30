@@ -120,6 +120,12 @@ public:
         genre.addItem("Pop", 2); genre.addItem("Rock", 3); genre.addItem("House", 4); genre.addItem("Hip-hop", 5); genre.addItem("Jazz", 6);
         genre.setSelectedId(1, juce::dontSendNotification);
         genreLabel.setText(locale::tr(locale::Id::styleLabel), juce::dontSendNotification);
+        passing.setButtonText(locale::tr(locale::Id::ideaPassing));   // REQ-43
+        passing.setTooltip(locale::tr(locale::Id::ideaPassingTip));
+        lift.addItem(locale::tr(locale::Id::ideaLiftNone), 1);
+        lift.addItem(locale::tr(locale::Id::ideaLiftHalf), 2);
+        lift.addItem(locale::tr(locale::Id::ideaLiftWhole), 3);
+        lift.setSelectedId(1, juce::dontSendNotification);
         keyChoiceLabel.setText(locale::tr(locale::Id::chordPadsKey), juce::dontSendNotification);
         keyChoice.addItem(locale::tr(locale::Id::chordPadsProjectKey), 1);
         for (int i = 0; i < 24; ++i)
@@ -147,7 +153,8 @@ public:
             {&length, "Assistant length"}, {&start, "Assistant start"}, {&hear, "Assistant hear on"}, {&heading, "Assistant key"},
             {&lockButton, "Lock chord"}, {&swapButton, "Swap chord"}, {&reason, "Chord reason"}, {&moreButton, "More ideas"},
             {&backingButton, "Add backing track"}, {&genre, "Assistant style"}, {&keyChoice, "Assistant key choice"},
-            {&circleButton, "Circle of fifths"}, {&libraryButton, "My progressions"}, {&dragButton, "Drag chords as MIDI"}};
+            {&circleButton, "Circle of fifths"}, {&libraryButton, "My progressions"}, {&dragButton, "Drag chords as MIDI"},
+            {&passing, "Assistant passing chords"}, {&lift, "Assistant key change"}};
         for (const auto& [component, name] : names) { component->setName(name); addAndMakeVisible(component); }
         for (auto* label : std::initializer_list<juce::Label*>{&steps, &providerLabel, &modelLabel, &keyLabel, &note, &partLabel, &moodLabel,
                  &lengthLabel, &startLabel, &hearLabel, &sharedNote, &genreLabel, &keyChoiceLabel})
@@ -208,7 +215,8 @@ public:
         prompt.onTextChange = [this] { refresh(); };
         askButton.onClick = [this] { ask(); };
         cancelButton.onClick = [this] { stopAsking(); say("Stopped."); refresh(); };
-        part.onChange = mood.onChange = length.onChange = genre.onChange = keyChoice.onChange = [this] { write(); };
+        part.onChange = mood.onChange = length.onChange = genre.onChange = keyChoice.onChange = lift.onChange = [this] { write(); };
+        passing.onClick = [this] { write(); };
         circleButton.onClick = [this] { showCircle(); };
         start.onChange = [this] {
             if (const auto i = start.getSelectedItemIndex(); i >= 0 && i < static_cast<int>(starts.size())) chosenStart = starts[static_cast<std::size_t>(i)].key;
@@ -256,6 +264,9 @@ public:
         circleButton.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
         dragButton.setBounds(r.removeFromLeft(150)); r.removeFromLeft(6);
         libraryButton.setBounds(r.removeFromLeft(160));
+        r.removeFromLeft(6);
+        passing.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
+        lift.setBounds(r);
         r = area.removeFromBottom(28);
         askButton.setBounds(r.removeFromRight(120)); r.removeFromRight(6);
         cancelButton.setBounds(askButton.getBounds());
@@ -318,6 +329,9 @@ public:
         c->root = root;
         c->quality = quality;
         c->locked = true;   // a chord picked by hand is one to keep
+        // REQ-43: passing chords lead into the chord that is there now.
+        if (chosenRow < online)
+            music::passingChords(request, static_cast<music::IdeaKind>(chosenRow), boards[static_cast<std::size_t>(chosenRow)].chords);
         explain(chosenRow);
         showRow(chosenRow);
         playChord(chosenRow, chosenChord);
@@ -373,6 +387,8 @@ private:
         request.bars = bars();
         request.take = take;
         request.style = static_cast<music::IdeaStyle>(genre.getSelectedId() - 1);
+        request.passing = passing.getToggleState();
+        request.lift = static_cast<music::IdeaLift>(juce::jmax(0, lift.getSelectedId() - 1));
         writtenStart = startBar();
         request.song = ideasAt(writtenStart, request.bars);
         for (int i = 0; i < online; ++i) {
@@ -434,7 +450,7 @@ private:
     }
     static std::vector<ProposedChord> proposal(const std::vector<music::IdeaChord>& chords, bool lockedOnly = false) {
         std::vector<ProposedChord> out;
-        for (const auto& c : chords) if (c.locked || !lockedOnly) out.push_back({c.bar, c.bars, c.root, c.quality});
+        for (const auto& c : chords) if (c.locked || !lockedOnly) out.push_back({c.bar, c.bars, c.root, c.quality, c.passRoot, c.passQuality});
         return out;
     }
     void add(int index) {
@@ -502,12 +518,17 @@ private:
         const int quarter = 960;
         ChordPitches before;
         for (const auto& c : boards[static_cast<std::size_t>(index)].chords) {
-            before = nearestVoicing(c.root, c.quality, before);
             const double from = (c.bar - 1) * 4.0 * quarter, to = from + c.bars * 4.0 * quarter;
-            for (std::size_t i = 0; i < before.count; ++i) {
-                sequence.addEvent(juce::MidiMessage::noteOn(1, before.values[i], 0.8f), from);
-                sequence.addEvent(juce::MidiMessage::noteOff(1, before.values[i]), to);
-            }
+            const double half = c.passRoot >= 0 ? to - 2.0 * quarter : to;
+            const auto write = [&](int root, ChordType quality, double start, double end) {
+                before = nearestVoicing(root, quality, before);
+                for (std::size_t i = 0; i < before.count; ++i) {
+                    sequence.addEvent(juce::MidiMessage::noteOn(1, before.values[i], 0.8f), start);
+                    sequence.addEvent(juce::MidiMessage::noteOff(1, before.values[i]), end);
+                }
+            };
+            write(c.root, c.quality, from, half);
+            if (c.passRoot >= 0) write(c.passRoot, c.passQuality, half, to);
         }
         sequence.sort();
         juce::MidiFile midi;
@@ -521,25 +542,39 @@ private:
 
     // ---- Hearing them ----
     // Each chord is played where the hand would find it after the one before, as a keyboard player would.
-    std::vector<ChordAudition::Step> steppedRow(int index) const {
+    // A passing chord is a step of its own; `cells`, when given, gets the chord each step belongs to.
+    std::vector<ChordAudition::Step> steppedRow(int index, std::vector<int>* cells = nullptr) const {
         std::vector<ChordAudition::Step> out;
         ChordPitches before;
+        int cell = 0;
         for (const auto& c : boards[static_cast<std::size_t>(index)].chords) {
             before = nearestVoicing(c.root, c.quality, before);
-            out.push_back({before, host.milliseconds(writtenStart, c.bar, c.bars)});
+            const double ms = host.milliseconds(writtenStart, c.bar, c.bars);
+            const double pass = c.passRoot >= 0 ? host.milliseconds(writtenStart, c.bar + c.bars - 1, 1) / 2.0 : 0.0;
+            out.push_back({before, ms - pass});
+            if (c.passRoot >= 0) {
+                before = nearestVoicing(c.passRoot, c.passQuality, before);
+                out.push_back({before, pass});
+            }
+            if (cells != nullptr) cells->insert(cells->end(), c.passRoot >= 0 ? 2u : 1u, cell);
+            ++cell;
         }
         return out;
     }
     void playChord(int index, int chord) {
-        auto all = steppedRow(index);
-        if (chord < 0 || chord >= static_cast<int>(all.size())) return;
-        auto one = all[static_cast<std::size_t>(chord)];
-        one.ms = juce::jlimit(300.0, 1500.0, one.ms);
-        begin(index, chord, {one});
+        std::vector<int> cells;
+        const auto all = steppedRow(index, &cells);
+        std::vector<ChordAudition::Step> mine;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (cells[i] == chord) { mine.push_back(all[i]); mine.back().ms = juce::jlimit(300.0, 1500.0, mine.back().ms); }
+        if (!mine.empty()) begin(index, chord, std::move(mine));
     }
     void playRow(int index) {
         if (soundingRow == index && !oneChord) { stopPlaying(); refresh(); return; }
-        begin(index, -1, steppedRow(index));
+        std::vector<int> cells;
+        auto all = steppedRow(index, &cells);
+        begin(index, -1, std::move(all));
+        stepCells = std::move(cells);
         refresh();
     }
     void begin(int index, int chord, std::vector<ChordAudition::Step> chords) {
@@ -562,7 +597,8 @@ private:
         if (player.step() < 0) soundingRow = -1;
         const bool canHear = chosenTrack.has_value() && host.canPlay();
         for (int i = 0; i <= online; ++i)
-            boards[static_cast<std::size_t>(i)].view.setState(i == chosenRow ? chosenChord : -1, i == soundingRow ? firstChord + player.step() : -1,
+            boards[static_cast<std::size_t>(i)].view.setState(i == chosenRow ? chosenChord : -1, i != soundingRow || player.step() < 0 ? -1
+                                                             : oneChord ? firstChord : player.step() < static_cast<int>(stepCells.size()) ? stepCells[static_cast<std::size_t>(player.step())] : -1,
                                                              i == soundingRow && !oneChord, canHear);
     }
 
@@ -714,6 +750,7 @@ private:
     ChordAudition player;
     int playingTrack{-1}, soundingRow{-1}, firstChord{};
     bool oneChord{}, settingsOpen{};
+    std::vector<int> stepCells;   // REQ-43: the chord each step of the sounding row belongs to
     std::vector<StartChoice> starts;
     std::vector<HearChoice> tracks;
     juce::String chosenStart;
@@ -739,7 +776,8 @@ private:
     private:
         bool dragging{};
     };
-    juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice;
+    juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice, lift;
+    juce::ToggleButton passing;   // REQ-43
     juce::Label genreLabel, keyChoiceLabel;
     juce::TextButton circleButton, libraryButton;
     DragMidi dragButton;

@@ -1253,6 +1253,7 @@ private:
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
         timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
         timelineView.onShowVideo = [this] { showVideoWindow(); };   // PARITY-43
+        timelineView.onAuditionNote = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };   // REQ-43
         timelineView.onExportVideo = [this] { chooseVideoExport(); };
         timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
             return pianoRoll.addGrooveToPool(name, groove);
