@@ -224,7 +224,7 @@ inline juce::String addBacking(ProjectController& controller, std::vector<comman
         auto pasted = pastedPart(parts, settings, row, from, std::nullopt);
         for (auto& [id, clip] : pasted->placements) clip.second = "Pad";
         commands.push_back(command::PasteSongClips{pasted, from, 0});
-        commands.push_back(command::SetTrackChordFollow{row, true});
+        commands.push_back(command::SetTrackGroove{row, {}, true});
     }
     const auto result = command::CommandEngine(controller).batch(commands, label);
     return result.ok ? juce::String() : juce::String(result.error);
