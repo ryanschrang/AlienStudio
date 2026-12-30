@@ -96,6 +96,5 @@ ALIEN_COMMAND_CONVERSION(SetFileNaming)
 ALIEN_COMMAND_CONVERSION(SetPatcher)
 ALIEN_COMMAND_CONVERSION(SetMacroShaper)
 ALIEN_COMMAND_CONVERSION(SetMacroFormula)
-ALIEN_COMMAND_CONVERSION(SetTrackChordFollow)
-static_assert(std::variant_size_v<CommandVariant> == 249, "list a new command type above");
+static_assert(std::variant_size_v<CommandVariant> == 248, "list a new command type above");
 } // namespace alien::command
