@@ -1,8 +1,8 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-29 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-30 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 10 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 30 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -104,15 +104,34 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1244 (2026-12-30) PLAYER-01: drums on a chosen synth track play as a drum kit
+- #1243 (2026-12-30) P0-04: allow the Windows Debug test step 75 minutes
+- #1241 (2026-12-30) T1-04 D41: audio-rate LFOs step only the devices they move; lighter Channel Rack note-on
+- #1240 (2026-12-30) T1-04 D40: performance baseline at 32-256 frames, fast LFOs and a busy Channel Rack
+- #1239 (2026-12-30) P0-04: filtered sample rate conversion for clip playback and export
+- #1238 (2026-12-30) P0-04: track freeze renders at the chosen export sample rate
+- #1237 (2026-12-30) QA-01: end-to-end regression tests on the reference projects
+- #1236 (2026-12-29) P0-04: stem export uses the chosen export sample rate
+- #1235 (2026-12-30) INST-08: Starter Pack drum kits (item I)
+- #1234 (2026-12-29) Docs: truth pass on capacity claims, next steps, competitive audit and status page
+- #1233 (2026-12-29) MIDI-02: place live notes by arrival time and anchor MIDI output to sample time
+- #1232 (2026-12-30) PLUG-01: sandbox deadline shared by the whole audio callback
+- #1231 (2026-12-29) INST-12: Alien Whistler
+- #1230 (2026-12-29) FX-02: longer Premonition, named Doppelganger intervals
+- #1226 (2026-12-29) INST-08: translate synth and MIDI effect preset names (item H)
+- #1225 (2026-12-30) REQ-37: genre starter templates
 - #1224 (2026-12-29) INST-08: factory presets, colour and space (item D)
 - #1223 (2026-12-29) INST-08: factory presets, modulation and pitch (item C)
 - #1222 (2026-12-29) INST-08: factory presets, dynamics (item B)
 - #1221 (2026-12-29) Docs: mark REQ-24 to 27, 30 and 31 as implemented in code
+- #1217 (2026-12-29) REQ-34, REQ-44, REQ-45, REQ-46: chord discovery, saved progressions, harmonize, chord readout
 - #1216 (2026-12-29) FX-02: Alien Afterglow
 - #1215 (2026-12-29) FX-02: Alien Doppelganger
 - #1214 (2026-12-29) FX-02: Alien Premonition
 - #1213 (2026-12-29) FX-02: Alien Vortex
+- #1212 (2026-12-29) REQ-42: one button adds a backing track from the chord assistant
 - #1211 (2026-12-29) Docs: fold change notes into the roadmap and checklist
+- #1210 (2026-12-29) REQ-33: chord pads and one-key chords (with REQ-40, REQ-35)
 - #1209 (2026-12-29) FX-02: Alien Ley Lines
 - #1208 (2026-12-29) REQ-38: move Steps into the clip editor; relax the 16-step rule
 - #1207 (2026-12-29) PARITY-32: audio clips in Session playlists (format 163)
@@ -125,37 +144,14 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1200 (2026-12-29) MIDI-10: correct the MIDI 2.0 claim and outdated status notes
 - #1199 (2026-12-29) REQ-21: audition and drag and drop in Plug Studio
 - #1198 (2026-12-29) INST-08: rename, tag and delete saved synth patches
-- #1197 (2026-12-29) WARP-04: reversed and looped Song clips that stream from disk
-- #1196 (2026-12-29) REQ-33: chord assistant goals on the roadmap
-- #1195 (2026-12-29) PARITY-32: playlists menu on Session tracks
-- #1194 (2026-12-29) FX-02: shared groundwork for new stock devices
-- #1193 (2026-12-29) FX-02 INST-12: plan five new stock effects and five new instruments
-- #1192 (2026-12-29) TOOLS: build setup skips a shared dependency folder not at the pinned version
-- #1191 (2026-12-29) INST-08: factory presets core
-- #1190 (2026-12-29) T1-09: plugin self-reports no longer mark the project unsaved
-- #1189 (2026-12-29) INST-08: plan factory presets for effects and instruments
-- #1188 (2026-12-28) FX-02: Saucer Skin for drum sounds
-- #1187 (2026-12-28) FX-02: Crop Line for string sounds
-- #1186 (2026-12-28) FX-02: Monolith Array for additive sounds
-- #1185 (2026-12-28) FX-02: Binary Pulsar for two-operator FM sounds
-- #1184 (2026-12-28) FX-02: Formation for unison sounds
-- #1183 (2026-12-28) FX-02: Beacon for PWM pulse sounds
-- #1182 (2026-12-28) FX-02: Remote Craft, the External Instrument skin
-- #1181 (2026-12-28) FX-02: Umbilical, the External Audio Effect skin
-- #1180 (2026-12-28) FX-02: Wide Array, the Stereo Imager skin
-- #1179 (2026-12-28) FX-02: Reactor Core, the Overdrive skin
 
 ## Open pull requests
 
-- #1233 MIDI-02: place live notes by arrival time and anchor MIDI output to sample time
-- #1232 PLUG-01: sandbox deadline shared by the whole audio callback
-- #1231 INST-12: Alien Whistler
-- #1230 FX-02: longer Premonition, named Doppelganger intervals
-- #1226 INST-08: translate synth and MIDI effect preset names (item H)
-- #1225 REQ-37: genre starter templates
-- #1217 REQ-34, REQ-44, REQ-45, REQ-46: chord discovery, saved progressions, harmonize, chord readout
-- #1212 REQ-42: one button adds a backing track from the chord assistant
-- #1210 REQ-33: chord pads and one-key chords (with REQ-40, REQ-35)
+- #1248 PARITY-16: no silence after a jump or loop wrap on live-warped streamed clips
+- #1247 QA-04: regression tests for drums, rack, effects, routing, automation, tempo, warp, launching, stems, freeze and sample rates
+- #1246 PLAYER-01: bass and keys no longer land on a drum kit track's pads
+- #1245 QA-01: release the progress file
+- #1242 T1-04 D42: ASIO support on Windows, under the GPLv3 option
 - #1148 Docs: nightly build update 2026-12-27
 
 ## AI assistant (AI-01, not scheduled)
@@ -171,32 +167,32 @@ Status in the checklist: Planned (plan in AI_ASSISTANT_PLAN.md, Milestone J, aft
 
 ## Competitive audit gaps (2026-12-06)
 
-Gap ids from COMPETITIVE_AUDIT.md, listed so nothing in the audit is lost. Its tables do not carry a status; see the P0 and parity sections above for what has been started.
+Gap ids from COMPETITIVE_AUDIT.md, listed so nothing in the audit is lost. Each shows the audit's Status column, then the gap as it was found on 2026-12-06.
 
-- **A1** No MIDI output or external-instrument tracks. MIDI is input-only.
-- **A2** No synchronisation: no Ableton Link, MIDI clock, MTC/SMPTE or OSC
-- **A3** Control surfaces limited to one keyboard profile and five scene actions
-- **A4** VST3-only hosting; no CLAP, AU or ARA
-- **A5** Export is fixed at 48 kHz stereo, 24-bit or 32-bit float WAV
-- **A6** Import is WAV and MP3 only
-- **A7** Automation is point-edit and read only; two curve shapes
-- **B1** No arbitrary MIDI CC lanes; the note lane offers velocity and MPE only
-- **B2** No per-track MIDI FX chain; MIDI learn is limited to scene actions
-- **B3** No humanise and no groove pool (the existing "groove" feature is drum-pattern import)
-- **B4** No track folders, VCA faders, track versions or playlists
-- **B5** No cue mixes, talkback or hardware inserts
-- **B6** Plugin I/O is stereo-only; extra buses are switched off
-- **B7** No plugin sandbox; faults are contained in-process
-- **B8** Hard caps of 16 tracks and 32 scenes
-- **B9** No MIDI file export, batch export or render-in-place
-- **B10** Audio device is opened as 0 in / 2 out
-- **C1** No notation or MusicXML
-- **C2** No video or timecode sync
-- **C3** No surround or Atmos
-- **C4** No per-note pitch/time editing, spectral repair, audio quantise or drum replacement
-- **C5** No AAF/OMF/DDP interchange
-- **C6** Limited accessibility, localisation, custom keymaps and themes
-- **C7** No user-facing scripting UI (the command engine is internal)
-- **C8** No AI assistance, collaboration or cloud sync
-- **C9** No sample tagging or Splice-style integration
-- **C10** No MIDI 2.0, poly pressure or program-change handling
+- **A1** ✅ done: MIDI out and external instruments (PARITY-27, #713, #715). Gap as found: No MIDI output or external-instrument tracks. MIDI is input-only.
+- **A2** ✅ done: Link, MIDI clock, MTC and OSC clock (PARITY-19, #892). Gap as found: No synchronisation: no Ableton Link, MIDI clock, MTC/SMPTE or OSC
+- **A3** 🟡 partial: MCU, HUI, FLkey, Launchpad X and learn done (PARITY-21); Push open. Gap as found: Control surfaces limited to one keyboard profile and five scene actions
+- **A4** ✅ done in code: AU on Apple (#797), CLAP effects (#956) and instruments, ARA 2 hosting (PARITY-38); commercial CLAP and ARA plug-ins not tried. Gap as found: VST3-only hosting; no CLAP, AU or ARA
+- **A5** ✅ done: rate, depth, dither, formats, lossy (PARITY-36, #764, #767, #949). Gap as found: Export is fixed at 48 kHz stereo, 24-bit or 32-bit float WAV
+- **A6** ✅ done: FLAC, AIFF, OGG, M4A, REX1 (PARITY-03; compressed REX2 refused). Gap as found: Import is WAV and MP3 only
+- **A7** ✅ done: write, latch, touch and exponential/bezier curves (src/Automation.h). Gap as found: Automation is point-edit and read only; two curve shapes
+- **B1** ✅ done: CC and pitch-bend lanes (PARITY-06, #736, #950). Gap as found: No arbitrary MIDI CC lanes; the note lane offers velocity and MPE only
+- **B2** ✅ done: MIDI FX rack and learn (PARITY-09, PARITY-21). Gap as found: No per-track MIDI FX chain; MIDI learn is limited to scene actions
+- **B3** ✅ done: groove pool and humanise (PARITY-29). Gap as found: No humanise and no groove pool (the existing "groove" feature is drum-pattern import)
+- **B4** ✅ done: folders, playlists/versions, VCA (PARITY-11, PARITY-32, #878). Gap as found: No track folders, VCA faders, track versions or playlists
+- **B5** ✅ done: cue bus, talkback, hardware inserts (PARITY-13, PARITY-27). Gap as found: No cue mixes, talkback or hardware inserts
+- **B6** 🟡 partial: multi-output instruments (PARITY-20, #758); effects stay mono/stereo (src/PluginHost.h:78). Gap as found: Plugin I/O is stereo-only; extra buses are switched off
+- **B7** 🟡 partial: opt-in VST3 sandbox for effects and instruments with editor windows, off by default (PARITY-38). Gap as found: No plugin sandbox; faults are contained in-process
+- **B8** ✅ done: 32 tracks and 128 scenes default, up to 64/256 at build time (PARITY-14, #752, format 162). Gap as found: Hard caps of 16 tracks and 32 scenes
+- **B9** ✅ done: MIDI export, render-in-place, batch (PARITY-22, PARITY-07, PARITY-36). Gap as found: No MIDI file export, batch export or render-in-place
+- **B10** ✅ done: audio input no longer fixed at 0 (PARITY-02, #724). Gap as found: Audio device is opened as 0 in / 2 out
+- **C1** 🟡 partial: MusicXML clip export only; no score view. Gap as found: No notation or MusicXML
+- **C2** 🟡 partial: SMPTE scoring, hit points, a video reference with preview and muxed export (PARITY-43); not run on Windows. Gap as found: No video or timecode sync
+- **C3** 🟡 partial: discrete channel layouts and surround monitor; Atmos deferred. Gap as found: No surround or Atmos
+- **C4** ✅ done in code: note-level pitch and timing editor, spectral editor (PARITY-39) and audio quantise from transients; drum replacement not found. Gap as found: No per-note pitch/time editing, spectral repair, audio quantise or drum replacement
+- **C5** ⬜ open: no AAF/OMF/DDP. Gap as found: No AAF/OMF/DDP interchange
+- **C6** ✅ done: keymaps, themes, scaling, localisation (PARITY-40, #731). Gap as found: Limited accessibility, localisation, custom keymaps and themes
+- **C7** 🟡 partial: Script Console and MIDI SDK (PARITY-42, #760, #761). Gap as found: No user-facing scripting UI (the command engine is internal)
+- **C8** 🟡 partial: chord assistant with an optional online part, off by default, and project compare/merge (PARITY-42); the general assistant (AI-01) and cloud collaboration are not built. Gap as found: No AI assistance, collaboration or cloud sync
+- **C9** ✅ done: tags, collections, similarity (PARITY-12, #727). Gap as found: No sample tagging or Splice-style integration
+- **C10** 🟡 partial: poly pressure, program change, UMP in/out and a SysEx librarian (PARITY-41); rest of MIDI 2.0 open (MIDI-10). Gap as found: No MIDI 2.0, poly pressure or program-change handling
