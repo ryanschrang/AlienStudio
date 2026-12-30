@@ -2410,10 +2410,12 @@ void importSampleToCell(ProjectController& controller, const juce::File& file, i
     detail::decodeThenImport(controller, std::move(*plan));
 }
 
-void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips) {
-    controller.decodeSongSample(file, track, [&controller, file, track, tick, keepClips](std::shared_ptr<SessionAudioClip> clip) {
+void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips,
+                        std::function<void()> imported) {
+    controller.decodeSongSample(file, track, [&controller, file, track, tick, keepClips, imported = std::move(imported)](std::shared_ptr<SessionAudioClip> clip) {
         const auto result = CommandEngine(controller).execute(ImportSongAudio{{track, tick, file, std::move(clip), keepClips}});
         controller.songSampleImported(file, result.ok && result.changed ? juce::String{} : result.error);
+        if (result.ok && result.changed && imported) imported();
     });
 }
 

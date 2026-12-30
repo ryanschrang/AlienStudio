@@ -1,5 +1,6 @@
 #pragma once
 #include "ChordVoicingEditor.h"
+#include "LoopParts.h"
 #include "AccessibleCanvas.h"
 #include "VideoExport.h"
 // The Arrangement screen: a horizontal timeline where Session clips (MIDI and
@@ -1556,7 +1557,13 @@ public:
         if (!plan.valid) { say(plan.message.isNotEmpty() ? plan.message : "That cannot be placed there."); return; }
         const auto file = sampledrag::decode(details.description);
         if (file != juce::File{}) {
-            command::importSampleToSong(controller, file, plan.row, plan.tick, true);
+            std::function<void()> then;
+            if (partsOnDrop) then = [safe = juce::Component::SafePointer<TimelineCanvas>(this), row = plan.row, tick = plan.tick] {
+                if (safe == nullptr) return;
+                for (const auto& r : safe->committed().regions)
+                    if (r.row == row && r.start == tick) { safe->makeLoopParts(r.id); return; }
+            };
+            command::importSampleToSong(controller, file, plan.row, plan.tick, true, std::move(then));
             return;
         }
         if (place(plan.row, plan.source, plan.tick)) say("Placed on " + laneName(plan.row) + " at bar " + barBeat(plan.tick).upToFirstOccurrenceOf(".", false, false) + ".");
@@ -1594,8 +1601,20 @@ public:
         repaint();
     }
     const DropPlan& dropPreview() const noexcept { return dropGhost; }
+    // REQ-36: the key, the chords and a backing for an audio loop, in one step. Says what it did, or why not.
+    void makeLoopParts(std::uint32_t region) {
+        say("Listening to the loop...");
+        loop_parts::build(controller, region, starterPack::folder(), {},
+            [safe = juce::Component::SafePointer<TimelineCanvas>(this)](bool ok, juce::String text) {
+                if (safe == nullptr) return;
+                if (ok) safe->afterEdit();
+                safe->say(text);
+            });
+    }
+    bool partsOnDrop{};   // off until ticked in the empty-track menu, for this run of the app
+
     // The menu of things that can be placed on a row.
-    enum MenuId { placeNewClip = 900, placeSceneBase = 1000, placePatternBase = 2000 };
+    enum MenuId { placeNewClip = 900, placePartsOnDrop = 901, placeSceneBase = 1000, placePatternBase = 2000 };
     // The items of the right-click menus are numbered in commands::SongIds (SongCommands.h).
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
@@ -1606,6 +1625,7 @@ public:
                 menu.addItem(placePatternBase + p, juce::String(p + 1) + "  " + juce::String::fromUTF8(rackProject.patternNames[static_cast<std::size_t>(p)].c_str()));
         } else if (row >= 0 && row < d.trackCount()) {
             menu.addItem(placeNewClip, "New empty clip");
+            menu.addItem(placePartsOnDrop, "Make a backing from dropped loops", true, partsOnDrop);
             menu.addSeparator();
             for (int s = 0; s < d.sceneCount(); ++s) {
                 const auto& clip = d.clip(row, s);
@@ -1619,6 +1639,7 @@ public:
         const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowHeightAt(displayRowOf(row)));
         launch(placeMenu(row), area, [this, row, tick](int id) {
             if (id == placeNewClip) newClipHere(row, tick);
+            else if (id == placePartsOnDrop) partsOnDrop = !partsOnDrop;
             else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
             else if (id >= placeSceneBase && id < placeSceneBase + 1000) place(row, id - placeSceneBase, tick);
         });
@@ -2638,7 +2659,7 @@ public:
         menu.addSeparator();
         item(cmdGroup); item(cmdUngroup);
         menu.addSeparator();
-        for (const int id : {cmdOpen, cmdEditInPlugin, cmdNotesFromPlugin, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords}) item(id);
+        for (const int id : {cmdOpen, cmdEditInPlugin, cmdNotesFromPlugin, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdLoopParts}) item(id);
         return menu;
     }
 
@@ -2897,6 +2918,8 @@ private:
             if (!doc.placementContent(*r).isAudioClip()) return shownItem(true, false, "Detect chords into the chord track");
             return shownItem(!r->reversed && r->warp.empty(), false, "Detect chords from the audio into the chord track");   // CONV-03 part 2
         }
+        case cmdLoopParts:
+            return when(clip && one && doc.placementContent(*r).isAudioClip(), controller.canEditMidiClips() && r->warp.empty() && !r->reversed);
         case cmdFitChords:
             return when(clip && one && !doc.placementContent(*r).isAudioClip(), clip && r->ownsClip() && !committed().chordsOverlapping(r->start, r->end()).empty());
         case cmdDetectSelectedChords: return when(selected.size() > 1);
@@ -3078,6 +3101,7 @@ private:
             else say("The Song selection changed while the menu was open.");
             break;
         case cmdFitChords: fitNotesToChords(region); break;
+        case cmdLoopParts: if (scope == controller.document().identityScope) makeLoopParts(region); break;
         default:
             if (id == cmdQuickSliceBase) {
                 if (scope != controller.document().identityScope || selected != chordSelection) { say("The Song selection changed while the menu was open."); break; }
@@ -3130,6 +3154,7 @@ private:
             addCommands(full, target, {cmdPaste, cmdSelectAll, cmdAddMarker});
             launchCommands(std::move(full), area, target, [this, row, tick](int id) {
                 if (id == placeNewClip) newClipHere(row, tick);
+                else if (id == placePartsOnDrop) partsOnDrop = !partsOnDrop;
                 else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
                 else if (id >= placeSceneBase && id < placeSceneBase + 1000) place(row, id - placeSceneBase, tick);
             });
