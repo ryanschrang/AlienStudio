@@ -77,7 +77,8 @@ int main() {
     first.stop();
     require(!first.isPlaying()&&first.queue(&clip,1),"device stop clears playback and accepts a clean relaunch");
     require(waitFor([&]{return first.pendingReady();})&&first.launchPendingNow(44100),"relaunch prebuffers after stop");
-    require(first.nextSample()[0]==0,"relaunch resets the source cursor");
+    // Converted to 44.1 kHz, the first sample of this ramp is filtered across the clip's start: near 0, not exactly it.
+    require(std::abs(first.nextSample()[0])<0.0005f,"relaunch resets the source cursor");
 
     auto broken=std::make_shared<Source>(10000); broken->fail.store(true);
     require(streams.retain(broken)==broken.get(),"failing source retained");

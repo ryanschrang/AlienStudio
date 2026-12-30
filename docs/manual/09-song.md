@@ -287,6 +287,8 @@ A bass or keys part keeps up with your chords while **Keep following the chords*
 
 A loudness target turns the whole song up or down by one amount. It never takes the true peak above -1 dBTP, and nothing is limited. If the peak limit stops the song short of the target, the export message says which loudness it reached. To get closer, use a limiter on the Master (see Chapter 12).
 
+An audio clip or frozen track whose sample rate differs from the export rate is converted with a band-limited filter, so content that the export rate cannot hold is removed and does not fold back as false tones. The same conversion is used when you play the song on an audio device at another rate.
+
 When you add compressed copies, Alien Studio renders the song once and writes all files together into a new export folder. M4A is encoded at 256 kbps stereo or 128 kbps mono. **Split mono** cannot be combined with tags or compressed copies. Ogg Vorbis copies do not carry the copyright tag.
 
 > **Note:** MP3 and M4A export need a separate FFmpeg executable with MP3 and AAC encoding. Alien Studio looks for FFmpeg on the system path, or asks you to select the executable.
