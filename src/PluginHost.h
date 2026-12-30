@@ -854,7 +854,8 @@ public:
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
         // Sandboxed slots: run the worker watchdog; a dead or stalled worker is restarted and restored (up to 3 times a minute).
-        const auto collect = [this](PluginRuntime::Slot& slot, int rack, int index) {
+        juce::String tooLate;
+        const auto collect = [this, &tooLate](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get()) return;
             if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
             if (auto* sandboxed = dynamic_cast<SandboxedPlugin*>(slot.processor.get())) {
@@ -864,6 +865,10 @@ public:
                     runtime.markFaulted(slot, rack, index, PluginPhase::process, fault);
                     log.write("fault", slot.name + " (" + where(rack, index) + "): sandboxed plugin worker died or stalled");
                 }
+                if (sandboxed->takeLateNotice() && !slot.faulted.get())
+                    tooLate += report("warn", slotLabel(slot, rack, index) + " could not keep up with the audio in its separate process ("
+                        + juce::String(sandboxed->lateBlocks()) + " late blocks), so it is bypassed and the rest keeps playing. "
+                        + "A larger audio buffer gives it more time; switch it off and on to try it again.") + "\n";
             }
         };
         for (int r = 0; r < PluginRuntime::rackCount; ++r) {
@@ -884,7 +889,7 @@ public:
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
         runtime.reserveAlignment();
-        juce::String text; drain(text);
+        juce::String text=tooLate; drain(text);
         if (text.isNotEmpty() && onProblem) onProblem(text.trim());
         if (onLatencyProblem) {
             juce::String latency; latencyProblems(latency);
@@ -964,6 +969,7 @@ public:
             return found!=loadProblems.end() ? "NOT LOADED - "+found->second : juce::String();
         }
         if (entry.faulted.get()) return "FAILED - switched off";
+        if (const auto* sandboxed=dynamic_cast<const SandboxedPlugin*>(entry.processor.get()); sandboxed!=nullptr && sandboxed->bypassedAsLate()) return "TOO SLOW - bypassed";
         if (brokenEditors.count(entry.processor.get())!=0) return "editor crashed";
         return {};
     }

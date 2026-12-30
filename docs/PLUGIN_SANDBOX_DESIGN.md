@@ -22,6 +22,15 @@ host process                                      worker process (one per sandbo
   deadline for block N's answer, and on a miss outputs silence and counts a dropout. This keeps
   latency at zero extra blocks and makes failure local to one block. Latency compensation (letting
   the worker run one block behind, reported to `PluginRuntime`'s alignment) is a later option.
+* **One deadline per audio callback** (PLUG-01, `src/CallbackDeadline.h`): the engine starts it at the
+  top of the device callback at 75% of the callback's length, and every sandboxed plugin waits only
+  for what is left of it, so any number of stalled workers cost one wait. Late blocks are counted.
+  Only the first late plugin of a callback is held responsible, since it may have used up the time of
+  the others. Late audio adds up and punctual audio works it off at a quarter of its length; at half a
+  second owed the plugin is bypassed (an effect passes its input on, an instrument is silent) and the
+  user is told once. Lateness while the worker answers a request of the host's (a state save, an ARA
+  edit) is counted but not held against the plugin. The plugin is tried again when it is prepared or
+  loaded again or its worker is replaced. An offline render waits up to 2 s per block and never bypasses.
 * Rings are single-producer single-consumer, framed, lock-free and wait-free; push and pop allocate
   nothing, lock nothing and make no system call (tested).
 * The host never waits for a dead worker: `HostPort::setAvailable(false)` makes `exchange` return

@@ -9,6 +9,8 @@
 //   crash-load  throw-load  hang-load        the constructor crashes / throws / never returns
 //   crash-prepare                            prepareToPlay crashes
 //   crash-process[=N]  nan-process[=N]  hang-process[=N]   from block N on (default 0): crash / return NaN / never return
+//   slow-process=MS                          every block takes at least MS milliseconds
+//   slow-save=MS                             getStateInformation takes at least MS milliseconds
 //   crash-thread[=N]                         a thread the plugin started crashes (no host can contain this)
 //   crash-save  crash-restore                getStateInformation / setStateInformation crash
 //   fragile-state                            crashes on state data it does not recognise
@@ -36,6 +38,7 @@ struct Behaviour {
     bool crashLoad{}, throwLoad{}, hangLoad{}, crashPrepare{}, crashSave{}, crashRestore{}, fragileState{}, fragileTruncated{}, noState{}, forgetsState{};
     bool crashEditor{}, throwEditor{}, crashUnload{}, sidechain{}, instrument{}, silent{};
     int crashProcessAt{-1}, nanProcessAt{-1}, hangProcessAt{-1}, crashThreadAt{-1};       // the block from which it misbehaves; -1 = never
+    int slowProcessMs{}, slowSaveMs{};
     int latency{}, delay{-1};                        // reported; actual (-1 = same as reported)
     double tail{}, ring{};
 
@@ -53,6 +56,8 @@ struct Behaviour {
             else if (name == "crash-process") b.crashProcessAt = value.isEmpty() ? 0 : static_cast<int>(number);
             else if (name == "crash-thread") b.crashThreadAt = value.isEmpty() ? 0 : static_cast<int>(number);
             else if (name == "hang-process") b.hangProcessAt = value.isEmpty() ? 0 : static_cast<int>(number);
+            else if (name == "slow-process") b.slowProcessMs = static_cast<int>(number);
+            else if (name == "slow-save") b.slowSaveMs = static_cast<int>(number);
             else if (name == "nan-process") b.nanProcessAt = value.isEmpty() ? 0 : static_cast<int>(number);
             else if (name == "crash-save") b.crashSave = true;
             else if (name == "crash-restore") b.crashRestore = true;
@@ -134,6 +139,7 @@ public:
             std::this_thread::sleep_for(std::chrono::seconds(5));    // and this thread waits to be taken down with it
         }
         if (behaviour.hangProcessAt >= 0 && index >= behaviour.hangProcessAt) for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (behaviour.slowProcessMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(behaviour.slowProcessMs));
         if (behaviour.nanProcessAt >= 0 && index >= behaviour.nanProcessAt) {
             for (int c = 0; c < buffer.getNumChannels(); ++c) for (int i = 0; i < buffer.getNumSamples(); ++i) buffer.setSample(c, i, std::numeric_limits<float>::quiet_NaN());
             return;
@@ -184,6 +190,7 @@ public:
 
     void getStateInformation(juce::MemoryBlock& destination) override {
         if (behaviour.crashSave) crashNow();
+        if (behaviour.slowSaveMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(behaviour.slowSaveMs));
         if (behaviour.noState) return;
         juce::MemoryOutputStream out(destination, false);
         out.writeInt(0x41545031);            // "ATP1"
