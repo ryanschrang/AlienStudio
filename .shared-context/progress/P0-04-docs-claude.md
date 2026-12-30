@@ -2,8 +2,8 @@ id: P0-04
 title: Correct outdated documentation claims (export rates, checklist rows, audit gaps on the status page)
 agent: claude
 branch: claude/docs-outdated-claims
-status: in-progress
-pr: 
+status: review
+pr: 1249
 cloud-agent: 
 files: README.md, docs/FEATURE_CHECKLIST.md, docs/changes/p0-04-*-export-rate.md, tools/roadmap_status.py, docs/ROADMAP_STATUS.md, docs/roadmap-code-status.html
 format-bump: none
