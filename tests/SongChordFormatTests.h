@@ -35,6 +35,19 @@ static void chordFormatTests() {
         auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 163);
         require(alien::parseSessionProject(juce::JSON::toString(old), back, err2) && back.timeline.chords[0].shape == alien::ChordShape{}, "format 163 loads plain chords");
     }
+    {   // REQ-41 (format 165): a following track keeps the chords it was written against; others write nothing
+        require(!json.contains("followChords"), "a track that follows nothing writes nothing");
+        alien::SessionProjectData following, back; juce::String err2;
+        require(!following.trackSettings.empty(), "follow fixture has a track");
+        following.trackSettings[0].follow = std::make_shared<const std::vector<alien::timeline::SongChord>>(
+            std::vector<alien::timeline::SongChord>{{1, 0, 3840, 9, alien::ChordType::minor, {}}});
+        const auto text = alien::serializeSessionProject(following);
+        require(text.contains("followChords") && alien::parseSessionProject(text, back, err2) && back.trackSettings[0].followsChords()
+            && back.trackSettings[0].follow->size() == 1 && back.trackSettings[0].follow->front().root == 9
+            && back.trackSettings[0].follow->front().quality == alien::ChordType::minor && alien::serializeSessionProject(back) == text, "the written chords roundtrip");
+        auto old = juce::JSON::parse(text); old.getDynamicObject()->setProperty("version", 164);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), back, err2), "following needs format 165");
+    }
     auto root = juce::JSON::parse(json); root.getDynamicObject()->setProperty("version", 35);
     root.getDynamicObject()->getProperty("timeline").getDynamicObject()->removeProperty("chords");
     require(alien::parseSessionProject(juce::JSON::toString(root), parsed, error) && parsed.timeline.chords.empty()

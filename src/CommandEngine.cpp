@@ -559,6 +559,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return c->kind == K::create ? "Add a playlist to " + title : c->kind == K::switchTo ? "Switch " + title + " to playlist " + juce::String(c->playlist + 1)
              : c->kind == K::rename ? "Rename a playlist on " + title : "Delete a playlist from " + title;
     }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords)
+        return *c->followChords ? "Make " + detail::trackTitle(d, c->track) + " follow the chord track" : "Stop " + detail::trackTitle(d, c->track) + " following the chord track";
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return c->groove.on() ? "Play every MIDI clip on " + detail::trackTitle(d, c->track) + " with a groove" : "Remove the groove from " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
@@ -788,6 +790,12 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         return {};
     }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { d.sync = c->settings; return {}; }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) {
+        auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        if (!*c->followChords) settings.follow.reset();
+        else if (!settings.followsChords()) settings.follow = std::make_shared<const std::vector<timeline::SongChord>>(d.timeline.chords);
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.assignGroove(c->groove);
         return {};
@@ -1042,6 +1050,13 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
     }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return c->settings.valid() ? juce::String{} : juce::String("The sync source is internal, MIDI Clock, Ableton Link, MTC or OSC.");
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        const auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        if (settings.frozen()) return "Unfreeze the track before changing what it follows.";
+        return !*c->followChords || settings.followsChords() || !d.timeline.chords.empty() ? juce::String{}
+            : juce::String("Add chords to the chord track first: the part follows the changes made to them.");
+    }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return c->groove.valid() ? juce::String{} : juce::String("A track groove needs 16 cells in range and percentages from 0 to 100.");
@@ -1371,6 +1386,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return controller.document().sync == c->settings || controller.applySyncSettings(c->settings);
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords)
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.followsChords() == *c->followChords || controller.setTrackChordFollow(c->track, *c->followChords);
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.sameGroove(c->groove) || controller.setTrackGroove(c->track, c->groove);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);
@@ -1427,6 +1444,7 @@ juce::String label(const Command& command) {
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command))
         return std::holds_alternative<timeline::SongChord>(edit->source)
             ? "Create chord MIDI clip" : "Create section progression MIDI";
+    if (const auto* groove = std::get_if<SetTrackGroove>(&command); groove != nullptr && groove->followChords) return "Follow the chord track";
     return detail::stableLabel(command.index());
 }
 

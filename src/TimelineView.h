@@ -2694,7 +2694,7 @@ private:
     static commands::SongItem shownItem(bool enabled = true, bool ticked = false, juce::String label = {}) { return {std::move(label), enabled, ticked, true}; }
     static commands::SongItem notShown() { return {{}, false, false, false}; }
     static bool isTrackCommand(int id) noexcept {
-        return (id >= cmdArm && id <= cmdTakeLanes) || id == cmdFlatten
+        return (id >= cmdArm && id <= cmdTakeLanes) || id == cmdFlatten || id == cmdFollowChords
             || (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) || (id >= cmdFolderNew && id <= cmdFolderDissolve)
             || (id >= cmdVersionNew && id <= cmdVersionDelete) || id == cmdPlaylistLanes
             || (id >= cmdVersionBase && id < cmdVersionBase + commands::songPlaylists) || id == cmdTrackNotes
@@ -2734,6 +2734,7 @@ private:
         if (id == cmdFreeze) return s.frozen() ? notShown() : shownItem(idle);
         if (id == cmdUnfreeze) return s.frozen() ? shownItem(idle) : notShown();
         if (id == cmdFlatten) return s.frozen() ? shownItem(controller.canEditMidiClips()) : notShown();
+        if (id == cmdFollowChords) return shownItem(controller.canEditMidiClips() && live && s.instrument == 0 && (s.followsChords() || !d.timeline.chords.empty()), s.followsChords());
         if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) return shownItem(live, s.monitor == id - cmdMonitorBase);
         if (id >= cmdMidiSourceBase && id <= cmdMidiSourceBase + commands::songMidiPorts)
             return shownItem(live, id == cmdMidiSourceBase ? s.midiInputSource < 0 : s.midiInputSource == id - cmdMidiSourceBase - 1);
@@ -3805,13 +3806,17 @@ private:
         for (int playlist = 0; playlist < commands::songPlaylists; ++playlist) item(cmdVersionBase + playlist);   // PARITY-32: the track's playlists
         item(cmdVersionNew); item(cmdVersionRename); item(cmdVersionDelete); item(cmdPlaylistLanes);
         menu.addSeparator();
-        item(cmdTrackNotes);
+        item(cmdTrackNotes); item(cmdFollowChords);
         menu.addSeparator();
         item(cmdTakeLanes);
         return menu;
     }
     void recordingMenuChosen(int track, int id) {
         if (id == cmdTrackNotes) { editTrackNotes(track); return; }
+        if (id == cmdFollowChords) {
+            clipCommand(command::SetTrackGroove{track, {}, !controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
+            return;
+        }
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
         else if (id != cmdPlaylistLanes && id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
         else if (id == cmdTakeLanes) toggleTakeLanes(track);

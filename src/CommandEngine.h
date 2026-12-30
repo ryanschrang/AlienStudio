@@ -70,7 +70,10 @@ struct SetSyncSource { SyncSettings settings; };   // P0 WS-2: the external cloc
 // PARITY-32 (format 134): create, switch to, rename or delete one of a Session track's playlists (alternative clip
 // columns). `playlist` is its place among the track's playlists (ignored by create); `name` is for create and rename.
 struct EditSessionPlaylist { session_playlist::Kind kind{}; int track{-1}; int playlist{-1}; juce::String name; };
-struct SetTrackGroove { int track{-1}; ClipGroove groove{}; };   // MIDI-05: a groove every MIDI clip on the track plays, notes untouched
+// MIDI-05: a groove every MIDI clip on the track plays, notes untouched. REQ-41: with `followChords` set the command
+// instead makes the track follow the chord track (from the chords there now) or stop, and leaves the groove alone.
+// It shares this alternative because the variant is at the most MSVC compiles (error C1202 at 249).
+struct SetTrackGroove { int track{-1}; ClipGroove groove{}; std::optional<bool> followChords{}; };
 struct SetTrackUserPatch { int track{-1}; int base{}; Patch patch{}; }; // PARITY-15: a saved user patch on a Session track's synth
 // A Session track's drum settings (INST-06) and string settings (INST-05) for its synth preset, relative to the preset
 // and in the ranges of SetRackChannelDrum and SetRackChannelStrings. The defaults leave the preset as it is.

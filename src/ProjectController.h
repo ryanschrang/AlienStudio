@@ -440,6 +440,7 @@ public:
     bool setTrackUserPatch(int track, int base, const Patch& patch);
     // MIDI-05: every MIDI clip on the track plays this groove (notes untouched); a clip's own live groove wins.
     bool setTrackGroove(int track, const ClipGroove& groove);
+    bool setTrackChordFollow(int track, bool follow);   // REQ-41
     // Live side of SetTrackDrum and SetTrackStrings: the track's drum and string settings, heard from the next block.
     bool setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings);
     bool setTrackSolo(int track, bool soloed);
@@ -792,6 +793,7 @@ public:
         std::vector<automation::MacroPlayback> macros;   // a macro mapping change republishes the Song
         std::vector<automation::ChannelPlayback> channelLanes;   // and a channel moving row
         std::vector<automation::MacroLfoPlayback> lfos;   // so does a macro LFO change
+        std::vector<chord_follow::Written> follow;   // REQ-41: by track; chord edits republish while a track follows
     };
     bool songDiffersFromPublished() const;
     void rememberPublishedSong();

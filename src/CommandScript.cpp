@@ -409,6 +409,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("locked", c->locked); return result; }
     if (const auto* c = std::get_if<SetScoringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) { object->setProperty("track", c->track); object->setProperty("followChords", *c->followChords); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         object->setProperty("track", c->track);
@@ -759,7 +760,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         for (const auto& control : user_synth::intControls) trackPatchArgs.add(control.key);
         allowed[231] = trackPatchArgs;
     }
-    allowed[232] = juce::StringArray{"track", "groove"};
+    allowed[232] = juce::StringArray{"track", "groove", "followChords"};
     allowed[233] = juce::StringArray{"source"};
     allowed[234] = juce::StringArray{"track", "action", "playlist", "name"};
     allowed[235] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
@@ -1181,6 +1182,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 232: {   // SetTrackGroove: a track and a groove object (an amount of 0 removes it)
+            if (object != nullptr && object->hasProperty("followChords")) {   // REQ-41
+                SetTrackGroove follow{integer("track")};
+                follow.followChords = boolean("followChords");
+                command = follow;
+                break;
+            }
             if (ok && (object == nullptr || !parseTrackGroove(integer("track"), object->getProperty("groove"), command))) {
                 error = commandName + " needs a \"groove\" with 16 cells, percentages from 0 to 100 and a seed.";
                 ok = false;

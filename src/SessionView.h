@@ -1678,6 +1678,10 @@ private:
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
         menu.addSeparator();
+        {
+            const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;   // REQ-41
+            menu.addItem(9, "Follow the chord track", controller.canEditMidiClips() && !s.frozen() && s.instrument == 0 && (s.followsChords() || !d.timeline.chords.empty()), s.followsChords());
+        }
         menu.addItem(8, "Notes...", controller.canEditMidiClips(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
         const auto playlists = playlistNames(track);
         menu.addSubMenu("Playlists", playlistMenu(track), controller.canEditMidiClips(), nullptr, !playlists.empty());
@@ -1709,6 +1713,7 @@ private:
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
             else if (result == 6) safe->colourTracksByName();
             else if (result == 8) safe->editTrackNotes(track);
+            else if (result == 9) safe->executeTrackCommand(command::SetTrackGroove{track, {}, !safe->controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
             else if (result == 7) {
                 safe->colourOnRename = !safe->colourOnRename;
                 colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);

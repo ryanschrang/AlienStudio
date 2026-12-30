@@ -18,6 +18,7 @@
 #include "InstrumentAuxInput.h"
 #include "PianoRollSequence.h"
 #include "UserSynthPatch.h"
+#include "SongChord.h"
 
 namespace alien {
 // Audio input channels a track can listen to, counted among the device's enabled inputs.
@@ -133,6 +134,13 @@ struct TrackSettings {
     bool sameGroove(const TrackSettings& other) const noexcept { return grooveRef() == other.grooveRef(); }
     void assignGroove(const ClipGroove& value) { groove = value == grooveNone() ? nullptr : std::make_shared<const ClipGroove>(value); }
     static const ClipGroove& grooveNone() noexcept { static const ClipGroove none{}; return none; }
+    // REQ-41 (format 165): the track's part follows the chord track. Holds the chords it was written against; null when off.
+    // Playback moves the notes (ChordFollow.h); they are never rewritten.
+    std::shared_ptr<const std::vector<timeline::SongChord>> follow;
+    bool followsChords() const noexcept { return follow != nullptr; }
+    bool sameFollow(const TrackSettings& other) const noexcept {
+        return follow == other.follow || (follow != nullptr && other.follow != nullptr && *follow == *other.follow);
+    }
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
@@ -147,7 +155,9 @@ struct TrackSettings {
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
             && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16
             && auxInput.valid() && midiFx.valid() && vca >= -1 && vca < maxVcas
-            && (!usesCustomPatch || user_synth::validLive(preset, customPatch)) && (!groove || groove->valid());
+            && (!usesCustomPatch || user_synth::validLive(preset, customPatch)) && (!groove || groove->valid())
+            && (!follow || std::all_of(follow->begin(), follow->end(), [](const timeline::SongChord& c) {
+                return timeline::validChordRoot(c.root) && timeline::validChordQuality(c.quality) && c.shape.valid() && c.start >= 0 && c.end > c.start; }));
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {

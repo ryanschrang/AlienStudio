@@ -69,6 +69,21 @@ static void songSectionChordCommandChecks() {
         require(!cmd::parse("AddSongChord", juce::JSON::parse("{\"start\":0,\"end\":3840,\"root\":0,\"quality\":0,\"voicing\":9}"), why) && why.contains("voicing"), "a bad voicing is refused");
     }
 
+    // REQ-41: a track follows the chord track from the chords there now; the notes are not touched.
+    {
+        const auto written = song.chords;
+        const auto follows = [&] { return c.document().tracks[0].settings.followsChords(); };
+        step(cmd::SetTrackGroove{0, {}, true}, "Follow the chord track", [&] { return follows() && *c.document().tracks[0].settings.follow == written; }, "SetTrackGroove");
+        require(commands.execute(cmd::EditSongChord{cMajor.chord, 0, 2 * bar, 5, alien::ChordType::major}).changed && *c.document().tracks[0].settings.follow == written,
+            "editing a chord keeps the chords the part was written against");
+        require(c.undo(), "chord edit undoes");
+        juce::String why;
+        const auto back = cmd::parse("SetTrackGroove", cmd::arguments(cmd::SetTrackGroove{0, {}, true}), why);
+        require(back.has_value() && std::get<cmd::SetTrackGroove>(*back).followChords == true && std::get<cmd::SetTrackGroove>(*back).track == 0, "the follow setting round-trips through a script");
+        require(commands.execute(cmd::SetTrackGroove{0, {}, false}).changed && !follows(), "and turns off");
+        require(c.undo() && c.undo() && !follows(), "back to the fixture");
+    }
+
     // Refusals change nothing and say why.
     {
         const auto before = c.document();
