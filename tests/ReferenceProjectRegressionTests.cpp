@@ -10,7 +10,12 @@
 // audio, briefly, because the whole Debug suite runs close to its CI step's time limit.
 // RepresentativeProjectTests checks only that the fixtures parse; nothing here replaces that.
 //
+// The reference projects use built-in synths and four short WAVs only; ReferenceFeatureChecks.h adds the rest
+// (drums, Channel Rack, effects, routing, automation, tempo, warping, launching, stems, freeze, other rates).
+//
 // `--print <examples>` prints the fingerprints, to update the tables after an intended change of sound.
+#include "CommandEngine.h"
+#include "PluginHost.h"
 #include "ProjectController.h"
 #include "WavExport.h"
 #include <algorithm>
@@ -313,6 +318,8 @@ void longPlayback(Session& session, const juce::String& name, const Audio& expor
 }
 }   // namespace
 
+#include "ReferenceFeatureChecks.h"
+
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     const bool print = argc == 3 && std::string_view(argv[1]) == "--print";
@@ -346,6 +353,7 @@ int main(int argc, char** argv) {
         longPlayback(session, name, exported);
         std::cout << "PASS: " << name << " plays on in a loop and stops to silence\n";
     }
+    if (!print) featureChecks(examples, work);
     work.deleteRecursively();
     return 0;
 }
