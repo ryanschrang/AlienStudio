@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 #include <cmath>
-#include <charconv>
+#include "EditorNumber.h"
 #include <optional>
 
 namespace alien {
@@ -178,9 +178,7 @@ private:
     static std::optional<double> sendPercent(const juce::String& text) {
         const auto value = text.trim().toStdString();
         double percent{};
-        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), percent);
-        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()
-            || !std::isfinite(percent) || percent < 0 || percent > 100) return std::nullopt;
+        if (!editorNumber::parse(value, percent) || percent < 0 || percent > 100) return std::nullopt;
         return percent;
     }
     int sendTrack(const Request& request, int r) const {

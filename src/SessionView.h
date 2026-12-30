@@ -1,5 +1,5 @@
 #pragma once
-#include <charconv>
+#include "EditorNumber.h"
 #include <array>
 #include "FlLook.h"
 #include "UserSynthPatchControls.h"
@@ -832,9 +832,7 @@ public:
         for (const auto& point : existing.points) {
             if (text.isNotEmpty()) text += ", ";
             // Round-trip a float through the text field without changing it on Apply.
-            std::array<char, 32> number{};
-            const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
-            text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
+            text += juce::String(point.tick) + ":" + juce::String(editorNumber::formatPoint(point.value));
         }
         const auto title = velocity ? "Velocity envelope" : "CC envelope";
         juce::Component::SafePointer<SessionView> safe(this);
@@ -2326,8 +2324,7 @@ private:
                 const auto percent = [window](const char* field) -> std::optional<double> {
                     const auto text = window->getTextEditorContents(field).trim().toStdString();
                     double number = 0.0;
-                    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-                    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) return std::nullopt;
+                    if (!editorNumber::parse(text, number)) return std::nullopt;
                     return number / 100.0;
                 };
                 const auto minimum = percent("minimum"), maximum = percent("maximum");
