@@ -293,7 +293,7 @@ When you add compressed copies, Alien Studio renders the song once and writes al
 
 ### Exporting stems
 
-The export menu in Song exports each track and return as a separate file. Choose **Track and return stems** for the whole song, the loop range or a section. In the **Export stems** dialog, choose whether to add compressed copies, then choose a folder. Each stem is a 24-bit WAV file at the sample rate that the project last used in **Export song** (48 kHz if you have not chosen one). To change it, export the song once with the rate that you want. Frozen tracks are rendered at 48 kHz.
+The export menu in Song exports each track and return as a separate file. Choose **Track and return stems** for the whole song, the loop range or a section. In the **Export stems** dialog, choose whether to add compressed copies, then choose a folder. Each stem is a 24-bit WAV file at the sample rate that the project last used in **Export song** (48 kHz if you have not chosen one). To change it, export the song once with the rate that you want. A frozen track keeps the rate that was chosen when you froze it. After you change the rate, unfreeze the track and freeze it again.
 
 To change how exported files and folders are named, see Section 14.7.
 
