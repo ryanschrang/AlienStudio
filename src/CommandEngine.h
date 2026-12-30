@@ -898,7 +898,9 @@ void importSampleToCell(ProjectController& controller, const juce::File& file, i
 
 // A file from the sample browser or Explorer placed on the Song at a tick: decoded off the message thread, then one
 // ImportSongAudio. `keepClips` refuses a sample that would cover Song clips (a drop); without it they give way.
-void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips = false);
+// `imported` runs after the clip is in the Song.
+void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips = false,
+                        std::function<void()> imported = {});
 
 // Audio that was decoded elsewhere: a finished take or a tempo render.
 Result installDecodedAudio(ProjectController& controller, const juce::File& file, int track, int scene, std::shared_ptr<SessionAudioClip> clip);
