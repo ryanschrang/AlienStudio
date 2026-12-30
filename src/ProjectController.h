@@ -1031,7 +1031,7 @@ public:
         ProjectDocument after;
         juce::String error;
         juce::StringArray stillOffline;
-        std::vector<std::shared_ptr<const SessionAudioClip>> sources, drumViews;
+        std::vector<std::shared_ptr<const SessionAudioClip>> sources, drumViews, parkedRenders;
         std::map<std::string, std::shared_ptr<const SessionAudioClip>> rackAssets;
         std::vector<std::pair<int, int>> cells;
         int relinked{};
@@ -1053,6 +1053,11 @@ private:
         std::map<std::size_t, std::shared_ptr<const SessionPitchRender>> pitchRenders;
         std::vector<std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount>> drums;
         std::vector<std::pair<std::string, std::shared_ptr<SessionAudioClip>>> rackClips; // by resolved path
+        // Audio of clips in parked Session playlists, by {playlist, scene}. A file the grid also plays is shared with
+        // it; `parkedSources` holds the ones decoded only for a parked clip.
+        struct ParkedAudio { std::shared_ptr<SessionAudioClip> audio; std::shared_ptr<const SessionPitchRender> render; };
+        std::map<std::pair<std::size_t, std::size_t>, ParkedAudio> parkedAudio;
+        std::vector<std::shared_ptr<SessionAudioClip>> parkedSources;
         std::size_t decodedBytes{};
         std::vector<MissingMedia> missing; // referenced audio that could not be loaded; the project still opens
         juce::String error;

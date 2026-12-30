@@ -1,0 +1,2 @@
+checklist-id: UI-01
+checklist: PARITY-32: a Session track's playlists can hold audio clips as well as MIDI clips (format 163; older builds will not open the file). Parked audio is saved, collected into a portable project, listed when missing and relinked (CommandEngineTests, SessionProjectTests, ProjectControllerTests, ProjectMergeTests; not tried by hand in the app). Switching playlists is refused while the track has a Channel Rack clip, which used to be lost on save.

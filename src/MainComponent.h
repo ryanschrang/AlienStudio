@@ -64,6 +64,8 @@
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
 #include "AssistantHost.h"
+#include "ChordPadsPanel.h"
+#include "ChordName.h"
 #include "SessionPlayersPanel.h"
 #include "GenreTemplates.h"
 #include "OscSettingsPanel.h"
@@ -122,6 +124,7 @@ public:
         pianoRoll.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -529,6 +532,7 @@ public:
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
         if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
         if (chordAssistantWindow != nullptr) delete chordAssistantWindow.getComponent();   // so does this one's
+        if (chordPadsWindow != nullptr) delete chordPadsWindow.getComponent();   // and this one's
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
         audio.removeAudioCallback(&engine);
@@ -977,6 +981,7 @@ private:
                 case Menu::oscSettings:showOscSettings();break;
                 case Menu::chordAssistant:showChordAssistant();break;
                 case Menu::sessionPlayers:showSessionPlayers();break;
+                case Menu::chordPads:showChordPads();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
                 case Menu::plugins:showView(alien::views::plugins);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
@@ -1432,6 +1437,7 @@ private:
             const auto& d = controller.document();
             pianoRoll.setProjectScaleContext(d.musicalScale, d.identityScope);
             engine.liveScaleMask.store(alien::music::scaleClasses(d.musicalScale));   // INTEL-01 Play in key
+            applyChordSettings();   // REQ-33
             alien::stock::projectScaleClasses.store(d.musicalScale.defined ? alien::music::scaleClasses(d.musicalScale) : std::uint16_t{0});   // INTEL-01 Pitch Correct
             alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(d.musicalScale.defined ? d.musicalScale.rootPitchClass : 0));
             devicesView.samples().setProjectScale(d.musicalScale);
@@ -1506,7 +1512,7 @@ private:
         };
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
-        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity); };
+        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
         pianoRoll.onImportMidiFile = [this](const juce::File& file) {
@@ -1859,6 +1865,7 @@ private:
         pianoRoll.setProjectScaleContext(controller.document().musicalScale, controller.document().identityScope);
         topBar.setTuning(controller.document().tuning);   // MIDI-09
         engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));   // INTEL-01 Play in key
+        applyChordSettings();   // REQ-33
         alien::stock::projectScaleClasses.store(controller.document().musicalScale.defined ? alien::music::scaleClasses(controller.document().musicalScale) : std::uint16_t{0});
         alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(controller.document().musicalScale.defined ? controller.document().musicalScale.rootPitchClass : 0));
         devicesView.samples().setProjectScale(controller.document().musicalScale);
@@ -2681,6 +2688,13 @@ private:
                 else keyboardState.noteOff(4, note, 0.0f);
             }
         }
+        {   // REQ-46: name the chord held on any source (computer keys, on-screen keys, MIDI).
+            alien::music::ChordNotes held;
+            for (int note = 0; note < 128; ++note)
+                if (keyboardState.isNoteOnForChannels(0xffff, note)) held.add(note);
+            statusBar.setChordReadout(juce::String::fromUTF8(held.reading(d.musicalScale).c_str()),
+                                      alien::locale::tr(alien::locale::Id::chordReadoutTip));
+        }
         if (rollTarget.rack) pianoRoll.setPlayheadStep(rackEditorPlaying ? engine.rackStep.load() : -1.0);
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);
         pluginHost.poll();   // plugins that failed on the audio thread are reported here, never from it
@@ -2709,12 +2723,12 @@ private:
         if (channel == 4) return; // MIDI highlight only; sound uses its own audio pipe.
         if (pianoRoll.isShowing()) pianoRoll.stepNote(note, velocity);
         if (!keyboardState.isNoteOnForChannels(0x7 & ~(1 << (channel - 1)), note))
-            engine.notes.push(note, velocity);
+            engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
     }
     void handleNoteOff(juce::MidiKeyboardState*, int channel, int note, float) override {
         if (channel == 4) return;
         if (!keyboardState.isNoteOnForChannels(0x7, note)) {
-            engine.notes.push(note, 0);
+            engine.notes.push(note, 0, juce::Time::getMillisecondCounterHiRes());
             pianoRoll.stepNote(note, 0.0f);
         }
     }
@@ -2753,6 +2767,7 @@ private:
         pianoRoll.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
         refreshPlugins();   // the target and slot lists and the macro knobs take the new language
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
@@ -2964,6 +2979,40 @@ private:
         options.useNativeTitleBar = true;
         options.resizable = false;
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
+    }
+
+    // REQ-40 chord pads and REQ-33 one-key chords. The window turns one-key chords off again when it closes.
+    void showChordPads() {
+        if (projectBusy) return;
+        if (chordPadsWindow != nullptr) { chordPadsWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        alien::chord_pads::Panel::Host host;
+        host.project = [safe] { return safe == nullptr ? alien::ProjectMusicalScale{} : safe->controller.document().musicalScale; };
+        host.changed = [safe](const alien::chord_pads::State&) { if (safe != nullptr) safe->applyChordSettings(); };
+        host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
+        auto* panel = new alien::chord_pads::Panel(std::move(host), chordPadsState);
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = alien::locale::tr(alien::locale::Id::chordPadsTitle);
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        chordPadsWindow = alien::ui::launchThemedDialog(options);
+        if (chordPadsWindow != nullptr) {
+            chordPadsWindow->addKeyListener(this);
+            typingInput.addAuxiliaryRoot(*chordPadsWindow);
+            panel->grabKeyboardFocus();
+        }
+    }
+    void applyChordSettings() {
+        const auto& state = chordPadsState;
+        engine.chordKey.store(ToneEngine::chordKeyValue(alien::chord_pads::scaleFor(state, controller.document().musicalScale)));
+        engine.chordSevenths.store(state.sevenths);
+        engine.chordSmooth.store(state.smooth);
+        engine.chordStrumMs.store(state.strumMs);
+        engine.chordHumanize.store(state.humanize);
+        engine.chordKeys.store(state.keys);
     }
 
     // PLAYER-01: a drummer, a bassist and a keyboard player who follow the Song's chords, bars and sections.
@@ -3695,7 +3744,9 @@ private:
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
         // PARITY-36: the stems can carry the same compressed copies a Song export offers, made in the same pass.
-        auto* window = new juce::AlertWindow("Export stems", "Each stem is a 48 kHz 24-bit WAV. Compressed copies are made from the same render.",
+        const auto rate = alien::ExportFileSettings::rateName(controller.document().exportSettings.sampleRate);
+        auto* window = new juce::AlertWindow("Export stems", "Each stem is a " + rate + " 24-bit WAV, at the sample rate last chosen in Export song. "
+                                             "Compressed copies are made from the same render.",
                                              juce::MessageBoxIconType::NoIcon, this);
         window->addComboBox("copies", {"WAV only", "WAV + Ogg", "WAV + MP3", "WAV + Ogg + MP3", "WAV + M4A", "WAV + Ogg + M4A",
                                        "WAV + MP3 + M4A", "WAV + Ogg + MP3 + M4A"}, "Deliverables");
@@ -3867,6 +3918,7 @@ private:
         options.consolidate = consolidate.has_value();
         options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
+        if (stems) options.file.sampleRate = controller.document().exportSettings.sampleRate;   // as Export song last chose
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
         if (stems) {   // PARITY-36: only the compressed copies apply to stems
             options.delivery.oggCopy = delivery.oggCopy; options.delivery.mp3Copy = delivery.mp3Copy; options.delivery.aacCopy = delivery.aacCopy;
@@ -3875,8 +3927,8 @@ private:
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
-        // P0-04: a Song file is rendered at its own rate, its plugins prepared at it; stems and the analysis stay at 48 kHz.
-        const double renderRate = stems || analyse ? 48000.0 : static_cast<double>(options.file.sampleRate);
+        // P0-04: Song files and stems are rendered at the chosen rate, their plugins prepared at it; the analysis stays at 48 kHz.
+        const double renderRate = static_cast<double>(options.file.sampleRate);
         auto renderEngine = std::make_shared<ToneEngine>();
         renderEngine->prepare(renderRate);
         // Kept until the export ends: a plugin that fails during the render is reported through it.
@@ -4985,7 +5037,8 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow, chordPadsWindow;
+    alien::chord_pads::State chordPadsState;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;

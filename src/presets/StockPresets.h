@@ -4,11 +4,14 @@
 // result is installed with SetPluginPreset, one Undo step. The project stores only the effect's state.
 #include "ColourPresets.h"
 #include "CorePresets.h"
+#include "DevicePresets.h"
 #include "DynamicsPresets.h"
+#include "InstrumentPresets.h"
 #include "ModulationPresets.h"
 #include "../PluginState.h"
 #include "../StockEffects.h"
 #include <cmath>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -29,15 +32,16 @@ inline std::vector<const Preset*> forEffect(std::string_view effect) {
     add(dynamicsPresets);
     add(modulationPresets);
     add(colourPresets);
+    add(devicePresets);
+    add(instrumentPresets);
     return found;
 }
 
-// The stock effect a saved device is, or empty (an empty slot, a stock instrument, a hosted plugin).
+// The stock effect or instrument a saved device is, or empty (an empty slot or a hosted plugin).
 inline juce::String effectOf(const PluginState& device) {
     juce::PluginDescription description;
     const auto xml = juce::parseXML(device.descriptionXml);
-    return xml && description.loadFromXml(*xml) && stock::isStock(description) && !description.isInstrument
-        ? description.fileOrIdentifier : juce::String{};
+    return xml && description.loadFromXml(*xml) && stock::isStock(description) ? description.fileOrIdentifier : juce::String{};
 }
 
 // The value `preset` gives one parameter, normalised as the parameter takes it.
@@ -64,11 +68,19 @@ inline bool matches(const juce::AudioProcessor& effect, const Preset& preset, bo
     return true;
 }
 
+// Makes the stock device an identifier names, effect or instrument. Tests pass their own.
+using Maker = std::function<std::unique_ptr<stock::Effect>(const juce::String&)>;
+inline std::unique_ptr<stock::Effect> makeDevice(const juce::String& id) {
+    if (auto effect = stock::create(id)) return effect;
+    return stock::createInstrument(id);
+}
+
 // The state `before` becomes with `preset` loaded. Empty on success, otherwise why not. The playing effect is not touched.
-inline juce::String prepare(const PluginState& before, const Preset& preset, bool onReturn, juce::String& state) {
+inline juce::String prepare(const PluginState& before, const Preset& preset, bool onReturn, juce::String& state,
+                            const Maker& make = makeDevice) {
     state.clear();
     if (effectOf(before) != preset.effect) return "That preset is for another effect.";
-    auto effect = stock::create(preset.effect);
+    auto effect = make(preset.effect);
     if (!effect) return "Unknown stock effect.";
     juce::MemoryBlock bytes;
     if (before.stateBase64.isNotEmpty()) {

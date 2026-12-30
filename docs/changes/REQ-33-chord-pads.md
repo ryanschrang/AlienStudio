@@ -1,0 +1,2 @@
+checklist-id: CHORD-01
+checklist: REQ-33, REQ-40, REQ-35: Tools > Chord pads plays a key's seven chords from pads or number keys, and a one-key mode makes a MIDI or typing-keyboard note play its scale degree's chord, with 7ths, smooth voicing, strum and humanize; the notes record into clips (no format change; not listened to in the app). Still open: the saved Chord MIDI device has no diatonic mode or custom shapes (needs a project format change).

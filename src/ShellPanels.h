@@ -100,6 +100,11 @@ public:
         projectStatus.setColour(juce::Label::textColourId, col::textDim);
         projectStatus.setJustificationType(juce::Justification::centredLeft);
         projectStatus.setText("Unsaved session", juce::dontSendNotification);
+        addAndMakeVisible(chordReadout);
+        chordReadout.setName("Chord readout");
+        chordReadout.setFont(ui::font(ui::type::body));
+        chordReadout.setColour(juce::Label::textColourId, col::accent);
+        chordReadout.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(engineStatus);
         engineStatus.setFont(ui::monoFont(11.5f));
         engineStatus.setColour(juce::Label::textColourId, col::textFaint);
@@ -110,6 +115,13 @@ public:
         projectStatus.setText(text, juce::dontSendNotification);
         projectStatus.setTooltip(tooltip);
     }
+    // REQ-46: the chord being played. Takes no room while there is none.
+    void setChordReadout(const juce::String& text, const juce::String& tooltip) {
+        if (chordReadout.getText() == text) return;
+        chordReadout.setText(text, juce::dontSendNotification);
+        chordReadout.setTooltip(tooltip);
+        resized();
+    }
     void setEngineStatus(const juce::String& text) { engineStatus.setText(text, juce::dontSendNotification); }
 
     enum class State { unsaved, busy, saved, edited };
@@ -118,6 +130,7 @@ public:
     void resized() override {
         auto r = getLocalBounds().reduced(12, 0);
         engineStatus.setBounds(r.removeFromRight(360));
+        chordReadout.setBounds(r.removeFromRight(chordReadout.getText().isEmpty() ? 0 : 150));
         projectStatus.setBounds(r.withTrimmedLeft(14));
     }
 
@@ -138,7 +151,7 @@ public:
     }
 
 private:
-    juce::Label projectStatus, engineStatus;
+    juce::Label projectStatus, engineStatus, chordReadout;
     State state{State::unsaved};
 };
 
@@ -185,6 +198,7 @@ public:
     void setUserPatch(const user_synth::Preset& preset) { browser.setCurrentUserPatch(preset); }
     SampleBrowser& samples() noexcept { return sampleBrowser; }
     PresetBrowser& presets() noexcept { return browser; }
+    void applyLanguage() { browser.applyLanguage(); }
     MidiInputPanel& midi() noexcept { return midiInput; }
     MidiOutputPanel& midiOut() noexcept { return midiOutput; }
     MidiFxPanel& midiEffects() noexcept { return midiFx; }

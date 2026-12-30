@@ -5,6 +5,7 @@
 #include "SynthPatchEditor.h"
 #include "UiDialogs.h"
 #include "WindowChrome.h"
+#include "presets/PresetNames.h"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -111,7 +112,7 @@ public:
         if (index < 0 || index >= presetCount) return;
         currentPreset = index;
         currentCustom = false;
-        current.setText("Current: " + juce::String(presetNames[static_cast<std::size_t>(index)]), juce::dontSendNotification);
+        current.setText("Current: " + preset_names::synthName(index), juce::dontSendNotification);
         updateButtons();
     }
     // PARITY-15: the live synth is playing a saved user patch based on a factory sound.
@@ -122,6 +123,11 @@ public:
         currentCustomPatch = preset.patch;
         current.setText("Current: " + preset.name + " (User)", juce::dontSendNotification);
         updateButtons();
+    }
+    // INST-08 item H: the sound names follow the interface language.
+    void applyLanguage() {
+        if (!currentCustom) setCurrentPreset(currentPreset);
+        rebuild();
     }
     void setApplyEnabled(bool enabled) { applyEnabled = enabled; updateButtons(); }
     void focusSearch() { search.grabKeyboardFocus(); }
@@ -326,7 +332,7 @@ private:
         const auto terms = juce::StringArray::fromTokens(search.getText().toLowerCase(), false);
         for (int i = 0; i < presetCount; ++i) {
             if (favouritesOnly.getToggleState() && !isFavourite(i)) continue;
-            const auto text = (juce::String(presetNames[static_cast<std::size_t>(i)]) + " " + tags[static_cast<std::size_t>(i)] + (isFavourite(i) ? " favourite fav" : "")).toLowerCase();
+            const auto text = (juce::String(presetNames[static_cast<std::size_t>(i)]) + " " + preset_names::synthName(i) + " " + tags[static_cast<std::size_t>(i)] + (isFavourite(i) ? " favourite fav" : "")).toLowerCase();
             bool match = true; for (const auto& term : terms) if (term.isNotEmpty() && !text.contains(term)) match = false;
             if (match) matches.push_back(i);
         }
@@ -357,7 +363,7 @@ private:
         g.setColour(ui::colours::text); g.setFont(ui::font(12));
         const int preset = matches[static_cast<std::size_t>(row)];
         const auto label = juce::String(isFavourite(preset) ? juce::CharPointer_UTF8("\xe2\x98\x85 ") : juce::CharPointer_UTF8(""))
-            + (preset < presetCount ? juce::String(presetNames[static_cast<std::size_t>(preset)])
+            + (preset < presetCount ? preset_names::synthName(preset)
                                     : userPresets[static_cast<std::size_t>(preset - presetCount)].name + " (User)");
         g.drawText(label, 8, 0, width - 16, height, juce::Justification::centredLeft);
     }
