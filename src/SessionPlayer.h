@@ -231,6 +231,8 @@ inline ChordPitches tones(const timeline::SongChord& chord, int root) noexcept {
     stamp.type = chord.quality;
     return chordPitches(stamp);
 }
+// The root the bass plays under a chord: the slash bass when there is one.
+inline int bassNoteOf(const timeline::SongChord& chord) noexcept { return chord.shape.bass >= 0 ? chord.shape.bass : chord.root; }
 // The followed track's note starts inside a bar, as onsets that always play.
 inline std::vector<Onset> followed(const Bar& bar, const std::vector<std::int64_t>& rhythm, std::int64_t hold) {
     std::vector<Onset> out;
@@ -296,8 +298,8 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
         if (chord == nullptr) continue;
         const auto next = i + 1 < onsets.size() ? onsets[i + 1].offset : bar.length;
         const auto end = std::min({next, o.offset + o.hold, chord->end - bar.start});
-        const int low = bassRoot(chord->root);
-        const auto available = tones(*chord, low);
+        const int low = bassRoot(bassNoteOf(*chord));
+        const auto available = tones(*chord, bassRoot(chord->root));
         int pitch = low;
         if (o.kind == fifth && available.count > 2) pitch = available.values[2];
         else if (o.kind == octave) pitch = low + 12;
@@ -306,8 +308,8 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
         else if (o.kind == approach) {
             // A half step below or above the root that the next bar starts on, or the fifth when the chord stays.
             const auto* following = chordAt(chords, bar.end());
-            if (following != nullptr && following->root != chord->root)
-                pitch = bassRoot(following->root) + (chance(s.take, bar.index, o.offset, 301) < 0.5 ? -1 : 1);
+            if (following != nullptr && bassNoteOf(*following) != bassNoteOf(*chord))
+                pitch = bassRoot(bassNoteOf(*following)) + (chance(s.take, bar.index, o.offset, 301) < 0.5 ? -1 : 1);
             else if (available.count > 2) pitch = available.values[2];
         }
         // A short gap before the next note, so repeated notes are heard as separate.
@@ -316,8 +318,22 @@ inline void bassBar(Writer& w, const Bar& bar, const std::vector<timeline::SongC
     }
 }
 
+// REQ-43: a chord with a voicing, inversion or slash bass of its own is played that way, in the octave nearest the
+// chord before; any other chord takes the smoothest voicing.
 inline ChordPitches voicing(const timeline::SongChord& chord, const ChordPitches& before) noexcept {
-    return nearestVoicing(chord.root, chord.quality, before);
+    if (chord.shape == ChordShape{}) return nearestVoicing(chord.root, chord.quality, before);
+    const auto middle = [](const ChordPitches& notes) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < notes.count; ++i) sum += notes.values[i];
+        return notes.count == 0 ? 64.0 : sum / static_cast<double>(notes.count);
+    };
+    const double target = before.count == 0 ? 64.0 : middle(before);
+    ChordPitches best;
+    for (int octave = 48; octave <= 72; octave += 12) {
+        const auto candidate = shapedChord(octave + chord.root, chord.quality, chord.shape);
+        if (candidate.count > 0 && (best.count == 0 || std::abs(middle(candidate) - target) < std::abs(middle(best) - target))) best = candidate;
+    }
+    return best;
 }
 
 inline void keysBar(Writer& w, const Bar& bar, const std::vector<timeline::SongChord>& chords, const std::vector<ChordPitches>& voices,

@@ -47,7 +47,7 @@ static void chordModelTests() {
     auto edited = *t.findChord(b); edited.root = 6; edited.quality = ChordType::minor7;
     check(t.setChord(edited) && t.findChord(b)->root == 6 && !t.setChord(edited), "chord edit preserves identity and no-op behavior");
     for (int badRoot : {-1, 12}) { auto bad = edited; bad.root = badRoot; check(!t.setChord(bad), "invalid chord root refuses"); }
-    for (int badQuality : {-1, 15}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
+    for (int badQuality : {-1, alien::timeline::chordQualityCount}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
     auto bad = edited; bad.start = 0; check(!t.setChord(bad), "chord resize cannot overlap its neighbour");
     bad = edited; bad.end = std::numeric_limits<std::int64_t>::min(); check(!t.setChord(bad), "extreme chord end refuses without signed overflow");
     check(t.setLengthBars(1) && t.lengthBars == 4, "chord end prevents shortening Song below its content");
