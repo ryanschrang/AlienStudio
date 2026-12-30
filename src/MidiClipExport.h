@@ -1,4 +1,5 @@
 #pragma once
+#include "ChordFollow.h"
 // Standard MIDI File export (PARITY-22): writes a single Piano Roll clip, a
 // Channel Rack pattern, or a multi-track Song arrangement (including tempo map,
 // time-signature changes, markers, and looped/trimmed regions) as a Type 0/1 .mid
@@ -647,7 +648,17 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
                 continue;
             }
             if (clip.pattern != nullptr) {
+                const auto first = trackNotes.size();
                 detail::collectPianoRollNotes(*clip.pattern, cStart, cEnd, tickShift, 0, trackNotes);
+                // REQ-41: a following track is written as it is heard.
+                const auto& settings = doc.tracks[static_cast<std::size_t>(t)].settings;
+                if (settings.follow != nullptr && !trackDrums)
+                    for (auto n = first; n < trackNotes.size(); ++n) {
+                        const auto tick = rangeStart + trackNotes[n].startTicks;
+                        const auto* written = chord_follow::chordAt(*settings.follow, tick);
+                        const auto* now = doc.timeline.chordAt(tick);
+                        if (written != nullptr && now != nullptr) trackNotes[n].pitch = chord_follow::followPitch(trackNotes[n].pitch, *written, *now);
+                    }
                 detail::collectPianoRollControllers(*clip.pattern, cStart, cEnd, tickShift, controllers);
             }
         }

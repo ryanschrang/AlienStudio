@@ -309,6 +309,7 @@ public:
         for (const auto& item : std::initializer_list<std::pair<const char*, int>> {
                  {"Major 6", 10}, {"Minor 6", 11}, {"Diminished 7", 12}, {"Half-diminished 7", 13},
                  {"Minor-major 7", 14}, {"7sus4", 15} }) chordType.addItem(item.first, item.second);
+        for (int q = 15; q < timeline::chordQualityCount; ++q) chordType.addItem(timeline::chordQualityName(static_cast<ChordType>(q)), q + 1);   // REQ-43
         chordType.setSelectedId(1, juce::dontSendNotification);
         chordType.onChange = [this] { updateChordInversionRange(); refreshChordPreview(); };
         addChildComponent(useSongChord);
@@ -556,7 +557,7 @@ public:
     }
     // INTEL-01: the Song chords a Song clip plays under, as stretches of its loop (steps) with the chord's pitch classes,
     // from the shared musical context. None for a Session clip, or a Song clip where the chord track is empty.
-    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; ChordType quality{ChordType::major}; bool operator==(const ChordSpan&) const = default; };
+    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; ChordType quality{ChordType::major}; ChordShape shape{}; bool operator==(const ChordSpan&) const = default; };
     std::vector<ChordSpan> songChordSpans() const {
         std::vector<ChordSpan> spans;
         if (!songChordAtCursor) return spans;
@@ -566,8 +567,8 @@ public:
             if (!chord) continue;
             const auto classes = music::chordClasses(chord->root, chord->quality);
             if (!spans.empty() && spans.back().end == step && spans.back().classes == classes && spans.back().root == chord->root
-                && spans.back().quality == chord->quality) ++spans.back().end;
-            else spans.push_back({step, step + 1, classes, chord->root, chord->quality});
+                && spans.back().quality == chord->quality && spans.back().shape == chord->shape) ++spans.back().end;
+            else spans.push_back({step, step + 1, classes, chord->root, chord->quality, chord->shape});
         }
         return spans;
     }
@@ -3279,7 +3280,7 @@ private:
             std::vector<ClipChord> chords;
             if (songChordAvailable)
                 for (const auto& span : songChordSpans())
-                    chords.push_back({static_cast<double>(span.start), static_cast<double>(span.end - span.start), span.root, span.quality});
+                    chords.push_back({static_cast<double>(span.start), static_cast<double>(span.end - span.start), span.root, span.quality, span.shape});
             const auto result = insertClipChords(pattern, chords, static_cast<int>(parameters[0].getValue()), static_cast<float>(parameters[2].getValue() / 127.0));
             if (result.changed()) { selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel(); }
             else {
@@ -3492,7 +3493,7 @@ private:
     }
     ChordStampSettings currentChordSettings() const {
         return { static_cast<int>(parameters[0].getValue()),
-                 static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1),
+                 static_cast<ChordType>(juce::jlimit(1, timeline::chordQualityCount, chordType.getSelectedId()) - 1),
                  static_cast<int>(seed.getValue()), parameters[1].getValue() / 240.0,
                  static_cast<float>(parameters[2].getValue() / 127.0) };
     }
@@ -3529,7 +3530,7 @@ private:
     }
     void updateChordInversionRange() {
         ChordStampSettings settings;
-        settings.type = static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1);
+        settings.type = static_cast<ChordType>(juce::jlimit(1, timeline::chordQualityCount, chordType.getSelectedId()) - 1);
         if (useSongChord.getToggleState()) {
             const auto chord = currentSongChord();
             if (chord) settings.type = chord->quality;
@@ -3730,7 +3731,7 @@ private:
     std::array<juce::ComboBox, 4> progressionDegrees;
     ChordStampSettings chordSettings;
     ScaleSettings scaleSettings;
-    std::array<int, 4> previewedChordPitches {};
+    std::array<int, 8> previewedChordPitches {};
     std::size_t previewedChordCount {};
     PitchView pitchView { PitchView::all };
     PitchRows rows, dragRows;

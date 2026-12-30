@@ -75,7 +75,7 @@ Audio renderSong(const Session& session, int rate = 48000, int blockFrames = 512
 // Disk-streamed audio (a warped clip plays from a cache file) is read on this thread, as the export reads it. A
 // device's engine reads it on another thread, and such a clip that starts where Play was pressed begins only once
 // its audio has arrived, faded in: the first block or more is missing. This check does not cover that.
-// Use a session whose engine has not played yet: one that has starts its next playback slightly differently.
+// An engine that has already played, and is prepared again, must play the same as a fresh one.
 void liveMatches(Session& session, const juce::String& name, const Audio& exported, int rate = 48000) {
     auto& engine = *session.engine;
     engine.playing.store(false);
@@ -207,6 +207,7 @@ void mixedProject(const juce::File& examples, const juce::File& work) {
     const auto mixed = renderSong(session);
     require(worstDifference(renderSong(session, 48000, 113), mixed) == 0.0, "mixed project: the export does not depend on the render block size");
     liveMatches(session, "mixed project", mixed);
+    liveMatches(session, "mixed project, on an engine that has played", mixed);
     std::cout << "PASS: the mixed project plays live as it exports\n";
     auto reopened = reopenSaved(session, work, "mixed");
     const auto after = renderSong(*reopened);

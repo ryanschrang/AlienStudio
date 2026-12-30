@@ -24,9 +24,9 @@ struct SongIds {
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdNotesFromPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdToggleLoop = 39,   // UISCALE-10: the loop strip's "Loop on / Loop off", which used to borrow cmdJump
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLoopParts = 90,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
-                   cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
+                   cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207, cmdFollowChords = 208,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
@@ -187,6 +187,7 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
     add("makeUnique", N::cmdMakeUnique, "Make this placement unique", clip);
     add("detectChords", N::cmdDetectChords, "Detect chords into the chord track", clip);
     add("fitChords", N::cmdFitChords, "Fit notes to the chord track", clip);
+    add("loopParts", N::cmdLoopParts, "Make backing from this loop", clip);
     add("detectSelectedChords", N::cmdDetectSelectedChords, "Detect chords from selected clips", clip);
 
     // Track
@@ -218,6 +219,7 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
     add("track.playlist.delete", N::cmdVersionDelete, "Delete this playlist", track);
     add("track.playlistLanes", N::cmdPlaylistLanes, "Show playlist lanes", track);
     add("track.notes", N::cmdTrackNotes, "Notes...", track);
+    add("track.followChords", N::cmdFollowChords, "Follow the chord track", track);
     add("track.takeLanes", N::cmdTakeLanes, "Show take lanes", track);
 }
 

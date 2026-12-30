@@ -80,6 +80,10 @@ endif()
 if(ALIEN_PLUGINHOST_ARA AND (WIN32 OR APPLE))
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_ARA=1)
 endif()
+# ASIO (T1-04 D42): the SDK headers inside JUCE, used under Steinberg's GPLv3 option. See THIRD_PARTY_NOTICES.md.
+if(WIN32)
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_ASIO=1)
+endif()
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
@@ -89,7 +93,9 @@ endif()
 # Branding artwork embedded for the splash screen and in-app logo (the Windows
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
-    SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
+    SOURCES assets/branding/AlienStudio_Icon_Corrected.png
+        # Steinberg's trademark artwork, unaltered (T1-04 D42); not under the GPL.
+        assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png)
 target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
 juce_generate_juce_header(AlienStudio)
 # 8 MB of stack for every thread (Windows gives 1 MB): the Piano Roll tools keep note selections on the stack,
@@ -219,6 +225,9 @@ if(BUILD_TESTING)
     add_executable(ChordIdeasTests tests/ChordIdeasTests.cpp)
     target_include_directories(ChordIdeasTests PRIVATE src)
     add_test(NAME ChordIdeasTests COMMAND ChordIdeasTests)
+    add_executable(ChordFollowTests tests/ChordFollowTests.cpp)
+    target_include_directories(ChordFollowTests PRIVATE src)
+    add_test(NAME ChordFollowTests COMMAND ChordFollowTests)
 
     add_executable(TimecodeTests tests/TimecodeTests.cpp)
     target_include_directories(TimecodeTests PRIVATE src)

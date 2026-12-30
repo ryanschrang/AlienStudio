@@ -105,6 +105,27 @@ static void startupOutputCount() {
     } falling;
     require(initialiseStartupAudio(falling, nullptr, 6).isEmpty() && falling.calls >= 2,
             "a device without surround falls back toward stereo");
+    // A saved ASIO device that will not open must not let JUCE pick another ASIO driver: report the error,
+    // so the app's own search moves on to a Windows audio device.
+    juce::XmlElement savedAsio("DEVICESETUP");
+    savedAsio.setAttribute("deviceType", "ASIO");
+    savedAsio.setAttribute("audioDeviceName", "Interface");
+    struct AsioManager {
+        juce::String result;
+        int calls{};
+        bool mayOpenAnother{};
+        juce::String initialise(int, int, const juce::XmlElement* saved, bool useDefaultOnFailure) {
+            ++calls;
+            mayOpenAnother = mayOpenAnother || saved == nullptr || useDefaultOnFailure;
+            return result;
+        }
+        const AsioManager* getCurrentAudioDevice() const { return result.isEmpty() ? this : nullptr; }
+    } unplugged, present;
+    unplugged.result = "device not found";
+    require(initialiseStartupAudio(unplugged, &savedAsio, 8) == "device not found" && unplugged.calls == 1
+                && !unplugged.mayOpenAnother,
+            "a failed saved ASIO device is reported, not replaced by another ASIO driver");
+    require(initialiseStartupAudio(present, &savedAsio).isEmpty() && present.calls == 1, "a saved ASIO device that opens is kept");
     require(clampStartupOutputChannels(0) == 2 && clampStartupOutputChannels(100) == 64,
             "startup output count is clamped");
 }

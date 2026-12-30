@@ -669,7 +669,7 @@ struct Timeline {
         std::int64_t chordEnd = 0;
         for (const auto& c : chords) {
             if (!c.id || c.start < chordEnd || c.start < 0 || c.start > length() || c.end > length() || c.end < c.start
-                || c.end - c.start < ticksPerStep || !validChordRoot(c.root) || !validChordQuality(c.quality)) return false;
+                || c.end - c.start < ticksPerStep || !validChordRoot(c.root) || !validChordQuality(c.quality) || !c.shape.valid()) return false;
             chordEnd = c.end; ids.push_back(c.id);
         }
         std::sort(ids.begin(), ids.end());
@@ -1210,16 +1210,16 @@ struct Timeline {
             if (chord.start < end && chord.end > start) result.push_back(chord);
         return result;
     }
-    std::uint32_t addChord(std::int64_t start, std::int64_t end, int root, ChordType quality) {
+    std::uint32_t addChord(std::int64_t start, std::int64_t end, int root, ChordType quality, const ChordShape& shape = {}) {
         const auto id = newId();
-        return addChordWithId(id, start, end, root, quality) ? id : 0;
+        return addChordWithId(id, start, end, root, quality, shape) ? id : 0;
     }
     // A chord or section command carries its new id, so its Preview and the live edit agree.
-    bool addChordWithId(std::uint32_t id, std::int64_t start, std::int64_t end, int root, ChordType quality) {
-        if (id == 0 || findChord(id) != nullptr || chords.size() >= maxChords || !validChordRoot(root) || !validChordQuality(quality) || start < 0 || start > length()
+    bool addChordWithId(std::uint32_t id, std::int64_t start, std::int64_t end, int root, ChordType quality, const ChordShape& shape = {}) {
+        if (id == 0 || findChord(id) != nullptr || chords.size() >= maxChords || !validChordRoot(root) || !validChordQuality(quality) || !shape.valid() || start < 0 || start > length()
             || end < start || end > length() || end - start < ticksPerStep) return false;
         for (const auto& c : chords) if (start < c.end && end > c.start) return false;
-        SongChord value{id, start, end, root, quality};
+        SongChord value{id, start, end, root, quality, shape};
         chords.insert(std::lower_bound(chords.begin(), chords.end(), start, [](const SongChord& c, auto tick) { return c.start < tick; }), value);
         return true;
     }

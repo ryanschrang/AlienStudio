@@ -703,6 +703,8 @@ static void rackQueueTests() {
             * (alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
                 + sizeof(std::size_t) + sizeof(std::int64_t));
         const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth + controlGrowth + sourceEnvelopeGrowth
+            // REQ-41: each track remembers which pitch every sounding note was moved to, so its note-off matches.
+            + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::chord_follow::Sounding)
             + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
             // Each track's drum kit controls: 128 pads, each with its sample pointer, sound settings and sends (ROADMAP 6.2)
             + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::DrumKitControls)

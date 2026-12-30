@@ -1,4 +1,26 @@
 #pragma once
+// REQ-43: the voicing editor keeps the chord's place, is one Undo step, and the menu carries the shape along.
+static void chordVoicingChecks() {
+    Rig rig; auto& canvas = rig.c;
+    require(alien::test::run(rig.controller, {alien::command::AddSongChord{0, 4 * bar, 0, alien::ChordType::major7}}), "a chord to voice");
+    rig.view.refresh();
+    const auto before = rig.controller.document();
+    const auto chord = rig.t().chords.front();
+    auto editor = canvas.voicingEditor(chord, before.identityScope);
+    require(editor != nullptr && editor->noteNames() == "C4  E4  G4  B4", "the editor shows the notes as they are");
+    std::vector<int> heard;
+    canvas.onAuditionNote = [&](int note, float velocity) { if (velocity > 0.0f) heard.push_back(note); };
+    childNamed<juce::ComboBox>(*editor, "Chord voicing")->setSelectedId(3, juce::sendNotificationSync);   // drop 2
+    childNamed<juce::ComboBox>(*editor, "Chord bass note")->setSelectedId(4 + 2, juce::sendNotificationSync);   // E
+    childNamed<juce::TextButton>(*editor, "Hear chord")->onClick();
+    require(heard == std::vector<int>{52, 55, 60, 64, 71}, "Hear plays the chosen voicing over its bass");
+    require(alien::sameContent(before, rig.controller.document()), "nothing changes before Apply");
+    childNamed<juce::TextButton>(*editor, "Apply voicing")->onClick();
+    const auto& made = rig.t().chords.front();
+    require(made.id == chord.id && made.shape.voicing == alien::ChordVoicing::drop2 && made.shape.bass == 4 && made.quality == chord.quality, "Apply keeps the chord and sets its shape");
+    require(rig.controller.undo() && alien::sameContent(before, rig.controller.document()), "one Undo removes the voicing");
+}
+
 static void chordViewChecks() {
     Rig rig; auto& canvas = rig.c;
     auto* chordsButton = childNamed<juce::TextButton>(rig.view, "Go to Song chord");
