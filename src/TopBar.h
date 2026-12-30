@@ -332,7 +332,7 @@ public:
         nudgeDownButton.setBounds(504, 62, 30, 24);
         nudgeUpButton.setBounds(538, 62, 30, 24);
         auto top = getLocalBounds().withHeight(58).reduced(12, 0);
-        // Six view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
+        // Five view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
         const bool compact = getWidth() < ui::breakpoint::topBarCompactWidth;
         brandMark.setBounds(top.removeFromLeft(36).withSizeKeepingCentre(36, 36));
         top.removeFromLeft(8);
@@ -345,12 +345,12 @@ public:
         brandSubtitle.setVisible(!compact);
         top.removeFromLeft(compact ? 4 : 10);
 
-        // Six view buttons need room. On a narrow window they are a little tighter, so the transport display keeps
-        // about the width it had with five buttons.
-        auto widths = compact ? std::array<int, viewCount>{52, 74, 62, 50, 54, 50}
-                              : std::array<int, viewCount>{62, 88, 74, 56, 62, 56};
+        // The view buttons need room. On a narrow window they are a little tighter, so the transport display keeps
+        // about its full width.
+        auto widths = compact ? std::array<int, viewCount>{74, 62, 50, 54, 50}
+                              : std::array<int, viewCount>{88, 74, 56, 62, 56};
         // Keep the tempo display usable when the window is close to its minimum width.
-        if (getWidth() < ui::breakpoint::topBarTightWidth) widths = {52, 70, 58, 50, 50, 50};
+        if (getWidth() < ui::breakpoint::topBarTightWidth) widths = {70, 58, 50, 50, 50};
         int total = 20;
         for (const int w : widths) total += w;
         auto views = top.removeFromLeft(total).withSizeKeepingCentre(total, 38);
