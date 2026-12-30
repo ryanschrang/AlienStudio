@@ -503,7 +503,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             }
             if (next.addSection(e.ticks, e.ticks + length, s->name, s->colour) == 0) return refuse("The section does not fit in the song there.");
             for (const auto& chord : contained) {
-                if (!next.addChord(chord.start + delta, chord.end + delta, chord.root, chord.quality))
+                if (!next.addChord(chord.start + delta, chord.end + delta, chord.root, chord.quality, chord.shape))
                     return refuse("The section's chords do not fit there.");
             }
             auto o = settle(std::move(next), true);

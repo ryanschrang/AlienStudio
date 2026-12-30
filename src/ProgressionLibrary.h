@@ -30,6 +30,10 @@ inline juce::File saveProgression(const juce::File& folder, const std::vector<Id
         item->setProperty("bars", c.bars);
         item->setProperty("root", c.root);
         item->setProperty("quality", static_cast<int>(c.quality));
+        if (c.passRoot >= 0) {   // REQ-43
+            item->setProperty("passRoot", c.passRoot);
+            item->setProperty("passQuality", static_cast<int>(c.passQuality));
+        }
         list.add(juce::var(item));
     }
     auto* top = new juce::DynamicObject();
@@ -59,6 +63,12 @@ inline std::optional<std::vector<IdeaChord>> loadProgression(const juce::File& f
             || !timeline::validChordRoot(root) || !timeline::validChordQuality(static_cast<ChordType>(quality))) return std::nullopt;
         next = bar + bars;
         out.push_back({bar, bars, (root + shift) % 12, static_cast<ChordType>(quality), false, {}});
+        if (item.hasProperty("passRoot")) {
+            const int passRoot = item["passRoot"], passQuality = item["passQuality"];
+            if (!timeline::validChordRoot(passRoot) || !timeline::validChordQuality(static_cast<ChordType>(passQuality))) return std::nullopt;
+            out.back().passRoot = (passRoot + shift) % 12;
+            out.back().passQuality = static_cast<ChordType>(passQuality);
+        }
     }
     return out;
 }

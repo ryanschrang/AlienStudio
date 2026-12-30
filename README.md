@@ -1,3 +1,5 @@
+![Alien Studio mascot playing a keyboard in a recording studio](assets/branding/midnight-producer.png)
+
 # Alien Studio
 
 **Alien Studio** is an ambitious, free and open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.

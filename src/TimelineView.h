@@ -1,4 +1,6 @@
 #pragma once
+#include "ChordVoicingEditor.h"
+#include "LoopParts.h"
 #include "AccessibleCanvas.h"
 #include "VideoExport.h"
 // The Arrangement screen: a horizontal timeline where Session clips (MIDI and
@@ -138,6 +140,7 @@ public:
     }
 
     // ---- what the owner hears about ---------------------------------------------------------------
+    std::function<void(int note, float velocity)> onAuditionNote;   // REQ-43: the voicing editor's Hear button
     std::function<void(std::int64_t)> onSeek;                  // the play position was set (a click on the ruler, a marker...)
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onConsolidate;
@@ -209,7 +212,23 @@ public:
     bool updateChord(const timeline::SongChord& expected, timeline::SongChord next, std::uint32_t scope) {
         const auto* current = committed().findChord(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected || next.id != expected.id) return false;
-        return songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality}).changed;
+        return songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality, next.shape}).changed;
+    }
+    // REQ-43: the voicing editor for a chord as it stands now. Apply does nothing if the chord has changed meanwhile.
+    std::unique_ptr<ChordVoicingEditor> voicingEditor(const timeline::SongChord& expected, std::uint32_t scope) {
+        auto editor = std::make_unique<ChordVoicingEditor>(expected);
+        juce::Component::SafePointer<TimelineCanvas> safe(this);
+        editor->onApply = [safe, expected, scope](const ChordShape& shape) {
+            if (safe == nullptr) return;
+            auto next = expected;
+            next.shape = shape;
+            safe->updateChord(expected, next, scope);
+        };
+        editor->onNote = [safe](int note, float velocity) { if (safe != nullptr && safe->onAuditionNote) safe->onAuditionNote(note, velocity); };
+        return editor;
+    }
+    void showVoicingEditor(const timeline::SongChord& expected, std::uint32_t scope) {
+        juce::CallOutBox::launchAsynchronously(voicingEditor(expected, scope), localAreaToGlobal(chordBounds(expected).getSmallestIntegerContainer()), nullptr);
     }
     bool removeChord(const timeline::SongChord& expected, std::uint32_t scope) {
         const auto* current = committed().findChord(expected.id);
@@ -1294,7 +1313,7 @@ public:
         }
         std::vector<command::Command> commands;
         for (const auto id : change.removed) commands.push_back(command::RemoveSongChord{id});
-        for (const auto& c : change.edited) commands.push_back(command::EditSongChord{c.id, c.start, c.end, c.root, c.quality});
+        for (const auto& c : change.edited) commands.push_back(command::EditSongChord{c.id, c.start, c.end, c.root, c.quality, c.shape});
         for (const auto& c : change.added) commands.push_back(command::AddSongChord{c.start, c.end, c.root, c.quality});
         const auto result = command::CommandEngine(controller).batch(commands, "Detect chords");
         if (!result.ok) { say(result.error); return false; }
@@ -1538,7 +1557,13 @@ public:
         if (!plan.valid) { say(plan.message.isNotEmpty() ? plan.message : "That cannot be placed there."); return; }
         const auto file = sampledrag::decode(details.description);
         if (file != juce::File{}) {
-            command::importSampleToSong(controller, file, plan.row, plan.tick, true);
+            std::function<void()> then;
+            if (partsOnDrop) then = [safe = juce::Component::SafePointer<TimelineCanvas>(this), row = plan.row, tick = plan.tick] {
+                if (safe == nullptr) return;
+                for (const auto& r : safe->committed().regions)
+                    if (r.row == row && r.start == tick) { safe->makeLoopParts(r.id); return; }
+            };
+            command::importSampleToSong(controller, file, plan.row, plan.tick, true, std::move(then));
             return;
         }
         if (place(plan.row, plan.source, plan.tick)) say("Placed on " + laneName(plan.row) + " at bar " + barBeat(plan.tick).upToFirstOccurrenceOf(".", false, false) + ".");
@@ -1576,8 +1601,20 @@ public:
         repaint();
     }
     const DropPlan& dropPreview() const noexcept { return dropGhost; }
+    // REQ-36: the key, the chords and a backing for an audio loop, in one step. Says what it did, or why not.
+    void makeLoopParts(std::uint32_t region) {
+        say("Listening to the loop...");
+        loop_parts::build(controller, region, starterPack::folder(), {},
+            [safe = juce::Component::SafePointer<TimelineCanvas>(this)](bool ok, juce::String text) {
+                if (safe == nullptr) return;
+                if (ok) safe->afterEdit();
+                safe->say(text);
+            });
+    }
+    bool partsOnDrop{};   // off until ticked in the empty-track menu, for this run of the app
+
     // The menu of things that can be placed on a row.
-    enum MenuId { placeNewClip = 900, placeSceneBase = 1000, placePatternBase = 2000 };
+    enum MenuId { placeNewClip = 900, placePartsOnDrop = 901, placeSceneBase = 1000, placePatternBase = 2000 };
     // The items of the right-click menus are numbered in commands::SongIds (SongCommands.h).
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
@@ -1588,6 +1625,7 @@ public:
                 menu.addItem(placePatternBase + p, juce::String(p + 1) + "  " + juce::String::fromUTF8(rackProject.patternNames[static_cast<std::size_t>(p)].c_str()));
         } else if (row >= 0 && row < d.trackCount()) {
             menu.addItem(placeNewClip, "New empty clip");
+            menu.addItem(placePartsOnDrop, "Make a backing from dropped loops", true, partsOnDrop);
             menu.addSeparator();
             for (int s = 0; s < d.sceneCount(); ++s) {
                 const auto& clip = d.clip(row, s);
@@ -1601,6 +1639,7 @@ public:
         const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowHeightAt(displayRowOf(row)));
         launch(placeMenu(row), area, [this, row, tick](int id) {
             if (id == placeNewClip) newClipHere(row, tick);
+            else if (id == placePartsOnDrop) partsOnDrop = !partsOnDrop;
             else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
             else if (id >= placeSceneBase && id < placeSceneBase + 1000) place(row, id - placeSceneBase, tick);
         });
@@ -2620,7 +2659,7 @@ public:
         menu.addSeparator();
         item(cmdGroup); item(cmdUngroup);
         menu.addSeparator();
-        for (const int id : {cmdOpen, cmdEditInPlugin, cmdNotesFromPlugin, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords}) item(id);
+        for (const int id : {cmdOpen, cmdEditInPlugin, cmdNotesFromPlugin, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdLoopParts}) item(id);
         return menu;
     }
 
@@ -2676,7 +2715,7 @@ private:
     static commands::SongItem shownItem(bool enabled = true, bool ticked = false, juce::String label = {}) { return {std::move(label), enabled, ticked, true}; }
     static commands::SongItem notShown() { return {{}, false, false, false}; }
     static bool isTrackCommand(int id) noexcept {
-        return (id >= cmdArm && id <= cmdTakeLanes) || id == cmdFlatten
+        return (id >= cmdArm && id <= cmdTakeLanes) || id == cmdFlatten || id == cmdFollowChords
             || (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) || (id >= cmdFolderNew && id <= cmdFolderDissolve)
             || (id >= cmdVersionNew && id <= cmdVersionDelete) || id == cmdPlaylistLanes
             || (id >= cmdVersionBase && id < cmdVersionBase + commands::songPlaylists) || id == cmdTrackNotes
@@ -2716,6 +2755,7 @@ private:
         if (id == cmdFreeze) return s.frozen() ? notShown() : shownItem(idle);
         if (id == cmdUnfreeze) return s.frozen() ? shownItem(idle) : notShown();
         if (id == cmdFlatten) return s.frozen() ? shownItem(controller.canEditMidiClips()) : notShown();
+        if (id == cmdFollowChords) return shownItem(controller.canEditMidiClips() && live && s.instrument == 0 && (s.followsChords() || !d.timeline.chords.empty()), s.followsChords());
         if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) return shownItem(live, s.monitor == id - cmdMonitorBase);
         if (id >= cmdMidiSourceBase && id <= cmdMidiSourceBase + commands::songMidiPorts)
             return shownItem(live, id == cmdMidiSourceBase ? s.midiInputSource < 0 : s.midiInputSource == id - cmdMidiSourceBase - 1);
@@ -2878,6 +2918,8 @@ private:
             if (!doc.placementContent(*r).isAudioClip()) return shownItem(true, false, "Detect chords into the chord track");
             return shownItem(!r->reversed && r->warp.empty(), false, "Detect chords from the audio into the chord track");   // CONV-03 part 2
         }
+        case cmdLoopParts:
+            return when(clip && one && doc.placementContent(*r).isAudioClip(), controller.canEditMidiClips() && r->warp.empty() && !r->reversed);
         case cmdFitChords:
             return when(clip && one && !doc.placementContent(*r).isAudioClip(), clip && r->ownsClip() && !committed().chordsOverlapping(r->start, r->end()).empty());
         case cmdDetectSelectedChords: return when(selected.size() > 1);
@@ -3060,6 +3102,7 @@ private:
             else say("The Song selection changed while the menu was open.");
             break;
         case cmdFitChords: fitNotesToChords(region); break;
+        case cmdLoopParts: if (scope == controller.document().identityScope) makeLoopParts(region); break;
         default:
             if (id == cmdQuickSliceBase) {
                 if (scope != controller.document().identityScope || selected != chordSelection) { say("The Song selection changed while the menu was open."); break; }
@@ -3112,12 +3155,13 @@ private:
             addCommands(full, target, {cmdPaste, cmdSelectAll, cmdAddMarker});
             launchCommands(std::move(full), area, target, [this, row, tick](int id) {
                 if (id == placeNewClip) newClipHere(row, tick);
+                else if (id == placePartsOnDrop) partsOnDrop = !partsOnDrop;
                 else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
                 else if (id >= placeSceneBase && id < placeSceneBase + 1000) place(row, id - placeSceneBase, tick);
             });
         } else if (hit.zone == Zone::chordStrip) {
             enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips,
-                   moveChord, swapPreviousChord, swapNextChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500,
+                   moveChord, swapPreviousChord, swapNextChord, voicingChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500,
                    bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700,
                    suggestNextBase = 10000, suggestInsteadBase = 10100 };
             const auto scope = controller.document().identityScope;
@@ -3127,7 +3171,7 @@ private:
             const auto expected = found ? *found : timeline::SongChord{};
             const auto* joinCandidate = found ? committed().chordAt(expected.end) : nullptr;
             const auto adjacent = joinCandidate && joinCandidate->start == expected.end
-                && joinCandidate->root == expected.root && joinCandidate->quality == expected.quality
+                && joinCandidate->root == expected.root && joinCandidate->quality == expected.quality && joinCandidate->shape == expected.shape
                 ? *joinCandidate : timeline::SongChord{};
             timeline::SongChord previousNeighbour{}, nextNeighbour{};
             if (found)
@@ -3163,6 +3207,7 @@ private:
                 for (int r = 0; r < 12; ++r) roots.addItem(rootBase + r, timeline::chordRootName(r), true, expected.root == r);
                 for (int q = 0; q < timeline::chordQualityCount; ++q) qualities.addItem(qualityBase + q, timeline::chordQualityName(static_cast<ChordType>(q)), true, static_cast<int>(expected.quality) == q);
                 menu.addSubMenu("Root", roots); menu.addSubMenu("Quality", qualities);
+                menu.addItem(voicingChord, "Voicing and bass note...");   // REQ-43
                 for (int row = 0; row < controller.document().trackCount(); ++row) {
                     tracks.push_back(controller.document().trackId(TrackRole::session, row));
                     destinations.addItem(trackBase + row, juce::String(row + 1) + ". " + laneName(row),
@@ -3224,14 +3269,15 @@ private:
                 if (id == jump) setCursor(expected.start);
                 else if (id == copyChord) {
                     if (cursor != playPosition) return;
-                    songCommand(command::AddSongChord{playPosition, playPosition + (expected.end - expected.start),
-                                                       expected.root, expected.quality}, "Copy Song chord");
+                    command::AddSongChord copy{playPosition, playPosition + (expected.end - expected.start), expected.root, expected.quality};
+                    copy.shape = expected.shape;
+                    songCommand(copy, "Copy Song chord");
                 }
                 else if (id == moveChord) {
                     if (cursor != playPosition || playPosition == expected.start) return;
                     next.start = playPosition;
                     next.end = playPosition + (expected.end - expected.start);
-                    songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality}, "Move Song chord");
+                    songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality, next.shape}, "Move Song chord");
                 }
                 else if (id == swapPreviousChord || id == swapNextChord) {
                     const auto neighbour = id == swapPreviousChord ? previousNeighbour : nextNeighbour;
@@ -3256,8 +3302,8 @@ private:
                     const auto result = command::CommandEngine(controller).batch({
                         command::RemoveSongChord{earlier.id},
                         command::RemoveSongChord{later.id},
-                        command::AddSongChord{laterStart, laterEnd, later.root, later.quality, later.id},
-                        command::AddSongChord{earlierStart, earlierEnd, earlier.root, earlier.quality, earlier.id}},
+                        command::AddSongChord{laterStart, laterEnd, later.root, later.quality, later.id, later.shape},
+                        command::AddSongChord{earlierStart, earlierEnd, earlier.root, earlier.quality, earlier.id, earlier.shape}},
                         "Swap Song chords");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
@@ -3267,9 +3313,11 @@ private:
                 else if (id == splitChord) {
                     if (cursor != playPosition || playPosition - expected.start < timeline::ticksPerStep
                         || expected.end - playPosition < timeline::ticksPerStep) return;
+                    command::AddSongChord second{playPosition, expected.end, expected.root, expected.quality};
+                    second.shape = expected.shape;
                     const auto result = command::CommandEngine(controller).batch({
-                        command::EditSongChord{expected.id, expected.start, playPosition, expected.root, expected.quality},
-                        command::AddSongChord{playPosition, expected.end, expected.root, expected.quality}}, "Split Song chord");
+                        command::EditSongChord{expected.id, expected.start, playPosition, expected.root, expected.quality, expected.shape},
+                        second}, "Split Song chord");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
                 }
@@ -3278,7 +3326,7 @@ private:
                     if (!currentNext || *currentNext != adjacent) return;
                     const auto result = command::CommandEngine(controller).batch({
                         command::RemoveSongChord{adjacent.id},
-                        command::EditSongChord{expected.id, expected.start, adjacent.end, expected.root, expected.quality}},
+                        command::EditSongChord{expected.id, expected.start, adjacent.end, expected.root, expected.quality, expected.shape}},
                         "Join Song chords");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
@@ -3295,11 +3343,12 @@ private:
                 }
                 else if (id >= suggestInsteadBase && id - suggestInsteadBase < static_cast<int>(insteadChords.size())) {
                     const auto& pick = insteadChords[static_cast<std::size_t>(id - suggestInsteadBase)];
-                    next.root = pick.root; next.quality = pick.quality; updateChord(expected, next, scope);
+                    next.root = pick.root; next.quality = pick.quality; next.shape = {}; updateChord(expected, next, scope);
                 }
                 else if (id == remove) removeChord(expected, scope);
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateChord(expected, next, scope); }
-                else if (id >= rootBase && id < rootBase + 12) { next.root = id - rootBase; updateChord(expected, next, scope); }
+                else if (id >= rootBase && id < rootBase + 12) { next.root = id - rootBase; next.shape.bass = -1; updateChord(expected, next, scope); }
+                else if (id == voicingChord) showVoicingEditor(expected, scope);
                 else if (id >= qualityBase && id < qualityBase + timeline::chordQualityCount) { next.quality = static_cast<ChordType>(id - qualityBase); updateChord(expected, next, scope); }
                 else if (id >= trackBase && id - trackBase < static_cast<int>(tracks.size())) {
                     createHarmonicMidi({scope, tracks[id - trackBase], expected});
@@ -3403,7 +3452,9 @@ private:
                     for (const auto& chord : chords) {
                         if (chord.start < expected.start || chord.end > expected.end) continue;
                         const int root = (chord.root + (id == transposeUp ? 1 : 11)) % 12;
-                        edits.emplace_back(command::EditSongChord{chord.id, chord.start, chord.end, root, chord.quality});
+                        auto shape = chord.shape;
+                        if (shape.bass >= 0) shape.bass = (shape.bass + (id == transposeUp ? 1 : 11)) % 12;
+                        edits.emplace_back(command::EditSongChord{chord.id, chord.start, chord.end, root, chord.quality, shape});
                     }
                     if (edits.empty()) return;
                     const auto result = command::CommandEngine(controller).batch(edits, "Transpose section chords");
@@ -3781,13 +3832,17 @@ private:
         for (int playlist = 0; playlist < commands::songPlaylists; ++playlist) item(cmdVersionBase + playlist);   // PARITY-32: the track's playlists
         item(cmdVersionNew); item(cmdVersionRename); item(cmdVersionDelete); item(cmdPlaylistLanes);
         menu.addSeparator();
-        item(cmdTrackNotes);
+        item(cmdTrackNotes); item(cmdFollowChords);
         menu.addSeparator();
         item(cmdTakeLanes);
         return menu;
     }
     void recordingMenuChosen(int track, int id) {
         if (id == cmdTrackNotes) { editTrackNotes(track); return; }
+        if (id == cmdFollowChords) {
+            clipCommand(command::SetTrackGroove{track, {}, !controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
+            return;
+        }
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
         else if (id != cmdPlaylistLanes && id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
         else if (id == cmdTakeLanes) toggleTakeLanes(track);
@@ -4471,7 +4526,7 @@ private:
         for (const auto& c : t.chords) {
             const auto bounds = chordBounds(c);
             g.setColour(ui::trackColour(c.root % 8).withAlpha(.6f)); g.fillRoundedRectangle(bounds, 2);
-            const auto label = juce::String(timeline::chordRootName(c.root)) + " " + timeline::chordQualityName(c.quality);
+            const auto label = juce::String(timeline::chordText(c));
             g.setColour(col::text); g.drawFittedText(label, bounds.reduced(4, 0).toNearestInt(), juce::Justification::centredLeft, 1);
         }
         g.setColour(col::inset); g.fillRect(headerWidth, sectionTop, getWidth() - headerWidth, sectionStripHeight);
@@ -5508,6 +5563,7 @@ public:
     explicit TimelineView(ProjectController& projectController)
         : controller(projectController), canvas(projectController), clipBin(projectController), hBar(false), vBar(true), automationEditor(projectController), takesPanel(projectController) {
         namespace col = ui::colours;
+        canvas.onAuditionNote = [this](int note, float velocity) { if (onAuditionNote) onAuditionNote(note, velocity); };
         canvas.onFreezeTrack=[this](int track){if(onFreezeTrack)onFreezeTrack(track);};
         canvas.onUnfreezeTrack=[this](int track){if(onUnfreezeTrack)onUnfreezeTrack(track);};
         canvas.onAddGrooveToPool = [this](const juce::String& name, const groove::Template& groove) {
@@ -5633,6 +5689,7 @@ public:
     ~TimelineView() override { hBar.removeListener(this); vBar.removeListener(this); }
 
     TimelineCanvas& timelineCanvas() noexcept { return canvas; }
+    std::function<void(int note, float velocity)> onAuditionNote;   // REQ-43
     ClipBin& clipList() noexcept { return clipBin; }
     bool clipListShown() const noexcept { return clipBin.isVisible(); }
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
@@ -5801,8 +5858,7 @@ private:
         for (std::size_t i = 0; i < song.chords.size(); ++i) {
             const auto& chord = song.chords[i];
             const int bar = meter.barAt(static_cast<double>(chord.start)).index + 1;
-            const auto label = juce::String(timeline::chordRootName(chord.root)) + " "
-                + timeline::chordQualityName(chord.quality) + " (bar " + juce::String(bar) + ")";
+            const auto label = juce::String(timeline::chordText(chord)) + " (bar " + juce::String(bar) + ")";
             const int id = static_cast<int>(i) + 1;
             menu.addItem(id, label, true, chord.start <= cursor && cursor < chord.end);
             loops.addItem(loopBase + id, label, true,

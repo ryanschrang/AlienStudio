@@ -5,6 +5,13 @@
 
 namespace alien::command {
 
+// REQ-43: only a chord shape that differs from the default is written.
+static void setChordShape(juce::DynamicObject& object, const ChordShape& shape) {
+    if (shape.inversion != 0) object.setProperty("inversion", shape.inversion);
+    if (shape.voicing != ChordVoicing::close) object.setProperty("voicing", static_cast<int>(shape.voicing));
+    if (shape.bass >= 0) object.setProperty("bass", shape.bass);
+}
+
 juce::var arguments(const Command& command) {
     auto* object = new juce::DynamicObject();
     juce::var result(object);
@@ -191,8 +198,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<AddSongSection>(&command)) { object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("name", c->name); object->setProperty("colour", c->colour); return result; }
     if (const auto* c = std::get_if<EditSongSection>(&command)) { object->setProperty("section", static_cast<juce::int64>(c->section)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("name", c->name); object->setProperty("colour", c->colour); return result; }
     if (const auto* c = std::get_if<RemoveSongSection>(&command)) { object->setProperty("section", static_cast<juce::int64>(c->section)); return result; }
-    if (const auto* c = std::get_if<AddSongChord>(&command)) { object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("root", c->root); object->setProperty("quality", static_cast<int>(c->quality)); return result; }
-    if (const auto* c = std::get_if<EditSongChord>(&command)) { object->setProperty("chord", static_cast<juce::int64>(c->chord)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("root", c->root); object->setProperty("quality", static_cast<int>(c->quality)); return result; }
+    if (const auto* c = std::get_if<AddSongChord>(&command)) { object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("root", c->root); object->setProperty("quality", static_cast<int>(c->quality)); setChordShape(*object, c->shape); return result; }
+    if (const auto* c = std::get_if<EditSongChord>(&command)) { object->setProperty("chord", static_cast<juce::int64>(c->chord)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("root", c->root); object->setProperty("quality", static_cast<int>(c->quality)); setChordShape(*object, c->shape); return result; }
     if (const auto* c = std::get_if<RemoveSongChord>(&command)) { object->setProperty("chord", static_cast<juce::int64>(c->chord)); return result; }
     if (const auto* c = std::get_if<SetSongLoop>(&command)) { object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); object->setProperty("enabled", c->enabled); return result; }
     if (const auto* c = std::get_if<SetSongLength>(&command)) { object->setProperty("bars", c->bars); return result; }
@@ -402,6 +409,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("locked", c->locked); return result; }
     if (const auto* c = std::get_if<SetScoringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) { object->setProperty("track", c->track); object->setProperty("followChords", *c->followChords); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         object->setProperty("track", c->track);
@@ -674,7 +682,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"tick", "name", "colour"}, {"marker", "tick"}, {"marker", "name"}, {"marker", "colour"}, {"marker"}, {"start", "end", "enabled"},
         {"clips", "ticks", "lanes"}, {"clip", "tick"}, {"clip", "tick"}, {"clips", "ticks"}, {"clips"}, {"clips", "muted"}, {"clips", "gain"}, {"clips", "fadeIn", "fadeOut"}, {"clip", "ticks"}, {"clip", "ticks"}, {"clips", "edge", "curve"}, {"clips"}, {"left", "right", "ticks"}, {"clips"}, {"clips"}, {"clips", "looped"}, {"clips", "reversed"},
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
-        {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
+        {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality", "inversion", "voicing", "bass"}, {"chord", "start", "end", "root", "quality", "inversion", "voicing", "bass"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
         {"clip", "markers", "mode"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick"},
@@ -752,7 +760,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         for (const auto& control : user_synth::intControls) trackPatchArgs.add(control.key);
         allowed[231] = trackPatchArgs;
     }
-    allowed[232] = juce::StringArray{"track", "groove"};
+    allowed[232] = juce::StringArray{"track", "groove", "followChords"};
     allowed[233] = juce::StringArray{"source"};
     allowed[234] = juce::StringArray{"track", "action", "playlist", "name"};
     allowed[235] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
@@ -977,10 +985,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 117: case 118: {
             const auto id = index == 118 ? marker("chord") : std::uint32_t{};
             const auto start = wide("start"), end = wide("end"); const int root = integer("root"), quality = integer("quality");
-            if (ok && (quality < 0 || quality >= timeline::chordQualityCount)) { ok = false; error = commandName + " needs a \"quality\" from 0 to 14."; }
+            if (ok && (quality < 0 || quality >= timeline::chordQualityCount)) { ok = false; error = commandName + " needs a \"quality\" from 0 to " + juce::String(timeline::chordQualityCount - 1) + "."; }
+            // REQ-43: optional; left out means root position, close voicing and no slash bass.
+            ChordShape shape;
+            if (object != nullptr && object->hasProperty("inversion")) shape.inversion = integer("inversion");
+            if (object != nullptr && object->hasProperty("voicing")) shape.voicing = static_cast<ChordVoicing>(integer("voicing"));
+            if (object != nullptr && object->hasProperty("bass")) shape.bass = integer("bass");
+            if (ok && !shape.valid()) { ok = false; error = commandName + " needs an \"inversion\" from 0 to 6, a \"voicing\" from 0 to 3 and a \"bass\" from 0 to 11."; }
             if (!ok) break;
-            if (index == 117) command = AddSongChord{start, end, root, static_cast<ChordType>(quality)};
-            else command = EditSongChord{id, start, end, root, static_cast<ChordType>(quality)};
+            if (index == 117) { AddSongChord add{start, end, root, static_cast<ChordType>(quality)}; add.shape = shape; command = add; }
+            else command = EditSongChord{id, start, end, root, static_cast<ChordType>(quality), shape};
             break;
         }
         case 119: command = RemoveSongChord{marker("chord")}; break;
@@ -1169,6 +1183,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 232: {   // SetTrackGroove: a track and a groove object (an amount of 0 removes it)
+            if (object != nullptr && object->hasProperty("followChords")) {   // REQ-41
+                SetTrackGroove follow{integer("track")};
+                follow.followChords = boolean("followChords");
+                command = follow;
+                break;
+            }
             if (ok && (object == nullptr || !parseTrackGroove(integer("track"), object->getProperty("groove"), command))) {
                 error = commandName + " needs a \"groove\" with 16 cells, percentages from 0 to 100 and a seed.";
                 ok = false;

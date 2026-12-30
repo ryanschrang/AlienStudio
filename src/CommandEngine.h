@@ -70,7 +70,10 @@ struct SetSyncSource { SyncSettings settings; };   // P0 WS-2: the external cloc
 // PARITY-32 (format 134): create, switch to, rename or delete one of a Session track's playlists (alternative clip
 // columns). `playlist` is its place among the track's playlists (ignored by create); `name` is for create and rename.
 struct EditSessionPlaylist { session_playlist::Kind kind{}; int track{-1}; int playlist{-1}; juce::String name; };
-struct SetTrackGroove { int track{-1}; ClipGroove groove{}; };   // MIDI-05: a groove every MIDI clip on the track plays, notes untouched
+// MIDI-05: a groove every MIDI clip on the track plays, notes untouched. REQ-41: with `followChords` set the command
+// instead makes the track follow the chord track (from the chords there now) or stop, and leaves the groove alone.
+// It shares this alternative because the variant is at the most MSVC compiles (error C1202 at 249).
+struct SetTrackGroove { int track{-1}; ClipGroove groove{}; std::optional<bool> followChords{}; };
 struct SetTrackUserPatch { int track{-1}; int base{}; Patch patch{}; }; // PARITY-15: a saved user patch on a Session track's synth
 // A Session track's drum settings (INST-06) and string settings (INST-05) for its synth preset, relative to the preset
 // and in the ranges of SetRackChannelDrum and SetRackChannelStrings. The defaults leave the preset as it is.
@@ -356,8 +359,8 @@ struct RemoveSongSection { std::uint32_t section{}; };
 struct MoveSongSection { std::uint32_t section{}; std::int64_t start{}; };
 struct CopySongSection { std::uint32_t section{}; std::int64_t start{}; };   // a copy of the section and its clips and chords at `start` (T2-04)
 struct SwapSongSections { std::uint32_t first{}, second{}; };   // two sections trade places with their clips (T2-04)
-struct AddSongChord { std::int64_t start{}, end{}; int root{}; ChordType quality{}; std::uint32_t chord{timeline::newId()}; };
-struct EditSongChord { std::uint32_t chord{}; std::int64_t start{}, end{}; int root{}; ChordType quality{}; };
+struct AddSongChord { std::int64_t start{}, end{}; int root{}; ChordType quality{}; std::uint32_t chord{timeline::newId()}; ChordShape shape{}; };
+struct EditSongChord { std::uint32_t chord{}; std::int64_t start{}, end{}; int root{}; ChordType quality{}; ChordShape shape{}; };
 struct RemoveSongChord { std::uint32_t chord{}; };
 // Clips placed in the Song, named by their region ids (which last while the project is open). A move or slip is a
 // distance in ticks; trims, fade handles and crossfades act on one clip (a crossfade on a touching left and right pair).
@@ -897,7 +900,9 @@ void importSampleToCell(ProjectController& controller, const juce::File& file, i
 
 // A file from the sample browser or Explorer placed on the Song at a tick: decoded off the message thread, then one
 // ImportSongAudio. `keepClips` refuses a sample that would cover Song clips (a drop); without it they give way.
-void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips = false);
+// `imported` runs after the clip is in the Song.
+void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips = false,
+                        std::function<void()> imported = {});
 
 // Audio that was decoded elsewhere: a finished take or a tempo render.
 Result installDecodedAudio(ProjectController& controller, const juce::File& file, int track, int scene, std::shared_ptr<SessionAudioClip> clip);

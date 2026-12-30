@@ -20,7 +20,7 @@ inline bool sameMix(const TrackSettings& x, const TrackSettings& y) {
 
 inline bool sameSound(const TrackSettings& x, const TrackSettings& y) {
     return x.preset == y.preset && x.instrument == y.instrument && x.auxInput == y.auxInput && x.midiOut == y.midiOut
-        && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.sameGroove(y)
+        && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.sameGroove(y) && x.sameFollow(y)
         && x.usesCustomPatch == y.usesCustomPatch && (!x.usesCustomPatch || user_synth::sameEditable(x.customPatch, y.customPatch));
 }
 
