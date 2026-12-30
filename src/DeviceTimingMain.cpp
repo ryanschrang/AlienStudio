@@ -26,6 +26,12 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#include <avrt.h>
+#pragma comment(lib, "avrt.lib")
+#endif
 
 // Allocations made on the audio thread while a workload is being recorded (AGENTS.md: none).
 static thread_local bool inAudioCallback = false;
@@ -214,6 +220,13 @@ int runOffline(const Options& o, const std::vector<alien::capacity::Case>& cases
               << " tracks compiled. Callbacks are paced one period apart on a normal thread.\n\n"
               << "| Workload | Tracks in use | Buffer frames | Callbacks | p50 us | p95 us | p99 us | max us | p95 / budget % | Over budget | Callback allocations |\n"
               << "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n" << std::fixed << std::setprecision(1);
+    // The scheduling class a device's own callback thread asks for, so Windows preempts this one as rarely.
+#if defined(_WIN32)
+    DWORD mmcssTask = 0;
+    if (const HANDLE task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTask); task == nullptr)
+        std::cerr << "offline: no Pro Audio scheduling; long callbacks may be Windows', not the engine's\n";
+    else AvSetMmThreadPriority(task, AVRT_PRIORITY_CRITICAL);
+#endif
     int failures = 0;
     for (const int frames : o.buffers) {
         const double periodUs = frames * 1.0e6 / o.rate;
