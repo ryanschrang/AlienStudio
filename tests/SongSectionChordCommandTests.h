@@ -132,7 +132,7 @@ static void songSectionChordCommandChecks() {
     const auto second = cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 0})"), error);
     require(first && second && std::get<cmd::AddSongChord>(*first).chord != std::get<cmd::AddSongChord>(*second).chord, "each read AddSongChord carries its own id");
     error.clear();
-    require(!cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 15})"), error) && error.contains("quality"), "a chord quality is 0 to 14");
+    require(!cmd::parse("AddSongChord", juce::JSON::parse(R"({"start": 0, "end": 960, "root": 0, "quality": 29})"), error) && error.contains("quality"), "a chord quality is 0 to 28");
     error.clear();
     require(!cmd::parse("RemoveSongSection", juce::JSON::parse(R"({"section": 0})"), error) && error.contains("positive"), "a section id is positive");
     error.clear();
