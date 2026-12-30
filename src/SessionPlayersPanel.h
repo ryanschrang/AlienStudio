@@ -92,6 +92,10 @@ struct Placed {
 inline bool playsSynthSound(const SessionTrack& track) {
     return track.settings.instrument != 1 && track.plugins.instrument.descriptionXml.isEmpty() && track.plugins.layers.empty();
 }
+// A track whose pads a part's notes would hit: a drum kit with no instrument of its own over it.
+inline bool playsKit(const SessionTrack& track) {
+    return track.settings.instrument == 1 && track.plugins.instrument.descriptionXml.isEmpty() && track.plugins.layers.empty();
+}
 // True when a track has Song clips other than `ignored`, or a Session clip: they would change with its sound.
 inline bool hasOtherClips(const ProjectDocument& d, int row, const timeline::Ids& ignored) {
     for (const auto& r : d.timeline.regions)
@@ -202,6 +206,12 @@ inline juce::String place(ProjectController& controller, std::int64_t from, std:
     const bool needsKit = settings.player == Player::drums && destination && playsSynthSound(d.tracks[static_cast<std::size_t>(row)]);
     if (needsKit && hasOtherClips(d, row, replace ? placed.clips : timeline::Ids{}))
         return "That track has other clips on a synth sound, so drum hits would play as notes. Choose a new track or a drum kit track.";
+    // The reverse: an empty drum kit track takes the bass or keys sound, and its pads keep their samples.
+    const bool needsSynth = settings.player != Player::drums && destination && playsKit(d.tracks[static_cast<std::size_t>(row)]);
+    if (needsSynth && hasOtherClips(d, row, replace ? placed.clips : timeline::Ids{}))
+        return "That track has other clips on a drum kit, so these notes would hit its pads. Choose a new track or a synth track.";
+    if (needsSynth && d.tracks[static_cast<std::size_t>(row)].settings.usesCustomPatch)
+        return "That drum kit track also keeps your own synth patch, which a new sound would replace. Choose a new track or a synth track.";
     std::vector<std::int64_t> rhythm;
     if (follow) {
         const int followedRow = d.trackSlot(*follow, TrackRole::session);
@@ -218,6 +228,7 @@ inline juce::String place(ProjectController& controller, std::int64_t from, std:
     std::vector<command::Command> commands;
     if (!destination) appendTrack(commands, settings, row, kit);
     else if (needsKit) appendKit(commands, row, kit, hasPadSounds(d.tracks[static_cast<std::size_t>(row)]));
+    else if (needsSynth) commands.push_back(command::SetTrackSound{row, std::max(0, soundPreset(settings.player, settings.style)), false});
     const auto pasted = pastedPart(parts, settings, row, from, std::move(kept));
     if (replace) commands.push_back(command::DeleteSongClips{placed.clips});
     commands.push_back(command::PasteSongClips{pasted, from, 0});
