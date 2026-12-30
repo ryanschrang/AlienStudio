@@ -87,13 +87,13 @@ private:
     int shown{};
 };
 
-class ClipEditorView final : public juce::Component, public ProjectChangeListener {
+class NoteEditorView final : public juce::Component, public ProjectChangeListener {
 public:
     static constexpr int headerHeight = 34;
 
     std::function<void()> onTargetChanged;   // what plays, and the editor title, may have changed
 
-    ClipEditorView(ProjectController& projectController, PianoRollEditor& editor)
+    NoteEditorView(ProjectController& projectController, PianoRollEditor& editor)
         : controller(projectController), pianoRoll(editor), steps(projectController), clip(editor) {
         setName("Clip editor");
         for (auto* button : {&notesButton, &stepsButton, &clipButton, &loopButton}) {
@@ -126,7 +126,7 @@ public:
         update();
         controller.addChangeListener(this);
     }
-    ~ClipEditorView() override {
+    ~NoteEditorView() override {
         controller.removeChangeListener(this);
         pianoRoll.onPatternChanged = nullptr;
         pianoRoll.onPlayheadChanged = nullptr;

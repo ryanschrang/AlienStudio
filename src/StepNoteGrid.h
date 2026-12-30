@@ -1,6 +1,6 @@
 #pragma once
 // The clip editor's step grid: sixteen sixteenth steps drawn on pitch rows beside a keyboard, with a velocity lane
-// below. It edits a StepSource: the open clip's notes (ClipEditorView.h) or the project's one-bar step loop, where
+// below. It edits a StepSource: the open clip's notes (NoteEditorView.h) or the project's one-bar step loop, where
 // every edit is a SetStepOn, SetStepPitch or SetStepVelocity command. A drag is one Undo step.
 #include "AccessibleCanvas.h"
 #include "CommandEngine.h"

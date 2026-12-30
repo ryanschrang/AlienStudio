@@ -7,7 +7,7 @@
 
 namespace alien {
 
-// Step entry: a hint line, Snap to key and the note grid with its scroll bar. ClipEditorView hosts it.
+// Step entry: a hint line, Snap to key and the note grid with its scroll bar. NoteEditorView hosts it.
 class StepSequencerView final : public juce::Component, public ProjectChangeListener, private juce::ScrollBar::Listener {
 public:
     explicit StepSequencerView(ProjectController& projectController) : controller(projectController) {

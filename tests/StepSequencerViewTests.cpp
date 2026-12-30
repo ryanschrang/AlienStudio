@@ -2,7 +2,7 @@
 // velocity lane, key snapping, the keyboard cursor, Undo and audition, over the project's step loop and over a
 // clip in the clip editor (REQ-38). No audio device or window is needed. Pass a folder as the first argument to
 // also write a screenshot of the page there.
-#include "ClipEditorView.h"
+#include "NoteEditorView.h"
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -167,7 +167,7 @@ struct ClipRig {
     std::unique_ptr<ToneEngine> engine = std::make_unique<ToneEngine>();
     ProjectController controller{*engine};
     PianoRollEditor roll;
-    ClipEditorView view{controller, roll};
+    NoteEditorView view{controller, roll};
     StepNoteGrid& grid{view.stepView().noteGrid()};
     int edits{}, commits{};
 

@@ -21,7 +21,7 @@
 #include "AraCoordinator.h"
 #include "AlertColumns.h"
 #include "AraNotesToSong.h"
-#include "ClipEditorView.h"
+#include "NoteEditorView.h"
 #include "ChannelRackView.h"
 #include "HistoryPanel.h"
 #include "TimelineView.h"
@@ -122,7 +122,7 @@ public:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
-        clipEditor.applyLanguage();
+        noteEditor.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
@@ -184,7 +184,7 @@ public:
             return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
         };
 
-        addWorkspace(alien::views::pianoRoll, "Piano roll", clipEditor);
+        addWorkspace(alien::views::pianoRoll, "Piano roll", noteEditor);
         addWorkspace(alien::views::session, "Session", sessionView);
         addWorkspace(alien::views::mixer, "Mixer", mixerPanel);
         addWorkspace(alien::views::drums, "Drums", drumPanel);
@@ -1364,7 +1364,7 @@ private:
         controller.selectClip(row, source);
         rollTarget = {};
         loadSelectedClip();
-        clipEditor.showClip();
+        noteEditor.showClip();
         sessionView.refreshFromDocument();
         if (controller.document().selectedClip().isAudioClip()) showView(alien::views::session);
         else { showView(alien::views::pianoRoll); pianoRoll.grabKeyboardFocus(); }
@@ -1379,7 +1379,7 @@ private:
         controller.selectClip(region->row, controller.document().selectedScene);
         rollTarget = {false, 0, clip, id};
         loadSelectedClip();
-        clipEditor.showClip();
+        noteEditor.showClip();
         sessionView.refreshFromDocument();
         showView(alien::views::pianoRoll);
         pianoRoll.grabKeyboardFocus();
@@ -1529,11 +1529,11 @@ private:
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
         // Step entry over a clip sounds like that clip; over the step loop, like the built-in synth it plays through.
-        clipEditor.stepView().noteGrid().onAudition = [this](int note, float velocity) {
-            if (clipEditor.stepView().noteGrid().editsLoop()) engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
+        noteEditor.stepView().noteGrid().onAudition = [this](int note, float velocity) {
+            if (noteEditor.stepView().noteGrid().editsLoop()) engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
             else auditionPianoRoll(note, velocity);
         };
-        clipEditor.onTargetChanged = [this] {
+        noteEditor.onTargetChanged = [this] {
             const int mode = modeForView(currentView());
             if (engine.patternMode.exchange(mode) != mode) releaseNotes();
             updateEditorTitle();
@@ -1621,7 +1621,7 @@ private:
             const auto result = phrase.empty() ? alien::NoteInsertResult{} : pianoRoll.importNotes(phrase.notes, growable ? &growth : nullptr);
             pianoRoll.showStatus(juce::String(alien::capture::describe(phrase, result)));
         };
-        sessionView.onSelectionChanged = [this] { rollTarget = {}; clipEditor.showClip(); loadSelectedClip(); };
+        sessionView.onSelectionChanged = [this] { rollTarget = {}; noteEditor.showClip(); loadSelectedClip(); };
         // Launching a clip plays it. With Song mode on, Play plays the Song instead, so say so rather than stay silent.
         sessionView.onLaunched = [this](bool) {
             if (songPlayback && !engine.playing.load())
@@ -1759,7 +1759,7 @@ private:
             releaseNotes();
             if (!alien::command::CommandEngine(controller).execute(alien::command::SetLivePreset{preset}).changed) return;
             devicesView.setPreset(preset);
-            clipEditor.repaint();
+            noteEditor.repaint();
             updateEditorTitle();
         };
         devicesView.onUserPatchChanged = [this](alien::user_synth::Preset preset) {
@@ -1773,7 +1773,7 @@ private:
                      .changed)
                 return;
             devicesView.setUserPatch(preset);
-            clipEditor.repaint();
+            noteEditor.repaint();
             updateEditorTitle();
         };
         devicesView.onRackUserPatch = [this](alien::user_synth::Preset preset) {
@@ -2146,7 +2146,7 @@ private:
 
     // The engine plays what the view shows; the piano roll editing a rack channel plays the rack's pattern.
     int modeForView(alien::views::Id view) const {
-        if (view == alien::views::pianoRoll && clipEditor.editsLoop()) view = alien::views::steps;   // REQ-38: the step loop plays
+        if (view == alien::views::pianoRoll && noteEditor.editsLoop()) view = alien::views::steps;   // REQ-38: the step loop plays
         else if (view == alien::views::pianoRoll && rollTarget.rack && !songPlayback && !engine.rackPerformMode.load()) return alien::rackMode;
         return alien::patternModeForView(view, engine.patternMode.load(), songPlayback, engine.rackPerformMode.load());
     }
@@ -2156,7 +2156,7 @@ private:
         rollTarget = {true, channel};
         rollEditRefused = false;
         loadSelectedClip();
-        clipEditor.showClip();
+        noteEditor.showClip();
         showView(alien::views::pianoRoll);
         const int mode = modeForView(alien::views::pianoRoll);
         if (engine.patternMode.exchange(mode) != mode) releaseNotes();
@@ -2174,7 +2174,7 @@ public:
             const auto clip = alien::midi_import::read(file);
             return clip.ok() && clip.drums();
         });
-        if (view == alien::views::pianoRoll) clipEditor.showNotes();   // a MIDI file drops on the notes
+        if (view == alien::views::pianoRoll) noteEditor.showNotes();   // a MIDI file drops on the notes
         if (!view.empty()) showView(view);
     }
     void filesDropped(const juce::StringArray& files, int, int) override {
@@ -2199,7 +2199,7 @@ private:
         const auto& d = controller.document();
         const auto dot = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
         const auto view = currentView();
-        if (view == alien::views::pianoRoll && clipEditor.editsLoop()) workspace.setEditorTitle("Step Sequencer", clipEditor.stepView().subtitle());
+        if (view == alien::views::pianoRoll && noteEditor.editsLoop()) workspace.setEditorTitle("Step Sequencer", noteEditor.stepView().subtitle());
         else if (view == alien::views::pianoRoll) {
             if (rollTarget.rack) {
                 const auto& rack = controller.channelRack();
@@ -2642,7 +2642,7 @@ private:
         tickOscFeedback();
         const bool stepMode = engine.patternMode.load() == 0;
         const int currentStep = stepMode && isPlaying ? engine.currentStep.load() : -1;
-        if (clipEditor.editsLoop()) clipEditor.stepView().setPlayhead(currentStep);
+        if (noteEditor.editsLoop()) noteEditor.stepView().setPlayhead(currentStep);
         const auto& d = controller.document();
         const bool rackMode = engine.patternMode.load() == 3;
         const int rackStep = rackMode && isPlaying ? engine.rackStep.load() : -1;
@@ -2793,7 +2793,7 @@ private:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
-        clipEditor.applyLanguage();
+        noteEditor.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
@@ -5031,7 +5031,7 @@ private:
     alien::HintBar hintBar;
     alien::KeyboardDock keyboardDock{keyboardState};
     alien::PianoRollEditor pianoRoll;
-    alien::ClipEditorView clipEditor{controller, pianoRoll};
+    alien::NoteEditorView noteEditor{controller, pianoRoll};
     alien::SessionView sessionView{controller, engine};
     alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
     alien::AutomationWriter automationWriter;           // P0 WS-5: armed automation lanes record mixer moves
