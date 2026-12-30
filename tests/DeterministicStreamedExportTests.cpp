@@ -494,7 +494,7 @@ int main() {
         check(energy(both, 0, 48000) > 1.5 * energy(one, 0, 48000), "two tracks playing the same clip are both heard");
     }
 
-    // --- Sample-rate conversion is plain interpolation ----------------------------------------------------------
+    // --- Sample-rate conversion is band-limited --------------------------------------------------------------------
     {
         Song song;
         auto source = std::make_shared<MemoryFile>(24000.0, std::vector<float>{0.0f, 1.0f, 0.0f});
@@ -507,10 +507,12 @@ int main() {
         const auto wav = render(song);
         check(wav.frames == 96000, "streamed WAV has the exact arrangement duration");
         const float peak = wav.samples.getSample(0, 2), halfway = wav.samples.getSample(0, 1);
-        check(peak > 0.05f && std::abs(halfway / peak - 0.5f) < 1.0e-4f && std::abs(wav.samples.getSample(0, 3) / peak - 0.5f) < 1.0e-4f
-              && wav.samples.getSample(0, 0) == 0.0f && std::abs(wav.samples.getSample(0, 4)) < 1.0e-6f,
-              "a 24 kHz clip played at 48 kHz is interpolated between its frames");
-        check(energy(wav, 5, 96000) < 1.0e-9, "and then it is silent");
+        // One source frame, so what comes out is the filter itself: centred on the frame, above the straight line halfway to
+        // the next one, and gone beyond its reach. SampleRateConversionTests measure how good it is.
+        check(peak > 0.05f && halfway / peak > 0.55f && halfway / peak < 0.7f
+              && std::abs(wav.samples.getSample(0, 3) - halfway) < 1.0e-4f * peak && std::abs(wav.samples.getSample(0, 200)) < 1.0e-6f,
+              "a 24 kHz clip played at 48 kHz is filtered between its frames");
+        check(energy(wav, 60, 96000) < 1.0e-9, "and then it is silent");   // past the filter's reach, a few dozen samples
     }
 
     // --- Failures stop the export with a message and leave the destination alone --------------------------------
