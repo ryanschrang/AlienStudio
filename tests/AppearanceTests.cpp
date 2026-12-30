@@ -76,8 +76,27 @@ static void promptTextReportsOnlyAcceptedText() {
     require(calls == 2 && got == "123456", "a length limit trims what is typed");
 }
 
+// Steinberg's ASIO usage guidelines: the About box shows the ASIO Compatible logo, in its own shape.
+static void aboutBoxShowsTheAsioLogo() {
+    const auto art = alien::branding::asioCompatibleLogo();
+    require(art.getWidth() == 474 && art.getHeight() == 443, "Steinberg's logo is embedded as supplied");
+    const auto logoIn = [](juce::AlertWindow& window) -> juce::Component* {
+        for (auto* child : window.getChildren())
+            if (dynamic_cast<alien::branding::AsioLogo*>(child) != nullptr) return child;
+        return nullptr;
+    };
+    alien::branding::AboutBox with("Alien Studio", nullptr, true);
+    auto* logo = logoIn(with);
+    require(logo != nullptr && with.getNumButtons() == 1, "an ASIO build's About box shows the logo and OK");
+    require(with.getLocalBounds().contains(logo->getBounds()) && !logo->getBounds().intersects(with.getButton(0)->getBounds()),
+            "the logo is inside the window and clear of OK");
+    alien::branding::AboutBox without("Alien Studio", nullptr, false);
+    require(logoIn(without) == nullptr, "a build without ASIO shows no ASIO logo");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    aboutBoxShowsTheAsioLogo();
     longAlertFitsTheScreen();
     promptTextReportsOnlyAcceptedText();
     const auto stock = alien::keys::Keymap::stock();

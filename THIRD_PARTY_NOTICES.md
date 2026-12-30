@@ -27,8 +27,9 @@ Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not dis
 
 ## JUCE
 
-Alien Studio is built with JUCE 9 (<https://juce.com>), used under the terms of its
-license. Check the JUCE license that applies before distributing a build.
+Alien Studio is built with JUCE 9 (<https://juce.com>), used under the GNU Affero General
+Public License version 3 (<https://www.gnu.org/licenses/agpl-3.0.html>), one of the two
+licences JUCE is offered under.
 The third-party code that JUCE itself contains, with its versions and licences, is listed in the `JUCE.spdx.json` file of the JUCE source.
 
 ### QuickJS and CHOC
@@ -37,6 +38,19 @@ The Script Console's JavaScript engine is QuickJS, compiled from the copy inside
 
 - QuickJS: Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon, MIT License. The licence text is in that header.
 - CHOC: Copyright (c) 2022 Tracktion Corporation, ISC License (`choc/LICENSE.md` in the module).
+
+## Steinberg ASIO SDK (Windows)
+
+The ASIO Compatible logo (`assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png`) is Steinberg's trademark
+artwork from the ASIO SDK 2.3.5, used unaltered under the Steinberg ASIO Usage Guidelines. The GNU GPL does not
+cover it, and copies of this project may use it only as those guidelines allow.
+
+Windows builds include ASIO support, built from the ASIO SDK 2.3 headers by Steinberg
+Media Technologies GmbH that JUCE contains. The SDK is used under its GNU GPL version 3
+option (<https://github.com/audiosdk/asio>). Use of the ASIO name and logo follows
+Steinberg's ASIO usage guidelines, not the GPL.
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## Ableton Link
 

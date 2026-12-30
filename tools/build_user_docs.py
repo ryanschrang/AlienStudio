@@ -263,6 +263,8 @@ class Figure(Flowable):
             image.save(stream, format="PNG")
             stream.seek(0)
             sw, sh = image.size
+        if path.name.startswith("ASIO-compatible"):  # A logo, not a screenshot.
+            max_height = 110
         scale = min(WIDTH / sw, max_height / sh)
         self.img = Image(stream, width=sw * scale, height=sh * scale)
         self.width, self.height = WIDTH, sh * scale
