@@ -586,16 +586,17 @@ static bool readSongChords(const juce::var& value, std::vector<timeline::SongCho
             error = "Invalid Song chord fields."; return false;
         }
         ChordShape shape;
+        bool badField = false;   // our own flag: the caller's `error` may still hold an earlier refusal
         const auto optional = [&](const char* name, int fallback) {
             const auto field = c->getProperty(name);
             if (field.isVoid()) return fallback;
-            if (!field.isInt()) { error = "Invalid Song chord fields."; return fallback; }
+            if (!field.isInt()) { badField = true; return fallback; }
             return static_cast<int>(field);
         };
         shape.inversion = optional("inversion", 0);
         shape.voicing = static_cast<ChordVoicing>(optional("voicing", 0));
         shape.bass = optional("bass", -1);
-        if (error.isNotEmpty()) return false;
+        if (badField) { error = "Invalid Song chord fields."; return false; }
         out.push_back({timeline::newId(), static_cast<int>(c->getProperty("start")), static_cast<int>(c->getProperty("end")),
             static_cast<int>(c->getProperty("root")), static_cast<ChordType>(static_cast<int>(c->getProperty("quality"))), shape});
     }
