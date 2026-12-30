@@ -10,6 +10,7 @@ static void chordFormatTests() {
     require(alien::serializeSessionProject(parsed) == json, "chord serialization is canonical with fresh runtime identities");
     {   // format 126: the six added qualities save and load
         alien::SessionProjectData six, back; juce::String err2;
+        require(six.timeline.setLengthBars(32), "room for every added quality");
         for (int q = 9; q < alien::timeline::chordQualityCount; ++q)
             require(six.timeline.addChord(static_cast<std::int64_t>(q - 9) * 3840, static_cast<std::int64_t>(q - 8) * 3840, 2, static_cast<alien::ChordType>(q)) != 0, "added quality fixture");
         require(alien::parseSessionProject(alien::serializeSessionProject(six), back, err2) && back.timeline.chords.size() == static_cast<std::size_t>(alien::timeline::chordQualityCount - 9)
