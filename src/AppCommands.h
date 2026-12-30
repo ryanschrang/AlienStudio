@@ -43,6 +43,7 @@ struct AppIds {
         fileNaming,                              // File > File naming..., REQ-24
         chooseBackupFolder = 1120, backUpNow, openBackupFolder, stopBackups,   // File > Backup folder, CLOUD-01
         openMenuBar = 1130,                        // F10: opens the menu bar; in no menu
+        genreEdm = 1140, genrePop, genreRock, genrePunk,   // File > New from template, REQ-37
         openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000,                         // View > one item per view, in viewMenu order
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
@@ -141,6 +142,10 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const auto backup = under(L::menuFile, L::backupFolder);
     keyed(make(id::newProject, N::newProject, tr(L::newProject), file), L::actionNewProject, {ctrl('N')}, true);
     add("newEmptyProject", N::newEmptyProject, tr(L::emptySession), fromTemplate);
+    add("genreEdm", N::genreEdm, tr(L::genreEdm), fromTemplate);
+    add("genrePop", N::genrePop, tr(L::genrePop), fromTemplate);
+    add("genreRock", N::genreRock, tr(L::genreRock), fromTemplate);
+    add("genrePunk", N::genrePunk, tr(L::genrePunk), fromTemplate);
     add("saveTemplate", N::saveTemplate, tr(L::saveAsTemplate), fromTemplate);
     add("saveDefaultTemplate", N::saveDefaultTemplate, tr(L::saveAsDefaultTemplate), fromTemplate);
     {
