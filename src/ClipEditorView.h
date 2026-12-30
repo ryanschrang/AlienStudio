@@ -1,330 +1,259 @@
 #pragma once
-// PARITY-39: the audio clip editor, one window for one Session audio clip: its waveform, a selection dragged over it,
-// and cut, fade, gain, reverse and normalise (ClipEdit.h) on that selection, or on the whole clip when nothing is
-// selected. The edits run on a copy, on a worker thread; the clip itself is not touched. Save hands the result to the
-// owner, which makes a new clip of it. The mouse wheel zooms at the pointer; a sideways wheel (or Shift) scrolls.
-// Spectrogram swaps the waveform for a spectrogram (20 Hz up, log scale), worked out on the same worker: a drag
-// there makes a time and frequency box, which can be lowered by 12 dB or removed.
-#include "ClipEdit.h"
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <atomic>
-#include <functional>
+// REQ-38: one place to sequence. The clip editor shows the open clip as Notes (the piano roll) or as Steps (quick
+// sixteenth-step entry over the same notes). A project that still holds a one-bar step loop, from the old Steps
+// page, offers it as a second thing to step-edit; it plays on its own through the built-in synth, as it always did.
+#include "PianoRollEditor.h"
+#include "StepSequencerView.h"
+#include "UiLocale.h"
+#include <algorithm>
+#include <cmath>
 
 namespace alien {
 
-class ClipEditorView : public juce::Component {
+// The open clip's notes, sixteen steps (one bar of sixteenths) at a time.
+class ClipStepSource final : public StepSource {
 public:
-    explicit ClipEditorView(std::shared_ptr<const SessionAudioClip> input) : source(std::move(input)), shown(source) {
-        for (auto* b : buttons()) addAndMakeVisible(*b);
-        cut.setTooltip("Remove the selection and join what is left");
-        fadeIn.setTooltip("Fade the selection in from silence");
-        fadeOut.setTooltip("Fade the selection out to silence");
-        gain.setTooltip("Apply the gain set on the slider to the selection");
-        normalise.setTooltip("Raise or lower the selection so its highest sample is at -1 dBFS");
-        cut.onClick = [this] { if (hasSelection()) add(clip_edit::Kind::cut); else say("Drag over the waveform to choose what to cut."); };
-        fadeIn.onClick = [this] { add(clip_edit::Kind::fadeIn); };
-        fadeOut.onClick = [this] { add(clip_edit::Kind::fadeOut); };
-        gain.onClick = [this] { add(clip_edit::Kind::gain, gainDb.getValue()); };
-        reverse.onClick = [this] { add(clip_edit::Kind::reverse); };
-        normalise.onClick = [this] { add(clip_edit::Kind::normalise, normaliseDb); };
-        undo.onClick = [this] {
-            if (working_ || edits.empty()) return;
-            auto next = edits; next.pop_back();
-            render(std::move(next));
-        };
-        save.onClick = [this] { saveClip(); };
-        spectrogram.setClickingTogglesState(true);
-        spectrogram.setTooltip("Show the spectrogram, to choose a time and frequency box");
-        spectrogram.onClick = [this] { showSpectrogram(spectrogram.getToggleState()); };
-        lowerBox.setTooltip("Take 12 dB off what is inside the box");
-        removeBox.setTooltip("Take out what is inside the box");
-        lowerBox.onClick = [this] { editBox(lowerDb); };
-        removeBox.onClick = [this] { editBox(clip_edit::silentDb); };
-        addAndMakeVisible(spectrogram);
-        addChildComponent(lowerBox);
-        addChildComponent(removeBox);
-        gainDb.setSliderStyle(juce::Slider::LinearHorizontal);
-        gainDb.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 22);
-        gainDb.setRange(-clip_edit::maxGainDb, clip_edit::maxGainDb, 0.1);
-        gainDb.setValue(0.0, juce::dontSendNotification);
-        gainDb.setDoubleClickReturnValue(true, 0.0);
-        gainDb.setTextValueSuffix(" dB");
-        gainDb.setName("Gain");
-        addAndMakeVisible(gainDb);
-        addAndMakeVisible(status);
-        setSize(920, 420);
-        viewLength = frames();
-        highHz = nyquist();
-        showSelection();
-        enable();
+    explicit ClipStepSource(PianoRollEditor& pianoRoll) : editor(pianoRoll) {}
+    static constexpr int stepsPerBar = StepNoteGrid::stepCount;
+    int bars() const { return std::max(1, (editor.getPattern().loopSteps + stepsPerBar - 1) / stepsPerBar); }
+    int bar() const { return std::clamp(shown, 0, bars() - 1); }
+    void setBar(int index) { shown = std::clamp(index, 0, bars() - 1); }
+
+    int editableSteps() const override { return std::clamp(editor.getPattern().loopSteps - bar() * stepsPerBar, 1, stepsPerBar); }
+    std::vector<StepNote> notes(int step) const override {
+        std::vector<StepNote> found;
+        for (const auto& n : editor.getPattern().notes)
+            if (startsOn(n, step)) found.push_back({n.pitch, velocityOf(n.velocity), n.lengthSteps});
+        std::sort(found.begin(), found.end(), [](const StepNote& a, const StepNote& b) { return a.pitch < b.pitch; });
+        return found;
     }
-    ~ClipEditorView() override { pool.removeAllJobs(true, 30000); }
-
-    // Places the edited audio; returns why it could not, or nothing when it did (the window then closes).
-    std::function<juce::String(std::shared_ptr<SessionAudioClip>)> onSave;
-
-    const std::shared_ptr<const SessionAudioClip>& working() const noexcept { return shown; }
-    bool busy() const noexcept { return working_; }
-    std::size_t selectionStart() const noexcept { return selectedFrom; }
-    std::size_t selectionEnd() const noexcept { return selectedTo; }
-    void select(std::size_t from, std::size_t to) { selectBox(from, to, 0.0, nyquist()); }
-    // A time and frequency box; the frequencies matter only to the box edits.
-    void selectBox(std::size_t from, std::size_t to, double hz1, double hz2) {
-        selectedFrom = std::min(std::min(from, to), frames());
-        selectedTo = std::min(std::max(from, to), frames());
-        lowHz = std::clamp(std::min(hz1, hz2), 0.0, nyquist());
-        highHz = std::clamp(std::max(hz1, hz2), 0.0, nyquist());
-        showSelection();
-        repaint();
+    // A step with one note moves it; an empty step, or one holding a chord, gains a note.
+    bool draw(int step, int pitch, const juce::String&) override {
+        return editor.editSteps([&](PianoRollPattern& pattern) {
+            const auto there = idsOn(pattern, step);
+            for (const auto id : there)
+                if (pattern.find(id)->pitch == pitch) return false;
+            if (there.size() == 1) return pattern.move(there.front(), pitch, pattern.find(there.front())->startStep);
+            return pattern.add(pitch, start(step), 1.0, StepNoteGrid::defaultVelocity / 127.0f) != 0;
+        });
     }
-    double boxLowHz() const noexcept { return lowHz; }
-    double boxHighHz() const noexcept { return highHz; }
-    bool pictureReady() const noexcept { return spectral_ && pictureShown == latest->load(); }
-    juce::Rectangle<int> waveArea() const { return getLocalBounds().reduced(8).withTrimmedTop(34).withTrimmedBottom(34); }
-
-    juce::TextButton cut{"Cut"}, fadeIn{"Fade in"}, fadeOut{"Fade out"}, gain{"Apply gain"}, reverse{"Reverse"}, normalise{"Normalise"},
-                     undo{"Undo edit"}, save{"Save as new clip"};
-    juce::Slider gainDb;
-    juce::TextButton spectrogram{"Spectrogram"}, lowerBox{"Lower box 12 dB"}, removeBox{"Remove box"};
-
-    void resized() override {
-        auto area = getLocalBounds().reduced(8);
-        auto row = area.removeFromTop(28);
-        const auto place = [&row](juce::Component& c, int width) { c.setBounds(row.removeFromLeft(width)); row.removeFromLeft(4); };
-        place(cut, 56); place(fadeIn, 70); place(fadeOut, 76); place(reverse, 72); place(normalise, 86); place(spectrogram, 100);
-        save.setBounds(row.removeFromRight(130)); row.removeFromRight(4); undo.setBounds(row.removeFromRight(84));
-        auto bottom = area.removeFromBottom(28);
-        gain.setBounds(bottom.removeFromRight(100)); bottom.removeFromRight(4);
-        gainDb.setBounds(bottom.removeFromRight(260));
-        if (spectral_) {
-            bottom.removeFromRight(8); removeBox.setBounds(bottom.removeFromRight(90));
-            bottom.removeFromRight(4); lowerBox.setBounds(bottom.removeFromRight(120));
-        }
-        status.setBounds(bottom);
-        if (spectral_) requestPicture();
+    bool erase(int step, const juce::String&) override {
+        return editor.editSteps([&](PianoRollPattern& pattern) {
+            bool changed = false;
+            for (const auto id : idsOn(pattern, step)) changed = pattern.erase(id) || changed;
+            return changed;
+        });
     }
-    void paint(juce::Graphics& g) override {
-        g.fillAll(getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId));
-        const auto area = waveArea();
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
-        g.fillRect(area);
-        if (spectral_) {
-            g.setOpacity(1.0f);   // drawImage takes the current colour's alpha
-            if (picture.isValid()) g.drawImage(picture, area.toFloat());
-            if (hasSelection()) {
-                const auto box = juce::Rectangle<int>::leftTopRightBottom(xAt(selectedFrom), yAt(highHz), std::max(xAt(selectedTo), xAt(selectedFrom) + 1),
-                                                                         std::max(yAt(lowHz), yAt(highHz) + 1)).getIntersection(area);
-                g.setColour(juce::Colours::white.withAlpha(0.15f));
-                g.fillRect(box);
-                g.setColour(juce::Colours::white);
-                g.drawRect(box);
+    bool eraseNote(int step, int pitch, const juce::String&) override {
+        return editor.editSteps([&](PianoRollPattern& pattern) {
+            bool changed = false;
+            for (const auto id : idsOn(pattern, step))
+                if (pattern.find(id)->pitch == pitch) changed = pattern.erase(id) || changed;
+            return changed;
+        });
+    }
+    bool transpose(int step, int from, int to, const juce::String&) override {
+        return editor.editSteps([&](PianoRollPattern& pattern) {
+            std::uint32_t moving = 0;
+            for (const auto id : idsOn(pattern, step)) {
+                const int pitch = pattern.find(id)->pitch;
+                if (pitch == to) return false;   // the step already plays it
+                if (pitch == from) moving = id;
             }
-            return;
-        }
-        if (hasSelection()) {
-            const int left = xAt(selectedFrom), right = xAt(selectedTo);
-            g.setColour(juce::Colours::white.withAlpha(0.18f));
-            g.fillRect(juce::Rectangle<int>::leftTopRightBottom(left, area.getY(), std::max(right, left + 1), area.getBottom()).getIntersection(area));
-        }
-        const int lanes = shown->channels, height = area.getHeight() / lanes;
-        g.setColour(juce::Colours::lightgreen);
-        for (int c = 0; c < lanes; ++c) {
-            const float middle = static_cast<float>(area.getY() + c * height) + 0.5f * static_cast<float>(height), half = 0.48f * static_cast<float>(height);
-            for (int x = 0; x < area.getWidth(); ++x) {
-                const auto from = frameAt(area.getX() + x), to = std::min(frames(), std::max(from + 1, frameAt(area.getX() + x + 1)));
-                if (from >= to) continue;
-                float low = 1.0f, high = -1.0f;
-                for (auto i = from; i < to; ++i) { const float s = shown->sampleAt(c, i); low = std::min(low, s); high = std::max(high, s); }
-                g.drawVerticalLine(area.getX() + x, middle - half * std::clamp(high, -1.0f, 1.0f), middle - half * std::clamp(low, -1.0f, 1.0f) + 1.0f);
-            }
-        }
+            return moving != 0 && pattern.move(moving, to, pattern.find(moving)->startStep);
+        });
     }
-    void mouseDown(const juce::MouseEvent& e) override {
-        if (!waveArea().contains(e.getPosition())) return;
-        anchor = frameAt(e.x);
-        anchorHz = hzAt(e.y);
-        dragging = true;
-        drag(e);
+    bool setVelocity(int step, int velocity, const juce::String&) override {
+        return editor.editSteps([&](PianoRollPattern& pattern) {
+            bool changed = false;
+            for (const auto id : idsOn(pattern, step))
+                if (velocityOf(pattern.find(id)->velocity) != velocity) changed = pattern.setVelocity(id, velocity / 127.0f) || changed;
+            return changed;
+        });
     }
-    void mouseDrag(const juce::MouseEvent& e) override { if (dragging) drag(e); }
-    void mouseUp(const juce::MouseEvent&) override { dragging = false; }
-    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
-        if (!waveArea().contains(e.getPosition())) return;
-        const bool sideways = e.mods.isShiftDown() || std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
-        const auto at = frameAt(e.x);
-        const double where = static_cast<double>(e.x - waveArea().getX()) / std::max(1, waveArea().getWidth());
-        if (sideways) {
-            const double delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
-            scrollTo(static_cast<double>(viewFrom) - delta * static_cast<double>(viewLength));
-        } else {
-            const double length = static_cast<double>(viewLength) * std::pow(0.5, static_cast<double>(wheel.deltaY) * 2.0);
-            viewLength = static_cast<std::size_t>(std::clamp(length, static_cast<double>(std::min<std::size_t>(64, frames())), static_cast<double>(frames())));
-            scrollTo(static_cast<double>(at) - where * static_cast<double>(viewLength));
-        }
-        if (spectral_) requestPicture();
-        repaint();
-    }
+    void endGesture() override { editor.endStepEdit(); }
 
 private:
-    static constexpr double normaliseDb = -1.0, lowerDb = -12.0, bottomHz = 20.0;
+    static int velocityOf(float velocity) { return std::clamp(juce::roundToInt(velocity * 127.0f), 1, 127); }
+    double start(int step) const { return bar() * stepsPerBar + step; }
+    bool startsOn(const PianoRollNote& n, int step) const { return n.startStep >= start(step) && n.startStep < start(step) + 1.0; }
+    std::vector<std::uint32_t> idsOn(const PianoRollPattern& pattern, int step) const {
+        std::vector<std::uint32_t> ids;
+        for (const auto& n : pattern.notes)
+            if (startsOn(n, step)) ids.push_back(n.id);
+        return ids;
+    }
+    PianoRollEditor& editor;
+    int shown{};
+};
 
-    double nyquist() const noexcept { return 0.5 * shown->sampleRate; }
-    // Log scale, bottomHz at the bottom edge; a box dragged to an edge takes all there is beyond it.
-    double hzAt(int y) const noexcept {
-        const auto area = waveArea();
-        if (y >= area.getBottom() - 1) return 0.0;
-        if (y <= area.getY()) return nyquist();
-        return bottomHz * std::pow(nyquist() / bottomHz, static_cast<double>(area.getBottom() - y) / std::max(1, area.getHeight()));
-    }
-    int yAt(double hz) const noexcept {
-        const auto area = waveArea();
-        const double up = hz <= bottomHz ? 0.0 : std::log(hz / bottomHz) / std::log(nyquist() / bottomHz);
-        return area.getBottom() - juce::roundToInt(up * area.getHeight());
-    }
-    void drag(const juce::MouseEvent& e) {
-        if (spectral_) selectBox(anchor, frameAt(e.x), anchorHz, hzAt(e.y));
-        else select(anchor, frameAt(e.x));
-    }
-    void showSpectrogram(bool on) {
-        spectral_ = on;
-        lowerBox.setVisible(on); removeBox.setVisible(on);
-        if (on) latest->fetch_add(1);
-        resized();
-        showSelection();
-        repaint();
-    }
-    void editBox(double db) {
-        if (hasSelection()) add(clip_edit::Kind::spectral, db);
-        else say("Drag a box on the spectrogram first.");
-    }
-    // The spectrogram of what is in view, drawn on the worker. Only the latest request's picture is kept.
-    void requestPicture() {
-        const auto area = waveArea();
-        if (area.isEmpty()) return;
-        const int request = latest->fetch_add(1) + 1;
-        juce::Component::SafePointer<ClipEditorView> safe(this);
-        pool.addJob([safe, request, latest = latest, clip = shown, from = viewFrom, to = viewFrom + viewLength, width = area.getWidth(), height = area.getHeight()] {
-            if (latest->load() != request) return;
-            auto image = drawSpectrogram(*clip, from, to, width, height);
-            juce::MessageManager::callAsync([safe, request, image] {
-                if (safe == nullptr || safe->latest->load() != request) return;
-                safe->picture = image;
-                safe->pictureShown = request;
-                safe->repaint();
-            });
-        });
-    }
-    static juce::Image drawSpectrogram(const SessionAudioClip& clip, std::size_t from, std::size_t to, int width, int height) {
-        std::vector<float> left, right;
-        if (clip.sliceSource) for (std::size_t i = 0; i < clip.frames; ++i) { left.push_back(clip.sampleAt(0, i)); if (clip.channels == 2) right.push_back(clip.sampleAt(1, i)); }
-        const auto data = spectral::analyse(clip.sliceSource ? left : clip.left, clip.sliceSource ? right : clip.right, from, to, width);
-        juce::Image image(juce::Image::RGB, width, height, true, juce::SoftwareImageType());
-        if (data.columns != width) return image;
-        const double top = 0.5 * clip.sampleRate;
-        juce::Image::BitmapData pixels(image, juce::Image::BitmapData::writeOnly);
-        // A row covers many bins high up the log scale: it shows the loudest of them, so no tone falls between rows.
-        const auto binAt = [&](double up) {
-            const double hz = bottomHz * std::pow(top / bottomHz, up / height);
-            return static_cast<std::size_t>(std::clamp<long>(std::lround(hz * spectral::size / clip.sampleRate), 0, spectral::bins - 1));
-        };
-        for (int y = 0; y < height; ++y) {
-            const auto low = binAt(height - y - 1), high = std::max(low, binAt(height - y));
-            for (int x = 0; x < width; ++x) {
-                const auto column = static_cast<std::size_t>(x) * spectral::bins;
-                float db = data.db[column + low];
-                for (auto bin = low + 1; bin <= high; ++bin) db = std::max(db, data.db[column + bin]);
-                const float loud = std::clamp((db + 90.0f) / 90.0f, 0.0f, 1.0f);   // -90 to 0 dB
-                pixels.setPixelColour(x, y, juce::Colour::fromHSV(0.75f - 0.6f * loud, 0.85f, loud, 1.0f));
-            }
+class ClipEditorView final : public juce::Component, public ProjectChangeListener {
+public:
+    static constexpr int headerHeight = 34;
+
+    std::function<void()> onTargetChanged;   // what plays, and the editor title, may have changed
+
+    ClipEditorView(ProjectController& projectController, PianoRollEditor& editor)
+        : controller(projectController), pianoRoll(editor), steps(projectController), clip(editor) {
+        setName("Clip editor");
+        for (auto* button : {&notesButton, &stepsButton, &clipButton, &loopButton}) {
+            addAndMakeVisible(*button);
+            button->setColour(juce::TextButton::buttonOnColourId, ui::colours::accent);
+            button->setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
         }
-        return image;
+        notesButton.onClick = [this] { showNotes(); };
+        stepsButton.onClick = [this] { showSteps(); };
+        clipButton.onClick = [this] { editLoop(false); };
+        loopButton.onClick = [this] { editLoop(true); };
+        previousBar.setButtonText("<");
+        nextBar.setButtonText(">");
+        previousBar.onClick = [this] { showBar(clip.bar() - 1); };
+        nextBar.onClick = [this] { showBar(clip.bar() + 1); };
+        addAndMakeVisible(previousBar);
+        addAndMakeVisible(nextBar);
+        addAndMakeVisible(barLabel);
+        barLabel.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(loopHint);
+        loopHint.setFont(ui::font(ui::type::caption));
+        loopHint.setColour(juce::Label::textColourId, ui::colours::warning);
+        loopHint.setMinimumHorizontalScale(0.7f);
+        addAndMakeVisible(pianoRoll);
+        addChildComponent(steps);
+        pianoRoll.onPatternChanged = [this] { if (stepsShown && !loopTarget) refreshClip(); };
+        pianoRoll.onPlayheadChanged = [this](double step) { followPlayhead(step); };
+        steps.noteGrid().setSource(&clip);
+        applyLanguage();
+        update();
+        controller.addChangeListener(this);
+    }
+    ~ClipEditorView() override {
+        controller.removeChangeListener(this);
+        pianoRoll.onPatternChanged = nullptr;
+        pianoRoll.onPlayheadChanged = nullptr;
     }
 
-    std::array<juce::TextButton*, 8> buttons() noexcept { return {&cut, &fadeIn, &fadeOut, &gain, &reverse, &normalise, &undo, &save}; }
-    std::size_t frames() const noexcept { return shown->frames; }
-    bool hasSelection() const noexcept { return selectedTo > selectedFrom; }
-    std::size_t frameAt(int x) const noexcept {
-        const auto area = waveArea();
-        const double where = std::clamp(static_cast<double>(x - area.getX()) / std::max(1, area.getWidth()), 0.0, 1.0);
-        return std::min(frames(), viewFrom + static_cast<std::size_t>(std::llround(where * static_cast<double>(viewLength))));
+    StepSequencerView& stepView() noexcept { return steps; }
+    bool showsSteps() const noexcept { return stepsShown; }
+    // True while the step grid shows the project's step loop, which the engine then plays in place of the clip.
+    bool editsLoop() const noexcept { return stepsShown && loopTarget; }
+    bool hasLoop() const {
+        const auto& on = controller.document().steps.on;
+        return std::any_of(on.begin(), on.end(), [](bool b) { return b; });
     }
-    int xAt(std::size_t frame) const noexcept {
-        const auto area = waveArea();
-        return area.getX() + juce::roundToInt((static_cast<double>(frame) - static_cast<double>(viewFrom)) / static_cast<double>(std::max<std::size_t>(1, viewLength)) * area.getWidth());
+    int shownBar() const { return clip.bar(); }
+
+    void showNotes() { show(false, false); }
+    void showSteps() { show(true, loopTarget && hasLoop()); }
+    void editLoop(bool loop) { show(true, loop); }
+    // A clip was opened from elsewhere: it is what gets edited, from its first bar.
+    void showClip() {
+        clip.setBar(0);
+        show(stepsShown, false);
     }
-    void scrollTo(double from) noexcept {
-        viewFrom = static_cast<std::size_t>(std::clamp(from, 0.0, static_cast<double>(frames() - viewLength)));
-    }
-    void say(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
-    void showSelection() {
-        const double rate = shown->sampleRate;
-        const auto seconds = [rate](std::size_t f) { return juce::String(static_cast<double>(f) / rate, 3) + " s"; };
-        if (spectral_ && hasSelection())
-            say("Box " + seconds(selectedFrom) + " to " + seconds(selectedTo) + ", " + juce::String(juce::roundToInt(lowHz)) + " to " + juce::String(juce::roundToInt(highHz)) + " Hz");
-        else say(hasSelection() ? "Selected " + seconds(selectedFrom) + " to " + seconds(selectedTo) + " of " + seconds(frames())
-                                : "Nothing selected: edits change the whole clip (" + seconds(frames()) + ").");
-    }
-    void enable() {
-        for (auto* b : buttons()) b->setEnabled(!working_);
-        lowerBox.setEnabled(!working_); removeBox.setEnabled(!working_);
-        undo.setEnabled(!working_ && !edits.empty());
-        save.setEnabled(!working_ && !edits.empty());
-    }
-    void add(clip_edit::Kind kind, double db = 0.0) {
-        if (working_) return;
-        auto next = edits;
-        next.push_back({kind, hasSelection() ? selectedFrom : 0, hasSelection() ? selectedTo : frames(), db, lowHz, highHz});
-        render(std::move(next));
-    }
-    void render(std::vector<clip_edit::Edit> next) {
-        if (next.empty()) { rendered = {}; finish(source, std::move(next)); return; }
-        working_ = true;
-        enable();
-        say("Rendering...");
-        juce::Component::SafePointer<ClipEditorView> safe(this);
-        pool.addJob([safe, input = source, next = std::move(next)]() mutable {
-            auto result = clip_edit::apply(*input, next);
-            juce::MessageManager::callAsync([safe, result = std::move(result), next = std::move(next)]() mutable {
-                if (safe == nullptr) return;
-                safe->working_ = false;
-                if (!result) {
-                    safe->enable();
-                    safe->say("That edit cannot be made: silence cannot be normalised, and the whole clip cannot be cut away.");
-                    return;
-                }
-                safe->rendered = result;
-                safe->finish(std::move(result), std::move(next));
-            });
-        });
-    }
-    void finish(std::shared_ptr<const SessionAudioClip> audio, std::vector<clip_edit::Edit> next) {
-        const bool lengthChanged = audio->frames != shown->frames;
-        shown = std::move(audio);
-        edits = std::move(next);
-        if (lengthChanged) { selectedFrom = selectedTo = 0; viewFrom = 0; viewLength = frames(); }
-        enable();
-        showSelection();
-        if (spectral_) requestPicture();
-        repaint();
-    }
-    void saveClip() {
-        if (working_ || !rendered || !onSave) return;
-        const auto error = onSave(rendered);
-        if (error.isNotEmpty()) { say(error); return; }
-        if (auto* window = findParentComponentOfClass<juce::DialogWindow>()) window->exitModalState(0);
+    void showBar(int index) {
+        clip.setBar(index);
+        steps.noteGrid().setPlayhead(-1);
+        refreshClip();
     }
 
-    std::shared_ptr<const SessionAudioClip> source, shown;
-    std::shared_ptr<SessionAudioClip> rendered;   // `shown` when there are edits
-    std::vector<clip_edit::Edit> edits;
-    std::size_t selectedFrom{}, selectedTo{}, anchor{}, viewFrom{}, viewLength{};
-    bool working_{}, dragging{}, spectral_{};
-    double lowHz{}, highHz{}, anchorHz{};
-    juce::Image picture;
-    std::shared_ptr<std::atomic<int>> latest{std::make_shared<std::atomic<int>>(0)};
-    int pictureShown{-1};
-    juce::Label status;
-    juce::ThreadPool pool{1};   // last: its job ends before the members it posts back to go
+    void projectChanged(ChangeSet changes) override {
+        if (changes.has(Change::projectLoaded)) { loopTarget = false; clip.setBar(0); apply(); }
+        else if (changes.any(Change::steps)) update();
+    }
+
+    void applyLanguage() {
+        using L = locale::Id;
+        notesButton.setButtonText(locale::tr(L::clipEditorNotes));
+        notesButton.setTooltip(locale::tr(L::clipEditorNotesTip));
+        stepsButton.setButtonText(locale::tr(L::clipEditorSteps));
+        stepsButton.setTooltip(locale::tr(L::clipEditorStepsTip));
+        clipButton.setButtonText(locale::tr(L::stepsThisClip));
+        loopButton.setButtonText(locale::tr(L::stepsLoop));
+        loopButton.setTooltip(locale::tr(L::stepsLoopHint));
+        loopHint.setText(locale::tr(L::stepsLoopHint), juce::dontSendNotification);
+        loopHint.setTooltip(locale::tr(L::stepsLoopHint));
+        previousBar.setTooltip(locale::tr(L::stepsPreviousBar));
+        nextBar.setTooltip(locale::tr(L::stepsNextBar));
+        update();
+    }
+
+    void resized() override {
+        auto r = getLocalBounds();
+        auto header = r.removeFromTop(headerHeight).reduced(20, 4);
+        notesButton.setBounds(header.removeFromLeft(84));
+        stepsButton.setBounds(header.removeFromLeft(84));
+        header.removeFromLeft(24);
+        if (clipButton.isVisible()) {
+            clipButton.setBounds(header.removeFromLeft(108));
+            loopButton.setBounds(header.removeFromLeft(108));
+            header.removeFromLeft(24);
+        }
+        if (previousBar.isVisible()) {
+            previousBar.setBounds(header.removeFromLeft(30));
+            barLabel.setBounds(header.removeFromLeft(110));
+            nextBar.setBounds(header.removeFromLeft(30));
+        }
+        loopHint.setBounds(header);
+        pianoRoll.setBounds(r);
+        steps.setBounds(r);
+    }
+
+    void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
+
+private:
+    void show(bool asSteps, bool loop) {
+        if (asSteps == stepsShown && loop == loopTarget) { refreshClip(); return; }
+        pianoRoll.releaseAudition();
+        stepsShown = asSteps;
+        loopTarget = loop;
+        apply();
+        if (onTargetChanged) onTargetChanged();
+    }
+    void apply() {
+        steps.noteGrid().setSource(loopTarget ? nullptr : &clip);
+        steps.noteGrid().setPlayhead(-1);
+        pianoRoll.setVisible(!stepsShown);
+        steps.setVisible(stepsShown);
+        update();
+        if (stepsShown) steps.refresh();
+    }
+    void refreshClip() {
+        update();
+        if (stepsShown && !loopTarget) steps.refresh();
+    }
+    // Which header controls show, and their state.
+    void update() {
+        notesButton.setToggleState(!stepsShown, juce::dontSendNotification);
+        stepsButton.setToggleState(stepsShown, juce::dontSendNotification);
+        const bool targets = stepsShown && (hasLoop() || loopTarget);
+        clipButton.setVisible(targets);
+        loopButton.setVisible(targets);
+        clipButton.setToggleState(!loopTarget, juce::dontSendNotification);
+        loopButton.setToggleState(loopTarget, juce::dontSendNotification);
+        const bool paged = stepsShown && !loopTarget && clip.bars() > 1;
+        previousBar.setVisible(paged);
+        barLabel.setVisible(paged);
+        nextBar.setVisible(paged);
+        previousBar.setEnabled(clip.bar() > 0);
+        nextBar.setEnabled(clip.bar() + 1 < clip.bars());
+        barLabel.setText(locale::tr(locale::Id::stepsBar) + " " + juce::String(clip.bar() + 1) + " / " + juce::String(clip.bars()),
+                         juce::dontSendNotification);
+        loopHint.setVisible(editsLoop());
+        resized();
+    }
+    void followPlayhead(double rollStep) {
+        if (!stepsShown || loopTarget) return;
+        const int step = rollStep < 0 || !std::isfinite(rollStep) ? -1 : static_cast<int>(rollStep) - clip.bar() * ClipStepSource::stepsPerBar;
+        steps.noteGrid().setPlayhead(step >= 0 && step < ClipStepSource::stepsPerBar ? step : -1);
+    }
+
+    ProjectController& controller;
+    PianoRollEditor& pianoRoll;
+    StepSequencerView steps;
+    ClipStepSource clip;
+    juce::TextButton notesButton, stepsButton, clipButton, loopButton, previousBar, nextBar;
+    juce::Label barLabel, loopHint;
+    bool stepsShown{}, loopTarget{};
 };
 
 } // namespace alien

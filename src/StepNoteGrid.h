@@ -1,6 +1,7 @@
 #pragma once
-// The Steps page's note grid: one note per sixteenth step, drawn on pitch rows beside a keyboard, with a velocity
-// lane below. Every edit is a SetStepOn, SetStepPitch or SetStepVelocity command, and a drag is one Undo step.
+// The clip editor's step grid: sixteen sixteenth steps drawn on pitch rows beside a keyboard, with a velocity lane
+// below. It edits a StepSource: the open clip's notes (ClipEditorView.h) or the project's one-bar step loop, where
+// every edit is a SetStepOn, SetStepPitch or SetStepVelocity command. A drag is one Undo step.
 #include "AccessibleCanvas.h"
 #include "CommandEngine.h"
 #include "NoteLabel.h"
@@ -9,8 +10,57 @@
 #include "StudioWidgets.h"
 #include <cmath>
 #include <functional>
+#include <vector>
 
 namespace alien {
+
+struct StepNote { int pitch{}; int velocity{}; double length{1.0}; };   // velocity 1-127, length in steps
+
+// What the step grid shows and edits. `step` is 0-15. A gesture is one drag or key press; it ends with endGesture.
+class StepSource {
+public:
+    virtual ~StepSource() = default;
+    virtual int editableSteps() const { return 16; }   // fewer where the clip's loop ends inside the bar
+    virtual std::vector<StepNote> notes(int step) const = 0;   // the notes starting on the step, lowest first
+    virtual bool draw(int step, int pitch, const juce::String& gesture) = 0;
+    virtual bool erase(int step, const juce::String& gesture) = 0;   // every note starting on the step
+    virtual bool eraseNote(int step, int pitch, const juce::String& gesture) = 0;
+    virtual bool transpose(int step, int from, int to, const juce::String& gesture) = 0;
+    virtual bool setVelocity(int step, int velocity, const juce::String& gesture) = 0;
+    virtual void endGesture() {}
+};
+
+// The project's step loop: at most one note on each of its sixteen steps.
+class StepLoopSource final : public StepSource {
+public:
+    explicit StepLoopSource(ProjectController& projectController) : controller(projectController) {}
+    std::vector<StepNote> notes(int step) const override {
+        const auto i = static_cast<std::size_t>(step);
+        const auto& steps = controller.document().steps;
+        if (!steps.on[i]) return {};
+        return {{steps.pitch[i], steps.velocity[i], 1.0}};
+    }
+    bool draw(int step, int pitch, const juce::String& gesture) override {
+        return apply({command::Command{command::SetStepPitch{step, pitch}}, command::Command{command::SetStepOn{step, true}}}, "Draw notes", gesture);
+    }
+    bool erase(int step, const juce::String& gesture) override { return apply({command::Command{command::SetStepOn{step, false}}}, "Erase notes", gesture); }
+    bool eraseNote(int step, int, const juce::String& gesture) override { return erase(step, gesture); }
+    bool transpose(int step, int, int to, const juce::String& gesture) override {
+        return apply({command::Command{command::SetStepPitch{step, to}}}, "Change step pitch", gesture);
+    }
+    // Steps that are off have no velocity to see, so they are left alone.
+    bool setVelocity(int step, int velocity, const juce::String& gesture) override {
+        if (!controller.document().steps.on[static_cast<std::size_t>(step)]) return false;
+        return apply({command::Command{command::SetStepVelocity{step, velocity}}}, "Change step velocity", gesture);
+    }
+
+private:
+    // Commands of one stroke merge into one Undo step; a key press stands alone.
+    bool apply(const std::vector<command::Command>& commands, const juce::String& label, const juce::String& gesture) {
+        return command::CommandEngine(controller).batch(commands, label, gesture, gesture.startsWith("step-stroke-")).changed;
+    }
+    ProjectController& controller;
+};
 
 class StepNoteGrid final : public juce::Component, public juce::TooltipClient, public ui::AccessibleCanvas, private juce::Timer {
 public:
@@ -20,13 +70,24 @@ public:
     std::function<void(int pitch, float velocity)> onAudition;   // velocity 0 releases the note
     std::function<void()> onScrolled;                            // the visible pitches changed
 
-    explicit StepNoteGrid(ProjectController& projectController) : controller(projectController) {
+    explicit StepNoteGrid(ProjectController& projectController) : controller(projectController), loopSource(projectController) {
         setName("Step note grid");
         describeCanvas(*this, "Step note grid", "Arrows move the cursor, Enter adds or removes a note, Shift with Up or Down changes its pitch.");
         setWantsKeyboardFocus(true);
     }
 
     // ---- geometry (public so the view and the tests share it) ---------------------
+    // nullptr goes back to the project's step loop.
+    void setSource(StepSource* replacement) {
+        auto* next = replacement != nullptr ? replacement : &loopSource;
+        if (next == source) return;
+        cancelGesture();
+        source = next;
+        refresh();
+        showNotes();
+    }
+    bool editsLoop() const noexcept { return source == &loopSource; }
+
     int visiblePitches() const { return juce::jlimit(1, 128, noteAreaHeight() / rowHeight()); }
     int lowestPitch() const noexcept { return lowest; }
     void setLowestPitch(int pitch) {
@@ -58,6 +119,7 @@ public:
 
     // Re-reads the document. Scrolls to the notes when none of them is in view.
     void refresh() {
+        cursor = juce::jlimit(0, editableSteps() - 1, cursor);
         if (drag == Drag::none && !anyNoteVisible()) showNotes();
         describeCursor();
         repaint();
@@ -75,7 +137,6 @@ public:
     // ---- painting ----------------------------------------------------------------
     void paint(juce::Graphics& g) override {
         namespace col = ui::colours;
-        const auto& steps = controller.document().steps;
         const auto& key = controller.document().musicalScale;
         const int rows = visiblePitches(), rowH = rowHeight(), width = stepWidth();
         const int bottom = rulerHeight + rows * rowH, right = stepLeft(stepCount);
@@ -123,20 +184,28 @@ public:
         {
             juce::Graphics::ScopedSaveState state(g);
             g.reduceClipRegion(keyWidth, rulerHeight, right - keyWidth, bottom - rulerHeight);
-            for (int s = 0; s < stepCount; ++s) {
-                const auto i = static_cast<std::size_t>(s);
-                if (!steps.on[i]) continue;
-                const auto note = cellBounds(s, steps.pitch[i]).toFloat().reduced(1.5f, 1.0f);
-                const auto chosen = ui::noteColourFor(steps.pitch[i]);
-                const auto fill = chosen.value_or(col::accent);
-                g.setColour(fill.withAlpha(0.45f + 0.55f * static_cast<float>(steps.velocity[i]) / 127.0f));
-                g.fillRoundedRectangle(note, 3.0f);
-                g.setColour(fill);
-                g.drawRoundedRectangle(note, 3.0f, 1.0f);
-                const bool followed = s + 1 < stepCount && steps.on[i + 1] && steps.pitch[i + 1] == steps.pitch[i];
-                const float freeRight = static_cast<float>(followed ? stepLeft(s + 1) : right);
-                if (const auto label = layoutNoteLabel(note, freeRight, noteName(steps.pitch[i])))
-                    drawNoteLabel(g, *label, !label->inside ? col::text : chosen ? noteInk(fill) : col::accentInk);
+            for (int s = 0; s < editableSteps(); ++s) {
+                for (const auto& n : source->notes(s)) {
+                    const int span = juce::jlimit(1, stepCount - s, static_cast<int>(std::ceil(n.length - 1e-9)));
+                    const auto note = cellBounds(s, n.pitch).withWidth(width * span).toFloat().reduced(1.5f, 1.0f);
+                    const auto chosen = ui::noteColourFor(n.pitch);
+                    const auto fill = chosen.value_or(col::accent);
+                    g.setColour(fill.withAlpha(0.45f + 0.55f * static_cast<float>(n.velocity) / 127.0f));
+                    g.fillRoundedRectangle(note, 3.0f);
+                    g.setColour(fill);
+                    g.drawRoundedRectangle(note, 3.0f, 1.0f);
+                    bool followed = false;
+                    if (s + span < stepCount)
+                        for (const auto& next : source->notes(s + span)) followed = followed || next.pitch == n.pitch;
+                    const float freeRight = static_cast<float>(followed ? stepLeft(s + span) : right);
+                    if (const auto label = layoutNoteLabel(note, freeRight, noteName(n.pitch)))
+                        drawNoteLabel(g, *label, !label->inside ? col::text : chosen ? noteInk(fill) : col::accentInk);
+                }
+            }
+            // Steps past the end of the clip's loop.
+            if (editableSteps() < stepCount) {
+                g.setColour(col::surface.withAlpha(0.75f));
+                g.fillRect(stepLeft(editableSteps()) + 1, rulerHeight, right - stepLeft(editableSteps()) - 1, bottom - rulerHeight);
             }
             if (hasKeyboardFocus(true)) {
                 g.setColour(col::text);
@@ -149,18 +218,19 @@ public:
         g.fillRect(keyWidth, laneTop, right - keyWidth, laneHeight);
         ui::drawCaption(g, "Vel", juce::Rectangle<int>(20, laneTop, keyWidth - 22, 16));
         for (int s = 0; s < stepCount; ++s) {
-            const auto i = static_cast<std::size_t>(s);
             const auto lane = velocityBounds(s);
             g.setColour(s % 4 == 0 ? col::lineStrong : col::line);
             g.fillRect(lane.getX(), laneTop, 1, laneHeight);
-            if (!steps.on[i]) continue;
-            const int height = juce::jmax(2, juce::roundToInt((laneHeight - 2) * steps.velocity[i] / 127.0));
+            const auto there = s < editableSteps() ? source->notes(s) : std::vector<StepNote>{};
+            if (there.empty()) continue;
+            const int velocity = there.front().velocity;
+            const int height = juce::jmax(2, juce::roundToInt((laneHeight - 2) * velocity / 127.0));
             g.setColour(col::accent.withAlpha(0.75f));
             g.fillRect(lane.getX() + 4, lane.getBottom() - height, lane.getWidth() - 7, height);
             if (s == hoverStep) {
                 g.setColour(col::text);
                 g.setFont(ui::monoFont(11.0f, true));
-                g.drawText(juce::String(steps.velocity[i]), lane.withHeight(16), juce::Justification::centred, false);
+                g.drawText(juce::String(velocity), lane.withHeight(16), juce::Justification::centred, false);
             }
         }
     }
@@ -179,8 +249,7 @@ public:
             return;
         }
         const int step = stepAtX(point.x);
-        const auto i = static_cast<std::size_t>(step);
-        const auto& steps = controller.document().steps;
+        if (step >= editableSteps()) return;
         if (point.y >= getHeight() - laneHeight) {
             lastStep = step;
             if (erase) { drag = Drag::resetVelocity; setVelocity(step, defaultVelocity); return; }
@@ -198,23 +267,26 @@ public:
         lastStep = step;
         lastValue = pitch;
         if (erase) { drag = Drag::erase; eraseStep(step); return; }
+        const auto there = source->notes(step);
         if (e.mods.isShiftDown() || e.mods.isAltDown()) {
-            if (!steps.on[i]) return;
+            if (there.empty()) return;
+            const auto note = noteAt(there, pitchAtY(point.y));
             drag = e.mods.isShiftDown() ? Drag::transpose : Drag::velocity;
-            startValue = drag == Drag::transpose ? steps.pitch[i] : steps.velocity[i];
-            lastStep = step;
-            if (drag == Drag::transpose) hear(steps.pitch[i], steps.velocity[i]);
+            startValue = drag == Drag::transpose ? note.pitch : note.velocity;
+            dragPitch = note.pitch;
+            if (drag == Drag::transpose) hear(note.pitch, note.velocity);
             return;
         }
-        if (steps.on[i] && steps.pitch[i] == pitch) { drag = Drag::erase; eraseStep(step); return; }
+        if (hasNote(there, pitch)) { drag = Drag::erase; source->eraseNote(step, pitch, strokeKey); repaint(); return; }
         drag = Drag::draw;
         drawNote(step, pitch);
-        hear(pitch, steps.velocity[i]);
+        hear(pitch, velocityOf(step, pitch));
+        repaint();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override {
         const auto point = e.getPosition();
-        const int step = stepAtX(point.x);
+        const int step = juce::jmin(stepAtX(point.x), editableSteps() - 1);
         hoverStep = step;
         switch (drag) {
         case Drag::none: return;
@@ -224,7 +296,7 @@ public:
             walk(step, pitch, [this](int s, int value) { drawNote(s, snapped(value)); });
             cursor = step;
             cursorRow = pitch;
-            hear(pitch, controller.document().steps.velocity[static_cast<std::size_t>(step)]);
+            hear(pitch, velocityOf(step, pitch));
             break;
         }
         case Drag::erase: walk(step, 0, [this](int s, int) { eraseStep(s); }); break;
@@ -237,9 +309,9 @@ public:
         case Drag::transpose: {
             const int moved = juce::roundToInt(static_cast<double>(startY - point.y) / rowHeight());
             const int pitch = snapped(juce::jlimit(0, 127, startValue + moved), moved > 0 ? 1 : moved < 0 ? -1 : 0);
-            apply({command::Command{command::SetStepPitch{lastStep, pitch}}}, "Change step pitch", strokeKey);
-            cursorRow = pitch;
-            hear(pitch, controller.document().steps.velocity[static_cast<std::size_t>(lastStep)]);
+            if (pitch != dragPitch && source->transpose(lastStep, dragPitch, pitch, strokeKey)) dragPitch = pitch;
+            cursorRow = dragPitch;
+            hear(dragPitch, velocityOf(lastStep, dragPitch));
             break;
         }
         }
@@ -248,7 +320,7 @@ public:
     }
 
     void mouseUp(const juce::MouseEvent&) override {
-        drag = Drag::none;
+        cancelGesture();
         release();
         repaint();
     }
@@ -274,10 +346,9 @@ public:
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return makeCanvasHandler(*this); }
     // "Step 3, C4, plays E4 at velocity 102" or "Step 3, C4, off": the cursor and what its step plays.
     juce::String accessibleSummary() const override {
-        const auto i = static_cast<std::size_t>(cursor);
-        const auto& steps = controller.document().steps;
+        const auto there = source->notes(cursor);
         return "Step " + juce::String(cursor + 1) + ", " + noteName(cursorRow) + ", "
-             + (steps.on[i] ? "plays " + noteName(steps.pitch[i]) + " at velocity " + juce::String(steps.velocity[i]) : juce::String("off"));
+             + (there.empty() ? juce::String("off") : "plays " + describeNotes(there));
     }
     juce::String accessibleTransientDetail() const override {
         return playhead >= 0 && playhead < stepCount ? "Playing step " + juce::String(playhead + 1) : juce::String();
@@ -288,17 +359,19 @@ public:
         const auto mods = key.getModifiers();
         if (mods.isCommandDown() || mods.isAltDown()) return false;
         const int code = key.getKeyCode();
-        const auto& steps = controller.document().steps;
-        const auto i = static_cast<std::size_t>(cursor);
+        const auto there = source->notes(cursor);
         if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) {
-            cursor = juce::jlimit(0, stepCount - 1, cursor + (code == juce::KeyPress::leftKey ? -1 : 1));
+            cursor = juce::jlimit(0, editableSteps() - 1, cursor + (code == juce::KeyPress::leftKey ? -1 : 1));
         } else if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey) {
             const int direction = code == juce::KeyPress::upKey ? 1 : -1;
-            if (mods.isShiftDown() && steps.on[i]) {
-                const int pitch = snapped(juce::jlimit(0, 127, steps.pitch[i] + direction), direction);
-                if (apply({command::Command{command::SetStepPitch{cursor, pitch}}}, "Change step pitch", "step-key-" + juce::String(cursor), false))
-                    pulse(pitch, steps.velocity[i]);
-                cursorRow = steps.pitch[i];
+            if (mods.isShiftDown() && !there.empty()) {
+                const auto note = noteAt(there, cursorRow);
+                const int pitch = snapped(juce::jlimit(0, 127, note.pitch + direction), direction);
+                if (pitch != note.pitch && source->transpose(cursor, note.pitch, pitch, "step-key-" + juce::String(cursor))) {
+                    pulse(pitch, note.velocity);
+                    cursorRow = pitch;
+                } else cursorRow = note.pitch;
+                source->endGesture();
             } else {
                 cursorRow = snapped(juce::jlimit(0, 127, cursorRow + direction), direction);
                 pulse(cursorRow, defaultVelocity);
@@ -306,10 +379,15 @@ public:
         } else if (code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey) {
             cursorRow = snapped(juce::jlimit(0, 127, cursorRow + (code == juce::KeyPress::pageUpKey ? 12 : -12)));
         } else if (code == juce::KeyPress::returnKey) {
-            if (steps.on[i] && steps.pitch[i] == cursorRow) eraseStep(cursor, {});
-            else if (drawNote(cursor, snapped(cursorRow), {})) pulse(steps.pitch[i], steps.velocity[i]);
+            if (hasNote(there, cursorRow)) source->eraseNote(cursor, cursorRow, {});
+            else {
+                const int pitch = snapped(cursorRow);
+                if (source->draw(cursor, pitch, {})) pulse(pitch, velocityOf(cursor, pitch));
+            }
+            source->endGesture();
         } else if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
-            eraseStep(cursor, {});
+            source->erase(cursor, {});
+            source->endGesture();
         } else {
             return false;
         }
@@ -321,18 +399,20 @@ public:
 
     void focusGained(FocusChangeType) override { repaint(); }
     void focusLost(FocusChangeType) override { stopTimer(); release(); repaint(); }
-    void visibilityChanged() override { if (!isVisible()) { stopTimer(); release(); } }
+    void visibilityChanged() override { if (!isVisible()) { stopTimer(); release(); cancelGesture(); } }
 
     juce::String getTooltip() override {
         if (hover.x < 0) return {};
         if (hover.x < keyWidth) return "Click a key to hear it; the wheel scrolls the notes";
         if (hover.y >= getHeight() - laneHeight) return "Drag to draw velocities; right-click resets one";
         const int step = stepAtX(hover.x);
-        const auto i = static_cast<std::size_t>(step);
-        const auto& steps = controller.document().steps;
-        if (steps.on[i] && inNoteArea(hover) && pitchAtY(hover.y) == steps.pitch[i])
-            return "Step " + juce::String(step + 1) + ": " + noteName(steps.pitch[i]) + ", velocity " + juce::String(steps.velocity[i])
+        if (step >= editableSteps()) return "Past the end of the clip's loop";
+        const auto there = source->notes(step);
+        if (inNoteArea(hover) && hasNote(there, pitchAtY(hover.y))) {
+            const auto note = noteAt(there, pitchAtY(hover.y));
+            return "Step " + juce::String(step + 1) + ": " + noteName(note.pitch) + ", velocity " + juce::String(note.velocity)
                    + ". Click to erase, Shift-drag for pitch, Alt-drag for velocity.";
+        }
         return "Drag to draw notes, right-drag to erase. Shift-drag changes pitch, Alt-drag velocity.";
     }
 
@@ -366,19 +446,31 @@ private:
         return snapPitchToScale(pitch, scaleSettings(), direction);
     }
 
-    bool apply(const std::vector<command::Command>& commands, const juce::String& label, const juce::String& key, bool continuous = true) {
-        return command::CommandEngine(controller).batch(commands, label, key, continuous && key.isNotEmpty()).changed;
+    int editableSteps() const { return juce::jlimit(1, stepCount, source->editableSteps()); }
+    static bool hasNote(const std::vector<StepNote>& notes, int pitch) {
+        for (const auto& n : notes) if (n.pitch == pitch) return true;
+        return false;
     }
-    bool drawNote(int step, int pitch) { return drawNote(step, pitch, strokeKey); }
-    bool drawNote(int step, int pitch, const juce::String& key) {
-        return apply({command::Command{command::SetStepPitch{step, pitch}}, command::Command{command::SetStepOn{step, true}}}, "Draw notes", key);
+    // The note on that row, or the step's lowest one. `notes` is not empty.
+    static StepNote noteAt(const std::vector<StepNote>& notes, int pitch) {
+        for (const auto& n : notes) if (n.pitch == pitch) return n;
+        return notes.front();
     }
-    void eraseStep(int step) { eraseStep(step, strokeKey); }
-    void eraseStep(int step, const juce::String& key) { apply({command::Command{command::SetStepOn{step, false}}}, "Erase notes", key); }
-    // Steps that are off have no velocity to see, so they are left alone.
-    void setVelocity(int step, int velocity) {
-        if (!controller.document().steps.on[static_cast<std::size_t>(step)]) return;
-        apply({command::Command{command::SetStepVelocity{step, velocity}}}, "Change step velocity", strokeKey);
+    int velocityOf(int step, int pitch) const {
+        const auto there = source->notes(step);
+        return there.empty() ? defaultVelocity : noteAt(there, pitch).velocity;
+    }
+    static juce::String describeNotes(const std::vector<StepNote>& notes) {
+        juce::String text;
+        for (const auto& n : notes) text << (text.isEmpty() ? "" : ", ") << noteName(n.pitch) << " at velocity " << n.velocity;
+        return text;
+    }
+    void drawNote(int step, int pitch) { source->draw(step, pitch, strokeKey); }
+    void eraseStep(int step) { source->erase(step, strokeKey); }
+    void setVelocity(int step, int velocity) { source->setVelocity(step, velocity, strokeKey); }
+    void cancelGesture() {
+        if (drag != Drag::none && drag != Drag::keys) source->endGesture();
+        drag = Drag::none;
     }
 
     // Every step from the last one to `step`, with the value running in a straight line, so a quick drag leaves no gaps.
@@ -414,28 +506,26 @@ private:
     void timerCallback() override { stopTimer(); release(); }
 
     bool anyNoteVisible() const {
-        const auto& steps = controller.document().steps;
         bool any = false;
-        for (std::size_t i = 0; i < steps.on.size(); ++i) {
-            if (!steps.on[i]) continue;
-            any = true;
-            if (steps.pitch[i] >= lowest && steps.pitch[i] < lowest + visiblePitches()) return true;
-        }
+        for (int i = 0; i < editableSteps(); ++i)
+            for (const auto& n : source->notes(i)) {
+                any = true;
+                if (n.pitch >= lowest && n.pitch < lowest + visiblePitches()) return true;
+            }
         return !any;
     }
     // Centres the notes and puts the cursor on the first one.
     void showNotes() {
-        const auto& steps = controller.document().steps;
-        int low = 127, high = 0, first = -1;
-        for (int i = 0; i < stepCount; ++i) {
-            const auto index = static_cast<std::size_t>(i);
-            if (!steps.on[index]) continue;
-            if (first < 0) first = i;
-            low = juce::jmin(low, steps.pitch[index]);
-            high = juce::jmax(high, steps.pitch[index]);
-        }
+        int low = 127, high = 0, first = -1, firstPitch = 0;
+        for (int i = 0; i < editableSteps(); ++i)
+            for (const auto& n : source->notes(i)) {
+                if (first < 0) { first = i; firstPitch = n.pitch; }
+                low = juce::jmin(low, n.pitch);
+                high = juce::jmax(high, n.pitch);
+            }
         cursor = juce::jmax(0, first);
-        cursorRow = steps.pitch[static_cast<std::size_t>(cursor)];
+        // An empty step loop keeps its stored pitch; an empty clip starts at middle C.
+        cursorRow = first >= 0 ? firstPitch : editsLoop() ? controller.document().steps.pitch[0] : 60;
         const int middle = first < 0 ? cursorRow : (low + high) / 2;
         setLowestPitch(middle - visiblePitches() / 2);
     }
@@ -444,19 +534,20 @@ private:
         else if (cursorRow >= lowest + visiblePitches()) setLowestPitch(cursorRow - visiblePitches() + 1);
     }
     void describeCursor() {
-        const auto i = static_cast<std::size_t>(cursor);
-        const auto& steps = controller.document().steps;
+        const auto there = source->notes(cursor);
         setDescription("Step " + juce::String(cursor + 1) + ", " + noteName(cursorRow) + ". "
-                       + (steps.on[i] ? "Plays " + noteName(steps.pitch[i]) + " at velocity " + juce::String(steps.velocity[i]) : juce::String("Off"))
+                       + (there.empty() ? juce::String("Off") : "Plays " + describeNotes(there))
                        + ". Arrows move, Enter adds or removes, Shift with Up or Down changes pitch.");
         summaryMayHaveChanged(*this);
     }
 
     ProjectController& controller;
+    StepLoopSource loopSource;
+    StepSource* source{&loopSource};
     Drag drag{Drag::none};
     juce::String strokeKey;
     juce::Point<int> hover{-1, -1};
-    int strokeCounter{}, lastStep{}, lastValue{}, startY{}, startValue{};
+    int strokeCounter{}, lastStep{}, lastValue{}, startY{}, startValue{}, dragPitch{};
     int lowest{45}, cursor{}, cursorRow{57}, playhead{-1}, hoverStep{-1}, held{-1};
     bool snap{true}, positioned{};
 };

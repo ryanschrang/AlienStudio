@@ -50,8 +50,8 @@ public:
         brandSubtitle.setJustificationType(juce::Justification::topLeft);
         brandSubtitle.setInterceptsMouseClicks(false, false);
 
-        const std::array<const char*, viewCount> viewNames{"Steps", "Piano Roll", "Session", "Song", "Mixer", "Rack"};
-        constexpr std::array viewGlyphs{ui::Glyph::steps, ui::Glyph::pianoRoll, ui::Glyph::session,
+        const std::array<const char*, viewCount> viewNames{"Piano Roll", "Session", "Song", "Mixer", "Rack"};
+        constexpr std::array viewGlyphs{ui::Glyph::pianoRoll, ui::Glyph::session,
                                        ui::Glyph::song, ui::Glyph::mixer, ui::Glyph::rack};
         for (int i = 0; i < viewCount; ++i) {
             auto& b = viewButtons[static_cast<std::size_t>(i)];
@@ -576,8 +576,8 @@ private:
     // The tab each view button shows. The Channel Rack was added after the other
     // tabs, so it keeps the last index and the numbers of the rest do not change.
     // The Song is the arrangement tab (index 5); it sits after Session and before Mixer in the view switch.
-    static constexpr int viewCount = 6;
-    static constexpr std::array<views::Id, viewCount> switchViews{views::steps, views::pianoRoll, views::session, views::song, views::mixer, views::rack};
+    static constexpr int viewCount = 5;
+    static constexpr std::array<views::Id, viewCount> switchViews{views::pianoRoll, views::session, views::song, views::mixer, views::rack};
     static constexpr std::array<views::Id, 3> moreViews{views::drums, views::audioLab, views::plugins};
     std::array<ui::GlyphButton, viewCount> viewButtons;
     ui::GlyphButton songMode;

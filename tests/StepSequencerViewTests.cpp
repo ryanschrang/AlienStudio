@@ -1,7 +1,8 @@
-// The Steps page driven through its real mouse and key handlers: drawing, erasing, pitch and velocity
-// drags, the velocity lane, key snapping, the keyboard cursor, Undo and audition. No audio device or
-// window is needed. Pass a folder as the first argument to also write a screenshot of the page there.
-#include "StepSequencerView.h"
+// Step entry driven through its real mouse and key handlers: drawing, erasing, pitch and velocity drags, the
+// velocity lane, key snapping, the keyboard cursor, Undo and audition, over the project's step loop and over a
+// clip in the clip editor (REQ-38). No audio device or window is needed. Pass a folder as the first argument to
+// also write a screenshot of the page there.
+#include "ClipEditorView.h"
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -35,6 +36,7 @@ struct Rig {
     Rig() {
         engine->prepare(48000);
         controller.pushDocumentToEngine();
+        for (const int s : {0, 4, 8, 12}) require(controller.setStepOn(s, true), "the loop an older project holds");
         controller.markAsNewBaseline();
         view.setSize(1180, 640);
         view.refresh();
@@ -83,7 +85,7 @@ static void drawAndEraseChecks() {
     require(rig.controller.undo() && sameContent(before, rig.controller.document()), "a whole stroke is one Undo step");
     require(rig.heldNotes() == 0 && !rig.heard.empty(), "drawing auditions and releases every note");
 
-    require(rig.on(0) && rig.pitch(0) == 57 && rig.on(4), "the new project's notes");
+    require(rig.on(0) && rig.pitch(0) == 57 && rig.on(4), "the loop's notes");
     rig.stroke(rig.cell(0, 57), {rig.cell(4, 57)});
     require(!rig.on(0) && !rig.on(4), "a press on a note erases, and the drag keeps erasing");
     require(rig.controller.undo() && rig.on(0) && rig.on(4), "erasing is one Undo step");
@@ -160,6 +162,121 @@ static void busyAndKeyboardColumnChecks() {
             && sameContent(before, rig.controller.document()), "a key on the keyboard plays its note and edits nothing");
 }
 
+// REQ-38: the clip editor's Steps mode edits the clip the piano roll shows.
+struct ClipRig {
+    std::unique_ptr<ToneEngine> engine = std::make_unique<ToneEngine>();
+    ProjectController controller{*engine};
+    PianoRollEditor roll;
+    ClipEditorView view{controller, roll};
+    StepNoteGrid& grid{view.stepView().noteGrid()};
+    int edits{}, commits{};
+
+    ClipRig() {
+        engine->prepare(48000);
+        controller.pushDocumentToEngine();
+        controller.markAsNewBaseline();
+        view.setSize(1180, 700);
+        roll.onChange = [this] { ++edits; };
+        roll.onEditCommitted = [this] { ++commits; };
+        PianoRollPattern empty;
+        empty.loopSteps = 40;
+        roll.setPattern(empty);
+        edits = 0;
+    }
+    juce::Point<int> cell(int s, int p) const { return grid.cellBounds(s, p).getCentre(); }
+    void stroke(juce::Point<int> from, std::initializer_list<juce::Point<int>> via, juce::ModifierKeys mods = leftButton) {
+        grid.mouseDown(mouse(grid, from, mods));
+        auto last = from;
+        for (const auto& p : via) { grid.mouseDrag(mouse(grid, p, mods, true)); last = p; }
+        grid.mouseUp(mouse(grid, last, mods));
+    }
+    const std::vector<PianoRollNote>& notes() const { return roll.getPattern().notes; }
+    const PianoRollNote* at(double start, int pitch) const {
+        for (const auto& n : notes()) if (std::abs(n.startStep - start) < 1.0e-9 && n.pitch == pitch) return &n;
+        return nullptr;
+    }
+};
+
+static void newProjectChecks() {
+    ClipRig rig;
+    require(!rig.view.hasLoop() && !rig.view.showsSteps() && rig.roll.isVisible(), "a new project has no step loop and opens on Notes");
+    rig.view.showSteps();
+    require(rig.view.showsSteps() && !rig.view.editsLoop() && !rig.roll.isVisible() && rig.view.stepView().isVisible(), "Steps shows the clip as a step grid");
+}
+
+static void clipStepChecks() {
+    ClipRig rig;
+    rig.view.showSteps();
+    rig.grid.setLowestPitch(52);
+    rig.stroke(rig.cell(1, 60), {rig.cell(3, 62)});
+    require(rig.notes().size() == 3 && rig.at(1, 60) && rig.at(2, 61) && rig.at(3, 62), "a drag writes the clip's notes");
+    require(rig.commits == 1 && rig.edits > 0, "one stroke is one edit of the clip");
+    require(rig.roll.canUndo(), "and the roll can undo it");
+
+    rig.stroke(rig.cell(1, 64), {});
+    require(rig.notes().size() == 3 && rig.at(1, 64) && !rig.at(1, 60), "drawing on a step with one note moves it");
+    rig.stroke(rig.cell(1, 64), {});
+    require(rig.notes().size() == 2 && !rig.at(1, 64), "pressing a note erases it");
+
+    const int row = rig.grid.cellBounds(0, 61).getHeight();
+    rig.stroke(rig.cell(2, 61), {rig.cell(2, 61).translated(0, -2 * row)}, shiftDrag);
+    require(rig.at(2, 63) && !rig.at(2, 61), "Shift-drag transposes the clip's note");
+    const float was = rig.at(2, 63)->velocity;
+    rig.stroke(rig.cell(2, 63), {rig.cell(2, 63).translated(0, 40)}, altDrag);
+    require(rig.at(2, 63)->velocity < was, "Alt-drag lowers its velocity");
+
+    rig.grid.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+    require(!rig.at(2, 63), "Delete erases the step under the cursor");
+
+    rig.view.showBar(2);
+    require(rig.view.shownBar() == 2 && rig.grid.getTooltip().isEmpty(), "the last bar is shown");
+    rig.grid.setLowestPitch(52);
+    rig.stroke(rig.cell(0, 60), {});
+    require(rig.at(32, 60), "the third bar's first step is step 33 of the clip");
+    const auto count = rig.notes().size();
+    rig.stroke(rig.cell(12, 60), {});
+    require(rig.notes().size() == count, "a step past the end of the loop takes no note");
+
+    rig.roll.setLocked(true);
+    rig.stroke(rig.cell(1, 60), {});
+    require(rig.notes().size() == count, "a locked clip is not edited");
+}
+
+// A step holding a chord keeps it: drawing adds a note instead of moving one.
+static void chordStepChecks() {
+    ClipRig rig;
+    PianoRollPattern chord;
+    require(chord.add(60, 0.0, 4.0, 0.8f) != 0 && chord.add(64, 0.0, 4.0, 0.8f) != 0, "a chord");
+    rig.roll.setPattern(chord);
+    rig.view.showSteps();
+    rig.grid.setLowestPitch(52);
+    rig.stroke(rig.cell(0, 67), {});
+    require(rig.notes().size() == 3 && rig.at(0, 60) && rig.at(0, 64) && rig.at(0, 67), "the chord gains a note");
+    rig.stroke(rig.cell(0, 64), {});
+    require(rig.notes().size() == 2 && !rig.at(0, 64) && rig.at(0, 60)->lengthSteps == 4.0, "erasing one leaves the others as they were");
+}
+
+// An older project's step loop is still there to edit, and plays on its own.
+static void stepLoopChecks() {
+    ClipRig rig;
+    int targets = 0;
+    rig.view.onTargetChanged = [&] { ++targets; };
+    require(rig.controller.setStepOn(0, true), "an older project's loop");
+    rig.view.projectChanged(ChangeSet(Change::steps));
+    require(rig.view.hasLoop(), "the loop is offered");
+    rig.view.showSteps();
+    require(!rig.view.editsLoop() && targets == 1, "Steps starts on the clip");
+    rig.view.editLoop(true);
+    require(rig.view.editsLoop() && rig.grid.editsLoop() && targets == 2, "the loop can be chosen, and the host is told");
+    rig.grid.setLowestPitch(52);
+    rig.stroke(rig.cell(1, 60), {});
+    require(rig.controller.document().steps.on[1] && rig.controller.document().steps.pitch[1] == 60 && rig.notes().empty(), "the loop is edited, not the clip");
+    rig.view.showClip();
+    require(!rig.view.editsLoop() && targets == 3, "opening a clip goes back to the clip");
+    rig.view.showNotes();
+    require(!rig.view.showsSteps() && rig.roll.isVisible(), "and Notes shows the roll");
+}
+
 static void writePng(juce::Component& view, const juce::File& file) {
     file.deleteFile();
     juce::FileOutputStream out(file);
@@ -187,6 +304,10 @@ int main(int argc, char** argv) {
     scaleChecks();
     keyboardChecks();
     busyAndKeyboardColumnChecks();
+    newProjectChecks();
+    clipStepChecks();
+    chordStepChecks();
+    stepLoopChecks();
     if (argc > 1) screenshot(juce::File(juce::String::fromUTF8(argv[1])));
     std::cout << "StepSequencerViewTests passed\n";
     return 0;

@@ -992,7 +992,7 @@ static void topBarButton() {
     }
     clickButton(*rackButton);
     require(chosen == alien::views::rack, "it opens the Channel Rack view");
-    const std::array<std::pair<const char*, alien::views::Id>, 5> others{{{"Show Steps view", alien::views::steps}, {"Show Piano Roll view", alien::views::pianoRoll},
+    const std::array<std::pair<const char*, alien::views::Id>, 4> others{{{"Show Piano Roll view", alien::views::pianoRoll},
         {"Show Session view", alien::views::session}, {"Show Song view", alien::views::song}, {"Show Mixer view", alien::views::mixer}}};
     for (const auto& [name, view] : others)
         for (auto* b : views) if (b->getName() == name) { clickButton(*b); require(chosen == view, "the older view buttons keep their views"); }
@@ -1000,8 +1000,8 @@ static void topBarButton() {
     require(rackButton->getToggleState(), "the button lights while the rack is shown");
     bar.setActiveView(alien::views::drums);
     require(!rackButton->getToggleState(), "and goes out for other views");
-    bar.setActiveView(alien::views::steps);
-    for (auto* b : views) require(b->getToggleState() == (b->getName() == "Show Steps view"), "only the shown view is lit");
+    bar.setActiveView(alien::views::pianoRoll);
+    for (auto* b : views) require(b->getToggleState() == (b->getName() == "Show Piano Roll view"), "only the shown view is lit");
     std::cout << "PASS: top-bar Rack button\n";
 }
 

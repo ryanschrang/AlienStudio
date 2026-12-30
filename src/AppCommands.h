@@ -70,7 +70,7 @@ struct AppState {
     bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
     bool metronome{}, songMode{}, hasSong{}, hasLoop{};
     bool viewDetached{}, hasDetachedViews{};
-    views::Id view{views::steps};            // the view showing; empty for none
+    views::Id view{views::pianoRoll};            // the view showing; empty for none
     juce::String undoLabel, redoLabel;
     bool pluginsOff{};
     bool djModuleFound{};
@@ -81,8 +81,8 @@ struct AppTemplates { bool hasDefault{}; juce::StringArray labels; };
 
 // The View menu's view items, in the order shown. A command number is viewBase plus the place here.
 struct ViewItem { views::Id view; locale::Id name; };
-inline constexpr std::array<ViewItem, 9> viewMenu{{
-    {views::steps, locale::Id::viewSteps}, {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
+inline constexpr std::array<ViewItem, 8> viewMenu{{
+    {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
     {views::mixer, locale::Id::viewMixer}, {views::drums, locale::Id::viewDrums}, {views::song, locale::Id::viewSong},
     {views::audioLab, locale::Id::viewAudioLab}, {views::plugins, locale::Id::viewPlugins}, {views::rack, locale::Id::viewChannelRack}
 }};

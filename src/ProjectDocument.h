@@ -213,7 +213,6 @@ struct ProjectDocument {
         for (int s = 0; s < sceneCount; ++s) d.scenes.push_back({defaultSceneName(s)});
         d.cells.assign(static_cast<std::size_t>(sceneCount),
                        std::vector<library::ClipId>(static_cast<std::size_t>(trackCount)));
-        for (const int step : {0, 4, 8, 12}) d.steps.on[static_cast<std::size_t>(step)] = true;
         d.setRack(rack::Project::createDefault());
         return d;
     }
