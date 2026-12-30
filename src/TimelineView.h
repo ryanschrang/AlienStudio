@@ -3839,7 +3839,7 @@ private:
     void recordingMenuChosen(int track, int id) {
         if (id == cmdTrackNotes) { editTrackNotes(track); return; }
         if (id == cmdFollowChords) {
-            clipCommand(command::SetTrackChordFollow{track, !controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
+            clipCommand(command::SetTrackGroove{track, {}, !controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
             return;
         }
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);

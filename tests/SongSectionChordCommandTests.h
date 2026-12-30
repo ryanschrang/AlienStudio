@@ -73,14 +73,14 @@ static void songSectionChordCommandChecks() {
     {
         const auto written = song.chords;
         const auto follows = [&] { return c.document().tracks[0].settings.followsChords(); };
-        step(cmd::SetTrackChordFollow{0, true}, "Follow the chord track", [&] { return follows() && *c.document().tracks[0].settings.follow == written; }, "SetTrackChordFollow");
+        step(cmd::SetTrackGroove{0, {}, true}, "Follow the chord track", [&] { return follows() && *c.document().tracks[0].settings.follow == written; }, "SetTrackGroove");
         require(commands.execute(cmd::EditSongChord{cMajor.chord, 0, 2 * bar, 5, alien::ChordType::major}).changed && *c.document().tracks[0].settings.follow == written,
             "editing a chord keeps the chords the part was written against");
         require(c.undo(), "chord edit undoes");
         juce::String why;
-        const auto back = cmd::parse("SetTrackChordFollow", cmd::arguments(cmd::SetTrackChordFollow{0, true}), why);
-        require(back.has_value() && std::get<cmd::SetTrackChordFollow>(*back).follow && std::get<cmd::SetTrackChordFollow>(*back).track == 0, "the follow setting round-trips through a script");
-        require(commands.execute(cmd::SetTrackChordFollow{0, false}).changed && !follows(), "and turns off");
+        const auto back = cmd::parse("SetTrackGroove", cmd::arguments(cmd::SetTrackGroove{0, {}, true}), why);
+        require(back.has_value() && std::get<cmd::SetTrackGroove>(*back).followChords == true && std::get<cmd::SetTrackGroove>(*back).track == 0, "the follow setting round-trips through a script");
+        require(commands.execute(cmd::SetTrackGroove{0, {}, false}).changed && !follows(), "and turns off");
         require(c.undo() && c.undo() && !follows(), "back to the fixture");
     }
 

@@ -1713,7 +1713,7 @@ private:
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
             else if (result == 6) safe->colourTracksByName();
             else if (result == 8) safe->editTrackNotes(track);
-            else if (result == 9) safe->executeTrackCommand(command::SetTrackChordFollow{track, !safe->controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
+            else if (result == 9) safe->executeTrackCommand(command::SetTrackGroove{track, {}, !safe->controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
             else if (result == 7) {
                 safe->colourOnRename = !safe->colourOnRename;
                 colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
