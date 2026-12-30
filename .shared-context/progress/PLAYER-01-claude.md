@@ -3,7 +3,7 @@ title: Drums on a chosen synth track play as synth notes
 agent: claude
 branch: claude/session-drums-kit
 status: review
-pr: 
+pr: https://github.com/ryanschrang/AlienStudio/pull/1244
 cloud-agent: 
 files: src/SessionPlayersPanel.h, tests/SessionPlayersPanelTests.h, docs/manual/09-song.md, docs/changes/PLAYER-01-drum-track.md
 format-bump: none
