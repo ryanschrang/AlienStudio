@@ -1006,7 +1006,12 @@ private:
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
                         "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
-                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.","OK",this);break;
+                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects."
+                       #if JUCE_ASIO
+                        + juce::String(juce::CharPointer_UTF8("\n\nASIO\xc2\xae support, used under the GNU GPL version 3.\n"
+                            "ASIO is a registered trademark of Steinberg Media Technologies GmbH."))
+                       #endif
+                        ,"OK",this);break;
                 default:break;
             }
             applicationToolbar.refreshState();
