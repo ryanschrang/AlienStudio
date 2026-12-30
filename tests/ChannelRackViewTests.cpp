@@ -982,7 +982,7 @@ static void topBarButton() {
     std::vector<juce::TextButton*> views;
     for (auto* child : bar.getChildren())
         if (auto* b = dynamic_cast<juce::TextButton*>(child); b != nullptr && b->getName().startsWith("Show ")) views.push_back(b);
-    require(views.size() == 6, "the top bar has six view buttons (the Song joined them)");
+    require(views.size() == 5, "the top bar has five view buttons (Steps moved into the Piano Roll)");
     juce::TextButton* rackButton = nullptr;
     for (auto* b : views) if (b->getName() == "Show Rack view") rackButton = b;
     require(rackButton != nullptr, "one of them is the Rack");

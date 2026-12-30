@@ -196,7 +196,7 @@ static void layout() {
             }
         }
         const auto views = viewButtons(bar);
-        require(views.size() == 6, "six view buttons at every width");
+        require(views.size() == 5, "five view buttons at every width");
         for (auto* b : views) require(b->getWidth() >= 50 && b->getHeight() >= 24, "each one stays big enough to click");
         auto* button = named(bar, "Song mode");
         auto* more = ::moreList(bar);
