@@ -56,6 +56,7 @@ enum class Id {
     newProject,
     newFromTemplate,
     emptySession,
+    genreEdm, genrePop, genreRock, genrePunk,
     saveAsTemplate,
     saveAsDefaultTemplate,
     clearDefaultTemplate,
@@ -1695,6 +1696,10 @@ inline const char* english(Id id) {
         case Id::newProject: return "New project";
         case Id::newFromTemplate: return "New from template";
         case Id::emptySession: return "Empty session";
+        case Id::genreEdm: return "EDM";
+        case Id::genrePop: return "Pop";
+        case Id::genreRock: return "Rock";
+        case Id::genrePunk: return "Punk";
         case Id::saveAsTemplate: return "Save as template...";
         case Id::saveAsDefaultTemplate: return "Save as default template";
         case Id::clearDefaultTemplate: return "Clear default template";
@@ -2212,6 +2217,10 @@ inline const char* spanish(Id id) {
         case Id::newProject: return "Nuevo proyecto";
         case Id::newFromTemplate: return "Nuevo desde plantilla";
         case Id::emptySession: return "Sesión vacía";
+        case Id::genreEdm: return "EDM";
+        case Id::genrePop: return "Pop";
+        case Id::genreRock: return "Rock";
+        case Id::genrePunk: return "Punk";
         case Id::saveAsTemplate: return "Guardar como plantilla...";
         case Id::saveAsDefaultTemplate: return "Guardar como plantilla predeterminada";
         case Id::clearDefaultTemplate: return "Quitar plantilla predeterminada";

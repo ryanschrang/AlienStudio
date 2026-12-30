@@ -219,6 +219,16 @@ public:
 
     // Replace the song with an empty default project.
     void newProject();
+    // A project built by commands on top of newProject(): make it the new session's starting point and redraw it.
+    void adoptAsNewProject() {
+        history.reset(doc);
+        savedId = history.currentId();
+        discardRecovery();
+        publishChanges(ChangeSet::everything());
+        if (onDocumentReplaced) onDocumentReplaced();
+        historyChanged();
+        status("New session", {});
+    }
     // Replace the song with the default template if set, otherwise an empty default project.
     void newProjectFromDefault();
     // Start a fresh unsaved session initialized from `templateFile`.

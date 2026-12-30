@@ -159,6 +159,8 @@ public:
                     const auto templates = currentTemplates();
                     juce::PopupMenu fromTemplate;
                     addTo(fromTemplate, newEmptyProject);
+                    fromTemplate.addSeparator();
+                    for (const int genre : {genreEdm, genrePop, genreRock, genrePunk}) addTo(fromTemplate, genre);
                     if (templates.labels.size() > 0) {
                         fromTemplate.addSeparator();
                         rows(fromTemplate, templates.labels, templateBase, templateCount);

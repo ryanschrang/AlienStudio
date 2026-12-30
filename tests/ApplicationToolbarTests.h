@@ -140,7 +140,7 @@ static void applicationToolbarChecks() {
 
         // New from template when idle, without and with custom/default templates
         const auto [tmplEmptyEnabled,tmplEmptyItems]=subMenu("New from template");
-        require(tmplEmptyEnabled&&tmplEmptyItems.size()==4
+        require(tmplEmptyEnabled&&tmplEmptyItems.size()==8
                 &&findItem(tmplEmptyItems,Menu::newEmptyProject).isEnabled
                 &&findItem(tmplEmptyItems,Menu::saveTemplate).isEnabled
                 &&findItem(tmplEmptyItems,Menu::saveDefaultTemplate).isEnabled
@@ -150,7 +150,7 @@ static void applicationToolbarChecks() {
         templates.hasDefault=true;
         templates.labels={"Ambient","Club 134"};
         const auto [tmplEnabled,tmplItems]=subMenu("New from template");
-        require(tmplEnabled&&tmplItems.size()==6
+        require(tmplEnabled&&tmplItems.size()==10
                 &&findItem(tmplItems,Menu::templateBase).text=="Ambient"&&findItem(tmplItems,Menu::templateBase).isEnabled
                 &&findItem(tmplItems,Menu::templateBase+1).text=="Club 134"&&findItem(tmplItems,Menu::templateBase+1).isEnabled
                 &&findItem(tmplItems,Menu::clearDefaultTemplate).isEnabled,
@@ -163,6 +163,13 @@ static void applicationToolbarChecks() {
         toolbar.menuItemSelected(Menu::clearDefaultTemplate,0);
         require((commands==std::vector<int>{Menu::newEmptyProject,Menu::templateBase+1,Menu::saveTemplate,Menu::saveDefaultTemplate,Menu::clearDefaultTemplate}),
                 "every template command dispatches its own ID");
+
+        // REQ-37: the four genre templates are offered and dispatch
+        for(int genre:{Menu::genreEdm,Menu::genrePop,Menu::genreRock,Menu::genrePunk}){
+            require(findItem(tmplItems,genre).isEnabled,"genre template is offered");
+            commands.clear();toolbar.menuItemSelected(genre,0);
+            require((commands==std::vector<int>{genre}),"genre template dispatches its own ID");
+        }
 
         // Busy and recording reject submenu selections and disable submenus
         for(bool rec:{false,true}){

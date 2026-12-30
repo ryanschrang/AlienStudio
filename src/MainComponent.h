@@ -67,6 +67,7 @@
 #include "ChordPadsPanel.h"
 #include "ChordName.h"
 #include "SessionPlayersPanel.h"
+#include "GenreTemplates.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
 #include "SpeakerSets.h"
@@ -913,6 +914,10 @@ private:
             switch(id) {
                 case Menu::newProject:newProject();break;
                 case Menu::newEmptyProject:newEmptyProject();break;
+                case Menu::genreEdm:openGenreTemplate(alien::genre::Genre::edm);break;
+                case Menu::genrePop:openGenreTemplate(alien::genre::Genre::pop);break;
+                case Menu::genreRock:openGenreTemplate(alien::genre::Genre::rock);break;
+                case Menu::genrePunk:openGenreTemplate(alien::genre::Genre::punk);break;
                 case Menu::openProject:openProject();break;
                 case Menu::openPluginsOff:openProjectPluginsOff();break;
                 case Menu::importTracks:importProjectTracks();break;
@@ -2352,6 +2357,17 @@ private:
             return;
         }
         confirmDiscardChanges("start a session from a template", [this, file] { controller.openTemplate(file); });
+    }
+    // REQ-37: a genre template is a Song, so it opens on the Song view with Song mode on.
+    void openGenreTemplate(alien::genre::Genre genre) {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        confirmDiscardChanges("start a session from a template", [this, genre] {
+            alien::genre::start(controller, genre, alien::starterPack::folder(), [this](juce::String note) {
+                showView(alien::views::song);
+                setSongMode(true);
+                if (note.isNotEmpty()) statusBar.setProjectStatus(note, {});
+            });
+        });
     }
     void clearDefaultTemplate() {
         if (projectBusy || controller.isBusy() || controller.isRecording()) return;
