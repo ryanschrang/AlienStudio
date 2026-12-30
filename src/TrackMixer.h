@@ -449,7 +449,11 @@ public:
         const bool split = s.splitPan.enabled && s.splitPan.valid();
         targetLeftToRight = split ? (s.splitPan.left + 1.0f) * 0.5f : 0.0f;
         targetRightToLeft = split ? (1.0f - s.splitPan.right) * 0.5f : 0.0f;
+        // The first settings after prepare() are where the track starts, not a move to glide to. A glide from unity
+        // lands on different samples of the audio when delay compensation shifts it, as a frozen render does not.
         if (!stereoInitialized) {
+            left = targetLeft;
+            right = targetRight;
             width = targetWidth;
             polarity = targetPolarity;
             leftToRight = targetLeftToRight;
