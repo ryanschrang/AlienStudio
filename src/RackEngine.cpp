@@ -467,7 +467,9 @@ auto RackPlayer::start(const Channel& channel, int index, const SessionAudioClip
         ++pluginHeld;
     } else if (chosen->synthPreset >= 0) {
         auto& synth = synthFor(*chosen);
-        synth.prepare(sampleRate);
+        // T1-04 D41: prepare() ran when the rack did (the rate is the same for every note); a reused voice needs
+        // only the last note cleared away.
+        synth.allSoundOff();
         // INST-06 part 3: a drum preset plays with the channel's drum settings (a copy on the stack, no allocation).
         // INST-05 part 6: a string preset plays with the channel's string settings the same way.
         synth.setPatch(channel.strings.applied(channel.drum.applied(channel.synthPatch())));

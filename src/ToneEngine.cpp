@@ -214,7 +214,7 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     callbackSamples = samples;
     for (int offset = 0; offset < samples;) {
         // A block boundary falls exactly where a count-in ends, so playback starts on that very sample.
-        const int count = std::min({fastModulation() ? alien::fastModulationChunk : alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
+        const int count = std::min({alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
         hardware.newBlock();
         hardware.offset = offset;
         renderBlock(outputs, channels, count, offset);
@@ -956,6 +956,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
     // Macro LFOs (PARITY-34 part 1): the knob's value moved by the LFO, once per block, in every view. A macro a Song
     // lane is playing takes the lane's value instead. The LFO's clocks run only while an LFO is on.
+    // A macro a Song lane plays is left to the lane. Declared out here: stepped devices ask again later in the block.
+    const auto playedByLane = [&](const alien::automation::MacroLfoPlayback& m) {
+        return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
+            return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
+    };
     if (song != nullptr && !song->lfos.empty() && sampleRate > 0.0) {
         const double block = samples / sampleRate;
         // PARITY-34 part 2: each follower's level moves toward the peak its track had in the block before.
@@ -975,10 +980,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 ? f.envelope.advance(envelopeStates[envelopes], noteGates[source].starts, noteGates[source].held(), block) : 0.0f;
             ++envelopes;
         }
-        plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, [&](const alien::automation::MacroLfoPlayback& m) {
-            return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
-                return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
-        }, followerLevels.data(), followers, envelopeLevels.data(), envelopes);
+        plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, playedByLane, followerLevels.data(), followers, envelopeLevels.data(), envelopes);
+        // T1-04 D41: the devices an audio-rate LFO moves step through this block; everything else keeps it whole.
+        plugins->stepAudioRateLfos(song->lfos, lfoSeconds, lfoBeats, clockTempo(modeNow), playedByLane,
+                                   followerLevels.data(), followers, envelopeLevels.data(), envelopes);
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }

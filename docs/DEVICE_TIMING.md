@@ -538,3 +538,39 @@ offline tails were discarded. Offline over-budget counts at 32 frames still move
   over-budget callback in these runs was traced to it.
 - Nothing else here calls for a change in item E. Slow LFOs are free.
 
+## After audit item E (T1-04 D41)
+
+Measured on the same laptop on 2026-12-30 with `--offline` (no device, so WASAPI was not used), 4 s per row. "Before"
+is the tool built from the D40 source and "after" from D41, run one after the other while holding the build turn, with
+no compiler running at the end.
+
+48000 Hz, p50 / p95 microseconds, before -> after:
+
+| Workload | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| 16 MIDI tracks, EQ + compressor, no LFO | 124/183 -> 126/182 | 210/295 -> 206/293 | 340/518 -> 333/532 | 607/832 -> 609/844 |
+| 8 slow (5 Hz) LFOs | 125/198 -> 121/172 | 208/279 -> 200/289 | 340/464 -> 344/488 | 605/935 -> 613/842 |
+| 1 audio-rate (200 Hz) LFO | 180/244 -> 126/191 | 388/491 -> 205/308 | 720/889 -> 355/487 | 1424/1792 -> 628/832 |
+| 8 audio-rate (200 Hz) LFOs | 176/235 -> 141/201 | 380/490 -> 230/350 | 737/994 -> 410/556 | 1408/1715 -> 743/951 |
+| Channel Rack, 32 synth channels | 60/92 -> 61/93 | 118/182 -> 119/175 | 236/374 -> 212/312 | 424/615 -> 387/586 |
+| Channel Rack, 32 sample channels | 23/40 -> 24/40 | 40/68 -> 40/68 | 64/113 -> 67/121 | 126/225 -> 117/186 |
+
+44100 Hz, p50 / p95 microseconds, before -> after:
+
+| Workload | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| 16 MIDI tracks, EQ + compressor, no LFO | 120/165 -> 121/180 | 208/313 -> 207/295 | 337/457 -> 343/484 | 601/800 -> 601/839 |
+| 8 slow (5 Hz) LFOs | 120/184 -> 122/173 | 216/283 -> 206/283 | 333/464 -> 345/555 | 589/777 -> 595/822 |
+| 1 audio-rate (200 Hz) LFO | 169/238 -> 122/185 | 380/481 -> 209/290 | 695/893 -> 349/467 | 1339/1655 -> 613/799 |
+| 8 audio-rate (200 Hz) LFOs | 178/292 -> 133/202 | 383/483 -> 235/322 | 705/979 -> 404/522 | 1396/1717 -> 700/904 |
+| Channel Rack, 32 synth channels | 60/109 -> 60/97 | 119/176 -> 118/176 | 221/332 -> 216/320 | 420/590 -> 411/569 |
+| Channel Rack, 32 sample channels | 22/44 -> 22/42 | 33/72 -> 35/67 | 56/113 -> 56/113 | 100/158 -> 97/172 |
+
+- With an audio-rate LFO the callback at 64 to 256 frames is now within 7% of the no-LFO one for one LFO, and 10 to 23%
+  longer for eight (16 devices stepped). Before, it was about 1.8 to 2.3 times as long.
+- The no-LFO and slow-LFO rows are unchanged within run-to-run noise.
+- Channel Rack: `--note-cost` at 48 kHz gives 2.17 us for `prepare()` on a synth a note has used (D40's note-on) and
+  0.147 us for the `allSoundOff()` a note-on does now. That is too small to show in the Channel Rack rows above, whose
+  differences are within noise.
+- Over-budget callbacks in all rows: 44 before, 43 after. At 32 frames these follow scheduling
+  noise; do not read a difference into them.
