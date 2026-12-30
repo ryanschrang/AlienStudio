@@ -51,6 +51,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ableton/Link.hpp>
@@ -188,7 +189,20 @@ public:
     // song starts there when playback starts, or jumps there if it is playing) and
     // reads where the song is from timelinePosition. Both count ticks (960 to a
     // quarter note); -1 means "no request" and "not playing".
-    std::atomic<std::int64_t> timelineSeek{-1}, timelinePosition{-1};
+    // A store from the message thread first loads that place of the streamed live-warped clips (PARITY-16).
+    struct SeekRequest {
+        std::function<void(std::int64_t)> prepare;
+        std::atomic<std::int64_t> tick{-1};
+        void store(std::int64_t to, std::memory_order order = std::memory_order_seq_cst) {
+            if (to >= 0 && prepare) prepare(to);
+            tick.store(to, order);
+        }
+        void storeFromAudio(std::int64_t to) noexcept { tick.store(to, std::memory_order_relaxed); }
+        std::int64_t load(std::memory_order order = std::memory_order_seq_cst) const noexcept { return tick.load(order); }
+        std::int64_t exchange(std::int64_t to, std::memory_order order = std::memory_order_seq_cst) noexcept { return tick.exchange(to, order); }
+    };
+    SeekRequest timelineSeek;
+    std::atomic<std::int64_t> timelinePosition{-1};
     std::atomic<std::int64_t> timecodePosition{-1};   // MTC can locate the playhead while stopped
     // Export only: a tick before the end of the song where playback stops (-1: the song's end).
     std::atomic<std::int64_t> timelineEnd{-1};
@@ -831,8 +845,11 @@ private:
     std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
     alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed live-warped regions filled
     // Message thread: the windows of the last published song, so an edit goes on with the one a region already has.
-    struct OpenWindow { std::uint32_t region{}; std::weak_ptr<const alien::DiskAudioFile> file; std::weak_ptr<alien::StreamWindow> window; };
+    struct OpenWindow { std::uint32_t region{}; std::weak_ptr<const alien::DiskAudioFile> file; std::weak_ptr<alien::StreamWindow> window;
+                        alien::timeline::Region placed{}; alien::SessionAudioClip clip{}; };
     std::vector<OpenWindow> openWindows;
+    std::int64_t askedForTick{};   // message thread: where the Song was last asked to go, so where Play starts
+    static void holdAt(alien::StreamWindow& window, const OpenWindow& open, alien::StreamWindow::Held which, std::int64_t tick);
     static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
         return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
     }

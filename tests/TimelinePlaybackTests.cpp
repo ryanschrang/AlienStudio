@@ -1983,6 +1983,68 @@ static void streamedLiveStretchChecks() {
     require(std::abs(turned - 40) <= 3, "a reversed streamed Live Stretch region plays at its pitch");
 }
 
+// A 400 Hz source on a disk that can be made slow, to see what is heard before the window has followed.
+struct SlowFile final : alien::DiskAudioFile {
+    struct Reader final : alien::DiskAudioReader {
+        explicit Reader(const SlowFile& owner) : file(owner) {}
+        bool read(std::int64_t start, float* left, float*, int count) override {
+            std::this_thread::sleep_for(std::chrono::milliseconds(file.delayMs.load()));
+            for (int i = 0; i < count; ++i) left[i] = static_cast<float>(0.5 * std::sin(6.283185307179586 * 400.0 * static_cast<double>(start + i) / 48000.0));
+            return true;
+        }
+        const SlowFile& file;
+    };
+    explicit SlowFile(std::int64_t frameCount) : DiskAudioFile(48000.0, 1, frameCount) {}
+    std::unique_ptr<alien::DiskAudioReader> open() const override { return std::make_unique<Reader>(*this); }
+    std::atomic<int> delayMs{0};
+};
+
+// PARITY-16: a jump or a loop wrap on a streamed live-warped clip is heard at once, however slow the disk is.
+static void streamedJumpAndLoopChecks(WarpMode mode, bool reversed) {
+    auto file = std::make_shared<SlowFile>(48000 * 20);
+    alien::SessionAudioClip clip;
+    clip.sampleRate = 48000; clip.channels = 1; clip.frames = 48000 * 20; clip.streamSource = file;
+    auto song = newSong(8);
+    song->clips[0][0].audio = &clip;
+    auto region = regionOf(0, 0, 0, 4 * ticksPerBar);   // eight seconds, far more than one window
+    region.warp = {{0, 0}, {4 * ticksPerBar, 8}};
+    region.warpMode = mode;
+    region.reversed = reversed;
+    const auto id = place(*song, region);
+    song->timeline.setLoop(0, 4 * ticksPerBar); // already the default range, so this reports no change
+    require(song->timeline.setLoopEnabled(true) && song->timeline.loopStart == 0 && song->timeline.loopEnd == 4 * ticksPerBar,
+            "loop the whole region");
+
+    const auto loaded = [&](Rig& rig, std::int64_t from) {
+        rig.publish(song); rig.seek(from);
+        require(song->windowFor(id) != nullptr, "the region has a disk window");
+        for (int i = 0; i < 600 && !song->windowFor(id)->ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        rig.play();
+        // Give the service time to follow the playhead there.
+        for (int i = 0; i < 40; ++i) { rig.render(257); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+        require(rig.energy(rig.frames() - 2000, rig.frames()) > 10.0, "the region is playing before the move");
+    };
+    {   // The loop wraps from the end back to its start.
+        Rig rig;
+        loaded(rig, 4 * ticksPerBar - ticksPerBar / 2);
+        file->delayMs.store(500);
+        const long wrap = 48000;   // half a bar from where it started
+        rig.render(wrap - rig.frames() + 4096);
+        require(rig.energy(wrap + 500, wrap + 4000) > 50.0, "a loop wrap on a streamed warped clip is not silent");
+        file->delayMs.store(0);
+    }
+    {   // A jump while it plays.
+        Rig rig;
+        loaded(rig, 0);
+        file->delayMs.store(500);
+        const long before = rig.frames();
+        rig.seek(3 * ticksPerBar);
+        rig.render(4096);
+        require(rig.energy(before + 500, before + 4000) > 50.0, "a jump on a streamed warped clip is not silent");
+        file->delayMs.store(0);
+    }
+}
+
 // PARITY-16: Live Re-Pitch of a streamed clip, against the same clip decoded.
 static void streamedLiveRepitchChecks() {
     const auto input = makeSine(4, 400);
@@ -2110,6 +2172,11 @@ int main() {
     timed("live Stretch (Texture)", [] { liveStretchChecks(WarpMode::texture); });
     timed("live Stretch (streamed)", streamedLiveStretchChecks);
     timed("live Re-Pitch (streamed)", streamedLiveRepitchChecks);
+    timed("streamed jumps and loops", [] {
+        streamedJumpAndLoopChecks(WarpMode::repitch, false);
+        streamedJumpAndLoopChecks(WarpMode::beats, false);
+        streamedJumpAndLoopChecks(WarpMode::repitch, true);
+    });
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("track playlists", playlistPlaybackTests);
