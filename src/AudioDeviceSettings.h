@@ -45,8 +45,12 @@ juce::String initialiseStartupAudio(DeviceManager& manager, const juce::XmlEleme
     const bool wantsInput = saved == nullptr
         || saved->getStringAttribute("audioInputDeviceName").isNotEmpty()
         || saved->getStringAttribute("audioDeviceName").isNotEmpty();  // JUCE's legacy duplex-device name
-    auto error = manager.initialise(wantsInput ? stereoIn : 0, outs, saved, true);
+    // JUCE's own default after a failed ASIO device is another ASIO driver, so it is not asked for one; the
+    // caller's search (src/AudioOutputFallback.h) then opens a Windows audio device.
+    const bool savedAsio = saved != nullptr && saved->getStringAttribute("deviceType") == "ASIO";
+    auto error = manager.initialise(wantsInput ? stereoIn : 0, outs, saved, !savedAsio);
     if (error.isEmpty() && manager.getCurrentAudioDevice() != nullptr) return {};
+    if (savedAsio) return error.isNotEmpty() ? error : juce::String{"The saved ASIO device is not available."};
 
     if (wantsInput)
         error = manager.initialise(0, outs, nullptr, false);

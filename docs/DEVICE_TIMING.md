@@ -407,7 +407,7 @@ p95, and a project that starts 32 instances at once can drop one block about 4 s
 Surge XT's behaviour rather than the engine's; the app cannot remove it, short of starting the instruments before
 playback.
 
-Not shown: buffers under 256 frames, an audio interface or ASIO (the app is not built with ASIO), and a second machine.
+Not shown: buffers under 256 frames, an audio interface or ASIO (not measured; the app had no ASIO support when these were taken), and a second machine.
 
 ## Performance baseline: 32-256 frames, fast LFOs, a busy Channel Rack (T1-04 D40)
 
