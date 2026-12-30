@@ -263,6 +263,13 @@ public:
 
     std::function<void()> onMixCommandExecuted;
 
+    // REQ-39: Simple hides delay, phase, VCA and output, each only while it is at its default.
+    void setSimple(bool on) {
+        if (simple == on) return;
+        simple = on;
+        resized();
+    }
+
     // Called with the project destination when the user picks an output.
     std::function<void(int)> onOutputChosen;
     std::function<void(int)> onVcaChosen;   // a VCA fader number, or -1 for none (ROADMAP 7.2)
@@ -364,6 +371,7 @@ public:
         }
         gain.updateText();
         pan.updateText();
+        if (simple && advancedShown() != laidOut) resized();
     }
 
     // REQ-17: "CPU 3%  12 ms" above the volume fader; hidden while the track has no plugins.
@@ -416,7 +424,12 @@ public:
     static constexpr int compactMinFaderHeight = 88;
     // Lays the strip out and returns the height the fader got.
     int layoutRows(bool compact, bool showDelay, bool showVca) {
+        laidOut = advancedShown();
+        const auto [wantsDelay, wantsPolarity, wantsVca, wantsOutput] = laidOut;
+        showDelay = showDelay && wantsDelay;
+        showVca = showVca && wantsVca;
         for (auto* caption : {&outputLabel, &sendsLabel, &gainLabel}) caption->setVisible(!compact);
+        outputLabel.setVisible(!compact && wantsOutput); output.setVisible(wantsOutput); polarity.setVisible(wantsPolarity);
         vcaBox.setVisible(showVca); delay.setVisible(showDelay); delayUnit.setVisible(showDelay);
         auto r = getLocalBounds().reduced(8, compact ? 4 : 8);
         title.setBounds(r.removeFromBottom(compact ? 22 : 26));
@@ -424,8 +437,10 @@ public:
         preset.setBounds(r.removeFromTop(compact ? 22 : 26));
         if (crossfade.isVisible()) crossfade.setBounds(r.removeFromTop(22));
         r.removeFromTop(compact ? 2 : 4);
-        if (!compact) outputLabel.setBounds(r.removeFromTop(12));
-        output.setBounds(r.removeFromTop(compact ? 22 : 24));
+        if (wantsOutput) {
+            if (!compact) outputLabel.setBounds(r.removeFromTop(12));
+            output.setBounds(r.removeFromTop(compact ? 22 : 24));
+        }
         if (showVca) { r.removeFromTop(2); vcaBox.setBounds(r.removeFromTop(22)); }
         r.removeFromTop(compact ? 4 : 6);
         if (!compact) sendsLabel.setBounds(r.removeFromTop(12));
@@ -465,8 +480,7 @@ public:
         }
         r.removeFromTop(compact ? 4 : 6);
         auto buttons = r.removeFromTop(compact ? 22 : 24);
-        polarity.setBounds(buttons.removeFromLeft(26));
-        buttons.removeFromLeft(4);
+        if (wantsPolarity) { polarity.setBounds(buttons.removeFromLeft(26)); buttons.removeFromLeft(4); }
         if (cueButton.isVisible()) {
             cueButton.setBounds(buttons.removeFromRight(30));
             buttons.removeFromRight(4);
@@ -635,6 +649,14 @@ public:
     }
 
 private:
+    // REQ-39: delay, phase, VCA, output. A delay being dragged stays until it is let go.
+    std::array<bool, 4> advancedShown() const {
+        if (!simple) return {true, true, true, true};
+        return {delay.getValue() != 0.0 || delay.isMouseButtonDown(), polarity.getToggleState(),
+                vcaBox.getSelectedId() > 1, output.getSelectedId() > 1};
+    }
+    bool simple{};
+    std::array<bool, 4> laidOut{true, true, true, true};
     ProjectController& controller;
     TrackRole role;
     int slot;
@@ -819,6 +841,11 @@ public:
     }
 
     std::function<void()> onMenu;   // the name button: rename or delete
+    void setSimple(bool on) {   // REQ-39: hides the output and VCA choices while they are at their defaults
+        if (simple == on) return;
+        simple = on;
+        resized();
+    }
     std::function<void(int)> onOutputChosen;   // the master (-1) or another bus slot (ROADMAP 7.2)
     std::function<void(int)> onVcaChosen;      // a VCA fader number, or -1 for none
     void setVca(int vca) { fillVcaBox(vcaBox, vca); }
@@ -853,6 +880,7 @@ public:
         mute.setToggleState(s.mute, juce::dontSendNotification);
         solo.setToggleState(s.solo, juce::dontSendNotification);
         gain.updateText();
+        if (simple && (output.isVisible() != (output.getSelectedId() > 1) || vcaBox.isVisible() != (vcaBox.getSelectedId() > 1))) resized();
     }
     void tick() { meter.setPeak(controls.peak.load()); }
 
@@ -860,9 +888,10 @@ public:
         auto r = getLocalBounds().reduced(6, 8);
         title.setBounds(r.removeFromBottom(26));
         r.removeFromBottom(4);
-        output.setBounds(r.removeFromBottom(24));
-        r.removeFromBottom(2);
-        vcaBox.setBounds(r.removeFromBottom(22));
+        output.setVisible(!simple || output.getSelectedId() > 1);
+        vcaBox.setVisible(!simple || vcaBox.getSelectedId() > 1);
+        if (output.isVisible()) { output.setBounds(r.removeFromBottom(24)); r.removeFromBottom(2); }
+        if (vcaBox.isVisible()) vcaBox.setBounds(r.removeFromBottom(22));
         r.removeFromBottom(8);
         panLabel.setBounds(r.removeFromTop(12));
         pan.setBounds(r.removeFromTop(44).withSizeKeepingCentre(44, 44));
@@ -898,6 +927,7 @@ private:
     juce::Label panLabel, gainLabel;
     juce::ComboBox output;   // where the bus goes: the master or another bus
     juce::ComboBox vcaBox;   // the VCA fader the bus follows
+    bool simple{};
     juce::Slider pan, gain;
     ui::LevelMeter meter;
 };
@@ -1583,6 +1613,7 @@ public:
                     }
                 });
             }
+            strip->setSimple(simple);
             content.addAndMakeVisible(*strip);
             strips.push_back(std::move(strip));
         }
@@ -1738,6 +1769,15 @@ public:
         help.setTooltip(help.getText());   // a narrow panel clips the line
     }
     TrackSidechainView& trackSidechainView() { return sidechainGraph; }
+    // REQ-39: Simple hides each strip's advanced controls and the Routing view.
+    void setSimple(bool on) {
+        simple = on;
+        for (auto& strip : strips) strip->setSimple(on);
+        for (auto& [slot, strip] : busStrips) strip->setSimple(on);
+        routingButton.setVisible(!on);
+        if (on && routingShown) showRouting(false);
+        else resized();
+    }
     bool chooseSend(int track, int r, double level) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackSend{track, r, level});
         refreshSettings();
@@ -1769,8 +1809,7 @@ public:
         const bool compact = getHeight() < ui::breakpoint::mixerPanelCompactHeight;
         auto area = getLocalBounds().reduced(16, compact ? 6 : 12);
         auto header = area.removeFromTop(22);
-        routingButton.setBounds(header.removeFromRight(80));
-        header.removeFromRight(gap);
+        if (routingButton.isVisible()) { routingButton.setBounds(header.removeFromRight(80)); header.removeFromRight(gap); }
         hoverMapButton.setBounds(header.removeFromRight(90));
         header.removeFromRight(gap);
         hoverMapLabel.setVisible(hoverMapOn() && hoverMapLabel.getText().isNotEmpty());
@@ -1980,6 +2019,7 @@ private:
             strip->onOutputChosen = [this, b](int output) { chooseBusOutput(b, output); };
             strip->onVcaChosen = [this, b](int vca) { chooseVca(true, b, vca); };
             content.addAndMakeVisible(*strip);
+            strip->setSimple(simple);
             busStrips.emplace_back(b, std::move(strip));
         }
     }
@@ -2030,6 +2070,7 @@ private:
     juce::Viewport routingViewport;
     juce::Viewport sidechainViewport;
     juce::TextButton routingButton, routingModeButton, sidechainButton, hoverMapButton;
+    bool simple{};   // REQ-39
     juce::Label hoverMapLabel;
     bool routingShown{}, sidechainsShown{}, routingToggled{};
     std::vector<std::pair<int, std::unique_ptr<ReturnChannelStrip>>> returnStrips;   // (slot, strip), in slot order

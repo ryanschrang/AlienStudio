@@ -124,6 +124,7 @@ public:
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         noteEditor.applyLanguage();
+        topBar.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
@@ -1093,6 +1094,14 @@ private:
     void wireTopBar() {
         topBar.onViewSelected = [this](alien::views::Id view) { showView(view); };
         topBar.onPlayToggled = [this] { togglePlay(); };
+        topBar.setSimple(appearance.simple);   // REQ-39
+        mixerPanel.setSimple(appearance.simple);
+        topBar.onSimpleToggled = [this](bool on) {
+            appearance.simple = on;
+            alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
+            topBar.setSimple(on);
+            mixerPanel.setSimple(on);
+        };
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
             const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
@@ -2765,7 +2774,9 @@ private:
     }
 
     void applyUserAppearance(const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {
+        const bool simple = appearance.simple;   // REQ-39: the toolbar owns it, not the Options panel
         appearance = nextAppearance;
+        appearance.simple = simple;
         appearance.scale = alien::prefs::snapUiScale(appearance.scale);
         keymap = nextKeymap;
         alien::locale::setLanguage(appearance.language);
@@ -2797,6 +2808,7 @@ private:
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         noteEditor.applyLanguage();
+        topBar.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
