@@ -11,8 +11,12 @@
 // walks load (with that state) -> prepare -> ready without blocking the message thread. The audio
 // thread hears silence meanwhile. A stalled worker is killed and replaced, which also drops any stale
 // queued blocks. After too many restarts in a minute the slot is given up and reported as failed.
+//
+// Late workers (PLUG-01): all sandboxed plugins of one audio callback share one wait (CallbackDeadline.h). A plugin
+// that keeps missing it is bypassed until it is prepared again, loaded again or its worker is replaced.
 #include "AraSharedAudio.h"
 #include "AraWire.h"
+#include "CallbackDeadline.h"
 #include "PluginRuntime.h"
 #include "PluginState.h"
 #include "SandboxProtocol.h"
@@ -40,9 +44,9 @@ inline juce::File defaultSandboxWorkerExecutable() {
 
 // AudioProcessor that runs its plugin code in AlienPluginWorker. The message thread must call
 // service() regularly (PluginHost::poll does) so the watchdog can mark a dead worker.
-class SandboxedPlugin final : public juce::AudioProcessor {
+class SandboxedPlugin final : public juce::AudioProcessor, public CallbackDeadlineUser {
 public:
-    static constexpr std::int64_t exchangeWaitMicros = 8'000;   // one block at 48 kHz / 512 is ~10.7 ms; stay under it
+    static constexpr std::int64_t offlineWaitMicros = 2'000'000;   // an export waits for the worker; live audio cannot
 
     // Largest MIDI payload one block carries to the worker (see ChannelConfig::midiBytes).
     static constexpr std::uint32_t midiBytesPerBlock = 16 * 1024;
@@ -109,6 +113,7 @@ public:
         const auto need = static_cast<std::size_t>(2) * static_cast<std::size_t>(std::max(samplesPerBlock, 1));
         if (scratch.size() < need) scratch.resize(need);
         const bool changed = rate != sampleRate || samplesPerBlock != blockSize;
+        tryAgain();
         sampleRate = rate;
         blockSize = samplesPerBlock;
         if (!changed || sandbox == nullptr || failed.load(std::memory_order_acquire)) return;
@@ -117,6 +122,7 @@ public:
             failed.store(true, std::memory_order_release);
             return;
         }
+        const HostRequest request(*this);
         auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000);
         if (!reply.ok) {
             failed.store(true, std::memory_order_release);
@@ -127,6 +133,7 @@ public:
         setLatencySamples(latency);
     }
     void releaseResources() override {}
+    void bindCallbackDeadline(CallbackDeadline* deadline) noexcept override { callbackDeadline = deadline; }
 
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
         if (failed.load(std::memory_order_acquire) || sandbox == nullptr || sandbox->hostPort() == nullptr) {
@@ -136,6 +143,16 @@ public:
         }
         // Audio-thread heartbeat: keeps this worker alive even if the message thread is blocked in a load.
         sandbox->hostPort()->beat();
+        const bool live = !isNonRealtime();
+        if (live && lateBypass.load(std::memory_order_acquire)) {   // an effect passes its input on
+            midi.clear();
+            if (instrument) buffer.clear();
+            return;
+        }
+        // Outside a device callback (nothing started the shared deadline) a block has its own.
+        CallbackDeadline own;
+        auto* deadline = callbackDeadline != nullptr && callbackDeadline->running() ? callbackDeadline : &own;
+        if (deadline == &own) own.begin(buffer.getNumSamples(), sampleRate);
         const int channels = std::min(2, buffer.getNumChannels());
         const int frames = buffer.getNumSamples();
         if (channels <= 0 || frames <= 0) return;
@@ -155,10 +172,12 @@ public:
                 if (const auto now = head->getPosition()) position = {now->getTimeInSamples().orFallback(0), now->getIsPlaying() ? 1 : 0};
         }
         const std::uint8_t* extra = araBound ? reinterpret_cast<const std::uint8_t*>(&position) : (midiBytes > 0 ? midiOut.data() : nullptr);
-        // An export waits for the worker; live audio cannot.
-        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, isNonRealtime() ? 2'000'000 : exchangeWaitMicros,
+        const auto staleBefore = sandbox->hostPort()->stats().stale;
+        const auto wait = live ? deadline->remaining(CallbackDeadline::nowMicros()) : offlineWaitMicros;
+        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, wait,
                                                           extra, araBound ? static_cast<std::uint32_t>(sizeof position) : midiBytes);
         if (instrument) settleMidi(result);
+        if (live) judge(result, frames, *deadline, sandbox->hostPort()->stats().stale != staleBefore);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
             buffer.clear(c, 0, frames);
     }
@@ -167,6 +186,7 @@ public:
     bool service() {
         if (sandbox == nullptr || failed.load(std::memory_order_acquire)) return true;
         const auto now = sandbox::Sandbox::nowMillis();
+        if (bypassedAsLate() && getLatencySamples() != 0) setLatencySamples(0);   // what bypasses it is not delayed
         if (recovery != Recovery::none) return advanceRecovery(now);
 
         const bool mayRestart = restartBudgetLeft(now);
@@ -199,6 +219,7 @@ public:
     // The notes the ARA plug-in has for a region, edits included. The first call for a source waits for its analysis.
     std::vector<ara::Note> araNotes(std::uint32_t region, juce::String& error) {
         if (!araBound || recovery != Recovery::none || sandbox == nullptr || hasFailed()) { error = "No ARA plug-in is ready"; return {}; }
+        const HostRequest request(*this);
         if (!sandbox::proto::push(*sandbox, sandbox::proto::Msg::araNotes, &region, sizeof region)) { error = "Could not reach the plug-in worker"; return {}; }
         const auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000, true);
         if (!reply.ok) { error = juce::String(reply.error); return {}; }
@@ -212,6 +233,7 @@ public:
        #if JUCE_WINDOWS
         ::AllowSetForegroundWindow(ASFW_ANY);   // or the worker's window opens behind ours
        #endif
+        const HostRequest request(*this);
         if (!sandbox::proto::push(*sandbox, sandbox::proto::Msg::showEditor, &region, sizeof region)) { error = "Could not reach the plug-in worker"; return false; }
         const auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000);
         if (!reply.ok) error = juce::String(reply.error);
@@ -224,6 +246,7 @@ public:
         auto next = ara::encodeDocument(message);
         if (recovery != Recovery::none) { document = std::move(next); return true; }   // the replacement is given it
         document.swap(next);
+        const HostRequest request(*this);
         const bool sent = sandbox != nullptr && !hasFailed() && pushDocument();
         const auto reply = sent ? sandbox::proto::waitReply(*sandbox, 60'000'000) : sandbox::proto::Reply{};
         if (reply.ok) return true;
@@ -232,13 +255,52 @@ public:
         return false;
     }
 
-    std::uint64_t lateBlocks() const noexcept { return 0; }
-    bool bypassedAsLate() const noexcept { return false; }
-    bool takeLateNotice() noexcept { return false; }
+    // Live blocks whose answer did not come in time, since the plugin was loaded. Any thread.
+    std::uint64_t lateBlocks() const noexcept { return lateCount.load(std::memory_order_relaxed); }
+    bool bypassedAsLate() const noexcept { return lateBypass.load(std::memory_order_acquire); }
+    // Message thread: true once for each time the plugin was bypassed for being late.
+    bool takeLateNotice() noexcept { return lateNotice.exchange(false, std::memory_order_acq_rel); }
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }
     sandbox::Sandbox* supervisor() noexcept { return sandbox.get(); }
 
 private:
+    // Message thread, around a request the worker may stop its audio for (a save, an ARA edit): the blocks held up
+    // meanwhile are not the plugin's fault. It outlasts the request, which may give up first, until the worker answers.
+    struct HostRequest {
+        explicit HostRequest(SandboxedPlugin& p) noexcept : plugin(p) {
+            plugin.requests.fetch_add(1, std::memory_order_acq_rel);
+            plugin.heldByRequest.store(true, std::memory_order_release);
+        }
+        ~HostRequest() { plugin.requests.fetch_sub(1, std::memory_order_acq_rel); }
+        HostRequest(const HostRequest&) = delete;
+        HostRequest& operator=(const HostRequest&) = delete;
+        SandboxedPlugin& plugin;
+    };
+
+    // Message thread: a bypassed plugin is used again, with nothing held against it.
+    void tryAgain() {
+        forgive.store(true, std::memory_order_release);
+        lateBypass.store(false, std::memory_order_release);
+        if (getLatencySamples() != latency) setLatencySamples(latency);
+    }
+
+    // Audio thread, after a live exchange. `answered`: an answer to an earlier block came in meanwhile.
+    void judge(sandbox::HostPort::Result result, int frames, CallbackDeadline& deadline, bool answered) noexcept {
+        using Result = sandbox::HostPort::Result;
+        if (forgive.exchange(false, std::memory_order_acq_rel)) meter.reset();
+        const bool late = result == Result::timedOut || result == Result::queueFull;
+        const bool held = heldByRequest.load(std::memory_order_acquire);
+        if (held && (answered || result == Result::ok) && requests.load(std::memory_order_acquire) == 0)
+            heldByRequest.store(false, std::memory_order_release);
+        if (result == Result::ok) meter.onTime(CallbackDeadline::durationMicros(frames, sampleRate));
+        if (!late) return;
+        lateCount.fetch_add(1, std::memory_order_relaxed);
+        if (!deadline.takeBlame() || held || !meter.late(deadline.period())) return;
+        panicNext.store(true, std::memory_order_release);   // an instrument may be holding notes when it is used again
+        lateNotice.store(true, std::memory_order_release);
+        lateBypass.store(true, std::memory_order_release);
+    }
+
     // A note-off or all-notes-off (three bytes) that must not be lost, or a stuck note follows.
     struct Release { std::array<std::uint8_t, 3> bytes{}; };
     struct ReleaseList {
@@ -331,6 +393,7 @@ private:
 
     // Message thread. Asks the worker for its state and keeps it when it arrives in time.
     bool takeSnapshot(std::int64_t waitMicros) {
+        const HostRequest request(*this);
         if (sandbox == nullptr || !sandbox::proto::pushGetState(*sandbox)) return false;
         const auto reply = sandbox::proto::waitReply(*sandbox, waitMicros, true);
         if (!reply.ok || !reply.hasState) return false;
@@ -396,6 +459,7 @@ private:
                 recovery = Recovery::none;
                 ++totalRestarts;
                 lastSnapshotMillis = now;
+                tryAgain();
             }
             break;
         case Recovery::none:
@@ -426,6 +490,12 @@ private:
     std::atomic<bool> panicNext{false};                   // send all-sound-off / all-notes-off at the start of the next block
     std::atomic<std::uint32_t> midiDropped{0};
     std::atomic<bool> failed{false};
+    CallbackDeadline* callbackDeadline{};                 // the runtime's, shared by every sandboxed plugin in it
+    LatenessMeter meter;                                  // audio thread only
+    std::atomic<std::uint64_t> lateCount{0};
+    std::atomic<bool> lateBypass{false}, lateNotice{false}, forgive{false};
+    std::atomic<int> requests{0};
+    std::atomic<bool> heldByRequest{false};
 };
 
 // Starts AlienPluginWorker, loads a VST3 effect or instrument into it, and returns a SandboxedPlugin already

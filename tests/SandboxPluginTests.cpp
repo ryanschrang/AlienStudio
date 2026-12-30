@@ -433,17 +433,13 @@ static void testSlowWorkerIsBypassedAlone(const juce::File& worker, const juce::
     slow.prepareToPlay(smallRate, PluginRuntime::blockSize);
     check(!slow.bypassedAsLate() && slow.getLatencySamples() == 64, "restarting the audio device gives it another try");
 
-    // An export still waits as long as it takes (it has its own instance, so no live blocks are queued ahead of it).
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    slow.setNonRealtime(true);
-    const auto lateBefore = slow.lateBlocks();
-    juce::AudioBuffer<float> buffer(2, smallBlock);
-    juce::MidiBuffer midi;
-    for (int block = 0; block < 5; ++block) {
-        for (int c = 0; c < 2; ++c) for (int i = 0; i < smallBlock; ++i) buffer.setSample(c, i, 0.4f);
-        slow.processBlock(buffer, midi);
-    }
-    check(std::abs(buffer.getSample(0, smallBlock - 1) - 0.3f) < 1.0e-5f && slow.lateBlocks() == lateBefore, "an offline render waits for the slow worker");
+    // An export still waits as long as it takes. Like the real one it has its own instance: this one has live blocks queued.
+    SmallCallbacks render;
+    if (!render.add(worker, stateFrom(description), "slow-process=20")) return;
+    render.plugins[0]->setNonRealtime(true);
+    int rendered = 0;
+    for (int block = 0; block < 5; ++block) { render.run(); if (std::abs(render.heard(0) - 0.3f) < 1.0e-5f) ++rendered; }
+    check(rendered == 5 && render.plugins[0]->lateBlocks() == 0, "an offline render waits for the slow worker (" + juce::String(rendered) + " of 5 blocks)");
 }
 
 // Saving a plugin's state holds its audio up. That is the host's doing: the blocks count as late but do not bypass it.

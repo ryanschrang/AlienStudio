@@ -202,6 +202,7 @@ void ToneEngine::resetMidiInput() noexcept {
 }
 
 void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels, float* const* outputs, int channels, int samples, const juce::AudioIODeviceCallbackContext&) {
+    plugins->callbackDeadline.begin(samples, sampleRate);   // first: everything below spends the same callback
     juce::ScopedNoDenormals noDenormals;
     if (auto* take = capture.load(std::memory_order_acquire)) take->append(inputs,inputChannels,samples);
     deviceInputs = inputs; deviceInputCount = inputs != nullptr ? std::max(0, inputChannels) : 0;

@@ -1157,6 +1157,7 @@ public:
         const bool ready=fault::guarded([&]{
             slot.processor->setPlayHead(&playHead);
             if (auto* device=dynamic_cast<HardwareDevice*>(slot.processor.get())) { device->bindHardware(&hardware); device->bindTrack(rack); }
+            if (auto* remote=dynamic_cast<CallbackDeadlineUser*>(slot.processor.get())) remote->bindCallbackDeadline(&callbackDeadline);
             slot.processor->setRateAndBufferSizeDetails(rate,blockSize);
             slot.processor->prepareToPlay(rate,blockSize);
         },fault);
