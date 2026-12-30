@@ -4,7 +4,7 @@
 #include <functional>
 #include "DjMidiTap.h"
 #include "MidiInputDeviceManager.h"
-#include "Midi2UmpInput.h"
+#include "Midi2JuceUmp.h"
 #include "MidiControllerProfile.h"
 #include "MidiPadBank.h"
 #include "StepInput.h"
@@ -27,7 +27,7 @@ class JuceMidiInputBackend final : public MidiInputBackend {
     private:
         void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override {
             const auto* bytes = message.getRawData();
-            const double arrivalMs = juce::Time::getMillisecondCounterHiRes();
+            const double arrivalMs = midi2::arrivalMs(message.getTimeStamp(), juce::Time::getMillisecondCounterHiRes());
             const auto rawSize = message.getRawDataSize();
             if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) == 0xf0 && sysexCapture != nullptr)
                 sysexCapture->offer(reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize));
@@ -111,6 +111,9 @@ class MidiInputPanel final : public juce::Component {
 public:
     explicit MidiInputPanel(MidiInputPipe& p, MidiInputBackend* fakeBackend = nullptr)
         : pipe(p), backend(profile, padBank, sysexCapture.get(), stepInput.get()), manager(fakeBackend ? *fakeBackend : backend, pipe) {
+        umpSdk.setSysexSink([capture = sysexCapture](const std::uint8_t* data, std::size_t size) { capture->offer(data, size); });
+        umpBackend.setSdk(&umpSdk);
+        umpManager.refresh();
         setName("MIDI input and device management");
         addAndMakeVisible(label); label.setText("MIDI", juce::dontSendNotification);
         addAndMakeVisible(inputs); inputs.setName("MIDI input device");
@@ -118,6 +121,14 @@ public:
         inputs.onChange = [this] {
             resetTestButtons();
             const int id = inputs.getSelectedId();
+            if (id >= umpIdBase && static_cast<std::size_t>(id - umpIdBase) < listedUmp.size()) {
+                const auto endpoint = listedUmp[static_cast<std::size_t>(id - umpIdBase)].identifier;
+                manager.selectOff();   // the two kinds of input share the first port
+                umpManager.selectEndpoint(endpoint);
+                clearActivity(); rebuild(); updateStatus();
+                return;
+            }
+            if (id != umpGoneId) umpManager.selectOff();
             if (id == 1) manager.selectOff();
             else if (id == 2) manager.selectTest();
             else if (id >= 3 && static_cast<std::size_t>(id - 3) < listed.size())
@@ -144,6 +155,7 @@ public:
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&ports), [safe](int choice) {
                 if (safe == nullptr || choice <= 0 || static_cast<std::size_t>(choice) > safe->manager.getDevices().size()) return;
                 const auto id = safe->manager.getDevices()[static_cast<std::size_t>(choice - 1)].identifier;
+                safe->umpManager.selectOff();
                 safe->manager.enableDevice(id, !safe->manager.isEnabled(id));
                 safe->manager.refresh(); safe->clearActivity(); safe->updateStatus(); safe->rebuild();
             });
@@ -199,7 +211,7 @@ public:
     // DJ-06: how many inputs can send right now (the test input counts).
     void setDjTap(const dj::MidiTap* tap) noexcept { backend.setDjTap(tap); }   // DJ-06
     int connectedInputs() const {
-        int count = manager.getState() == MidiInputDeviceManager::State::test ? 1 : 0;
+        int count = manager.getState() == MidiInputDeviceManager::State::test || umpManager.isConnected() ? 1 : 0;
         for (const auto& device : manager.getDevices()) if (manager.isConnected(device.identifier)) ++count;
         return count;
     }
@@ -213,6 +225,7 @@ public:
 private:
     juce::String connectPadController(const juce::String& name, bool (*matches)(std::string),
                                       const char* successHint = "Hit a pad in Note mode.") {
+        umpManager.selectOff();
         manager.refresh();
         const auto& devices = manager.getDevices();
         const MidiInputDevice* performance = nullptr;
@@ -255,9 +268,12 @@ public:
     void refreshDevices(bool retry = false) {
         const auto previous = manager.getState();
         manager.refresh(retry);
+        const auto previousUmp = umpManager.getState();
         if (retry) umpBackend.invalidateProbe();
-        if (retry || previous != manager.getState()) clearActivity();
-        if (listed != manager.getDevices() || previous != manager.getState()) rebuild();
+        umpManager.refresh(retry);
+        const bool changed = previous != manager.getState() || previousUmp != umpManager.getState();
+        if (retry || changed) clearActivity();
+        if (listed != manager.getDevices() || listedUmp != receivingUmp() || changed) rebuild();
         updateStatus();
     }
     void resized() override {
@@ -339,6 +355,15 @@ private:
             inputs.addItem(juce::String(manager.selectedName()) + " (disconnected)", 10000);
             selected = 10000;
         }
+        listedUmp = receivingUmp();
+        for (std::size_t i = 0; i < listedUmp.size(); ++i) {
+            inputs.addItem(juce::String(listedUmp[i].name) + " (MIDI 2.0)", umpIdBase + static_cast<int>(i));
+            if (listedUmp[i].identifier == umpManager.selectedIdentifier()) selected = umpIdBase + static_cast<int>(i);
+        }
+        if (!umpManager.selectedIdentifier().empty() && selected < umpIdBase) {
+            inputs.addItem(juce::String(umpManager.selectedName()) + " (disconnected)", umpGoneId);
+            selected = umpGoneId;
+        }
         inputs.setSelectedId(selected, juce::dontSendNotification);
         const bool test = manager.getState() == MidiInputDeviceManager::State::test;
         testNote.setVisible(test); sustain.setVisible(test); resized();
@@ -350,7 +375,11 @@ private:
         const bool active = activityUntil != 0 && static_cast<std::int32_t>(activityUntil - now) > 0;
         if (!active) activityUntil = 0;
         juce::String message;
-        if (state == State::off) message = "No MIDI selected";
+        using UmpState = midi2::UmpInputDeviceManager::State;
+        if (umpManager.getState() != UmpState::off)
+            message = umpManager.getState() == UmpState::connected ? (active ? "Key input" : "MIDI 2.0 input connected")
+                : umpManager.getState() == UmpState::disconnected ? "Disconnected - waiting" : "Open failed - Retry";
+        else if (state == State::off) message = "No MIDI selected";
         else if (state == State::error) message = "Open failed - Retry";
         else if (state == State::disconnected) message = "Disconnected - waiting";
         else if(active) {
@@ -382,11 +411,18 @@ private:
             overflowUntil = juce::Time::getMillisecondCounter() + 2000;
         }
         if (overflowUntil != 0 && static_cast<std::int32_t>(overflowUntil - now) <= 0) overflowUntil = 0;
-        if (state != State::off && overflowUntil != 0) {
+        if ((state != State::off || umpManager.isConnected()) && overflowUntil != 0) {
             status.setText("MIDI overload - notes reset", juce::dontSendNotification);
             status.setColour(juce::Label::textColourId, juce::Colour(0xffffc478));
         }
     }
+    std::vector<midi2::UmpEndpoint> receivingUmp() const {
+        std::vector<midi2::UmpEndpoint> result;
+        for (const auto& endpoint : umpManager.getEndpoints())
+            if (endpoint.umpCapable && endpoint.canReceive) result.push_back(endpoint);
+        return result;
+    }
+    static constexpr int umpIdBase = 5000, umpGoneId = 10001;
     MidiInputPipe& pipe;
     MidiControllerProfile profile;
     MidiPadBank padBank;
@@ -394,7 +430,10 @@ private:
     std::shared_ptr<sysex::Capture> sysexCapture{std::make_shared<sysex::Capture>()};   // before the backend that feeds it
     JuceMidiInputBackend backend;
     MidiInputDeviceManager manager;
+    midi2::JuceUmpSdk umpSdk;   // before the backend and manager that use it
     midi2::WindowsUmpInputBackend umpBackend;
+    midi2::UmpInputDeviceManager umpManager{umpBackend, pipe};
+    std::vector<midi2::UmpEndpoint> listedUmp;
     std::vector<MidiInputDevice> listed;
     juce::Label label, status;
     juce::ComboBox inputs,profileBox,assignment;

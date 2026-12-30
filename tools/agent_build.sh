@@ -268,6 +268,12 @@ case "$cmd" in
         flags+=("-UFETCHCONTENT_SOURCE_DIR_$name")   # an earlier setup may have left it in the CMake cache
       fi
     done
+    # MIDI 2.0: on when the package is there (tools/fetch_windows_midi_services.ps1 -Destination <deps>/wms).
+    if [ -d "$deps/wms/Windows.Devices.Midi2.0.99.107-preview.15" ]; then
+      flags+=("-DALIEN_WINDOWS_MIDI_SERVICES=ON" "-DALIEN_WINDOWS_MIDI_SERVICES_PACKAGE=$d/wms")
+    else
+      flags+=("-UALIEN_WINDOWS_MIDI_SERVICES")
+    fi
     mkdir -p "$BUILD_DIR/logs"
     take_turn "configure"
     cmake -S . -B "$BUILD_DIR" -G "${ALIEN_GENERATOR:-Visual Studio 18 2026}" -A x64 -DBUILD_TESTING=ON -DALIEN_BUILD_TEST_PLUGIN=ON \

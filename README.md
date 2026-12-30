@@ -25,6 +25,12 @@ The long-term differentiator is **one shared project and audio engine** across a
 
 ## Roadmap
 
+### MIDI 2.0 (preview)
+
+On Windows 11 25H2 and later, MIDI 2.0 devices appear in the MIDI input and output lists, marked as such. This
+uses Microsoft's preview Windows MIDI Services API, which may still change. MIDI 1.0 ports work everywhere as
+before. Details and limits: [docs/MIDI2_WINDOWS.md](docs/MIDI2_WINDOWS.md).
+
 ### Application toolbar
 
 The menu row above the transport groups application commands into **File, Edit,

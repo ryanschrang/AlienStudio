@@ -209,6 +209,18 @@ void routeMidi1(const Packet& packet, Emit&& emit) noexcept {
             emit(packet.status, 0, 0);
         return;
     }
+    // Registered and assignable controllers become the MIDI 1.0 RPN / NRPN sequences, 14 bits of the value.
+    // Relative and per-note controllers have no MIDI 1.0 form and are dropped.
+    if (packet.kind == Kind::midi2ChannelVoice && (packet.opcode == 0x2 || packet.opcode == 0x3)) {
+        const int status = 0xb0 | (packet.channel & 0x0f);
+        const bool registered = packet.opcode == 0x2;
+        const int value = scale32To14(packet.value32);
+        emit(status, registered ? 101 : 99, packet.index & 0x7f);
+        emit(status, registered ? 100 : 98, packet.detail & 0x7f);
+        emit(status, 6, (value >> 7) & 0x7f);
+        emit(status, 38, value & 0x7f);
+        return;
+    }
     const auto m = toMidi1(packet);
     if (m.valid) emit(m.status, m.data1, m.data2);
 }

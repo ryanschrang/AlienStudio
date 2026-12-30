@@ -254,6 +254,23 @@ static void sysex7Tests() {
     std::cout << "PASS: SysEx over UMP\n";
 }
 
+static void registeredControllerTests() {
+    using namespace alien::midi2;
+    for (const bool registered : {true, false}) {
+        const std::array<std::uint32_t, 2> words{midi2Word0(0, registered ? 0x2 : 0x3, 3, 1, 2), 0x80000000u};
+        Packet packet{};
+        require(parse(words.data(), 2, packet), "a registered or assignable controller parses");
+        std::vector<std::array<int, 3>> out;
+        routeMidi1(packet, [&](int s, int a, int b) noexcept { out.push_back({s, a, b}); });
+        require(out == std::vector<std::array<int, 3>>{{0xb3, registered ? 101 : 99, 1}, {0xb3, registered ? 100 : 98, 2},
+                                                       {0xb3, 6, 64}, {0xb3, 38, 0}}, "it becomes the RPN or NRPN sequence");
+    }
+    const std::array<std::uint32_t, 2> perNote{midi2Word0(0, 0x6, 0, 60, 0), 0x90000000u};
+    Packet packet{};
+    require(parse(perNote.data(), 2, packet), "per-note pitch bend parses");
+    routeMidi1(packet, [](int, int, int) noexcept { require(false, "per-note pitch bend has no MIDI 1.0 form"); });
+}
+
 int main() {
     wordCountTests();
     midi1ParseRouteTests();
@@ -266,6 +283,7 @@ int main() {
     refusalTests();
     programLayoutTests();
     sysex7Tests();
+    registeredControllerTests();
     std::cout << "Midi2UmpTests passed\n";
     return 0;
 }

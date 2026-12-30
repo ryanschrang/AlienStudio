@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Midi2JuceUmp.h"
 #include "Midi2UmpOutput.h"
 #include "MidiOutputDeviceManager.h"
 #include "MidiOutputTarget.h"
@@ -216,6 +217,7 @@ public:
           umpRef(fakeUmpBackend ? *fakeUmpBackend : static_cast<midi2::UmpOutputBackend&>(umpOwned)),
           hybrid(midi1Ref, umpRef, umpMidi2Mode),
           deviceBackend(hybrid) {
+        umpOwned.setSdk(&umpSdk);   // before the first listing, so MIDI 2.0 outputs are in it
         const auto available = deviceBackend.available();
         for (std::size_t i = 0; i < midiOutputTracks; ++i)
             managers[i] = std::make_unique<MidiOutputDeviceManager>(deviceBackend, pipes[i]);
@@ -395,6 +397,7 @@ private:
 
     std::array<MidiOutputPipe, midiOutputTracks>& pipes;
     JuceMidiOutputBackend midi1Owned;
+    midi2::JuceUmpSdk umpSdk;
     midi2::WindowsUmpOutputBackend umpOwned;
     MidiOutputBackend& midi1Ref;
     midi2::UmpOutputBackend& umpRef;

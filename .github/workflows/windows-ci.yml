@@ -34,9 +34,13 @@ jobs:
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source
+      # MIDI 2.0 (docs/MIDI2_WINDOWS.md): Microsoft's preview package, checked against a pinned hash.
+      - name: Windows MIDI Services package
+        shell: pwsh
+        run: ./tools/fetch_windows_midi_services.ps1 -Destination "${{ runner.temp }}/wms"
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 -DALIEN_WINDOWS_MIDI_SERVICES=ON "-DALIEN_WINDOWS_MIDI_SERVICES_PACKAGE=${{ runner.temp }}/wms" "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
       - name: Build
         id: build
         timeout-minutes: 150
@@ -68,9 +72,13 @@ jobs:
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source
+      # MIDI 2.0 (docs/MIDI2_WINDOWS.md): Microsoft's preview package, checked against a pinned hash.
+      - name: Windows MIDI Services package
+        shell: pwsh
+        run: ./tools/fetch_windows_midi_services.ps1 -Destination "${{ runner.temp }}/wms"
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_WINDOWS_RELEASE_CI_GROUPS=ON "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_WINDOWS_RELEASE_CI_GROUPS=ON -DALIEN_WINDOWS_MIDI_SERVICES=ON "-DALIEN_WINDOWS_MIDI_SERVICES_PACKAGE=${{ runner.temp }}/wms" "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
       # Separate runners do the parallel work. Concurrent optimized compiles on a
       # single 16 GB runner have caused compiler heap failures and build timeouts.
       - name: Build
@@ -91,6 +99,7 @@ jobs:
           name: AlienStudio-Windows-Release
           path: |
             build/AlienStudio_artefacts/Release/*.exe
+            build/AlienStudio_artefacts/Release/Windows.Devices.Midi2.*
             build/AlienStudio_artefacts/Release/Starter Pack/
             build/AlienStudio_artefacts/Release/Documentation/
           if-no-files-found: error

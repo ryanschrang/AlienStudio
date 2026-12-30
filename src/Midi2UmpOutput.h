@@ -3,9 +3,9 @@
 // Encodes MIDI 1.0 channel-voice and system-realtime messages as Universal MIDI Packet words, either as MIDI 1.0
 // channel-voice packets (one word) or upgraded to MIDI 2.0 channel-voice packets (two words) with the spec's
 // min-center-max scaling, and defines the output backend contract: a fixture backend for CI, and a Windows backend
-// that probes Windows MIDI Services and refuses cleanly while this build has no App SDK to open an endpoint.
+// that opens endpoints through the Windows MIDI Services bridge and refuses cleanly without one.
 // Wired into the MIDI Out panel for UMP-capable targets (or MIDI 2.0 opt-in); MIDI 1.0 ports keep the JUCE path.
-// Out of scope: SysEx over UMP, MIDI-CI, per-note controllers, App SDK output endpoint open, jitter-reduction timestamps.
+// Out of scope: SysEx over UMP, MIDI-CI, per-note controllers, jitter-reduction timestamps.
 #include "Midi2UmpInput.h"
 #include "MidiOutputEngine.h"
 #include <array>
@@ -42,11 +42,11 @@ inline std::string_view stripUmpOutputId(std::string_view id) noexcept {
 
 inline const char* availabilityMessageOut(Availability a) noexcept {
     switch (a) {
-    case Availability::ready: return "UMP output ready";
+    case Availability::ready: return "MIDI 2.0 output ready (Microsoft preview Windows MIDI Services API)";
     case Availability::osNotSupported: return "UMP output requires Windows MIDI Services";
     case Availability::serviceUnavailable: return "Windows MIDI Services not detected";
     case Availability::sdkRuntimeUnavailable:
-        return "Windows MIDI Services App SDK runtime not linked; UMP output open deferred";
+        return "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work";
     case Availability::noEndpoint: return "No UMP-capable MIDI output endpoint";
     case Availability::openFailed: return "Could not open UMP MIDI output endpoint";
     case Availability::refused: return "UMP output refused";
@@ -111,14 +111,6 @@ inline UmpPacketOut encode(int status, int data1, int data2, std::uint8_t group 
     }
     return out;
 }
-
-class UmpOutputConnection {
-public:
-    virtual ~UmpOutputConnection() = default;
-    // Sends whole packets; false (and nothing sent) if the words are not complete, valid packets.
-    virtual bool send(const std::uint32_t* words, std::size_t count) = 0;
-    virtual void close() = 0;
-};
 
 // Encode one MIDI 1.0 message (channel-voice or supported realtime) and send it.
 // Stack-only; SysEx / MTC / other multi-byte system messages are refused in this slice.
@@ -212,18 +204,28 @@ private:
     Availability refuse{Availability::ready};
 };
 
-// Windows MIDI Services output. It shares the input backend's probe (same service, same SDK condition) and, like
-// it, refuses to open an endpoint until the App SDK output path is linked (separate from input App SDK).
+// Windows MIDI Services output. It shares the input backend's probe (same service, same condition) and opens
+// endpoints through the same bridge; without one it refuses.
 class WindowsUmpOutputBackend final : public UmpOutputBackend {
 public:
     Availability probe() override { refuse = probing.probe(); return refuse; }
-    std::vector<UmpEndpoint> available() override { return probing.available(); }
-    std::unique_ptr<UmpOutputConnection> open(const std::string&) override {
+    std::vector<UmpEndpoint> available() override {
+        auto result = probing.available();
+        std::erase_if(result, [](const UmpEndpoint& e) { return !e.canSend; });
+        return result;
+    }
+    std::unique_ptr<UmpOutputConnection> open(const std::string& id) override {
         const auto availability = probe();
-        refuse = availability == Availability::ready ? Availability::sdkRuntimeUnavailable : availability;
-        return {};
+        if (availability != Availability::ready) { refuse = availability; return {}; }
+        auto* sdk = probing.sdk();
+        if (sdk == nullptr) { refuse = Availability::sdkRuntimeUnavailable; return {}; }
+        auto connection = sdk->openOutput(id);
+        refuse = connection ? Availability::ready : sdk->lastRefuse();
+        if (!connection && refuse == Availability::ready) refuse = Availability::openFailed;
+        return connection;
     }
     Availability lastRefuse() const noexcept override { return refuse; }
+    void setSdk(WindowsMidiServicesSdk* sdk) noexcept { probing.setSdk(sdk); }
     void setProbeOverride(Availability forced) noexcept { probing.setProbeOverride(forced); }
     void clearProbeOverride() noexcept { probing.clearProbeOverride(); }
     void invalidateProbe() noexcept { probing.invalidateProbe(); }

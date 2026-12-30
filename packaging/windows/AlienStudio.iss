@@ -71,6 +71,15 @@ Source: "{#SourceDir}\Starter Pack\*"; DestDir: "{app}\Starter Pack"; Flags: ign
 ; A build from a checkout without the PDFs still packages; Help then opens them on GitHub.
 Source: "{#SourceDir}\Documentation\*.pdf"; DestDir: "{app}\Documentation"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
+; MIDI-10: Microsoft's Windows MIDI Services API, until Windows carries it. Only on Windows 11 25H2 or later
+; (Microsoft's terms); the app uses MIDI 1.0 without these files.
+Source: "{#SourceDir}\Windows.Devices.Midi2.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; MinVersion: 10.0.26200
+Source: "{#SourceDir}\Windows.Devices.Midi2.pri"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; MinVersion: 10.0.26200
+
+[InstallDelete]
+; An upgrade to a version that no longer ships them removes the old copies.
+Type: files; Name: "{app}\Windows.Devices.Midi2.dll"
+Type: files; Name: "{app}\Windows.Devices.Midi2.pri"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
