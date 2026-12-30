@@ -980,7 +980,8 @@ static void streamedTests() {
         require(s.file->readCount() == 0, "a streamed clip is not read until a quarter of a second before it is needed");
         s.rig.render(1500);
         require(waitUntil([&] { return s.file->readCount() > 0; }), "it is asked for ahead of time");
-        require(s.file->firstRead() == 12000, "...from where the region begins inside the clip");
+        require(s.file->firstRead() == 12000 - alien::RateConversionFilter::history,
+                "...from just before where the region begins inside the clip, for the rate filter");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         s.rig.renderPaced(2 * barFrames - s.rig.frames());
         const auto reference = decodedReference(decoded, ticksPerBar, ticksPerBar / 2, 0.25, 2 * barFrames);
@@ -1001,7 +1002,7 @@ static void streamedTests() {
         // published the first two and marked the stream ready. A fixed sleep does not
         // establish that. Stay below those 2048 frames: this is a launch-alignment test,
         // not a race between an unpaced offline renderer and background disk refill.
-        require(waitUntil([&] { return s.file->readCount() >= 3; }) && s.file->firstRead() == 48000,
+        require(waitUntil([&] { return s.file->readCount() >= 3; }) && s.file->firstRead() == 48000 - alien::RateConversionFilter::history,
                 "playing from the middle prebuffers from the middle of the clip");
         s.rig.render(1500);
         const auto reference = decodedReference(decoded, 0, ticksPerBar, 0.0, barFrames);

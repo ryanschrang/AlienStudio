@@ -23,18 +23,24 @@ static void sliceTests() {
         check(slices[p] && slices[p]->valid() && slices[p]->sliceSource == source && slices[p]->decodedBytes() == 0, "slices share PCM without decoding or copying");
         check(!alien::drumSliceView(slices[p], {0, 1}), "nested slice views refused");
         alien::DrumSampler sampler; sampler.prepare(16000); sampler.setSample(p, slices[p].get());
+        // A clip holding only the slice's own frames: the slice must sound the same, so nothing past its ends is read.
+        alien::SessionAudioClip alone; alone.sampleRate = 8000; alone.channels = 2; alone.frames = static_cast<std::size_t>(end - begin);
+        alone.left.assign(source->left.begin() + begin, source->left.begin() + end);
+        alone.right.assign(source->right.begin() + begin, source->right.begin() + end);
+        alone.buildWaveform();
+        alien::DrumSampler reference; reference.prepare(16000); reference.setSample(p, &alone);
+        reference.noteOn(36 + p, 1);
         const auto before = allocations;
         sampler.noteOn(36 + p, 1);
         for (int i = 0; i < (end - begin) * 2; ++i) {
-            const double cursor = begin + i * .5;
-            const auto a = static_cast<int>(cursor), b = std::min(a + 1, end - 1);
-            const float expected = (source->left[a] + (source->left[b] - source->left[a]) * static_cast<float>(cursor - a)) * .25f;
+            const auto expected = reference.nextSample();
             const auto frame = sampler.nextSample();
-            check(std::abs(frame[0] - expected) < 1e-6 && std::abs(frame[1] + expected) < 1e-6, "slice interpolation stays within exclusive end in stereo");
+            check(frame == expected && frame[0] == -frame[1], "slice interpolation stays within exclusive end in stereo");
         }
         check(sampler.nextSample()[0] == 0, "each slice stops at its own end");
         sampler.noteOn(36 + p, 1); sampler.noteOn(36 + p, 1);
-        const auto expected = source->left[begin] * ((p == 2 || p == 3) ? .25f : .5f);
+        reference.noteOn(36 + p, 1); reference.noteOn(36 + p, 1);
+        const auto expected = reference.nextSample()[0];
         check(std::abs(sampler.nextSample()[0] - expected) < 1e-6, "slice retrigger preserves polyphony and hat choke");
         sampler.setSample(p, source.get()); check(sampler.nextSample()[0] == 0, "replacing slice stops old voices");
         check(allocations == before, "slice playback is allocation free");
@@ -405,12 +411,12 @@ int main() {
     padInsertTests();
     sliceTests();
     alien::SessionAudioClip clip;
-    clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();
+    clip.sampleRate=48000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();
     alien::DrumSampler sampler; sampler.prepare(48000); sampler.setSample(0,&clip);
     const auto before=allocations;
     sampler.noteOn(36,0.5f);
     check(std::abs(sampler.nextSample()[0]-0.125f)<1e-6f,"velocity gain");
-    check(std::abs(sampler.nextSample()[0]-0.09375f)<1e-6f,"sample rate interpolation");
+    check(std::abs(sampler.nextSample()[0]-0.0625f)<1e-6f,"the next frame");
     for(int i=0;i<20;++i) sampler.nextSample();
     check(sampler.nextSample()[0]==0,"one shot ends");
     sampler.noteOn(35,1); sampler.noteOn(44,1); check(sampler.nextSample()[0]==0,"unmapped notes silent");
@@ -426,6 +432,14 @@ int main() {
     sampler.prepare(44100); check(sampler.nextSample()[0]==0,"device restart silence");
     check(sampler.voicesInUse()==0,"a stopped sampler visits no voices");
     check(allocations==before,"sampler DSP allocated");
+    {   // a pad sample at another rate is converted at the same level and lasts as long
+        alien::SessionAudioClip slow; slow.sampleRate=24000; slow.frames=400; slow.channels=1; slow.left.assign(400,1.0f); slow.buildWaveform();
+        alien::DrumSampler converting; converting.prepare(48000); converting.setSample(0,&slow); converting.noteOn(36,0.5f);
+        for(int i=0;i<200;++i) converting.nextSample();
+        check(std::abs(converting.nextSample()[0]-0.125f)<1e-4f,"sample rate conversion keeps the level");
+        for(int i=201;i<801;++i) converting.nextSample();
+        check(converting.nextSample()[0]==0 && converting.voicesInUse()==0,"and the length");
+    }
     {   // T1-04 D28: a hit held above a finished one still sounds, and a finished top shrinks the span.
         alien::SessionAudioClip longClip;
         longClip.sampleRate=48000; longClip.frames=64; longClip.channels=1; longClip.left.assign(64,1.0f); longClip.buildWaveform();
