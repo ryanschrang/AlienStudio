@@ -126,7 +126,7 @@ void usage(const std::vector<alien::capacity::Case>& cases) {
                  "                         [--plugin FILE.vst3] [--instrument FILE.vst3] [--offline] [--note-cost]\n"
                  "  --offline    open no device: call the callback on this thread, one period apart, at --rate and\n"
                  "               --buffers (both required); rows that need a device are skipped\n"
-                 "  --note-cost  time what a Channel Rack synth note-on does (prepare, setPatch, noteOn), then exit\n"
+                 "  --note-cost  time what a Channel Rack synth note-on does (reset, setPatch, noteOn), then exit\n"
                  "  --list       list the device types and output devices, then exit\n"
                  "  --type       device type, e.g. \"Windows Audio\" or \"ASIO\" (default: the system default)\n"
                  "  --device     output device name (default: the type's default)\n"
@@ -189,25 +189,31 @@ std::shared_ptr<const alien::SessionAudioClip> writeStreamedClip(const juce::Fil
 }
 
 // Audit item D: what RackPlayer::start does to a voice's own synth for each note, timed one call at a time.
+// Item E swapped prepare() for allSoundOff(), so each is timed on a synth the note before has left dirty.
 void noteOnCost(double rate) {
     constexpr int calls = 20000;
     auto synth = std::make_unique<alien::SynthEngine>();
     const alien::rack::Project project = [] { auto p = alien::rack::Project::createDefault(); p.setInstrumentPreset(0, 9); return p; }();
     const auto patch = project.channels[0].synthPatch();
-    std::array<double, 3> total{};
     float heard = 0;
-    for (int n = 0; n < calls; ++n) {
-        const double a = nowUs(); synth->prepare(rate);
-        const double b = nowUs(); synth->setPatch(patch);
-        const double c = nowUs(); synth->noteOn(60, 1.0f);
-        const double d = nowUs();
-        total[0] += b - a; total[1] += c - b; total[2] += d - c;
-        for (int i = 0; i < 16; ++i) heard += synth->nextSample();   // used, so nothing above is optimised away
-    }
     std::cout << std::fixed << std::setprecision(3) << "sizeof(SynthEngine) " << sizeof(alien::SynthEngine) << " bytes, "
               << calls << " calls at " << rate << " Hz (mean, including one clock read)\n"
-              << "| Call | us |\n| --- | ---: |\n| prepare | " << total[0] / calls << " |\n| setPatch | " << total[1] / calls
-              << " |\n| noteOn | " << total[2] / calls << " |\n";
+              << "| Call | us |\n| --- | ---: |\n";
+    synth->prepare(rate);
+    for (const bool prepares : {true, false}) {
+        std::array<double, 3> total{};
+        for (int n = 0; n < calls; ++n) {
+            const double a = nowUs();
+            if (prepares) synth->prepare(rate); else synth->allSoundOff();
+            const double b = nowUs(); synth->setPatch(patch);
+            const double c = nowUs(); synth->noteOn(60, 1.0f);
+            const double d = nowUs();
+            total[0] += b - a; total[1] += c - b; total[2] += d - c;
+            for (int i = 0; i < 16; ++i) heard += synth->nextSample();   // used, so nothing above is optimised away
+        }
+        std::cout << "| " << (prepares ? "prepare" : "allSoundOff (what a note-on does)") << " | " << total[0] / calls << " |\n";
+        if (!prepares) std::cout << "| setPatch | " << total[1] / calls << " |\n| noteOn | " << total[2] / calls << " |\n";
+    }
     std::cerr << "(sum " << heard << ")\n";
 }
 

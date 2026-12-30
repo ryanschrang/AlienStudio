@@ -708,6 +708,7 @@ public:
         if (!chosen) for (auto& v : voices) if (!chosen || v.age < chosen->age) chosen = &v;
         *chosen = Voice{};
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
+        used = std::max(used, span);
         chosen->note = note; chosen->channel = channel; chosen->age = ++age;
         chosen->ccGain = noteGain(channel, note);   // a new note starts at the level; only later changes ramp
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
@@ -882,7 +883,10 @@ public:
     // PARITY-41: key pressure (polyphonic aftertouch) lifts the notes of one key on one channel, by up to half again.
     void setKeyPressure(int channel, int note, int value) noexcept {
         if (channel >= 0 && channel < static_cast<int>(keyPressure.size()) && note >= 0 && note < 128)
+        {
             keyPressure[static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)] = static_cast<std::uint8_t>(std::clamp(value, 0, 127));
+            keysPressed = true;
+        }
     }
     // What the per-channel state PARITY-06 adds costs each SynthEngine, in bytes (the memory test counts it).
     static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool)
@@ -935,10 +939,16 @@ public:
             slide[static_cast<std::size_t>(channel)] = std::clamp((std::clamp(value, 0, 127) - 64) / 63.0, -1.0, 1.0);
     }
     void allSoundOff() noexcept {
-        voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
+        // T1-04 D41: the Channel Rack calls this on every note-on, so the large state is cleared only where it has been
+        // written since the last time: the voices a note took, the key pressures once one was set, the chorus memory
+        // once something went into it.
+        for (std::size_t i = 0; i < used; ++i) voices[i] = {};
+        used = 0; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
         pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
-        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false); std::fill(keyPressure.begin(), keyPressure.end(), std::array<std::uint8_t, 128>{});   // PARITY-06
-        chorus.fill(0.0f); chorusTail = 0; chorusPhase = 0.0; chorusWrite = 0; crushHeld = 0.0; crushLeft = 0;
+        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false);   // PARITY-06
+        if (keysPressed) { std::fill(keyPressure.begin(), keyPressure.end(), std::array<std::uint8_t, 128>{}); keysPressed = false; }
+        if (chorusWrite != 0) chorus.fill(0.0f);
+        chorusTail = 0; chorusPhase = 0.0; chorusWrite = 0; crushHeld = 0.0; crushLeft = 0;
     }
     void allSoundOff(int channel) noexcept {
         for (auto& v : voices) if (v.channel == channel) v = {};
@@ -1426,6 +1436,8 @@ private:
     // takes; a full reset clears it; a sample shrinks it past voices that have finished. The Channel Rack gives each
     // of its notes a synth of its own, so there `span` is 1 and a sample visits one voice instead of 16, twice.
     std::size_t span{};
+    std::size_t used{};     // the voices a note has taken since the last full reset
+    bool keysPressed{};     // whether any key pressure has been set since the last full reset
     std::array<double,128> pitchSemitones{},modulation{};
     std::array<double,128> pressure{}, slide{}; bool mpe{};   // MIDI-08
     // PARITY-06: per-channel CC 7 and CC 11 (each 0..1, full until set; a voice reads their product) and the sustain pedal.
