@@ -776,7 +776,8 @@ private:
     private:
         bool dragging{};
     };
-    juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice;
+    juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice, lift;
+    juce::ToggleButton passing;   // REQ-43
     juce::Label genreLabel, keyChoiceLabel;
     juce::TextButton circleButton, libraryButton;
     DragMidi dragButton;
