@@ -409,6 +409,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("locked", c->locked); return result; }
     if (const auto* c = std::get_if<SetScoringSettings>(&command)) { c->settings.write(*object); return result; }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { object->setProperty("source", juce::String(c->settings.sourceId())); return result; }
+    if (const auto* c = std::get_if<SetTrackChordFollow>(&command)) { object->setProperty("track", c->track); object->setProperty("follow", c->follow); return result; }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) { object->setProperty("track", c->track); object->setProperty("groove", clipGrooveToVar(c->groove)); return result; }
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
         object->setProperty("track", c->track);
@@ -775,6 +776,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[245] = juce::StringArray{"stage", "rack", "macro", "on", "text"};
     allowed[246] = juce::StringArray{"marker", "locked"};
     allowed[247] = juce::StringArray{"frameRate", "startFrame", "showTimecode", "video", "videoStart"};
+    allowed[248] = juce::StringArray{"track", "follow"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1156,6 +1158,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (!settings) { error = commandName + " takes \"frameRate\", \"startFrame\", \"showTimecode\", \"video\" and \"videoStart\"."; ok = false; break; }
             command = SetScoringSettings{*settings}; break;
         }
+        case 248: command = SetTrackChordFollow{integer("track"), boolean("follow")}; break;
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
             break;

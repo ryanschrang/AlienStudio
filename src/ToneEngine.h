@@ -785,20 +785,30 @@ private:
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
         float scaled(float velocity, bool on) const noexcept { return engine->clipVelocityScale(track, velocity, on); }
-        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, scaled(v, on), on); }
+        void operator()(int n, float v, bool on) const noexcept { engine->sendFollowedPattern(track, n, scaled(v, on), on); }
         void operator()(alien::ClipControl control) const noexcept { engine->sendPatternControl(track, control); }
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
-            engine->sendGroupedPattern(track, note, scaled(velocity, on), on);
+            engine->sendFollowedGroup(track, note, scaled(velocity, on), on);
         }
         void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
-            engine->slidePattern(track, note, scaled(velocity, true), samples);
+            auto moved = note;
+            moved.pitch = engine->followedPitch(track, note.pitch);
+            engine->slidePattern(track, moved, scaled(velocity, true), samples);
         }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
-            engine->sendExpressivePattern(track, n, scaled(v, on), on, voice, x);
+            const int pitch = on ? engine->followPress(track, 0, n) : engine->followRelease(track, 0, n).pitch;
+            engine->sendExpressivePattern(track, pitch, scaled(v, on), on, voice, x);
         }
     };
     float clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept;
+    // REQ-41: a following track's clip notes move with the chord track (ChordFollow.h). Audio thread.
+    int followedPitch(std::size_t track, int pitch) const noexcept;
+    int followPress(std::size_t track, int channel, int written) noexcept;
+    alien::chord_follow::Sounding::Release followRelease(std::size_t track, int channel, int written) noexcept;
+    void sendFollowedPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    void sendFollowedGroup(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    std::vector<alien::chord_follow::Sounding> followSounding = std::vector<alien::chord_follow::Sounding>(alien::maxSessionTracks);
     void applyMidiClipCc(std::size_t track, double contentTick) noexcept;
     // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
     // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
