@@ -978,6 +978,16 @@ if(BUILD_TESTING)
     add_dependencies(DjPanelLayoutTests AlienDJ)
     add_test(NAME DjPanelLayoutTests COMMAND DjPanelLayoutTests $<TARGET_FILE:AlienDJ>)
     set_tests_properties(DjPanelLayoutTests PROPERTIES TIMEOUT 120)
+    # Draws pictures for docs/manual from the real windows. Built only when asked for by name.
+    add_executable(ManualScreenshots EXCLUDE_FROM_ALL tests/ManualScreenshots.cpp)
+    target_include_directories(ManualScreenshots PRIVATE src)
+    target_compile_features(ManualScreenshots PRIVATE cxx_std_20)
+    target_compile_definitions(ManualScreenshots PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
+    target_link_libraries(ManualScreenshots PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
+        juce::juce_audio_devices juce::juce_audio_basics juce::juce_dsp juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_options(ManualScreenshots PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_dependencies(ManualScreenshots AlienDJ)
     # DJ-03: beat grid and track analysis (needs the sample tempo and key detectors, which use JUCE).
     add_executable(DjBeatGridTests tests/DjBeatGridTests.cpp)
     target_include_directories(DjBeatGridTests PRIVATE src)
