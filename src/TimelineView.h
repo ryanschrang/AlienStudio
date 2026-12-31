@@ -29,6 +29,7 @@
 #include "NotesList.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
+#include "SongMidiDrop.h"
 #include "TempoRamp.h"
 #include "TempoLaneView.h"
 #include "MidiFxPanel.h"
@@ -1572,15 +1573,45 @@ public:
     static bool oneVideo(const juce::StringArray& files) {
         return files.size() == 1 && juce::File::isAbsolutePath(files[0]) && video::isVideoFile(juce::File(files[0]));
     }
-    bool isInterestedInFileDrag(const juce::StringArray& files) override { return filedrop::anySample(files) || oneVideo(files); }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override {
+        return filedrop::anySample(files) || filedrop::anyMidi(files) || oneVideo(files);
+    }
+    // A MIDI file becomes note clips on the lane it is dropped on.
+    DropPlan planMidiDrop(juce::Point<int> pointer) const {
+        DropPlan plan;
+        plan.message = "Drop on a free track lane, to the right of its name.";
+        if (!getLocalBounds().contains(pointer) || pointer.x < headerWidth || pointer.y < topHeight) return plan;
+        const int displayRow = displayRowAt(pointer.y);
+        if (displayRow < 0 || pointer.y >= rowTop(displayRow) + rowHeightAt(displayRow)) return plan;
+        plan.row = timelineRow(displayRow);
+        const auto& d = controller.document();
+        if (timeline::isPatternRow(plan.row) || plan.row >= d.trackCount() || !controller.canEditMidiClips() || controller.isTrackFrozen(plan.row))
+            return plan;
+        plan.tick = snapTick(tickAtX(static_cast<double>(pointer.x)));
+        if (plan.tick < 0 || plan.tick >= timeline::maxLength) return plan;
+        plan.valid = true; plan.length = timeline::ticksPerBeat;   // the file is read when it is dropped
+        plan.message = "Drop MIDI file on " + laneName(plan.row) + " at " + barBeat(plan.tick) + ".";
+        return plan;
+    }
     void fileDragEnter(const juce::StringArray& files, int x, int y) override {
         if (oneVideo(files)) return;
+        if (filedrop::anyMidi(files)) {
+            if (files.size() != 1) { say(filedrop::oneFileMessage); return; }
+            const auto plan = planMidiDrop({x, y});
+            if (plan.valid) scrollRowIntoView(plan.row);
+            showDropPlan(plan);
+            return;
+        }
         const auto payload = filedrop::samplePayload(files);
         if (payload.isVoid()) { say(filedrop::oneFileMessage); return; }
         itemDragEnter(filedrop::details(payload, x, y));
     }
     void fileDragMove(const juce::StringArray& files, int x, int y) override {
         if (oneVideo(files)) return;
+        if (filedrop::anyMidi(files)) {
+            if (files.size() == 1) showDropPlan(planMidiDrop({x, y}));
+            return;
+        }
         const auto payload = filedrop::samplePayload(files);
         if (!payload.isVoid()) itemDragMove(filedrop::details(payload, x, y));
     }
@@ -1589,6 +1620,17 @@ public:
         if (oneVideo(files)) {   // PARITY-43: the picture starts where it is dropped
             const auto tick = x > headerWidth ? snapTick(tickAtX(x)) : 0;
             loadVideo(juce::File(files[0]), songSeconds(tick));
+            return;
+        }
+        if (filedrop::anyMidi(files)) {
+            const auto plan = planMidiDrop({x, y});
+            showDropPlan({});
+            if (files.size() != 1) { say(filedrop::oneFileMessage); return; }
+            if (!plan.valid) { say(plan.message); return; }
+            bool placed = false;
+            const auto message = song_midi_drop::place(controller, juce::File(files[0]), plan.row, plan.tick, &placed);
+            if (placed) afterEdit();
+            say(message);
             return;
         }
         const auto payload = filedrop::samplePayload(files);

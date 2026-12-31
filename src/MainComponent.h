@@ -2080,29 +2080,40 @@ private:
                                                     device->getActiveInputChannels().countNumberOfSetBits());
         if (!start.started) { statusBar.setProjectStatus(start.reason, start.reason); return; }
         const auto& rec = controller.document().recording;
-        if (controller.songTakeTracks().empty()) {   // REQ-01: a MIDI take
-            statusBar.setProjectStatus("Recording MIDI. Press Record or Stop to finish.", {});
-            return;
-        }
-        statusBar.setProjectStatus(juce::String("Recording ") + juce::String(static_cast<int>(controller.songTakeTracks().size()))
-                                       + (controller.songTakeTracks().size() == 1 ? " track" : " tracks")
-                                       + (rec.punch ? " between the loop markers" : "") + ". Press Record or Stop to finish.",
-                                   "Takes are saved in " + songTakeFolder().getFullPathName());
+        const auto audioTracks = controller.songTakeTracks();
+        const auto noteTracks = controller.songNoteTracks();
+        const auto named = [this](const std::vector<int>& tracks, const char* what) {
+            juce::StringArray names;
+            for (const int t : tracks) names.add(controller.document().tracks[static_cast<std::size_t>(t)].name);
+            return juce::String(what) + " on " + names.joinIntoString(", ");
+        };
+        juce::StringArray doing;   // REQ-01: which tracks take notes and which audio
+        if (!noteTracks.empty()) doing.add(named(noteTracks, "notes"));
+        if (!audioTracks.empty()) doing.add(named(audioTracks, "audio") + (rec.punch ? " between the loop markers" : ""));
+        statusBar.setProjectStatus("Recording " + doing.joinIntoString("; ") + ". Press Record or Stop to finish.",
+                                   audioTracks.empty() ? juce::String() : "Takes are saved in " + songTakeFolder().getFullPathName());
     }
     void finishedSongTake(const alien::ProjectController::SongTakeOutcome& outcome) {
         juce::String message;
         if (outcome.refused) message = "Recording could not start. Open the Song view and try again.";
-        else if (outcome.recorded == 0) message = "Nothing was recorded" + juce::String(outcome.ended == 0 || outcome.ended == alien::SongTakeCapture::stopped
+        else if (outcome.abandoned && outcome.recorded == 0) message = "The project changed while recording, so the notes were not kept.";
+        else if (outcome.recorded == 0 && outcome.noteTracks == 0) message = "Nothing was recorded" + juce::String(outcome.ended == 0 || outcome.ended == alien::SongTakeCapture::stopped
                                                      ? "." : " (the playhead never reached the punch-in).");
         else if (outcome.abandoned) message = "The project changed while recording, so the takes were kept on disk only.";
+        else if (outcome.recorded == 0 && outcome.notes == 0) message = "Nothing was recorded.";
         else {
-            message = "Recorded " + juce::String(outcome.placed) + (outcome.placed == 1 ? " take" : " takes") + " onto the Song";
+            juce::StringArray made;
+            if (outcome.recorded > 0) made.add(juce::String(outcome.placed) + (outcome.placed == 1 ? " take" : " takes"));
+            if (outcome.notes > 0) made.add(juce::String(outcome.notes) + (outcome.notes == 1 ? " note" : " notes"));
+            message = "Recorded " + made.joinIntoString(" and ") + " onto the Song";
             if (outcome.passes > 1) message += ", " + juce::String(outcome.passes) + " loop passes each; the last full pass plays, the others are in Takes";
             if (outcome.ended == alien::SongTakeCapture::punchedOut) message += " (stopped at the punch-out)";
             else if (outcome.ended == alien::SongTakeCapture::loopWrapped) message += " (stopped after the most loop passes a take can hold)";
             else if (outcome.ended == alien::SongTakeCapture::jumped) message += " (stopped where the playhead jumped)";
             message += ".";
         }
+        if (outcome.noteLimitReached) message += " Some notes did not fit in a clip.";
+        if (outcome.droppedEvents > 0) message += " Some played notes could not be captured.";
         if (outcome.problems.isNotEmpty()) message += " " + outcome.problems.trim();
         juce::String detail = message;
         for (const auto& file : outcome.kept) detail += "\n" + file.getFullPathName();
@@ -2115,16 +2126,6 @@ private:
     void finishedRecording(const alien::ProjectController::RecordingOutcome& outcome) {
         const auto where = "Track " + juce::String(outcome.track + 1) + ", Scene " + juce::String(outcome.scene + 1);
         juce::String message;
-        if (outcome.song) {   // REQ-01
-            message = outcome.refused ? juce::String("Recording could not start. Open the Song view and try again.")
-                : outcome.error.isNotEmpty() ? "The take was not kept: " + outcome.error
-                : outcome.notesAdded <= 0 ? juce::String("Nothing was recorded.")
-                : "Recorded " + juce::String(outcome.notesAdded) + (outcome.notesAdded == 1 ? " note" : " notes") + " onto the Song, track " + juce::String(outcome.track + 1);
-            if (outcome.droppedEvents > 0) message += ". Some played notes could not be captured";
-            statusBar.setProjectStatus(message, message);
-            refreshExtraViews();
-            return;
-        }
         if (outcome.refused) message = "Recording could not start. Open the Piano Roll or Session view and try again.";
         else if (outcome.error.isNotEmpty()) message = "The take was not kept: " + outcome.error;
         else if (outcome.discarded) message = "The clip changed while recording, so the take was not kept.";
@@ -2190,7 +2191,7 @@ public:
         if (!view.empty()) showView(view);
     }
     void filesDropped(const juce::StringArray& files, int, int) override {
-        statusBar.setProjectStatus(files.size() == 1 ? juce::String("Drop audio on a Session cell or a Song lane, and MIDI on the piano roll or Channel Rack. Nothing was imported.")
+        statusBar.setProjectStatus(files.size() == 1 ? juce::String("Drop audio on a Session cell or a Song lane, and MIDI on a Song lane, the piano roll or the Channel Rack. Nothing was imported.")
                                                      : juce::String(alien::filedrop::oneFileMessage), {});
     }
 private:

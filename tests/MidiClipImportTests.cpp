@@ -449,9 +449,9 @@ static void explorerFilesReachTheRoll() {
     require(landingView(wav, views::mixer, false, drums) == views::session && landingView(wav, views::song, true, drums) == views::session, "audio over another view, or the devices, opens the Session");
     require(landingView(wav, views::session, false, drums).empty() && landingView(wav, views::song, false, drums).empty(), "audio stays on the Session or the Song");
     require(asked == 0, "audio never reads a file");
-    require(landingView(one, views::session, false, drums) == views::rack && landingView(one, views::song, false, notDrums) == views::pianoRoll, "MIDI opens where it can land, by what it holds");
+    require(landingView(one, views::session, false, drums) == views::rack && landingView(one, views::mixer, false, notDrums) == views::pianoRoll, "MIDI opens where it can land, by what it holds");
     asked = 0;
-    require(landingView(one, views::pianoRoll, false, drums).empty() && landingView(one, views::rack, false, notDrums).empty() && asked == 0, "MIDI stays on the piano roll or rack, without reading it");
+    require(landingView(one, views::song, false, drums).empty() && landingView(one, views::pianoRoll, false, drums).empty() && landingView(one, views::rack, false, notDrums).empty() && asked == 0, "MIDI stays on the Song, piano roll or rack, without reading it");
     require(landingView(both, views::mixer, false, drums).empty() && landingView({"C:/notes.txt"}, views::mixer, false, drums).empty(), "several files or another kind stay put");
     std::puts("PASS: files from Explorer reach the piano roll, and open a view that can take them");
 }

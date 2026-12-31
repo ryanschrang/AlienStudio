@@ -38,13 +38,13 @@ What the other documents are for:
 ## Partly built
 
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
-- **Recording notes on the Song timeline** works only on a track with a plug-in instrument, one track at a time. Other armed tracks record audio (`src/ProjectController.cpp`, `startSongTake`).
+- **Recording notes on the Song timeline**: there is no per-track Notes/Audio switch (adding one needs a project format change). An armed track's setup decides (`src/ProjectController.cpp`, `recordsSongNotes`), so an empty synth track with a working audio input records audio. Song takes also hold no controllers or pitch bend, and punch does not limit them.
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.
 - **MIDI 2.0**: no device can be used in a released build. Pull request 1258 (draft, open) adds it. MIDI-CI and per-note controllers are not in it (`MIDI-10`).
 - **More tracks**: the limit is 32. The design for a practical no-limit is in [TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md) and the work has started (`LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
-- **Chords**: the saved Chord MIDI device has no diatonic mode or custom shapes; progressions cannot be saved straight from the chord track; no custom chord banks; the Song timeline takes no MIDI file drops.
+- **Chords**: the saved Chord MIDI device has no diatonic mode or custom shapes; progressions cannot be saved straight from the chord track; no custom chord banks.
 - **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
