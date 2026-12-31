@@ -3,7 +3,7 @@ title: Song note takes on built-in instruments and several tracks; MIDI file dro
 agent: claude
 branch: claude/req-01-song-note-takes
 status: in-progress
-pr:
+pr: https://github.com/ryanschrang/AlienStudio/pull/1288
 cloud-agent:
 files: src/ProjectController.{h,cpp}, src/SongMidiDrop.h, src/TimelineView.h, src/ToneEngine.{h,cpp}, src/MidiRecording.h, src/MainComponent.h, src/ExternalFileDrop.h
 format-bump: none
