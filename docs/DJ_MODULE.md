@@ -113,8 +113,8 @@ effects on the master bus, MIDI learn of plugin parameters, and beat-synced effe
 
 ## Not done yet
 
-Controllers (DJ-06), and the limiter
-(the main bus is clamped at full scale for now).
+Layouts for DJ controllers, and a limiter
+(the main bus is clamped at full scale for now). Keyboard and pad controller mapping is built (below).
 
 ## Where the module is looked for
 

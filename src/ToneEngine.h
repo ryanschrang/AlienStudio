@@ -850,8 +850,8 @@ private:
     // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
     // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
     // uses it; a row without one plays silence for its stretch regions.
-    // PARITY-16: one per flavour (Tones, Beats, Texture), since a row's regions may use different ones.
-    static constexpr std::size_t stretchFlavours = 3;
+    // PARITY-16: one per flavour (Tones, Beats, Texture, Complex), since a row's regions may use different ones.
+    static constexpr std::size_t stretchFlavours = 4;
     std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
     alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed live-warped regions filled
     // Message thread: the windows of the last published song, so an edit goes on with the one a region already has.
@@ -861,7 +861,7 @@ private:
     std::int64_t askedForTick{};   // message thread: where the Song was last asked to go, so where Play starts
     static void holdAt(alien::StreamWindow& window, const OpenWindow& open, alien::StreamWindow::Held which, std::int64_t tick);
     static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
-        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
+        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : mode == alien::timeline::WarpMode::complex ? 3 : 0;
     }
     std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
     void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);
@@ -1002,7 +1002,7 @@ private:
     double linkSeekTick{-1.0};   // PARITY-19: audio thread only; a Link phase correction for this block
     int wasMode{};
     bool synchronizedScenePending{};
-    std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot
+    alien::TrackMask synchronizedSceneTracksQueued;   // a bit per track slot
     std::size_t tracksInUse{}, blockTracks{};   // audio thread: renderBlock (no slot is in use before the first block)
     std::atomic<std::size_t> reservedSlots{};   // control thread: slots whose voices and note state exist (setActiveTracks)
     std::size_t boundSlots{};                   // audio thread: slots adopted (players bound, note state readable)

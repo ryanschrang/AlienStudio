@@ -269,6 +269,58 @@ static void archive() {
     root.deleteRecursively();
 }
 
+// Written by hand from the published schema (Project.xsd), for the things it allows that this app never writes
+// itself: a clip that repeats another's content by reference, clips nested in clips, and notes with their own
+// expression.
+static void schemaShapes() {
+    const auto xml = juce::parseXML(juce::String(R"xml(<Project version="1.0">
+  <Application name="Hand" version="1"/>
+  <Transport><Tempo unit="bpm" value="120" id="tempo"/></Transport>
+  <Structure>
+    <Track contentType="notes" id="keys" name="Keys"><Channel role="regular" id="keysCh"/></Track>
+    <Track contentType="audio" id="vox" name="Vox"><Channel role="regular" id="voxCh"/></Track>
+  </Structure>
+  <Arrangement id="arr">
+    <Lanes timeUnit="beats" id="top">
+      <Lanes track="keys" id="l1"><Clips id="c1">
+        <Clip time="0" duration="4" contentTimeUnit="beats">
+          <Notes id="riff"><Note time="0" duration="1" channel="0" key="60" vel="0.5">
+            <Points><Target expression="pitchBend"/><RealPoint time="0" value="0.5"/></Points>
+          </Note></Notes>
+        </Clip>
+        <Clip time="8" duration="4" contentTimeUnit="beats" reference="riff"/>
+      </Clips></Lanes>
+      <Lanes track="vox" id="l2"><Clips id="c2">
+        <Clip time="0" duration="4">
+          <Clips><Clip time="0" duration="4" contentTimeUnit="seconds" playStart="1.5">
+            <Audio channels="1" sampleRate="48000" duration="10" id="a"><File path="audio/a.wav"/></Audio>
+          </Clip></Clips>
+        </Clip>
+      </Clips></Lanes>
+    </Lanes>
+    <TempoAutomation timeUnit="beats" unit="bpm" id="ta">
+      <Target parameter="tempo"/>
+      <RealPoint time="0" value="120" interpolation="linear"/>
+      <RealPoint time="16" value="90" interpolation="linear"/>
+    </TempoAutomation>
+  </Arrangement>
+  <Scenes/>
+</Project>)xml"));
+    require(xml != nullptr, "the hand-written project parses");
+    dp::Context context;
+    context.media = [](const juce::String&) { return juce::String("a.wav"); };
+    fp::Project p;
+    juce::String error;
+    require(dp::read(*xml, context, p, error), "the hand-written project reads");
+    require(p.tracks.size() == 2 && p.tracks[0].clips.size() == 2, "a clip that repeats another by reference is kept");
+    require(p.tracks[0].clips[1].start == 8 && p.tracks[0].clips[1].notes.size() == 1 && p.tracks[0].clips[1].notes[0].pitch == 60,
+            "and plays the same notes");
+    require(p.tracks[1].clips.size() == 1 && std::abs(p.tracks[1].clips[0].audioOffsetSeconds - 1.5) < 1.0e-9,
+            "audio trimmed in seconds inside a nested clip starts where it was trimmed to");
+    require(mentions(p.notes, "per-note expression"), "per-note expression that is left out is named");
+    require(mentions(p.notes, "tempo ramps"), "a tempo ramp imported as steps is named");
+}
+
 int main() {
     pluginStates();
     archive();
@@ -277,5 +329,6 @@ int main() {
     plugins();
     secondsTimeline();
     refusals();
+    schemaShapes();
     std::cout << "DawProjectTests passed\n";
 }

@@ -609,6 +609,21 @@ public:
 
     const PianoRollPattern& getPattern() const noexcept { return pattern; }
 
+    // REQ-38: the step grid edits these notes. Every editSteps up to endStepEdit is one edit, reported and undone
+    // like a drag in the roll. False, changing nothing, while locked or when `edit` changed nothing.
+    bool editSteps(const std::function<bool(PianoRollPattern&)>& edit) {
+        if (locked) return false;
+        beginEdit();
+        if (!edit(pattern)) return false;
+        selection.clear();
+        activeId = 0;
+        changed();
+        return true;
+    }
+    void endStepEdit() { endEdit(); }
+    std::function<void()> onPatternChanged;             // any change to the notes shown
+    std::function<void(double)> onPlayheadChanged;
+
     // MIDI clip import (BROWSE-01). With this set, the Edit menu offers "Import MIDI clip..." and the Starter
     // Pack's clips; the owner reads the chosen file (MidiClipImport.h) and answers with importNotes, so the
     // editor itself never parses MIDI files.
@@ -1038,6 +1053,7 @@ public:
         const auto before = soundingPitches();
         const double previous = playhead;
         playhead = step;
+        if (onPlayheadChanged) onPlayheadChanged(step);
         // Only the strip the line left and the one it entered change, plus the keyboard when another note sounds.
         const auto a = areas();
         for (const double at : {previous, playhead})
@@ -2199,6 +2215,7 @@ private:
         refreshRows();
         updateSelection();
         if (onChange) onChange();
+        if (onPatternChanged) onPatternChanged();
     }
     void preview(int pitch) {
         if (pitch == auditionPitch) return;

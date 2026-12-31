@@ -5,7 +5,8 @@
 .PARAMETER ModuleFile
   AlienDJ.dll from the Release build. Default: build/dj/Release/AlienDJ.dll.
 .PARAMETER Version
-  Numeric version, four parts (for example 0.1.0.123). Use the same version as the Alien Studio Setup it goes with.
+  Optional check (for example 1.0.123). Default: the version stamped into AlienDJ.dll; a different value is refused.
+  It should match the Alien Studio Setup it goes with.
 .PARAMETER OutputDir
   Where the Setup is written. Default: build/installer.
 
@@ -13,12 +14,11 @@ Needs Inno Setup 6 (ISCC.exe on PATH or in its default install folder): winget i
 #>
 param(
     [string]$ModuleFile = "build/dj/Release/AlienDJ.dll",
-    [string]$Version = "0.1.0.0",
+    [string]$Version = "",
     [string]$OutputDir = "build/installer"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Version must have four numeric parts, got '$Version'." }
 
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {
@@ -31,6 +31,11 @@ if (-not $iscc) { throw "Inno Setup 6 was not found. Install it with: winget ins
 $dll = Join-Path $root $ModuleFile
 if (-not (Test-Path $dll)) { throw "$ModuleFile is missing. Build the AlienDJ target in Release first." }
 $dll = (Resolve-Path $dll).Path
+# The version is the one stamped into the file being packaged, so the Setup cannot say something else.
+$stamped = (Get-Item $dll).VersionInfo.ProductVersion
+if (-not $Version) { $Version = $stamped }
+if ($Version -ne $stamped) { throw "Version '$Version' was asked for, but AlienDJ.dll is stamped '$stamped'. Rebuild it." }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must have three numeric parts, got '$Version'." }
 New-Item -ItemType Directory -Force (Join-Path $root $OutputDir) | Out-Null
 $out = Resolve-Path (Join-Path $root $OutputDir)
 

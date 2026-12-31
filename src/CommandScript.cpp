@@ -300,7 +300,7 @@ juce::var arguments(const Command& command) {
                 }
                 object->setProperty("markers", markers);
                 if (edit->warpMode)
-                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::stretch ? "stretch" : *edit->warpMode == timeline::WarpMode::beats ? "beats" : *edit->warpMode == timeline::WarpMode::texture ? "texture" : "pitchPreserving");
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::stretch ? "stretch" : *edit->warpMode == timeline::WarpMode::beats ? "beats" : *edit->warpMode == timeline::WarpMode::texture ? "texture" : *edit->warpMode == timeline::WarpMode::complex ? "complex" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -1022,6 +1022,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 else if (value.isString() && value.toString() == "stretch") mode = timeline::WarpMode::stretch;
                 else if (value.isString() && value.toString() == "beats") mode = timeline::WarpMode::beats;
                 else if (value.isString() && value.toString() == "texture") mode = timeline::WarpMode::texture;
+                else if (value.isString() && value.toString() == "complex") mode = timeline::WarpMode::complex;
                 else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
                 else { error = commandName + " has an invalid warp mode."; ok = false; }
             }

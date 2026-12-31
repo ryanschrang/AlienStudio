@@ -861,12 +861,12 @@ static void warpFormatChecks() {
     require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
         && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
         "Live Stretch round-trips");
-    for (const auto mode : {alien::timeline::WarpMode::beats, alien::timeline::WarpMode::texture}) {   // PARITY-16
+    for (const auto mode : {alien::timeline::WarpMode::beats, alien::timeline::WarpMode::texture, alien::timeline::WarpMode::complex}) {   // PARITY-16, WARP-04
         auto flavoured = source;
         require(flavoured.timeline.setWarp(flavoured.timeline.regions[0].id, flavoured.timeline.regions[0].warp, mode)
-            && flavoured.timeline.regions[0].liveStretch() && !flavoured.timeline.regions[0].needsWarpCache(), "Beats and Texture are live-read modes with no cache");
+            && flavoured.timeline.regions[0].liveStretch() && !flavoured.timeline.regions[0].needsWarpCache(), "Beats, Texture and Complex are live-read modes with no cache");
         require(alien::parseSessionProject(alien::serializeSessionProject(flavoured), loaded, error)
-            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats and Texture round-trip");
+            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats, Texture and Complex round-trip");
         require(!flavoured.timeline.playbackEquals(stretch.timeline), "the stretch flavour is part of what plays");
     }
     stretch.timeline.regions[0].reversed = true;

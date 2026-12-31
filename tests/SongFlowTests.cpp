@@ -5,6 +5,7 @@
 #include "ViewModes.h"
 #include "StudioTheme.h"
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -65,11 +66,11 @@ static void viewSwitch() {
     alien::views::Id chosen;
     bar.onViewSelected = [&](alien::views::Id view) { chosen = view; };
     const auto buttons = viewButtons(bar);
-    require(buttons.size() == 6, "the top bar has six view buttons");
-    const std::array<std::pair<const char*, alien::views::Id>, 6> expected{{{"Steps", alien::views::steps}, {"Piano Roll", alien::views::pianoRoll},
+    require(buttons.size() == 5, "the top bar has five view buttons");
+    const std::array<std::pair<const char*, alien::views::Id>, 5> expected{{{"Piano Roll", alien::views::pianoRoll},
         {"Session", alien::views::session}, {"Song", alien::views::song}, {"Mixer", alien::views::mixer}, {"Rack", alien::views::rack}}};
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        require(buttons[i]->getButtonText() == expected[i].first, "the buttons read Steps, Piano Roll, Session, Song, Mixer, Rack from left to right");
+        require(buttons[i]->getButtonText() == expected[i].first, "the buttons read Piano Roll, Session, Song, Mixer, Rack from left to right");
         chosen = {};
         clickButton(*buttons[i]);
         require(chosen == expected[i].second, "each button opens its own view, by id");
@@ -80,7 +81,7 @@ static void viewSwitch() {
     for (auto* b : buttons) require(b->getToggleState() == (b->getButtonText() == "Rack"), "and the Rack button for the rack");
     bar.setActiveView({});
     for (auto* b : buttons) require(!b->getToggleState(), "no button is lit while the devices are shown");
-    std::cout << "PASS: six view buttons in order, with the Song after Session\n";
+    std::cout << "PASS: five view buttons in order, with the Song after Session\n";
 }
 
 // ---- tempo range, Tap and nudge (PARITY-24) --------------------------------------------------
@@ -152,8 +153,8 @@ static void moreListContents() {
     require(more->getText() == "Plugins", "and Plugins while the Plugins view is open");
     bar.setActiveView(alien::views::song);
     require(more->getSelectedId() == 0, "opening the Song clears the More... list");
-    bar.setActiveView(alien::views::steps);
-    require(more->getSelectedId() == 0, "and so does opening Steps");
+    bar.setActiveView(alien::views::pianoRoll);
+    require(more->getSelectedId() == 0, "and so does opening the Piano Roll");
     bar.setActiveView(alien::views::drums); bar.setActiveView({});
     require(more->getSelectedId() == 0, "and so does showing the devices");
     std::cout << "PASS: More... holds Drums, Audio lab and Plugins\n";
@@ -196,7 +197,7 @@ static void layout() {
             }
         }
         const auto views = viewButtons(bar);
-        require(views.size() == 6, "six view buttons at every width");
+        require(views.size() == 5, "five view buttons at every width");
         for (auto* b : views) require(b->getWidth() >= 50 && b->getHeight() >= 24, "each one stays big enough to click");
         auto* button = named(bar, "Song mode");
         auto* more = ::moreList(bar);
@@ -266,6 +267,39 @@ static void randomizeScaleEditorChecks() {
     require(alien::samePianoRollPattern(editor.getPattern(), pattern), "one Undo restores the original note");
 }
 
+// REQ-39: Simple hides the clock source and the nudges, and keeps a clock source in use in view.
+static void simpleMode() {
+    for (const int width : {960, 1600}) {
+        TopBar bar;
+        bar.setSize(width, TopBar::height);
+        auto* toggle = named(bar, "Simple mode");
+        juce::ComboBox* sync = nullptr;
+        for (auto* child : bar.getChildren())
+            if (auto* c = dynamic_cast<juce::ComboBox*>(child); c != nullptr && c->getItemText(0).startsWith("Sync")) sync = c;
+        auto* down = named(bar, "Tempo nudge down");
+        auto* up = named(bar, "Tempo nudge up");
+        auto* tap = named(bar, "Tap tempo");
+        require(toggle && sync && down && up && tap, "the switch and the clock controls are present");
+        require(!toggle->getToggleState() && sync->isVisible() && down->isVisible() && up->isVisible(), "a new bar is in Pro mode");
+        std::optional<bool> asked;
+        bar.onSimpleToggled = [&](bool on) { asked = on; };
+        clickButton(*toggle);
+        require(asked && *asked, "the switch asks for Simple mode");
+        bar.setSimple(true);
+        require(toggle->getToggleState() && !sync->isVisible() && !down->isVisible() && !up->isVisible() && tap->isVisible(),
+                "Simple hides the clock source and the nudges");
+        require(tap->getX() == toggle->getRight() + 6, "and leaves no gap");
+        bar.setSyncSource(1);
+        require(sync->isVisible() && !sync->getBounds().intersects(tap->getBounds()), "a clock source in use stays in view");
+        bar.setSyncSource(0);
+        require(!sync->isVisible(), "Internal goes out of view again");
+        bar.setSimple(false);
+        require(sync->isVisible() && down->isVisible() && up->isVisible() && sync->getX() == toggle->getRight() + 6,
+                "Pro shows them all again");
+    }
+    std::cout << "PASS: Simple mode on the top bar\n";
+}
+
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     viewModes();
@@ -274,6 +308,7 @@ int main(int argc,char** argv) {
     songModeSwitch();
     typedTempo();
     tempoControls();
+    simpleMode();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});
     randomizeScaleEditorChecks();

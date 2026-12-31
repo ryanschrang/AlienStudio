@@ -3,7 +3,7 @@
 Status: design proposal. Increment A (the identity and library model) is implemented in
 [ClipLibrary.h](../src/ClipLibrary.h) with ClipLibraryTests (#111). Increment B is split in two:
 B1 (Session cells owned by the library), B2a (linked cells, saved links, make unique), B2b
-(placement clips) and C (Channel Rack patterns in the library) are implemented; increment E remains; D1 explicit rack launch, D2 saved rack bindings and D3 playback
+(placement clips) and C (Channel Rack patterns in the library) are implemented; increment E is recorded in its own section; D1 explicit rack launch, D2 saved rack bindings and D3 playback
 instances are implemented (see below); Windows listening/visual acceptance remains pending.
 Baseline: main `1587c17` (project format 17). Roadmap source: T1-03 in
 [PR #100](https://github.com/ryanschrang/AlienStudio/pull/100), workstream

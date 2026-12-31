@@ -66,6 +66,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
 - The chord assistant's own ideas have passed automated tests but have not been judged by ear. Its online part has not yet been used with a live request to either provider.
 - The parts that session players write have passed automated tests but have not been judged by ear.
+- The chord pads, chord voicings and the newer chord qualities, **Follow the chord track**, backings made from an audio loop, the genre templates and **Live Stretch: Complex** have passed automated tests but have not been judged by ear. The step grid of the Piano Roll has not been tried by hand.
 - Alien Denoise, formant moves in note-pitch editing, the audio-rate LFO, the Walking bass style and its fills, and the Alien Echo's start on its settings have passed automated tests but have not been checked by ear.
 - The backup folder has not been tried with a synced folder, a network share or a USB drive. The Merge window has not been tried on real projects from two computers.
 - Plugin version warnings have not been checked with real plugins. Switching to a second pair of speakers has not been tried on an interface with four outputs.

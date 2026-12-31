@@ -1,4 +1,5 @@
 #pragma once
+#include "TrackMask.h"
 #include <atomic>
 #include <bit>
 #include <cstdint>
@@ -13,7 +14,7 @@ inline constexpr float monitorDimGain = 0.1f; // -20 dB
 
 struct CueOutputControls {
     std::atomic<std::uint64_t> activeChannels{};
-    std::atomic<std::uint64_t> pflTracks{}; // Mixer track slots currently cued for this project.
+    AtomicTrackMask pflTracks; // Mixer track slots currently cued for this project.
     std::atomic<int> target{cueOnMain}; // Zero-based physical channel at the start of a stereo pair.
     // Dim solo: the linear gain of the tracks a solo would silence; 0 silences them. Monitoring only, so it
     // is never saved in a project and an export does not use it.

@@ -92,7 +92,7 @@ public:
     }
     // The View menu's view items, in the order shown. A command id is viewBase plus the place here.
     using ViewItem = commands::ViewItem;
-    static constexpr const std::array<ViewItem, 9>& viewMenu = commands::viewMenu;
+    static constexpr const std::array<ViewItem, 8>& viewMenu = commands::viewMenu;
     // The view a View-menu command shows, or the empty id for any other command.
     static constexpr views::Id viewForCommand(int id) noexcept {
         return id >= viewBase && id < viewBase + static_cast<int>(viewMenu.size()) ? viewMenu[static_cast<std::size_t>(id - viewBase)].view : views::Id{};

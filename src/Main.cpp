@@ -2,6 +2,7 @@
 #include "MainComponent.h"
 #include "PluginCheck.h"
 #include "Branding.h"
+#include "BuildInfo.h"
 #include "AppearancePrefs.h"
 #include "WindowChrome.h"
 
@@ -9,7 +10,7 @@
 class AlienStudioApp : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override { return "Alien Studio"; }
-    const juce::String getApplicationVersion() override { return "0.1.0"; }
+    const juce::String getApplicationVersion() override { return alien::build::version(); }
     void initialise(const juce::String& commandLine) override {
         auto args = juce::StringArray::fromTokens(commandLine, true);
         args.removeEmptyStrings();

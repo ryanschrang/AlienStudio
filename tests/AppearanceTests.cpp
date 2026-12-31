@@ -417,6 +417,15 @@ int main() {
         for (const auto& colour : published->noteColours) require(!colour, "Default colours clears every note colour");
     }
 
+    {   // REQ-39: a new install starts in Pro, and the choice is kept.
+        const auto file = dir.getChildFile("Simple.json");
+        dir.createDirectory();
+        alien::prefs::Appearance appearance;
+        require(!appearance.simple, "a new install starts in Pro mode");
+        appearance.simple = true;
+        require(alien::prefs::saveAppearance(appearance, file) && alien::prefs::loadAppearance(file).simple, "Simple mode is kept");
+    }
+
     {   // Field Station faces: off unless chosen, kept across launches, and never on the High contrast theme.
         const auto file = dir.getChildFile("Faces.json");
         dir.createDirectory();

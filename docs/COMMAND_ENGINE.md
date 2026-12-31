@@ -129,6 +129,9 @@ Exact build/test results belong in the PR; listening remains a manual check.
 
 ## Future commands
 
+This table is historical: several commands listed as needing work (returns, buses, inserting a device, tempo,
+song sections and chords) now exist. `src/CommandEngine.h` is the current list.
+
 | Command | Maps onto today | Needs new work |
 | --- | --- | --- |
 | CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack | Done in this slice | - |
@@ -921,8 +924,8 @@ edit.
 
 ## 16-step sequencer commands
 
-`SetStepOn {step, on}`, `SetStepPitch {step, pitch}` and `SetStepVelocity {step, velocity}` edit the 16-step
-sequencer's row for the live synth. `step` counts from 0 to 15, `pitch` is a MIDI note from 0 to 127 and `velocity` is
+`SetStepOn {step, on}`, `SetStepPitch {step, pitch}` and `SetStepVelocity {step, velocity}` edit the project's
+one-bar step loop for the live synth (Piano Roll > Steps > Step loop). `step` counts from 0 to 15, `pitch` is a MIDI note from 0 to 127 and `velocity` is
 from 1 to 127; anything else is refused. The pads run `SetStepOn` under the Undo names "Turn on step" and "Turn off
 step", and the selected step's Pitch and Velocity sliders run the other two: a drag is one Undo step, and rapid
 keyboard, wheel or typed changes to one step merge.

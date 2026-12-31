@@ -762,6 +762,40 @@ static void trackStereoUtilities() {
     require(approx(outLeft, -0.2f) && approx(outRight, -0.2f), "track polarity reaches the engine master output");
 }
 
+// REQ-39: Simple mode hides the advanced controls of a strip that are at their defaults, and changes nothing else.
+static void simpleModeStrips() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    panel.setSize(1200, 800);
+    auto* strip = panel.trackStrip(0);
+    const auto find = [strip](const char* suffix) -> juce::Component* {
+        for (auto* child : strip->getChildren()) if (child->getName().endsWith(suffix)) return child;
+        return nullptr;
+    };
+    auto* delay = find(" delay");
+    auto* polarity = dynamic_cast<juce::Button*>(find(" invert polarity"));
+    auto* output = find(" output");
+    auto& vca = strip->vcaChoice();
+    require(delay && polarity && output, "the strip has the advanced controls");
+    require(delay->isVisible() && polarity->isVisible() && output->isVisible() && vca.isVisible(), "Pro shows them");
+    const auto serial = controller.changeSerial();
+    panel.setSimple(true);
+    require(!delay->isVisible() && !polarity->isVisible() && !output->isVisible() && !vca.isVisible()
+            && !panel.routingControl().isVisible(), "Simple hides delay, phase, output, VCA and Routing");
+    require(controller.changeSerial() == serial, "switching the mode does not change the project");
+    panel.setSimple(false);
+    polarity->setToggleState(true, juce::dontSendNotification);
+    polarity->onClick();
+    panel.setSimple(true);
+    require(polarity->isVisible() && !delay->isVisible(), "an inverted track keeps its phase button in Simple");
+    panel.rebuild();
+    require(!panel.trackStrip(0)->vcaChoice().isVisible(), "rebuilt strips stay Simple");
+    panel.setSimple(false);
+    require(panel.routingControl().isVisible() && panel.trackStrip(0)->vcaChoice().isVisible(), "Pro brings them back");
+    std::cout << "PASS: Simple mode mixer strips\n";
+}
+
 static void trackStereoPanelAndProject() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController controller(*engine);
@@ -1145,6 +1179,7 @@ int main() {
     trackDelayPanelAndProject();
     trackStereoUtilities();
     trackStereoPanelAndProject();
+    simpleModeStrips();
     sessionCrossfadePersist();
     directOutputMenuAndProject();
     mixerCommandHistory();

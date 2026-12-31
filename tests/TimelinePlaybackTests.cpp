@@ -2170,6 +2170,7 @@ int main() {
     timed("live Stretch", [] { liveStretchChecks(); });
     timed("live Stretch (Beats)", [] { liveStretchChecks(WarpMode::beats); });
     timed("live Stretch (Texture)", [] { liveStretchChecks(WarpMode::texture); });
+    timed("live Stretch (Complex)", [] { liveStretchChecks(WarpMode::complex); });
     timed("live Stretch (streamed)", streamedLiveStretchChecks);
     timed("live Re-Pitch (streamed)", streamedLiveRepitchChecks);
     timed("streamed jumps and loops", [] {

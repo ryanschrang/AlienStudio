@@ -9,10 +9,11 @@
 // Every plugin is scanned and tested in a separate process, so a plugin that crashes or hangs
 // ends up as a line in the report instead of ending the tool.
 #include "PluginCheck.h"
+#include "BuildInfo.h"
 #include <iostream>
 
 namespace {
-constexpr const char* toolVersion = "0.1";
+const char* const toolVersion = alien::build::version();
 
 void say(const juce::String& text) { std::cout << text.toRawUTF8() << std::endl; }
 

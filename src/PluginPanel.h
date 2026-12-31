@@ -4,7 +4,7 @@
 #include "MasteringTargets.h"
 #include "MasteringSettings.h"
 #include "SpectrumView.h"
-#include <charconv>
+#include "EditorNumber.h"
 #include <cmath>
 #include "PluginBrowser.h"
 #include "PluginLibraryView.h"
@@ -915,9 +915,7 @@ private:
             if (result != 1 || !panel || !window) return;
             const auto input = window->getTextEditorContents("lufs").trim().toStdString();
             double lufs{};
-            const auto parsed = std::from_chars(input.data(), input.data() + input.size(), lufs);
-            if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size()
-                || !std::isfinite(lufs) || lufs < -30.0 || lufs > -6.0) {
+            if (!editorNumber::parse(input, lufs) || lufs < -30.0 || lufs > -6.0) {
                 panel->setStatus(locale::tr(locale::Id::plgBadLoudness));
                 return;
             }

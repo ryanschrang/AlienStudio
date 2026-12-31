@@ -170,6 +170,41 @@ int main() {
         check(stretcher.pull(source.left.data(), source.right.data(), source.frames(), std::nan(""), [](double t) { return t; }) == std::array<float, 2>{}, "a NaN tick is silent");
         check(stretcher.pull(nullptr, nullptr, 0, 1.0, [](double t) { return t; }) == std::array<float, 2>{}, "no source is silent");
     }
+    // WARP-04: a voice-like sound (harmonics of 150 Hz under one formant at 750 Hz), transposed up seven semitones.
+    // Tones moves the formant with the pitch, to about 1120 Hz; Complex keeps it where it was.
+    {
+        Source voice; voice.left.resize(static_cast<std::size_t>(4.0 * rate));
+        for (std::size_t n = 0; n < voice.left.size(); ++n) {
+            double sum = 0;
+            for (int h = 1; h <= 20; ++h) { const double hz = 150.0 * h, away = (hz - 750.0) / 200.0; sum += std::exp(-away * away) * std::sin(6.283185307179586 * hz * static_cast<double>(n) / rate + h * h); }
+            voice.left[n] = static_cast<float>(0.2 * sum);
+        }
+        voice.right = voice.left;
+        const double shifted = 150.0 * std::pow(2.0, 7.0 / 12.0);
+        const auto upper = [&](alien::StretchFlavour flavour) {
+            alien::LiveStretcher s; s.prepare(rate, flavour); s.setSemitones(7.0f);
+            const auto out = render(s, voice, 88200, [](double t) { return t; });
+            // The share of the energy above 950 Hz, of what is in the harmonics measured.
+            double low = 0, high = 0;
+            for (int h = 1; h <= 14; ++h) (shifted * h < 950.0 ? low : high) += toneShare(out, 22050, 88200, shifted * h);
+            return high / std::max(1.0e-12, low + high);
+        };
+        const double moved = upper(alien::StretchFlavour::tones), kept = upper(alien::StretchFlavour::complex);
+        std::cout << "formant share above 950 Hz: tones " << moved << ", complex " << kept << '\n';
+        check(moved > 0.6, "without formant keeping the formant moves up with the pitch");
+        check(kept < 0.5 * moved, "Complex keeps the formant of a transposed voice");
+    }
+    // Complex allocates nothing while it plays, and keeps a pure tone's pitch at half speed.
+    {
+        alien::LiveStretcher s; s.prepare(rate, alien::StretchFlavour::complex);
+        const auto source = tone(440.0, 3.0);
+        std::vector<float> out(88200);
+        counting = true; allocations = 0;
+        for (std::size_t n = 0; n < out.size(); ++n) out[n] = s.pull(source.left.data(), source.right.data(), source.frames(), static_cast<double>(n), [](double t) { return t * 0.5; })[0];
+        counting = false;
+        check(allocations == 0, "Complex allocates nothing after prepare");
+        check(toneShare(out, 22050, 88200, 440.0) > 0.8, "Complex keeps the pitch at half speed");
+    }
     std::cout << "LiveStretchTests passed\n";
     return 0;
 }

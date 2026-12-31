@@ -1,4 +1,5 @@
 #pragma once
+#include "TrackMask.h"
 #include "BusRouting.h"
 #include "CallbackDeadline.h"
 #include "CrossoverFilter.h"
@@ -42,8 +43,10 @@ public:
     static constexpr int returnIndex(int r) noexcept { return returnBase + r; }
     // Channel Rack channels played by plugin instruments (T1-09): one slot per channel, reported in faults as
     // "rack" channelBase + channel (outside the mixer's racks).
-    static constexpr int maxRackChannels = 64, channelBase = 1000;
-    static constexpr int padBase = 2000;
+    // Both sit above every mixer rack's address whatever the track limit is (LIVE-04).
+    static constexpr int maxRackChannels = 64, channelBase = (rackCount + 999) / 1000 * 1000;
+    static constexpr int padBase = channelBase + 1000;
+    static_assert(rackCount <= channelBase && maxRackChannels <= 1000);
     static constexpr int padAddress(int track, int pad) noexcept { return padBase + track * drumPadCount + pad; }
     static constexpr bool isPad(int rack) noexcept { return rack >= padBase && rack < padBase + maxSessionTracks * drumPadCount; }
     // T1-04 D9: the most notes one block gives a rack channel's instrument: the rack player's whole list for the
@@ -398,7 +401,7 @@ public:
     bool configureInstrumentOutputs(std::span<const InstrumentAuxRoute> routes) {
         std::size_t installed = 0;
         auxSource.fill({});
-        auxDestinations.fill(0);
+        for (auto& destinations : auxDestinations) destinations.reset();
         for (const auto& route : routes) {
             if (route.source < 0 || route.source >= maxSessionTracks || route.destination < 0
                 || route.destination >= maxSessionTracks || route.source == route.destination || route.bus < 1)
@@ -414,7 +417,7 @@ public:
             if (auxSource[dest].track >= 0 || slotLatency(slot) + effectsLatency(racks[dest]) > maxDelay) continue;
             ++installed;
             auxSource[dest] = {route.source, first, first + channels - 1};
-            auxDestinations[static_cast<std::size_t>(route.source)] |= std::uint64_t{1} << dest;
+            auxDestinations[static_cast<std::size_t>(route.source)].set(dest);
             auxiliary[dest].setSize(2, blockSize);
         }
         for (std::size_t t = 0; t < auxSource.size(); ++t)
@@ -1516,22 +1519,21 @@ private:
         }
         if (completed && outputs==1) std::memcpy(pointers[1],pointers[0],sizeof(float)*static_cast<std::size_t>(samples));
         const auto aux = index == -1 && rack >= 0 && rack < maxSessionTracks
-            ? auxDestinations[static_cast<std::size_t>(rack)] : 0;
+            ? &auxDestinations[static_cast<std::size_t>(rack)] : nullptr;
         bool finite = completed && alien::allFinite(pointers[0], samples) && alien::allFinite(pointers[1], samples);
-        for (auto mask = aux; finite && mask != 0; mask &= mask - 1) {
-            const auto& from = auxSource[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (from.right < outputs)
+        if (aux != nullptr) forEachSet(*aux, [&](std::size_t dest) {
+            const auto& from = auxSource[dest];
+            if (finite && from.right < outputs)
                 finite = alien::allFinite(pointers[from.left], samples) && alien::allFinite(pointers[from.right], samples);
-        }
+        });
         const bool producedGarbage = completed && !finite;
         if (completed && !producedGarbage) {
-            for (auto mask = aux; mask != 0; mask &= mask - 1) {
-                const auto dest = static_cast<std::size_t>(std::countr_zero(mask));
+            if (aux != nullptr) forEachSet(*aux, [&](std::size_t dest) {
                 const auto& from = auxSource[dest];
-                if (dest >= inUse || from.right >= outputs) continue;
+                if (dest >= inUse || from.right >= outputs) return;
                 auxiliary[dest].copyFrom(0, 0, pointers[from.left], samples);
                 auxiliary[dest].copyFrom(1, 0, pointers[from.right], samples);
-            }
+            });
             if (effect && !slot.mix.process(pointers[0], pointers[1], dry[0].data(), dry[1].data(), samples,
                                            slot.processor->getLatencySamples(), slot.wet.get()) && !shortBlock) {
                 shortBlock = true;
@@ -1610,9 +1612,8 @@ private:
         return keys[i];
     }
     struct AuxSource { int track{-1}, left{}, right{}; };
-    static_assert(maxSessionTracks <= 64);
     std::array<AuxSource, maxSessionTracks> auxSource{};
-    std::array<std::uint64_t, maxSessionTracks> auxDestinations{};
+    std::array<TrackMask, maxSessionTracks> auxDestinations{};
     std::array<juce::AudioBuffer<float>, maxSessionTracks> auxiliary;
     std::array<std::array<float,blockSize>,2> dry{};
     std::array<Key,maxSessionTracks> keys{};       // each track before its FX, this block

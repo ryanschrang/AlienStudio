@@ -6,7 +6,7 @@
   The Release output folder: "Alien Studio.exe", AlienPluginWorker.exe and "Starter Pack".
   Default: build/AlienStudio_artefacts/Release.
 .PARAMETER Version
-  Numeric version, four parts (for example 0.1.0.123). Default: 0.1.0.0.
+  Optional check (for example 1.0.123). Default: the version stamped into "Alien Studio.exe"; a different value is refused.
 .PARAMETER OutputDir
   Where the Setup is written. Default: build/installer.
 
@@ -14,12 +14,11 @@ Needs Inno Setup 6 (ISCC.exe on PATH or in its default install folder): winget i
 #>
 param(
     [string]$SourceDir = "build/AlienStudio_artefacts/Release",
-    [string]$Version = "0.1.0.0",
+    [string]$Version = "",
     [string]$OutputDir = "build/installer"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Version must have four numeric parts, got '$Version'." }
 
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {
@@ -33,6 +32,11 @@ $src = Resolve-Path (Join-Path $root $SourceDir)
 foreach ($need in "Alien Studio.exe", "AlienPluginWorker.exe", "Starter Pack") {
     if (-not (Test-Path (Join-Path $src $need))) { throw "$need is missing from $src. Build the AlienStudio target in Release first." }
 }
+# The version is the one stamped into the file being packaged, so the Setup cannot say something else.
+$stamped = (Get-Item (Join-Path $src "Alien Studio.exe")).VersionInfo.ProductVersion
+if (-not $Version) { $Version = $stamped }
+if ($Version -ne $stamped) { throw "Version '$Version' was asked for, but Alien Studio.exe is stamped '$stamped'. Rebuild it." }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must have three numeric parts, got '$Version'." }
 New-Item -ItemType Directory -Force (Join-Path $root $OutputDir) | Out-Null
 $out = Resolve-Path (Join-Path $root $OutputDir)
 
