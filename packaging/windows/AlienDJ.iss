@@ -1,7 +1,7 @@
 ; Inno Setup script for the optional Alien Studio DJ module (DJ-01).
 ;
 ; Build it with tools/build_dj_installer.ps1 (or the "Windows nightly" workflow), which passes:
-;   /DAppVersion=0.1.0.123         numeric version; must match the Alien Studio Setup it is built beside
+;   /DAppVersion=1.0.123           numeric version; must match the Alien Studio Setup it is built beside
 ;   /DModuleFile=<path>            AlienDJ.dll from the Release build (build/dj/Release)
 ;   /DOutputDir=<folder>           where AlienStudio-DJ-Setup-<version>.exe is written
 ;
