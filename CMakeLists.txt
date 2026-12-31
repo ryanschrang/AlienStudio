@@ -10,6 +10,7 @@ add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_M
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 9.0.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+include(tools/patch_juce.cmake)   # WASAPI shared mode: no 64-channel search when a device opens
 # CLAP (MIT, header-only): the C headers the CLAP host and the test CLAP plugin are written against (PARITY-38).
 FetchContent_Declare(Clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(Clap)
@@ -223,6 +224,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_test(NAME JuceWasapiPatch COMMAND ${CMAKE_COMMAND} "-DJUCE_DIR=${juce_SOURCE_DIR}" -DCHECK=ON
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_juce.cmake")
+
     add_executable(DrumSamplerTests tests/DrumSamplerTests.cpp)
     target_include_directories(DrumSamplerTests PRIVATE src)
     add_test(NAME DrumSamplerTests COMMAND DrumSamplerTests)
@@ -1547,8 +1551,8 @@ if(ALIEN_WINDOWS_RELEASE_CI_GROUPS)
     set(release_group_a CommandEngineTests TimelineViewTests ChannelRackViewTests
         ProjectControllerTests SidechainTests RackProjectTests MemoryPeakTests
         TrackCapacityTests SessionViewTests)
-    # These CTest entries run Python scripts and have no same-named build targets.
-    set(release_script_tests BrandingAssets DjInstallerScript)
+    # These CTest entries run scripts and have no same-named build targets.
+    set(release_script_tests BrandingAssets DjInstallerScript JuceWasapiPatch)
     get_property(release_tests DIRECTORY PROPERTY TESTS)
     foreach(test_name IN LISTS release_group_a)
         if(NOT test_name IN_LIST release_tests)
