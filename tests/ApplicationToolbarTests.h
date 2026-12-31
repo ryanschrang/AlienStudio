@@ -37,9 +37,9 @@ static void applicationToolbarChecks() {
     commands.clear();
     state.view=alien::views::song;state.metronome=true;state.songMode=true;
     require(entry(2,Menu::commandForView(alien::views::song)).isTicked&&!entry(2,Menu::commandForView(alien::views::session)).isTicked,"View reflects active Song tab");
-    require(Menu::commandForView(alien::views::song)==Menu::viewBase+5&&Menu::viewForCommand(Menu::viewBase+8)==alien::views::rack
-            &&Menu::viewForCommand(Menu::viewBase+9).empty()&&Menu::viewForCommand(Menu::devices).empty()&&Menu::commandForView("nowhere")==0,
-            "View menu commands map to view ids and back, in the order the menu always had");
+    require(Menu::commandForView(alien::views::song)==Menu::viewBase+4&&Menu::viewForCommand(Menu::viewBase+7)==alien::views::rack
+            &&Menu::viewForCommand(Menu::viewBase+8).empty()&&Menu::viewForCommand(Menu::devices).empty()&&Menu::commandForView("nowhere")==0,
+            "View menu commands map to view ids and back, in menu order");
     require(entry(3,Menu::metronome).isTicked&&entry(3,Menu::songMode).isTicked,"transport toggles reflect live state");
     state.deviceView=true;state.keyboardVisible=false;
     require(!entry(2,Menu::detachView).isEnabled,"Devices page is not a detachable editor tab");
@@ -277,7 +277,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==60&&ids.count(Menu::sessionPlayers)==1,"all application commands and nine views are reachable");
+    require(ids.size()==59&&ids.count(Menu::sessionPlayers)==1,"all application commands and eight views are reachable");
     for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

@@ -596,7 +596,7 @@ private:
     void showState() {
         if (player.step() < 0) soundingRow = -1;
         const bool canHear = chosenTrack.has_value() && host.canPlay();
-        for (int i = 0; i <= online; ++i)
+        for (int i = 0; i < static_cast<int>(boards.size()); ++i)
             boards[static_cast<std::size_t>(i)].view.setState(i == chosenRow ? chosenChord : -1, i != soundingRow || player.step() < 0 ? -1
                                                              : oneChord ? firstChord : player.step() < static_cast<int>(stepCells.size()) ? stepCells[static_cast<std::size_t>(player.step())] : -1,
                                                              i == soundingRow && !oneChord, canHear);

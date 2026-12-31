@@ -267,9 +267,10 @@ enum class FadeEdge { in, out, crossfade };
 // stretch (WARP-04): pitch-preserving like pitchPreserving, but stretched live in the audio callback (LiveStretch.h), so it
 // follows tempo and marker edits at once and never waits for a cache. repitch is the same live read by resampling.
 // PARITY-16: stretch is Live Stretch tuned for tonal material (Tones); beats keeps attacks sharp with short windows; texture
-// smooths them away with long ones. All three are the same live stretcher, so they share every limit below.
-enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture };
-inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture; }
+// smooths them away with long ones. WARP-04: complex is for full mixes, and keeps a transposed voice's formants. All four
+// are the same live stretcher, so they share every limit below.
+enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture, complex };
+inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture || mode == WarpMode::complex; }
 
 struct WarpMarker {
     std::int64_t tick{};

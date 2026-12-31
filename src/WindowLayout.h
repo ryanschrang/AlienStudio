@@ -31,7 +31,7 @@ struct State {
     // Both are keyed by view id (ViewRegistry.h), never by tab position, so adding or moving a view
     // leaves saved layouts readable. A view with no entry in panels is docked.
     std::map<std::string, PanelState, std::less<>> panels;
-    std::string selectedView{views::steps};
+    std::string selectedView{views::pianoRoll};
     bool devices{}, keyboard{};
     bool operator==(const State&) const = default;
 };

@@ -2,7 +2,7 @@
 
 # Alien Studio
 
-**Alien Studio** is an ambitious, free and open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
+**Alien Studio** is an ambitious, open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
 
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
@@ -165,9 +165,13 @@ CMake fetches JUCE during configuration, so internet access is needed on the fir
 
 Testers can install the newest `main` build with the per-user Windows installer on the repository's **nightly** pre-release; see [docs/INSTALLER.md](docs/INSTALLER.md).
 
-## Free and open-source commitment
+## Licence and funding
 
-Our goal is a fully usable, no-subscription DAW with no feature paywalls. The repository includes GPL-3.0; dependency attribution and distribution review (including JUCE), and a contribution policy remain release work.
+The source code in this repository is released under the [GNU General Public License, version 3](LICENSE). Anyone who receives a version under that licence keeps the rights it gives them for that version. Some parts come from other projects and have their own licences; see [the third-party notices](THIRD_PARTY_NOTICES.md).
+
+Developing Alien Studio costs money, and we may offer paid options in the future. These could include official builds with updates and support, sound packs, online services or additional modules. Nothing has been decided yet.
+
+The terms for outside contributions are not settled yet, so please open an issue before you send a pull request. A review of dependency notices and distribution terms (including JUCE) also remains to be done before a stable release.
 
 ## Development principles
 
@@ -294,10 +298,10 @@ physical controller/driver and audible Windows output remain manual checks.
 
 ### Four-bar piano roll
 
-Choose the **Piano roll** tab to edit a separate four-bar synth clip. The original
-**16-step sequencer** remains available. Both share Play / Stop and tempo. The step sequencer uses the Device rack preset;
-Session MIDI clips use their track preset in Mixer. Switching between step mode
-and Session mode resets playback; switching between Piano roll, Session and Mixer
+Choose the **Piano roll** tab to edit a clip. Its **Notes / Steps** switch enters the same clip's notes on a
+sixteen-step grid, one bar at a time. A project that holds a one-bar step loop from the old Steps page offers it
+there as **Step loop**: it plays on its own through the built-in synth, using the Device rack preset, while Session
+MIDI clips use their track preset in Mixer. Switching between the step loop and a clip resets playback; switching between Piano roll, Session and Mixer
 keeps Session playback running. The window resizes to fit
 smaller displays.
 
@@ -601,7 +605,7 @@ Manual test plan (Windows Release artifact from the PR's Windows C++ CI run):
 4. Type in the tempo field and use modified shortcuts; no piano notes should play.
 5. Test mouse press/drag/release, then hold a mouse note and the matching typing
    note: releasing either source must leave the other held until its release.
-6. Check all three presets and the 16-step sequencer still play correctly.
+6. Check all three presets and the Piano Roll's Steps entry still play correctly.
 
 Automated mapping/lifecycle/polyphony tests run with `ctest --test-dir build
 -C Debug --output-on-failure` (or `-C Release`). GUI and audio-device behavior
@@ -636,7 +640,7 @@ and the next A uses the new octave. Type in the tempo field and preset selector:
 no notes should play there. Tab back to a button and play a chord. While holding
 it, Tab or Alt-Tab away; notes/highlights must clear. Release the keys, return and
 play again. Repeat after closing/reopening the app, and check mouse notes,
-presets, transport and the 16-step sequencer.
+presets, transport and step entry.
 
 ### Windows branding
 

@@ -1,8 +1,7 @@
 # AI composition assistant (AI-01, Milestone J): plan
 
-Status: **planned, not scheduled.** Work starts only after Tier 1 is finished and the Command
-Engine (T1-02) covers note, pattern, chord and parameter edits. Nothing in this document is
-implemented.
+Status: **partly built.** The chord assistant, its optional Claude or OpenAI request and key storage exist;
+the general assistant does not. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
 
 ## Goal
 

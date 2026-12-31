@@ -11,7 +11,11 @@
 #include <new>
 #include <string>
 
-#ifndef ALIEN_DJ_VERSION
+// The build's version, when the build provides it (the shipped module does; the test variants do not).
+#if __has_include("AlienVersion.h")
+  #include "AlienVersion.h"
+  #define ALIEN_DJ_VERSION ALIEN_VERSION_STRING
+#else
   #define ALIEN_DJ_VERSION "0.0.0"
 #endif
 #ifndef ALIEN_DJ_TEST_ABI_OFFSET

@@ -2,7 +2,7 @@ id: REQ-36
 title: Drop in an audio loop, get key, chords and parts
 agent: claude
 branch: claude/req-36-loop-to-parts
-status: in-progress
+status: released
 pr: 
 cloud-agent: 
 files: src/LoopParts.h, src/SessionPlayersPanel.h, src/AssistantHost.h, src/CommandEngine.*, src/SongCommands.h, src/TimelineView.h

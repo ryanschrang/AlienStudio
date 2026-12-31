@@ -88,6 +88,7 @@ struct Appearance {
     bool wheelMovesControls{true};   // REQ-14
     bool tabbedPluginEditors{false};   // REQ-15
     bool stationFaces{false};   // stock effects with a Field Station face open with it
+    bool simple{false};   // REQ-39: Simple mode hides advanced controls; the sound and the project do not change
     std::array<std::optional<juce::Colour>, 12> noteColours{};   // C to B; unset keeps the default
 };
 
@@ -216,6 +217,7 @@ inline juce::var toVar(const Appearance& appearance) {
     root->setProperty("wheelMovesControls", appearance.wheelMovesControls);
     root->setProperty("tabbedPluginEditors", appearance.tabbedPluginEditors);
     root->setProperty("stationFaces", appearance.stationFaces);
+    root->setProperty("simple", appearance.simple);
     juce::Array<juce::var> noteColours;   // C to B; an empty string keeps the default
     for (const auto& colour : appearance.noteColours) noteColours.add(colour ? colourToHex(*colour) : juce::String());
     root->setProperty("noteColours", noteColours);
@@ -250,6 +252,7 @@ inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
         appearance.language = locale::languageFromId(parsed["language"].toString());
     if (parsed.hasProperty("tabbedPluginEditors")) appearance.tabbedPluginEditors = static_cast<bool>(parsed["tabbedPluginEditors"]);
     if (parsed.hasProperty("stationFaces")) appearance.stationFaces = static_cast<bool>(parsed["stationFaces"]);
+    if (parsed.hasProperty("simple")) appearance.simple = static_cast<bool>(parsed["simple"]);
     if (parsed.hasProperty("wheelMovesControls")) appearance.wheelMovesControls = static_cast<bool>(parsed["wheelMovesControls"]);
     if (const auto* colours = parsed["noteColours"].getArray())
         for (int i = 0; i < juce::jmin(colours->size(), static_cast<int>(appearance.noteColours.size())); ++i)

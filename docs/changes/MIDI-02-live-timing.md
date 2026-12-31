@@ -1,2 +1,0 @@
-checklist-id: MIDI-02
-checklist: Live timing: a note played or typed is recorded and captured where it arrived inside the audio block, not at the block start, and MIDI output is stamped from the callback time plus the sample offset, so splitting a block into slices does not move it. MidiRecordingTests cover both; not tried with a controller or an external MIDI device, and the Windows MIDI Services app SDK path still passes no arrival time.

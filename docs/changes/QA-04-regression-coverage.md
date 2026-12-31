@@ -1,2 +1,0 @@
-checklist-id: QA-01
-checklist: QA-04: ReferenceProjectRegressionTests also adds drums, a Channel Rack pattern, track, return, bus and master effects, automation, a tempo change and warped audio to the reference projects, and checks Session scene launching, stems, freeze and 44.1 kHz (96 kHz in Release only) against the export and across save and reopen. No plugins, recording, audio device or listening are covered. Known gap it records: a frozen track with Alien Saturator does not match the unfrozen track in its first seconds.
