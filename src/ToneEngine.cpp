@@ -10,6 +10,11 @@ bool ToneEngine::prepareTracks(int tracks) noexcept {
     const auto count = static_cast<std::size_t>(std::clamp(tracks, 1, static_cast<int>(sessionTracks)));
     try {
         for (auto t = reservedSlots.load(std::memory_order_acquire); t < count; ++t) {
+            taps.reserve(static_cast<std::size_t>(alien::trackPreTap(static_cast<int>(t))));
+            taps.reserve(static_cast<std::size_t>(alien::trackPostTap(static_cast<int>(t))));
+        }
+        plugins->reserveTracks(count);
+        for (auto t = reservedSlots.load(std::memory_order_acquire); t < count; ++t) {
             diskStreams.reserve(t * 2); diskStreams.reserve(t * 2 + 1);
             diskStreams.reserve(sessionTracks * 2 + t * 2); diskStreams.reserve(sessionTracks * 2 + t * 2 + 1);
             pianoRollNotes.reserve(t); pianoRollLaunches.reserve(t); rolls.reserve(t);
@@ -30,6 +35,9 @@ bool ToneEngine::setActiveTracks(int tracks) {
 }
 
 ToneEngine::ToneEngine() {
+    plugins->reserveNoTracks();
+    taps.reserve(alien::resamplingTap);
+    for (int bus = 0; bus < alien::maxBuses; ++bus) taps.reserve(static_cast<std::size_t>(alien::busTapBase + bus));
     setActiveTracks(activeTracks.load());   // stream voices for the default project's tracks
     for (auto& pitch : stepPitches) pitch.store(57, std::memory_order_relaxed);
     for (auto& velocity : stepVelocities) velocity.store(102, std::memory_order_relaxed);
@@ -1608,7 +1616,7 @@ void ToneEngine::addTrackInputs(int samples, int offset) noexcept {
 // what it held the last time it was used.
 void ToneEngine::prepareTaps(int samples) noexcept {
     tapWanted.fill(false);
-    const auto want = [this](int input) { if (const int tap = alien::internalTapOf(input); tap >= 0) tapWanted[static_cast<std::size_t>(tap)] = true; };
+    const auto want = [this](int input) { if (const int tap = alien::internalTapOf(input); tap >= 0 && taps.reserved(static_cast<std::size_t>(tap))) tapWanted[static_cast<std::size_t>(tap)] = true; };
     for (std::size_t t = 0; t < blockTracks; ++t)
         if (tracks[t].armed.load(std::memory_order_relaxed) && !plugins->racks[t].frozen) want(tracks[t].input.load(std::memory_order_relaxed));
     if (loopTake != nullptr) want(loopTake->input);
@@ -1620,14 +1628,14 @@ void ToneEngine::prepareTaps(int samples) noexcept {
         const auto index = static_cast<std::size_t>(tap);
         if (!tapWanted[index]) { tapWasWanted[index] = false; continue; }
         if (!tapWasWanted[index]) {
-            std::fill_n(&tapRings[index * 2 * tapRing], 2 * tapRing, 0.0f);
+            for (auto& side : taps[index].ring) side.fill(0.0f);
             tapWasWanted[index] = true;
         }
         for (int side = 0; side < 2; ++side) {
-            const float* ring = &tapRings[(index * 2 + static_cast<std::size_t>(side)) * tapRing];
-            float* view = &tapViews[(index * 2 + static_cast<std::size_t>(side)) * tapViewLength];
+            const auto& ring = taps[index].ring[static_cast<std::size_t>(side)];
+            auto& view = taps[index].view[static_cast<std::size_t>(side)];
             for (int i = 0; i < count; ++i)
-                view[i] = ring[static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i) + tapRing - tapDelay) & (tapRing - 1))];
+                view[static_cast<std::size_t>(i)] = ring[static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i) + tapRing - tapDelay) & (tapRing - 1))];
         }
     }
 }
