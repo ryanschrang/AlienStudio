@@ -2,7 +2,7 @@
 
 # Alien Studio
 
-**Alien Studio** is an ambitious, free and open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
+**Alien Studio** is an ambitious, open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
 
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
@@ -165,9 +165,13 @@ CMake fetches JUCE during configuration, so internet access is needed on the fir
 
 Testers can install the newest `main` build with the per-user Windows installer on the repository's **nightly** pre-release; see [docs/INSTALLER.md](docs/INSTALLER.md).
 
-## Free and open-source commitment
+## Licence and funding
 
-Alien Studio Community Edition is free software under GPLv3 and will remain so. Features already released in it will not be moved behind a paywall. An optional paid edition will add new services and modules and fund development. The repository includes GPL-3.0; dependency attribution and distribution review (including JUCE), and a contribution policy remain release work.
+The source code in this repository is released under the [GNU General Public License, version 3](LICENSE). Anyone who receives a version under that licence keeps the rights it gives them for that version. Some parts come from other projects and have their own licences; see [the third-party notices](THIRD_PARTY_NOTICES.md).
+
+Developing Alien Studio costs money, and we may offer paid options in the future. These could include official builds with updates and support, sound packs, online services or additional modules. Nothing has been decided yet.
+
+The terms for outside contributions are not settled yet, so please open an issue before you send a pull request. A review of dependency notices and distribution terms (including JUCE) also remains to be done before a stable release.
 
 ## Development principles
 

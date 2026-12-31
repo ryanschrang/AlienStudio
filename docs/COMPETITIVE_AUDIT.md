@@ -76,7 +76,7 @@ These are implemented in code, not just described in the docs.
 
 Differentiators worth protecting in any roadmap: the shared clip model across
 Create, Perform and Arrange; the command engine; the musical-intelligence
-features; the real-time-safe engine; the sampler/synth; and the free,
+features; the real-time-safe engine; the sampler/synth; and the
 open-source positioning. Most competitors have none of the first three.
 
 ## Gap analysis
@@ -126,7 +126,7 @@ open-source positioning. Most competitors have none of the first three.
 ## Prioritised recommendations
 
 Ranked by competitive impact per unit of effort, weighted towards the
-project's identity: composition-first, free and open source, shared clip model.
+project's identity: composition-first, open source, shared clip model.
 
 ### P0 - close the "a professional cannot switch" gaps
 
