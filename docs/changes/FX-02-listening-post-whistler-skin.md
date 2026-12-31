@@ -1,0 +1,2 @@
+checklist-id: FX-02
+checklist: Listening Post, the Field Station skin for Alien Whistler: its nine knobs on two plates, a pitch trace of a sample phrase worked out with the instrument's own glide, fall, vibrato and envelope, a dial whose needle is the sounding pitch, a note and frequency read-out and an echo screen; no change to the sound, no format change (StockDevicesTests compare the trace and the needle with the instrument; not tried in the running app, not listened to).
