@@ -1897,6 +1897,7 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
 void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
+    followSounding[track].clear();
     restoreMidiClipCc(track);
     if (!keepTail) endTail(track, hard);
     if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
@@ -1912,6 +1913,7 @@ void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail) noexcep
 
 void ToneEngine::releaseTrackSlot(std::size_t track) noexcept {
     rolls[track].unload(PatternSend{this, track});
+    followSounding[track].clear();
     flushMidiFx(track);
     endTail(track, true); audioPlayers[track].stop(); audioClipMode[track] = false; trackLanes[track] = {};
     trackSynths[track].allSoundOff(); drumSamplers[track].stop();
@@ -3017,6 +3019,43 @@ void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool o
     auto& fx = midiFx[track];
     if (!fx.active()) { sendPatternDirect(track, note, velocity, on); return; }
     fx.note(note, velocity, on, [this, track](int n, float v, bool o) noexcept { sendPatternDirect(track, n, v, o); });
+}
+
+int ToneEngine::followedPitch(std::size_t track, int pitch) const noexcept {
+    // Only the Song follows: a Session clip has no place on the chord track.
+    if (song == nullptr || track >= song->follow.size() || song->follow[track] == nullptr || !trackLanes[track].active) return pitch;
+    const auto tick = static_cast<std::int64_t>(timelineTick + 0.5);   // a note on a chord change takes the new chord
+    const auto* written = alien::chord_follow::chordAt(*song->follow[track], tick);
+    const auto* now = song->timeline.chordAt(tick);
+    return written != nullptr && now != nullptr ? alien::chord_follow::followPitch(pitch, *written, *now) : pitch;
+}
+
+int ToneEngine::followPress(std::size_t track, int channel, int written) noexcept {
+    if (song == nullptr || track >= followSounding.size() || song->follow[track] == nullptr || !trackLanes[track].active) return written;
+    return followSounding[track].press(channel, written, followedPitch(track, written));
+}
+
+alien::chord_follow::Sounding::Release ToneEngine::followRelease(std::size_t track, int channel, int written) noexcept {
+    if (track >= followSounding.size()) return {written, true};
+    return followSounding[track].release(channel, written);
+}
+
+void ToneEngine::sendFollowedPattern(std::size_t track, int note, float velocity, bool on) noexcept {
+    if (on) { sendPattern(track, followPress(track, 0, note), velocity, true); return; }
+    const auto release = followRelease(track, 0, note);
+    if (release.last) sendPattern(track, release.pitch, velocity, false);   // two written notes can meet on one pitch
+}
+
+void ToneEngine::sendFollowedGroup(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept {
+    const int channel = note.performance.channel;
+    auto moved = note;
+    if (on) moved.pitch = followPress(track, channel, note.pitch);
+    else {
+        const auto release = followRelease(track, channel, note.pitch);
+        if (!release.last) return;
+        moved.pitch = release.pitch;
+    }
+    sendGroupedPattern(track, moved, velocity, on);
 }
 
 void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept {

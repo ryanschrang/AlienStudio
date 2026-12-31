@@ -157,6 +157,35 @@ static void slicedDrumExportTests() {
     bool silent = true; for (int i = 61; i < 1024; ++i) silent = silent && std::abs(left[i]) < 1e-6 && std::abs(right[i]) < 1e-6;
     check(silent, "export stops at exclusive slice end"); reader.reset(); file.deleteFile();
 }
+// REQ-41: a following part renders as the notes its new chords call for, and as written without the setting.
+static void chordFollowExportTests() {
+    using namespace alien::timeline;
+    auto project=std::make_unique<alien::SessionProjectData>();
+    const auto render=[&](int pitch,bool follow) {
+        auto song=std::make_unique<alien::ArrangementPlayback>();
+        song->timeline.setLengthBars(1);
+        check(song->timeline.placeBars(0,0,0,1) && song->timeline.addChord(0,ticksPerBar,7,alien::ChordType::major)!=0,"a region under a G chord");
+        auto pattern=std::make_shared<alien::PianoRollPattern>();
+        pattern->setLoopSteps(16); check(pattern->add(pitch,0.0,8.0)!=0,"one note");
+        song->clips[0][0].pattern=pattern;
+        if(follow) song->follow[0]=std::make_shared<const std::vector<SongChord>>(std::vector<SongChord>{{1,0,ticksPerBar,0,alien::ChordType::major,{}}});
+        project->timeline=song->timeline;
+        juce::String error; std::atomic<bool> never{false}; alien::DrumSamplePointers noDrums{};
+        const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-follow-export",".wav");
+        check(alien::exportArrangementWav(file,*project,*song,noDrums,never,error,nullptr,{}),"export the part");
+        auto wav=readWav(file); file.deleteFile(); return wav;
+    };
+    const auto differs=[](const Wav& a,const Wav& b) {
+        if(a.frames!=b.frames) return true;
+        for(int i=0;i<a.frames;++i) if(std::abs(a.samples.getSample(0,i)-b.samples.getSample(0,i))>1.0e-4f) return true;
+        return false;
+    };
+    const auto followed=render(60,true);   // C written over C, heard over G
+    check(energyOf(followed,0,followed.frames)>0.01,"the followed note sounds");
+    check(!differs(followed,render(55,false)),"it sounds as the G below");
+    check(differs(followed,render(60,false)),"and not as written");
+}
+
 static void truePeakTests() {
     alien::TruePeak48k meter;
     check(meter.peak() == 0, "silent true peak is zero");
@@ -313,5 +342,6 @@ int main() {
     }
     file.deleteFile();
     rackAndRangeExportTests();
+    chordFollowExportTests();
     std::cout<<"Arrangement playback, persistence and WAV export passed\n";
 }

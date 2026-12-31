@@ -28,7 +28,7 @@ int main() {
     settings.type = ChordType::minor7;
     settings.inversion = 2;
     const auto pitches = chordPitches(settings);
-    require(pitches.count == 4 && pitches.values == std::array<int, 4> { 67, 70, 72, 75 },
+    require(pitches.count == 4 && pitches.values[0] == 67 && pitches.values[1] == 70 && pitches.values[2] == 72 && pitches.values[3] == 75,
             "second inversion raises the two lowest minor seventh tones");
     settings.type = ChordType::suspended4;
     settings.inversion = 0;

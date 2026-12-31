@@ -1,3 +1,5 @@
+![Alien Studio mascot playing a keyboard in a recording studio](assets/branding/midnight-producer.png)
+
 # Alien Studio
 
 **Alien Studio** is an ambitious, free and open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
@@ -5,6 +7,20 @@
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
 > **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+
+## Download Alien Studio
+
+[GitHub Releases](https://github.com/ryanschrang/AlienStudio/releases) · [Nightly builds for testers](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) · [Installation guide](docs/INSTALLER.md)
+
+Open **Assets** on the release and choose the file for your system. Availability varies by release.
+
+| System | File |
+| --- | --- |
+| Windows 11 x64 | `AlienStudio-Setup-*.exe` (the DJ module is optional) |
+| macOS 12+ on Apple Silicon or Intel, experimental | `*-macos-universal.dmg` |
+| Linux x86-64, experimental | `*.deb`, `*.rpm` or `*.AppImage` |
+
+Back up projects before using a nightly. Windows builds are unsigned and macOS nightlies are ad-hoc signed. Your system may block them.
 
 ## User documentation — December 18, 2026
 

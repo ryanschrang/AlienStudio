@@ -180,11 +180,14 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
         ChordStampSettings stamp;
         stamp.root = 60 + chord.root;
         stamp.type = chord.quality;
+        stamp.inversion = std::clamp(chord.shape.inversion, 0, static_cast<int>(chordIntervals(chord.quality).count) - 1);
+        stamp.voicing = chord.shape.voicing;
+        stamp.bass = chord.shape.bass;
         stamp.lengthSteps = PianoRollPattern::fromTicks(static_cast<int>(noteEnd - noteStart));
         const auto offset = PianoRollPattern::fromTicks(static_cast<int>(noteStart - start));
         if (style == HarmonicStyle::bass) {
             // The root, two octaves below the chord voicing, held for the chord.
-            if (pattern.add(36 + chord.root, offset, stamp.lengthSteps) == 0) return "The progression exceeds the clip's note limit.";
+            if (pattern.add(36 + (chord.shape.bass >= 0 ? chord.shape.bass : chord.root), offset, stamp.lengthSteps) == 0) return "The progression exceeds the clip's note limit.";
             continue;
         }
         const bool upDown = style == HarmonicStyle::upDownArpeggio;

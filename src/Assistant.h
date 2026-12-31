@@ -18,7 +18,8 @@ inline constexpr const char* defaultClaudeModel = "claude-opus-5-6";
 inline constexpr int maxProposedChords = 64, maxBarsPerChord = 16, maxPromptLength = 600;
 
 struct Request { juce::String url, headers, body; };
-struct ProposedChord { int bar{}, bars{}, root{}; ChordType quality{ChordType::major}; };   // bar 1 is the start bar
+// bar 1 is the start bar. REQ-43: a passing chord (`passRoot` >= 0) takes the second half of the last bar.
+struct ProposedChord { int bar{}, bars{}, root{}; ChordType quality{ChordType::major}; int passRoot{-1}; ChordType passQuality{ChordType::major}; };
 struct Reply {
     bool ok{};
     juce::String error, explanation;
@@ -246,9 +247,16 @@ inline Plan planChords(const timeline::Timeline& song, std::int64_t startBar, co
     for (const auto& c : chords) {
         const auto first = startBar + c.bar - 1, after = first + c.bars;
         if (after > song.lengthBars) { plan.error = "The chords run past the end of the Song. Lengthen the Song or choose an earlier start."; return plan; }
-        plan.added.push_back({0, song.tickOfBar(first), song.tickOfBar(after), c.root, c.quality});
+        const auto from = song.tickOfBar(first), to = song.tickOfBar(after);
+        const auto last = song.tickOfBar(after - 1), half = last + (to - last) / 2;
+        const bool passing = c.passRoot >= 0 && half - from >= timeline::ticksPerStep && to - half >= timeline::ticksPerStep;
+        plan.added.push_back({0, from, passing ? half : to, c.root, c.quality});
         plan.preview << "bar " << juce::String(first + 1) << ": " << timeline::chordRootName(c.root) << " " << timeline::chordQualityName(c.quality)
                      << " (" << c.bars << (c.bars == 1 ? " bar)\n" : " bars)\n");
+        if (passing) {
+            plan.added.push_back({0, half, to, c.passRoot, c.passQuality});
+            plan.preview << "  then " << timeline::chordRootName(c.passRoot) << " " << timeline::chordQualityName(c.passQuality) << " for half a bar\n";
+        }
     }
     for (const auto& old : song.chords)
         for (const auto& c : plan.added)

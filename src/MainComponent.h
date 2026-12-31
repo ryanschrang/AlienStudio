@@ -1253,6 +1253,7 @@ private:
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
         timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
         timelineView.onShowVideo = [this] { showVideoWindow(); };   // PARITY-43
+        timelineView.onAuditionNote = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };   // REQ-43
         timelineView.onExportVideo = [this] { chooseVideoExport(); };
         timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
             return pianoRoll.addGrooveToPool(name, groove);
@@ -4958,7 +4959,10 @@ private:
     // Help > User manual / What's New: the PDF the build put in Documentation beside the app, in the default
     // PDF viewer; without a local copy (or a viewer), the same file on GitHub in the browser.
     void openHelpDocument(alien::help::Document document) {
-        const auto appFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        auto appFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+       #if JUCE_MAC
+        appFolder = appFolder.getSiblingFile("Resources");
+       #endif
         const auto file = alien::help::installedFile(appFolder, document);
         if (file.existsAsFile() && file.startAsProcess()) return;
         if (alien::help::onlineUrl(document).launchInDefaultBrowser()) return;

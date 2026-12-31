@@ -34,7 +34,10 @@ public:
         juce::File librarySettings = PluginLibrarySettings::defaultFile();
     };
 
-    PluginLibraryCoordinator(PluginPanel& panel, PluginHost& host_, ProjectController& projectController, Files files = {})
+    PluginLibraryCoordinator(PluginPanel& panel, PluginHost& host_, ProjectController& projectController)
+        : PluginLibraryCoordinator(panel, host_, projectController, Files{}) {}
+
+    PluginLibraryCoordinator(PluginPanel& panel, PluginHost& host_, ProjectController& projectController, Files files)
         : pluginPanel(panel), pluginHost(host_), controller(projectController), blocklist(files.blocklist), librarySettings(files.librarySettings) {}
     ~PluginLibraryCoordinator() { shutdown(); masterReference.clear(); }
 

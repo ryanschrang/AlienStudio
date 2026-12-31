@@ -151,11 +151,45 @@ inline std::shared_ptr<song_clip::Pasted> pastedPart(const std::vector<Piece>& p
     return pasted;
 }
 
+// Reads the drum sounds of `style` off the message thread and hands them to `then`: empty when the Starter Pack is not
+// there or the project is busy.
+inline void withKit(ProjectController& controller, const juce::File& starterFolder, Style style, std::function<void(const KitSounds&)> then) {
+    KitSounds kit;
+    kit.pads = kitFor(style);
+    for (const auto& pad : kit.pads) kit.files.push_back(kitFile(starterFolder, pad));
+    if (controller.isBusy() || !std::all_of(kit.files.begin(), kit.files.end(), [](const juce::File& f) { return f.existsAsFile(); })) {
+        then({});
+        return;
+    }
+    const auto files = kit.files;
+    controller.decodeRackSamples(files, [then = std::move(then), kit = std::move(kit)](const std::vector<AudioClipImportResult>& results) mutable {
+        for (const auto& r : results) if (r.clip) kit.clips.push_back(r.clip);
+        then(kit);
+    });
+}
+
+// REQ-36: a pad holds each chord for as long as it lasts, struck again at each bar.
+inline std::vector<Note> padNotes(const timeline::Timeline& song, std::int64_t from, std::int64_t to) {
+    std::vector<Note> notes;
+    ChordPitches before;
+    for (const auto& bar : detail::barsIn(song, from, to))
+        for (const auto& chord : song.chords) {
+            const auto start = std::max({chord.start, bar.start, from}), end = std::min({chord.end, bar.end(), to});
+            if (end <= start) continue;
+            const auto pitches = detail::voicing(chord, before);   // the chord's own voicing, led from the last one
+            before = pitches;
+            for (std::size_t i = 0; i < pitches.count; ++i) notes.push_back({start, end - start, pitches.values[i], 0.5f});
+        }
+    std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
+    return notes;
+}
+
 // REQ-42: a backing track in one Undo step. `commands` (the chord edit) run first, then a drum, a bass and a keys
 // player each get a new track playing from `from` up to `to` over `song`, the Song as it will be after that edit. The
 // bass and keys keep following the chords. Returns why not, or nothing.
 inline juce::String addBacking(ProjectController& controller, std::vector<command::Command> commands, const timeline::Timeline& song,
-                               std::int64_t from, std::int64_t to, const KitSounds& kit, Style style = Style::pop) {
+                               std::int64_t from, std::int64_t to, const KitSounds& kit, Style style = Style::pop,
+                               bool pad = false, const juce::String& label = "Add backing track") {
     const auto& d = controller.document();
     if (controller.isBusy()) return "Wait for the save, import or export to finish first.";
     if (!controller.canEditMidiClips()) return "Stop recording first.";
@@ -175,7 +209,24 @@ inline juce::String addBacking(ProjectController& controller, std::vector<comman
         commands.push_back(command::PasteSongClips{pastedPart(parts, settings, row, from, std::move(kept)), from, 0});
         ++row;
     }
-    const auto result = command::CommandEngine(controller).batch(commands, "Add backing track");
+    if (pad) {   // REQ-36: a pad that follows the chord track (REQ-41)
+        const auto parts = pieces(song, from, to, padNotes(song, from, to));
+        if (parts.empty()) return "There is nothing to play there.";
+        int preset = 0;
+        for (std::size_t i = 0; i < presetNames.size(); ++i)
+            if (std::string_view(presetNames[i]) == "Soft Pad") preset = static_cast<int>(i);
+        commands.push_back(command::CreateTrack{});
+        commands.push_back(command::RenameTrack{row, "Pad"});
+        commands.push_back(command::SetTrackSound{row, preset, false});
+        Settings settings;
+        settings.player = Player::keys;
+        settings.style = style;
+        auto pasted = pastedPart(parts, settings, row, from, std::nullopt);
+        for (auto& [id, clip] : pasted->placements) clip.second = "Pad";
+        commands.push_back(command::PasteSongClips{pasted, from, 0});
+        commands.push_back(command::SetTrackGroove{row, {}, true});
+    }
+    const auto result = command::CommandEngine(controller).batch(commands, label);
     return result.ok ? juce::String() : juce::String(result.error);
 }
 

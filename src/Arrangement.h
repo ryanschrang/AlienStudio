@@ -1,4 +1,5 @@
 #pragma once
+#include "ChordFollow.h"
 #include "StreamWindow.h"
 #include "RetiringMailbox.h"
 #include "SessionAudioClip.h"
@@ -46,6 +47,8 @@ struct ArrangementPlayback {
     std::vector<automation::ChannelPlayback> channelLanes;
     // The macros whose LFO is on (PARITY-34 part 1), with the parameters each moves; played in every view.
     std::vector<automation::MacroLfoPlayback> lfos;
+    // REQ-41: for each track that follows the chord track, the chords its part was written against.
+    std::array<chord_follow::Written, maxSessionTracks> follow{};
     struct WarpedRegion {
         std::uint32_t id{};
         std::shared_ptr<const SessionAudioClip> owner;

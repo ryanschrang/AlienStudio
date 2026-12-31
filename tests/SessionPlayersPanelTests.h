@@ -1,6 +1,7 @@
 #pragma once
 #include "SessionPlayerTests.h"
 #include "SessionPlayersPanel.h"
+#include "LoopParts.h"
 
 // PLAYER-01: a Session Player's part in a real project, and the window that asks for it.
 namespace sessionplayertests {
@@ -244,7 +245,55 @@ static void followingChords() {
     require(commands.execute(command::DeleteSongClips{placed.clips}).ok && change(2).ok, "a chord edit still works once the part is gone");
 }
 
+// REQ-36: an audio loop on the Song gives the project its key and chords, and a backing under it with a pad that
+// follows the chord track, as one Undo step.
+static void loopBacking() {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioLoopParts", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    // Two bars of C major over a low C, then two of A minor over a low A, at 120 BPM.
+    auto source = std::make_shared<SessionAudioClip>();
+    source->sampleRate = 48000; source->channels = 1; source->frames = 8 * 48000;
+    for (std::size_t i = 0; i < source->frames; ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        float v = 0.0f;
+        for (const int note : i < source->frames / 2 ? std::array<int, 4>{48, 60, 64, 67} : std::array<int, 4>{45, 57, 60, 64})
+            v += 0.15f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 440.0 * std::exp2((note - 69) / 12.0) * t));
+        source->left.push_back(v);
+    }
+    source->buildWaveform();
+    std::atomic<bool> cancel{false};
+    juce::String error;
+    const auto wav = root.getChildFile("loop.wav");
+    require(writeClipWav(wav, *source, cancel, error), "write the loop");
+
+    ToneEngine engine;
+    engine.prepare(48000);
+    ProjectController c(engine);
+    c.pushDocumentToEngine();
+    bool imported = false;
+    command::importSampleToSong(c, wav, 0, 0, false, [&] { imported = true; });
+    for (int i = 0; i < 400 && (c.isBusy() || !imported); ++i) pump(10);
+    const auto& d = c.document();
+    require(imported && d.timeline.regions.size() == 1, "the loop is on the Song, and the drop is told so");
+
+    loop_parts::Plan plan;
+    require(loop_parts::plan(d, d.timeline.regions[0].id, plan).isEmpty() && plan.chords == 2, "two chords are read");
+    require(plan.key.has_value(), "and a key");
+    require(plan.song.chords.size() == 2 && d.timeline.chords.empty(), "planning changes nothing");
+    const int tracks = d.trackCount();
+    require(sp::addBacking(c, plan.commands, plan.song, plan.from, plan.to, {}, sp::Style::pop, true, "Make backing from loop").isEmpty(), "the backing goes in");
+    require(d.timeline.chords.size() == 2 && d.timeline.chords[0].root == 0 && d.timeline.chords[1].root == 9, "C, then A minor, on the chord track");
+    require(d.trackCount() == tracks + 4 && d.tracks.back().name == "Pad" && d.tracks.back().settings.followsChords()
+                && d.timeline.regions.size() == 5 && c.undoLabel() == "Make backing from loop", "drums, bass, keys and a pad that follows the chords");
+    loop_parts::Plan refused;
+    require(loop_parts::plan(d, d.timeline.regions.back().id, refused).isNotEmpty(), "a MIDI clip is not a loop");
+    c.undo();
+    require(d.trackCount() == tracks && d.timeline.chords.empty() && d.timeline.regions.size() == 1, "one Undo step");
+    root.deleteRecursively();
+}
+
 static void all() {
+    loopBacking();
     playing(); project(); window(); followingTrack(); followingChords();
     std::cout << "PASS: session players" << std::endl;
 }
