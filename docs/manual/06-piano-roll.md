@@ -35,7 +35,7 @@ Choose a **Snap** value to set the grid resolution for new and moved notes. Adju
 
 ## Note names and note colours
 
-Every note block shows its note name, such as C#4. When a block is too small for that at the current size, Alien Studio uses, in this order: smaller text, the name just to the right of the block, or the note letter without the octave number. If not even the letter fits, point at the block to read its name. The **Steps** note grid names its blocks in the same way.
+Every note block shows its note name, such as C#4. When a block is too small for that at the current size, Alien Studio uses, in this order: smaller text, the name just to the right of the block, or the note letter without the octave number. If not even the letter fits, point at the block to read its name. The step grid (see Section 6.13) names its blocks in the same way.
 
 To tell notes apart by colour, you can give each note name its own colour. All octaves of a note share it: every C is the same colour.
 
@@ -43,7 +43,7 @@ To tell notes apart by colour, you can give each note name its own colour. All o
 2. Under **Note colours**, click a note and pick a colour. The colour is applied when you click outside the colour picker.
 3. To remove all your note colours, click **Default note colours**.
 
-The colours are saved on this computer and used by the Piano Roll, the **Steps** grid and the small note previews in **Song** and the **Rack**. A note with a chosen colour no longer takes the colour of its MIDI channel. When you edit several clips at once, the other clips keep their clip colour.
+The colours are saved on this computer and used by the Piano Roll, the step grid and the small note previews in **Song** and the **Rack**. A note with a chosen colour no longer takes the colour of its MIDI channel. When you edit several clips at once, the other clips keep their clip colour.
 
 ## Note tools
 
@@ -56,6 +56,16 @@ The note tools transform the selected notes. Select the notes or a range, apply 
 - **Melody generators** create new notes. They can follow the project scale and chord tools.
 - **Bass line** writes a bass part from the chords on the Song's chord track. Choose a style: **Quarter notes**, **Root and fifth**, **Eighth notes** or **Walking**, which moves between the root, the fifth and the octave and steps into the next chord. Turn on **Fill before chord changes** to play two eighth notes that lead into each new chord.
 - **Suggest a pattern** lists the generators that fit the clip, each with a short reason. Choose one to open its settings, then apply it. The suggestions are worked out on your computer.
+
+### Adding chords under a melody
+
+**Edit › Add chords under the selected notes** writes a simple accompaniment for a melody.
+
+1. Set the key of the project in the **Scale** menu.
+2. Select the notes of the melody. `Ctrl+A` selects all of them.
+3. Choose **Edit › Add chords under the selected notes**.
+
+Each bar that has melody notes gets one plain chord of the key, placed below the lowest selected note. The melody does not change, and one Undo removes the chords. If a message says that the chords do not fit in this clip, move the melody up an octave and try again. For more choice, use the chord assistant (see Section 9.10).
 
 ## Controller lanes
 
@@ -99,7 +109,17 @@ The **Groove Pool** in the Piano Roll menu holds grooves that you imported or ex
 
 The **Chord stamp** tool adds a complete chord with one click. Set its root and quality, or switch on **Chord from scale** to stamp the triad that the project scale gives the root. In C major, for example, C becomes a major chord, D minor and B diminished. The switch is available when the project has a seven-note scale, and the root must be a note of that scale.
 
-Chord detection, the Song chord track and the chord stamp in the Piano Roll know fifteen chord qualities. Beside the first nine, they include **Major 6**, **Minor 6**, **Diminished 7**, **Half-diminished 7**, **Minor-major 7** and **7sus4**.
+The chord stamp and the chord track of the Song offer 29 chord qualities:
+
+| Group | Qualities |
+| --- | --- |
+| Triads | **Major**, **Minor**, **Diminished**, **Augmented**, **Sus2**, **Sus4** |
+| 6ths and 7ths | **Major 6**, **Minor 6**, **Dominant 7**, **Major 7**, **Minor 7**, **Diminished 7**, **Half-diminished 7**, **Minor-major 7**, **7sus4** |
+| 9ths | **Dominant 9**, **Major 9**, **Minor 9**, **Add 9**, **6/9** |
+| 11ths and 13ths | **Dominant 11**, **Minor 11**, **Dominant 13**, **Major 13** |
+| Altered | **7 flat 9**, **7 sharp 9**, **7 flat 5**, **7 sharp 5**, **Major 7 sharp 11** |
+
+Chord detection recognises the triads, 6ths and 7ths. When you select three or more notes that spell a chord, the status line of the Piano Roll names it.
 
 ## MPE and alternative tunings
 
@@ -138,3 +158,35 @@ The **File** menu imports and exports MIDI data:
 - **Export MIDI pattern...** exports a Channel Rack pattern.
 - **Export MIDI...** exports the Song as a Standard MIDI File (.mid).
 - **Import MusicXML clip...** and **Export MusicXML clip...** exchange a clip with notation software.
+
+## Entering notes in steps
+
+The Piano Roll can show the open clip as a step grid. Use it for short, regular patterns such as bass lines and arpeggios. Click **Steps** at the top of the Piano Roll to show the grid, and **Notes** to return. Both views show the same notes, so you can switch at any time.
+
+![The step grid, with a keyboard at the left and velocity bars below. The buttons above the grid look different in this version.](screenshots/steps.png)
+
+The grid shows one bar as sixteen sixteenth notes. Each column is a step, each row is a note, and the bars below set how hard each note plays. In a longer clip, use **<** and **>** to change bars. Steps after the end of the clip are dimmed and cannot be edited.
+
+| To | Do this |
+| --- | --- |
+| Draw notes | Click or drag across the grid. If a step holds one note, drawing on another row moves it. |
+| Add to a chord | Click another row on a step that already holds two or more notes. Make the first two notes in the **Notes** view. |
+| Erase | Click a note, or right-drag to clear whole steps |
+| Change a note's pitch | `Shift`-drag it up or down |
+| Change velocity | `Alt`-drag a note, or drag across the velocity bars. Right-click a bar to reset it. |
+| Hear a note | Click a key on the left |
+| See other notes | Scroll with the mouse wheel or the scroll bar |
+
+With the keyboard, the arrows move the cursor, `Enter` adds or removes a note, `Delete` clears the step, `Shift` with up or down changes the pitch and Page Up or Page Down moves an octave. Each drag is one Undo step.
+
+When the project has a key, its notes are shaded and **Snap to key** keeps new and moved notes inside it. New notes last one step. To make a note longer, return to the **Notes** view and drag its right edge.
+
+> **Note:** An older project can contain a one-bar step loop for the built-in synth. The buttons **This clip** and **Step loop** then choose which one you edit. The step loop plays on its own, not with any clip.
+
+### Example: a bass line in steps
+
+1. Open an empty clip of a bass track and click **Steps**.
+2. Click steps 1, 4, 7 and 11 on the row of the root note, for example C2.
+3. `Shift`-drag the last note up to the fifth of the key.
+4. Drag across the velocity bars so that step 1 is the loudest.
+5. Play the clip, then click **Notes** to lengthen the notes that should ring.

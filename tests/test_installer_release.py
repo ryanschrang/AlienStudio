@@ -18,17 +18,17 @@ class ReleaseTests(unittest.TestCase):
         mock.write_text("""#!/bin/bash
 echo "$@" >>calls
 if [[ "$*" == *"--json assets"* ]]; then
-    echo AlienStudio-Setup-0.1.0.12.exe
+    echo AlienStudio-Setup-1.0.12.exe
     echo other.txt
 fi
 if [[ "$*" == "release upload"* && -n "$FAIL_UPLOAD" ]]; then exit 1; fi
 """)
         mock.chmod(0o755)
         self.env = dict(PATH=f"{self.root}:/usr/bin:/bin", GH_REPO="owner/repo",
-                        VERSION="0.1.0.13", GITHUB_REF_TYPE="branch", GITHUB_SHA="123")
-        for name in ("Setup-0.1.0.13.exe", "DJ-Setup-0.1.0.13.exe", "0.1.0.13-macos-universal.dmg",
-                     "0.1.0.13-linux-x86_64.deb", "0.1.0.13-linux-x86_64.rpm",
-                     "0.1.0.13-linux-x86_64.AppImage"):
+                        VERSION="1.0.13", GITHUB_REF_TYPE="branch", GITHUB_SHA="123")
+        for name in ("Setup-1.0.13.exe", "DJ-Setup-1.0.13.exe", "1.0.13-macos-universal.dmg",
+                     "1.0.13-linux-x86_64.deb", "1.0.13-linux-x86_64.rpm",
+                     "1.0.13-linux-x86_64.AppImage"):
             (self.root / ("AlienStudio-" + name)).write_text(name)
 
     def publish(self, **env):
@@ -53,10 +53,10 @@ if [[ "$*" == "release upload"* && -n "$FAIL_UPLOAD" ]]; then exit 1; fi
         subprocess.run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=self.root, check=True)
 
     def test_only_matching_tag_creates_draft(self):
-        self.assertNotEqual(self.publish(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v0.2.0"), 0)
+        self.assertNotEqual(self.publish(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v1.0.12"), 0)
         self.assertFalse(self.log.exists())
-        self.assertEqual(self.publish(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v0.1.0"), 0)
-        self.assertIn("release create v0.1.0 --verify-tag --draft", self.log.read_text())
+        self.assertEqual(self.publish(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v1.0.13"), 0)
+        self.assertIn("release create v1.0.13 --verify-tag --draft", self.log.read_text())
 
 
 if __name__ == "__main__":

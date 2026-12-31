@@ -535,7 +535,8 @@ static void hostTests() {
         check(first.contains("failed while opening its editor") && first.contains("access violation"), "an editor that crashes while opening is reported to the user, not fatal");
         check(!runtime->racks[0].effects[0].faulted.get(), "the plugin's audio keeps running");
         check(host.openEditor(0, 0).contains("not opened again") && host.health(0, 0).contains("editor crashed"), "it is not opened again, and the slot says so");
-        check(host.openEditor(0, 7).isEmpty() && host.openEditor(5, 0).isEmpty() && host.openEditor(-1, 0).isEmpty(), "empty slots and out-of-range requests do nothing");
+        check(host.openEditor(0, 7).contains("no plugin in this slot") && host.openEditor(5, 0).contains("no plugin in this slot"), "an empty slot says there is nothing to open");
+        check(host.openEditor(-1, 0).isEmpty(), "an out-of-range request does nothing");
         check(host.diagnosticLog().read().contains("failed while opening its editor"), "editor failures are logged");
         runtime->begin(32, 120, true, 0); fill(*runtime, 0, 0.5f, 32); runtime->effectsAndAlign(32);
         PluginFault f; check(!runtime->faults.pop(f), "no audio fault is recorded for an editor failure");

@@ -790,7 +790,9 @@ public:
         if (found==nullptr) return {};
         auto& entry=*found;
         auto* processor=entry.processor.get();
-        if (!processor) return {};
+        // Say why nothing opens: a silent button looks broken.
+        if (!processor) return entry.name.isNotEmpty() ? slotLabel(entry,track,slot)+" is not loaded, so it has no editor to open."
+                                                       : juce::String("There is no plugin in this slot to open. Choose one in the browser above and add it.");
         const auto label=slotLabel(entry,track,slot);
         if (entry.faulted.get()) return report("warn",label+" has failed and is switched off, so its editor cannot be opened. Remove it, or reload the plugins, to try it again.");
         if (auto* sandboxed=dynamic_cast<SandboxedPlugin*>(processor)) {   // its window belongs to the worker
