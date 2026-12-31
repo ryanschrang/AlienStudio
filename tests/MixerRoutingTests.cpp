@@ -728,6 +728,27 @@ static void directOutputMenuAndProject() {
         "older formats cannot claim to contain hardware output routes");
 }
 
+// LIVE-04: with more tracks than the eager limit, a strip is made when it scrolls into view.
+static void stripsOnDemand() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls,
+                                engine->buses, nullptr, &engine->cueOutput);
+    panel.setSize(900, 500);
+    while (controller.document().canAddTrack()) require(controller.addTrack(), "tracks can be added");
+    const int tracks = controller.document().trackCount();
+    panel.setEagerStripLimit(8);
+    require(panel.trackStripCount() == tracks, "every track still counts");
+    require(panel.madeStripCount() > 0 && panel.madeStripCount() < tracks / 2, "only the strips in view are made");
+    const int before = panel.madeStripCount();
+    auto& viewport = panel.stripViewport();
+    viewport.setViewPosition(viewport.getViewedComponent()->getWidth(), 0);
+    require(panel.madeStripCount() > before, "scrolling makes the strips that came into view");
+    auto* middle = panel.trackStrip(tracks / 2);
+    require(middle != nullptr && middle->getWidth() > 0, "a strip asked for is made and placed");
+    std::cout << "PASS: Mixer strips are made as they scroll into view\n";
+}
+
 static void trackStereoUtilities() {
     alien::TrackMixer mixer;
     mixer.prepare(48000);
@@ -1177,6 +1198,7 @@ int main() {
     splitPanPanelAndProject();
     trackDelay();
     trackDelayPanelAndProject();
+    stripsOnDemand();
     trackStereoUtilities();
     trackStereoPanelAndProject();
     simpleModeStrips();

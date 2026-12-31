@@ -1220,6 +1220,79 @@ public:
     std::function<void(int, bool)> onTrackMixEdited;    // legacy host hook; Session controls now use commands
     std::function<void(int)> onTrackMixCommandExecuted; // mixer command already committed; refresh only
 
+    // LIVE-04: a grid with more cells than this only has buttons for the cells in view.
+    static constexpr int eagerClipCells = 1024;
+    int madeClipCount() const {
+        int made = 0;
+        for (const auto& button : clipButtons) made += button != nullptr ? 1 : 0;
+        return made;
+    }
+
+private:
+    SessionClipButton& makeClipButton(int track, int scene) {
+        const auto& d = controller.document();
+        auto button = std::make_unique<SessionClipButton>();
+        const auto& trackName = d.tracks[static_cast<std::size_t>(track)].name;
+        button->setName("Launch track " + juce::String(track + 1) + " scene " + juce::String(scene + 1));
+        button->setTooltip(trackName + ", " + d.scenes[static_cast<std::size_t>(scene)].name
+                           + ": click to launch, right-click to edit");
+        // Trigger and toggle pads act on the click; gate and repeat pads on the press, and gate lets go on the release.
+        const auto heldMode = [this, track, scene] {
+            const auto mode = controller.document().clipLaunch(track, scene).mode;
+            return mode == LaunchMode::gate || mode == LaunchMode::repeat;
+        };
+        button->onClick = [this, track, scene, heldMode] {
+            if (heldMode()) return;
+            controller.pressClip(track, scene);
+            launched();
+            selectionChanged();
+        };
+        button->onPress = [this, track, scene, heldMode] {
+            if (!heldMode()) return;
+            controller.pressClip(track, scene);
+            launched();
+            selectionChanged();
+        };
+        button->onRelease = [this, track, scene] { controller.releaseClip(track, scene); };
+        button->onRightClick = [this, track, scene] {
+            controller.selectClip(track, scene);
+            selectionChanged();
+            if (onEditClip) onEditClip(track, scene);
+        };
+        gridContent.addAndMakeVisible(*button);
+        auto& slot = clipButtons[static_cast<std::size_t>(scene * d.trackCount() + track)];
+        slot = std::move(button);
+        placeClipButton(track, scene, *slot);
+        return *slot;
+    }
+
+    void placeClipButton(int track, int scene, juce::Button& button) const {
+        button.setBounds(scene * (currentSceneWidth + gap), track * (rowHeight + gap), currentSceneWidth, rowHeight);
+    }
+
+    // Creates the buttons that scrolled into view and drops those that left it, except one being held or focused.
+    void showVisibleClips() {
+        if (!virtualGrid) return;
+        const auto& d = controller.document();
+        const int tracks = d.trackCount(), scenes = d.sceneCount();
+        if (static_cast<int>(clipButtons.size()) != tracks * scenes) return;   // a rebuild is on its way
+        const auto view = viewport.getViewArea();
+        const int firstTrack = view.getY() / (rowHeight + gap) - 1, lastTrack = view.getBottom() / (rowHeight + gap) + 1;
+        const int firstScene = view.getX() / (currentSceneWidth + gap) - 1, lastScene = view.getRight() / (currentSceneWidth + gap) + 1;
+        bool made = false;
+        for (int scene = 0; scene < scenes; ++scene)
+            for (int track = 0; track < tracks; ++track) {
+                auto& slot = clipButtons[static_cast<std::size_t>(scene * tracks + track)];
+                if (track >= firstTrack && track <= lastTrack && scene >= firstScene && scene <= lastScene) {
+                    if (slot == nullptr) { makeClipButton(track, scene); made = true; }
+                } else if (slot != nullptr && !slot->isDown() && !slot->hasKeyboardFocus(true)) {
+                    slot.reset();
+                }
+            }
+        if (made) refreshClips();
+    }
+
+public:
     // Rebuild the clip and scene buttons after the grid's shape changes.
     void rebuildGrid() {
         const auto& d = controller.document();
@@ -1236,39 +1309,13 @@ public:
             sceneButton->onRightClick = [this, scene] { showSceneMenu(scene); };
             sceneStrip.addAndMakeVisible(*sceneButton);
             sceneButtons.push_back(std::move(sceneButton));
-            for (int track = 0; track < d.trackCount(); ++track) {
-                auto button = std::make_unique<SessionClipButton>();
-                const auto& trackName = d.tracks[static_cast<std::size_t>(track)].name;
-                button->setName("Launch track " + juce::String(track + 1) + " scene " + juce::String(scene + 1));
-                button->setTooltip(trackName + ", " + d.scenes[static_cast<std::size_t>(scene)].name
-                                   + ": click to launch, right-click to edit");
-                // Trigger and toggle pads act on the click; gate and repeat pads on the press, and gate lets go on the release.
-                const auto heldMode = [this, track, scene] {
-                    const auto mode = controller.document().clipLaunch(track, scene).mode;
-                    return mode == LaunchMode::gate || mode == LaunchMode::repeat;
-                };
-                button->onClick = [this, track, scene, heldMode] {
-                    if (heldMode()) return;
-                    controller.pressClip(track, scene);
-                    launched();
-                    selectionChanged();
-                };
-                button->onPress = [this, track, scene, heldMode] {
-                    if (!heldMode()) return;
-                    controller.pressClip(track, scene);
-                    launched();
-                    selectionChanged();
-                };
-                button->onRelease = [this, track, scene] { controller.releaseClip(track, scene); };
-                button->onRightClick = [this, track, scene] {
-                    controller.selectClip(track, scene);
-                    selectionChanged();
-                    if (onEditClip) onEditClip(track, scene);
-                };
-                gridContent.addAndMakeVisible(*button);
-                clipButtons.push_back(std::move(button));
-            }
         }
+        const int cells = d.trackCount() * d.sceneCount();
+        clipButtons.resize(static_cast<std::size_t>(cells));
+        virtualGrid = cells > eagerClipCells;
+        if (!virtualGrid)
+            for (int scene = 0; scene < d.sceneCount(); ++scene)
+                for (int track = 0; track < d.trackCount(); ++track) makeClipButton(track, scene);
         addTrackButton.setEnabled(d.canAddTrack());
         addSceneButton.setEnabled(d.canAddScene());
         resized();
@@ -1433,7 +1480,12 @@ public:
 
     // Where things are, for tests and for the owner.
     SessionTrackStrip& tracks() { return trackStrip; }
-    SessionClipButton* clipSlot(int track, int scene) const { return clipButton(track, scene); }
+    SessionClipButton* clipSlot(int track, int scene) {
+        const auto& d = controller.document();
+        if (virtualGrid && d.isValidCell(track, scene) && clipButton(track, scene) == nullptr
+            && static_cast<int>(clipButtons.size()) == d.trackCount() * d.sceneCount()) { makeClipButton(track, scene); refreshClips(); }
+        return clipButton(track, scene);
+    }
     ContextGlyphButton* sceneLauncher(int scene) const {
         return scene >= 0 && scene < static_cast<int>(sceneButtons.size()) ? sceneButtons[static_cast<std::size_t>(scene)].get() : nullptr;
     }
@@ -1514,11 +1566,10 @@ public:
         trackStrip.setBounds(trackColumn.getX(), viewport.getY(), headerWidth, juce::jmax(0, visibleHeight));
 
         gridContent.setSize(contentWidth, contentHeight);
+        currentSceneWidth = sceneWidth;
         for (int scene = 0; scene < d.sceneCount(); ++scene)
             for (int track = 0; track < d.trackCount(); ++track)
-                if (auto* b = clipButton(track, scene))
-                    b->setBounds(scene * (sceneWidth + gap), track * (rowHeight + gap), sceneWidth, rowHeight);
-        currentSceneWidth = sceneWidth;
+                if (auto* b = clipButton(track, scene)) placeClipButton(track, scene, *b);
         syncScroll();
 
         r.removeFromTop(14);
@@ -1659,6 +1710,7 @@ private:
     static juce::String dot() { return juce::String(juce::CharPointer_UTF8("  \xc2\xb7  ")); }
 
     void syncScroll() {
+        showVisibleClips();
         trackStrip.setOffsetY(viewport.getViewPositionY());
         const int offsetX = viewport.getViewPositionX();
         for (std::size_t scene = 0; scene < sceneButtons.size(); ++scene)
@@ -2425,6 +2477,7 @@ private:
     juce::Component gridContent, sceneStrip;
     std::vector<std::unique_ptr<ContextGlyphButton>> sceneButtons;
     std::vector<std::unique_ptr<SessionClipButton>> clipButtons; // [scene * tracks + track]
+    bool virtualGrid{};
     ui::GlyphButton editSelectedClip, importAudio, removeAudio, clearClip, relinkAudio, linkClip;
     RaisedGlyphButton stopClip;
     AudioClipWaveform audioWaveform;
