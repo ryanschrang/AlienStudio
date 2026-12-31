@@ -19,6 +19,38 @@ struct AudioWaveformPeak {
     float leftMin{}, leftMax{}, rightMin{}, rightMax{};
 };
 
+// P0-04: the filter a clip is played through when its rate is not the output's: a Kaiser-windowed sinc, tabulated once at
+// start-up (never on the audio thread). Its cut-off follows the lower of the two rates, so nothing folds back.
+struct RateConversionFilter {
+    static constexpr int zeros = 24, steps = 512;            // zero crossings a side, table points between two of them
+    static constexpr double passband = 0.95;                 // of the lower Nyquist
+    static constexpr double lowestCutoff = 0.25;             // beyond 4:1 the filter stops narrowing (bounds the cost)
+    static constexpr int history = 128;                      // source frames kept before the read position
+    static_assert(zeros / (lowestCutoff * passband) < history - 1);
+    std::array<float, zeros * steps + 2> table{};
+    RateConversionFilter() noexcept {
+        const auto bessel = [](double x) {
+            double sum = 1.0, term = 1.0;
+            for (int k = 1; k < 32; ++k) { term *= x * x / (4.0 * k * k); sum += term; }
+            return sum;
+        };
+        constexpr double beta = 8.0, pi = 3.14159265358979323846;
+        for (int i = 0; i <= zeros * steps; ++i) {
+            const double x = static_cast<double>(i) / steps, r = x / zeros;
+            const double sinc = i == 0 ? 1.0 : std::sin(pi * x) / (pi * x);
+            table[static_cast<std::size_t>(i)] = static_cast<float>(sinc * bessel(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / bessel(beta));
+        }
+    }
+    // `x` is the distance in zero crossings, 0 or more.
+    float at(double x) const noexcept {
+        const double position = x * steps;
+        if (position >= zeros * steps) return 0.0f;
+        const auto index = static_cast<std::size_t>(position);
+        return table[index] + (table[index + 1] - table[index]) * static_cast<float>(position - static_cast<double>(index));
+    }
+};
+inline const RateConversionFilter rateConversionFilter;
+
 struct SessionAudioClip;
 // One key range of a key-mapped sample (T2-01): notes `low` to `high` play `clip`, at its own pitch on `root`.
 struct SampleKeyZone {
@@ -176,7 +208,10 @@ public:
         pendingStart = std::isfinite(startFrame) && startFrame > 0.0 ? startFrame : 0.0;
         if (clip && clip->streamed()) {
             if (!pendingVoice) { pendingClip = nullptr; return false; }
-            pendingGeneration = pendingVoice->request(clip->streamSource.get(), static_cast<std::int64_t>(pendingStart));
+            // The rate filter also reads a little before the first frame played.
+            auto from = static_cast<std::int64_t>(pendingStart);
+            if (from < static_cast<std::int64_t>(clip->frames)) from = std::max<std::int64_t>(0, from - RateConversionFilter::history);
+            pendingGeneration = pendingVoice->request(clip->streamSource.get(), from);
         }
         pending = true;
         return true;
@@ -252,8 +287,11 @@ public:
         const auto second = std::min(first + 1, static_cast<std::int64_t>(activeClip->frames - 1));
         const float fraction = static_cast<float>(cursor - static_cast<double>(first));
         float left{}, right{};
+        const double advance = activeClip->sampleRate / outputSampleRate;
+        const bool convert = advance != 1.0;   // the same rate plays as it always has, bit for bit
         if (activeClip->streamed()) {
-            if (!activeVoice || !activeVoice->sample(activeGeneration, first, second, fraction, left, right)) {
+            if (!activeVoice || !(convert ? streamedConverted(advance, left, right)
+                    : activeVoice->sample(activeGeneration, first, second, fraction, left, right))) {
                 // A stream that could not be read is a failure, counted once (T1-04 D12); one that is not
                 // buffered yet is an underrun, counted per silent sample.
                 if (activeVoice && activeVoice->failed(activeGeneration)) {
@@ -263,7 +301,9 @@ public:
                 }
                 return {};
             }
-            activeVoice->releaseBefore(activeGeneration, first);
+            if (!convert) activeVoice->releaseBefore(activeGeneration, first);
+        } else if (convert) {
+            decodedConverted(advance, left, right);
         } else {
             left = interpolate(activeClip->sampleAt(0, static_cast<std::size_t>(first)),
                 activeClip->sampleAt(0, static_cast<std::size_t>(second)), fraction);
@@ -278,7 +318,6 @@ public:
             gain *= static_cast<float>(releaseLeft) / static_cast<float>(releaseTotal);
             finished = --releaseLeft <= 0;
         }
-        const double advance = activeClip->sampleRate / outputSampleRate;
         cursor += reversed ? -advance : advance;
         if (!finished && looped) {
             if (!reversed && cursor >= static_cast<double>(activeClip->frames)) cursor = loopFrame;
@@ -341,6 +380,48 @@ private:
         fadeInTotal = fadeInDone = releaseTotal = releaseLeft = 0;
     }
     static float interpolate(float a, float b, float amount) noexcept { return a + (b - a) * amount; }
+    // The source frames the filter covers around the cursor, and each one's weight.
+    struct Span {
+        std::int64_t low{}, high{};
+        double cursor{}, cutoff{};
+        float weight(std::int64_t frame) const noexcept {
+            return rateConversionFilter.at(std::abs(static_cast<double>(frame) - cursor) * cutoff);
+        }
+    };
+    Span span(double advance) const noexcept {
+        const double cutoff = std::clamp(1.0 / advance, RateConversionFilter::lowestCutoff, 1.0) * RateConversionFilter::passband;
+        const double half = RateConversionFilter::zeros / cutoff;
+        return {static_cast<std::int64_t>(std::ceil(cursor - half)), static_cast<std::int64_t>(std::floor(cursor + half)), cursor, cutoff};
+    }
+    // Frames outside the clip are silence; past the end of a loop they are the loop's start.
+    void decodedConverted(double advance, float& left, float& right) const noexcept {
+        const auto taps = span(advance);
+        const auto frames = static_cast<std::int64_t>(activeClip->frames);
+        const auto loopStart = std::min(static_cast<std::int64_t>(loopFrame), frames - 1);
+        float l{}, r{}, total{};
+        for (auto n = taps.low; n <= taps.high; ++n) {
+            const float weight = taps.weight(n);
+            total += weight;
+            auto index = n;
+            if (looped && index >= frames) index = loopStart + (index - frames) % (frames - loopStart);
+            if (index < 0 || index >= frames) continue;
+            l += weight * activeClip->sampleAt(0, static_cast<std::size_t>(index));
+            r += weight * activeClip->sampleAt(1, static_cast<std::size_t>(index));   // a mono clip's left
+        }
+        left = l / total; right = r / total;
+    }
+    bool streamedConverted(double advance, float& left, float& right) noexcept {
+        const auto taps = span(advance);
+        float total{};
+        for (auto n = taps.low; n <= taps.high; ++n) total += taps.weight(n);
+        float l{}, r{};
+        if (!activeVoice->read(activeGeneration, std::max<std::int64_t>(0, taps.low),
+                std::min(taps.high, static_cast<std::int64_t>(activeClip->frames) - 1),
+                [&](std::int64_t n, float a, float b) { const float weight = taps.weight(n); l += weight * a; r += weight * b; }))
+            return false;
+        left = l / total; right = r / total;
+        return true;
+    }
     void fail() noexcept {
         failure.store(true, std::memory_order_relaxed);
         failures.store(failures.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);   // one writer: the audio thread

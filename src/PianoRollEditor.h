@@ -16,6 +16,8 @@
 #include "PianoRollChordStamp.h"
 #include "SongChord.h"
 #include "MusicalContext.h"
+#include "ChordName.h"
+#include "PianoRollHarmonize.h"
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollSeedMelody.h"
@@ -307,6 +309,7 @@ public:
         for (const auto& item : std::initializer_list<std::pair<const char*, int>> {
                  {"Major 6", 10}, {"Minor 6", 11}, {"Diminished 7", 12}, {"Half-diminished 7", 13},
                  {"Minor-major 7", 14}, {"7sus4", 15} }) chordType.addItem(item.first, item.second);
+        for (int q = 15; q < timeline::chordQualityCount; ++q) chordType.addItem(timeline::chordQualityName(static_cast<ChordType>(q)), q + 1);   // REQ-43
         chordType.setSelectedId(1, juce::dontSendNotification);
         chordType.onChange = [this] { updateChordInversionRange(); refreshChordPreview(); };
         addChildComponent(useSongChord);
@@ -554,7 +557,7 @@ public:
     }
     // INTEL-01: the Song chords a Song clip plays under, as stretches of its loop (steps) with the chord's pitch classes,
     // from the shared musical context. None for a Session clip, or a Song clip where the chord track is empty.
-    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; ChordType quality{ChordType::major}; bool operator==(const ChordSpan&) const = default; };
+    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; ChordType quality{ChordType::major}; ChordShape shape{}; bool operator==(const ChordSpan&) const = default; };
     std::vector<ChordSpan> songChordSpans() const {
         std::vector<ChordSpan> spans;
         if (!songChordAtCursor) return spans;
@@ -564,8 +567,8 @@ public:
             if (!chord) continue;
             const auto classes = music::chordClasses(chord->root, chord->quality);
             if (!spans.empty() && spans.back().end == step && spans.back().classes == classes && spans.back().root == chord->root
-                && spans.back().quality == chord->quality) ++spans.back().end;
-            else spans.push_back({step, step + 1, classes, chord->root, chord->quality});
+                && spans.back().quality == chord->quality && spans.back().shape == chord->shape) ++spans.back().end;
+            else spans.push_back({step, step + 1, classes, chord->root, chord->quality, chord->shape});
         }
         return spans;
     }
@@ -605,6 +608,21 @@ public:
     }
 
     const PianoRollPattern& getPattern() const noexcept { return pattern; }
+
+    // REQ-38: the step grid edits these notes. Every editSteps up to endStepEdit is one edit, reported and undone
+    // like a drag in the roll. False, changing nothing, while locked or when `edit` changed nothing.
+    bool editSteps(const std::function<bool(PianoRollPattern&)>& edit) {
+        if (locked) return false;
+        beginEdit();
+        if (!edit(pattern)) return false;
+        selection.clear();
+        activeId = 0;
+        changed();
+        return true;
+    }
+    void endStepEdit() { endEdit(); }
+    std::function<void()> onPatternChanged;             // any change to the notes shown
+    std::function<void(double)> onPlayheadChanged;
 
     // MIDI clip import (BROWSE-01). With this set, the Edit menu offers "Import MIDI clip..." and the Starter
     // Pack's clips; the owner reads the chosen file (MidiClipImport.h) and answers with importNotes, so the
@@ -801,6 +819,20 @@ public:
                     : "No changes: the selected pitches are unchanged.";
             updateSelection();
         }
+    }
+    // REQ-45: Edit menu; chords in the project key under the selected melody. One history entry.
+    void harmonizeSelectedNotes() {
+        if (locked || selection.count == 0) return;
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = harmonizeSelection(pattern, selection, projectMusicalScale);
+        if (result.changed()) {
+            selection = result.selection;
+            changed();
+        }
+        endEdit();
+        statusMessage = tr(result.changed() ? TextId::rollHarmonized : TextId::rollHarmonizeNothing);
+        if (!result.changed()) updateSelection();
     }
     // MIDI-08 part 2: Edit menu; the selected notes drop their recorded MPE expression. One history entry.
     bool canClearExpression() const noexcept { return selection.count != 0 && anyExpression(pattern, selection); }
@@ -1021,6 +1053,7 @@ public:
         const auto before = soundingPitches();
         const double previous = playhead;
         playhead = step;
+        if (onPlayheadChanged) onPlayheadChanged(step);
         // Only the strip the line left and the one it entered change, plus the keyboard when another note sounds.
         const auto a = areas();
         for (const double at : {previous, playhead})
@@ -1391,6 +1424,13 @@ public:
             + (pitchView == PitchView::used ? juce::String(" (used rows)") : pitchView == PitchView::scale ? " (" + scaleName() + " rows)" : juce::String()) + "  |  "
             + juce::String(static_cast<int>(pattern.notes.size())) + "/" + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + " notes";
         status += "  |  " + juce::String(static_cast<int>(selection.count)) + " selected";
+        if (selection.count >= 3) {   // REQ-46: the chord the selected notes spell, if they spell one.
+            music::ChordNotes chosen;
+            for (const auto& note : pattern.notes)
+                if (selection.contains(note.id)) chosen.add(note.pitch);
+            if (const auto chord = chosen.reading(projectMusicalScale); !chord.empty())
+                status += "  |  " + locale::tr(locale::Id::chordReadoutLabel) + " " + juce::String::fromUTF8(chord.c_str());
+        }
         status += "  |  Edit cursor: step " + juce::String(insertionStep + 1.0, 3);
         if (editingClips > 1) status += "  |  editing " + juce::String(editingClips) + " clips";
         if (pattern.groove.on()) status += "  |  Groove on: notes play shifted, shown as written";
@@ -2175,6 +2215,7 @@ private:
         refreshRows();
         updateSelection();
         if (onChange) onChange();
+        if (onPatternChanged) onPatternChanged();
     }
     void preview(int pitch) {
         if (pitch == auditionPitch) return;
@@ -2396,6 +2437,7 @@ public:
         add(11, tr(TextId::rollTransposeDownAScaleStep) + " (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, tr(TextId::rollSplitSelectedNotesAtCursor), "", selection.count != 0);
+        add(13, tr(TextId::rollHarmonize), "", selection.count != 0 && !locked);
         const bool canEditPerformance = selection.count != 0 && !locked;
         add(slideAction, tr(TextId::rollToggleSlideNotes), "", canEditPerformance);
         juce::PopupMenu channels;
@@ -2506,6 +2548,7 @@ private:
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action == 12) safe->clearSelectedExpression();
+                else if (action == 13) safe->harmonizeSelectedNotes();
                 else if (safe->chooseLane(action)) return;
                 else if (action >= expressionShapeBase && action < expressionShapeBase + expressionShapeCount)
                     safe->applyExpressionShape(static_cast<ExpressionShape>(action - expressionShapeBase));
@@ -3254,7 +3297,7 @@ private:
             std::vector<ClipChord> chords;
             if (songChordAvailable)
                 for (const auto& span : songChordSpans())
-                    chords.push_back({static_cast<double>(span.start), static_cast<double>(span.end - span.start), span.root, span.quality});
+                    chords.push_back({static_cast<double>(span.start), static_cast<double>(span.end - span.start), span.root, span.quality, span.shape});
             const auto result = insertClipChords(pattern, chords, static_cast<int>(parameters[0].getValue()), static_cast<float>(parameters[2].getValue() / 127.0));
             if (result.changed()) { selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel(); }
             else {
@@ -3467,7 +3510,7 @@ private:
     }
     ChordStampSettings currentChordSettings() const {
         return { static_cast<int>(parameters[0].getValue()),
-                 static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1),
+                 static_cast<ChordType>(juce::jlimit(1, timeline::chordQualityCount, chordType.getSelectedId()) - 1),
                  static_cast<int>(seed.getValue()), parameters[1].getValue() / 240.0,
                  static_cast<float>(parameters[2].getValue() / 127.0) };
     }
@@ -3504,7 +3547,7 @@ private:
     }
     void updateChordInversionRange() {
         ChordStampSettings settings;
-        settings.type = static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1);
+        settings.type = static_cast<ChordType>(juce::jlimit(1, timeline::chordQualityCount, chordType.getSelectedId()) - 1);
         if (useSongChord.getToggleState()) {
             const auto chord = currentSongChord();
             if (chord) settings.type = chord->quality;
@@ -3705,7 +3748,7 @@ private:
     std::array<juce::ComboBox, 4> progressionDegrees;
     ChordStampSettings chordSettings;
     ScaleSettings scaleSettings;
-    std::array<int, 4> previewedChordPitches {};
+    std::array<int, 8> previewedChordPitches {};
     std::size_t previewedChordCount {};
     PitchView pitchView { PitchView::all };
     PitchRows rows, dragRows;

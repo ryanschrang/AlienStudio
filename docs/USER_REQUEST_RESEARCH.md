@@ -3,7 +3,7 @@
 Status: research only. No source or build files were changed. The gaps found here are listed as
 `REQ-nn` rows in [ROADMAP.md](ROADMAP.md) and [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md). Items
 already built or already planned keep their existing IDs (mostly from the
-[parity audit](FL_ABLETON_PARITY_AUDIT.md), PR 709) and are not listed twice.
+[parity audit](FL_ABLETON_PARITY_AUDIT.md), PR 709) and are not listed twice. The "Gap" markings are as researched; many have since been built. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
 
 ## How to read the evidence
 

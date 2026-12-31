@@ -1,5 +1,6 @@
 #pragma once
 #include "FlLook.h"
+#include "presets/PresetNames.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
 #include "StudioTheme.h"
@@ -174,7 +175,7 @@ private:
     }
     static juce::String presetText(int preset) {
         const int index = juce::jlimit(0, static_cast<int>(presetNames.size()) - 1, preset);
-        return juce::String(presetNames[static_cast<std::size_t>(index)]).upToFirstOccurrenceOf(" (", false, false);
+        return preset_names::synthName(index).upToFirstOccurrenceOf(" (", false, false);
     }
 
     void toggleMute(int track) {

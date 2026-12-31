@@ -548,7 +548,7 @@ private:
         const auto pump = [](int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
         juce::String detail; Outcome outcome = Outcome::pass;
         {
-            auto* editor = plugin->createEditorIfNeeded();
+            auto* editor = plugin->createEditorAndMakeActive();
             if (editor == nullptr) { stopAudio(); plugin->releaseResources(); return {Outcome::fail, "hasEditor() is true but no editor was created."}; }
             const int w = editor->getWidth(), h = editor->getHeight();
             const bool resizable = editor->isResizable();

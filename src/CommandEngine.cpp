@@ -242,20 +242,25 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) return (c->note.isEmpty() ? "Clear the note on " : "Write a note on ") + markerTitle(c->marker);
         if (const auto* c = std::get_if<SetSongMarkerLock>(&command)) return (c->locked ? "Lock to its time " : "Unlock from its time ") + markerTitle(c->marker);
         const auto range = [](std::int64_t start, std::int64_t end) { return " from tick " + juce::String(start) + " to " + juce::String(end); };
-        const auto chordName = [](int root, ChordType quality) { return juce::String(timeline::chordRootName(root)) + " " + timeline::chordQualityName(quality); };
+        const auto chordName = [](int root, ChordType quality, const ChordShape& shape = {}) {
+            auto name = juce::String(timeline::chordText({0, 0, 0, root, quality, shape}));
+            if (shape.voicing != ChordVoicing::close) name << ", " << juce::String(timeline::chordVoicingName(shape.voicing)).toLowerCase() << " voicing";
+            if (shape.inversion != 0) name << ", inversion " << shape.inversion;
+            return name;
+        };
         const auto sectionTitle = [&](std::uint32_t id) {
             const auto* s = d.timeline.findSection(id);
             return s != nullptr ? "the section \"" + juce::String::fromUTF8(s->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(id));
         };
         const auto chordTitle = [&](std::uint32_t id) {
             const auto* c = d.timeline.findChord(id);
-            return c != nullptr ? "the " + chordName(c->root, c->quality) + " chord at tick " + juce::String(c->start) : "chord " + juce::String(static_cast<juce::int64>(id));
+            return c != nullptr ? "the " + chordName(c->root, c->quality, c->shape) + " chord at tick " + juce::String(c->start) : "chord " + juce::String(static_cast<juce::int64>(id));
         };
         if (const auto* c = std::get_if<AddSongSection>(&command)) return "Add the section \"" + c->name.trim() + "\"" + range(c->start, c->end);
         if (const auto* c = std::get_if<EditSongSection>(&command)) return "Make " + sectionTitle(c->section) + " \"" + c->name.trim() + "\", colour " + juce::String(c->colour) + "," + range(c->start, c->end);
         if (const auto* c = std::get_if<RemoveSongSection>(&command)) return "Delete " + sectionTitle(c->section);
-        if (const auto* c = std::get_if<AddSongChord>(&command)) return "Add " + chordName(c->root, c->quality) + range(c->start, c->end);
-        if (const auto* c = std::get_if<EditSongChord>(&command)) return "Make " + chordTitle(c->chord) + " " + chordName(c->root, c->quality) + range(c->start, c->end);
+        if (const auto* c = std::get_if<AddSongChord>(&command)) return "Add " + chordName(c->root, c->quality, c->shape) + range(c->start, c->end);
+        if (const auto* c = std::get_if<EditSongChord>(&command)) return "Make " + chordTitle(c->chord) + " " + chordName(c->root, c->quality, c->shape) + range(c->start, c->end);
         if (const auto* c = std::get_if<RemoveSongChord>(&command)) return "Delete " + chordTitle(c->chord);
         if (const auto* c = std::get_if<SetSongLength>(&command)) return "Make the song " + juce::String(c->bars) + (c->bars == 1 ? " bar long" : " bars long");
         const auto& loop = std::get<SetSongLoop>(command);
@@ -554,6 +559,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return c->kind == K::create ? "Add a playlist to " + title : c->kind == K::switchTo ? "Switch " + title + " to playlist " + juce::String(c->playlist + 1)
              : c->kind == K::rename ? "Rename a playlist on " + title : "Delete a playlist from " + title;
     }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords)
+        return *c->followChords ? "Make " + detail::trackTitle(d, c->track) + " follow the chord track" : "Stop " + detail::trackTitle(d, c->track) + " following the chord track";
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return c->groove.on() ? "Play every MIDI clip on " + detail::trackTitle(d, c->track) + " with a groove" : "Remove the groove from " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
@@ -783,6 +790,12 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         return {};
     }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) { d.sync = c->settings; return {}; }
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) {
+        auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        if (!*c->followChords) settings.follow.reset();
+        else if (!settings.followsChords()) settings.follow = std::make_shared<const std::vector<timeline::SongChord>>(d.timeline.chords);
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.assignGroove(c->groove);
         return {};
@@ -1037,6 +1050,13 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
     }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return c->settings.valid() ? juce::String{} : juce::String("The sync source is internal, MIDI Clock, Ableton Link, MTC or OSC.");
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        const auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        if (settings.frozen()) return "Unfreeze the track before changing what it follows.";
+        return !*c->followChords || settings.followsChords() || !d.timeline.chords.empty() ? juce::String{}
+            : juce::String("Add chords to the chord track first: the part follows the changes made to them.");
+    }
     if (const auto* c = std::get_if<SetTrackGroove>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return c->groove.valid() ? juce::String{} : juce::String("A track groove needs 16 cells in range and percentages from 0 to 100.");
@@ -1366,6 +1386,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return controller.document().sync == c->settings || controller.applySyncSettings(c->settings);
+    if (const auto* c = std::get_if<SetTrackGroove>(&command); c != nullptr && c->followChords)
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.followsChords() == *c->followChords || controller.setTrackChordFollow(c->track, *c->followChords);
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.sameGroove(c->groove) || controller.setTrackGroove(c->track, c->groove);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);
@@ -1422,6 +1444,7 @@ juce::String label(const Command& command) {
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command))
         return std::holds_alternative<timeline::SongChord>(edit->source)
             ? "Create chord MIDI clip" : "Create section progression MIDI";
+    if (const auto* groove = std::get_if<SetTrackGroove>(&command); groove != nullptr && groove->followChords) return "Follow the chord track";
     return detail::stableLabel(command.index());
 }
 
@@ -1751,8 +1774,8 @@ std::optional<song_edit::Edit> songEdit(const Command& command) {
     if (const auto* c = std::get_if<AddSongSection>(&command)) { e.kind = Kind::addSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
     if (const auto* c = std::get_if<EditSongSection>(&command)) { e.kind = Kind::editSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
     if (const auto* c = std::get_if<RemoveSongSection>(&command)) { e.kind = Kind::removeSection; e.marker = c->section; return e; }
-    if (const auto* c = std::get_if<AddSongChord>(&command)) { e.kind = Kind::addChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
-    if (const auto* c = std::get_if<EditSongChord>(&command)) { e.kind = Kind::editChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
+    if (const auto* c = std::get_if<AddSongChord>(&command)) { e.kind = Kind::addChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; e.shape = c->shape; return e; }
+    if (const auto* c = std::get_if<EditSongChord>(&command)) { e.kind = Kind::editChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; e.shape = c->shape; return e; }
     if (const auto* c = std::get_if<RemoveSongChord>(&command)) { e.kind = Kind::removeChord; e.marker = c->chord; return e; }
     return std::nullopt;
 }
@@ -1882,14 +1905,21 @@ void routeAudioLoopRecording(ProjectController& controller) {
 }
 
 void routeDrumPadEdits(ProjectController& controller) {
-    controller.drumPadCommands = [&controller](const drum_pad::Edit& e, const juce::String& undoLabel) {
-        const Command command = e.kind == drum_pad::Kind::clear ? Command{ClearDrumPad{e.track, e.pad}}
+    const auto commandFor = [](const drum_pad::Edit& e) {
+        return e.kind == drum_pad::Kind::clear ? Command{ClearDrumPad{e.track, e.pad}}
             : e.kind == drum_pad::Kind::range ? Command{SetDrumPadSlice{e.track, e.pad, e.range.start, e.range.end}}
             : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
             : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
             : e.kind == drum_pad::Kind::sound ? Command{soundCommand(e.track, e.pad, e.sound)}
                                              : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
-        return CommandEngine(controller).batch({command}, undoLabel).error;
+    };
+    controller.drumPadCommands = [&controller, commandFor](const drum_pad::Edit& e, const juce::String& undoLabel) {
+        return CommandEngine(controller).batch({commandFor(e)}, undoLabel).error;
+    };
+    controller.drumKitCommands = [&controller, commandFor](const std::vector<drum_pad::Edit>& edits, const juce::String& undoLabel) {
+        std::vector<Command> commands;
+        for (const auto& e : edits) commands.push_back(commandFor(e));
+        return CommandEngine(controller).batch(commands, undoLabel).error;
     };
 }
 
@@ -2043,7 +2073,8 @@ AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int sce
     if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
     if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
     const auto clip = d.clip(track, scene);
-    if (!clip.audio || clip.audio->streamed()) return refuse("Chords to MIDI needs the clip's audio decoded in memory.");
+    if (!clip.audio) return refuse("Chords to MIDI needs the clip's audio.");
+    if (!ClipMono(*clip.audio).ok()) return refuse("This clip's audio file could not be read.");
     for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
         const int s = (scene + n) % d.sceneCount();
         if (!d.cellClip(track, s)) out.scene = s;
@@ -2291,7 +2322,8 @@ ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scen
     if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
     if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
     const auto clip = d.clip(track, scene);
-    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio decoded in memory.");
+    if (!clip.audio || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio.");
+    if (!ClipMono(*clip.audio).ok()) return refuse("This clip's audio file could not be read.");
     if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate < tempodetect::minSeconds)
         return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
     out.tempo = clip_tempo::knownOrEstimate(*clip.audio);   // heard on import when it could be
@@ -2378,10 +2410,12 @@ void importSampleToCell(ProjectController& controller, const juce::File& file, i
     detail::decodeThenImport(controller, std::move(*plan));
 }
 
-void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips) {
-    controller.decodeSongSample(file, track, [&controller, file, track, tick, keepClips](std::shared_ptr<SessionAudioClip> clip) {
+void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips,
+                        std::function<void()> imported) {
+    controller.decodeSongSample(file, track, [&controller, file, track, tick, keepClips, imported = std::move(imported)](std::shared_ptr<SessionAudioClip> clip) {
         const auto result = CommandEngine(controller).execute(ImportSongAudio{{track, tick, file, std::move(clip), keepClips}});
         controller.songSampleImported(file, result.ok && result.changed ? juce::String{} : result.error);
+        if (result.ok && result.changed && imported) imported();
     });
 }
 

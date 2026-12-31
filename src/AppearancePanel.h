@@ -104,6 +104,25 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override { return keyPressed(key, nullptr); }
 
+    // What a row of the shortcut list shows in its key column. UISCALE-14: a chord that a command of another
+    // scope also holds says so, with which command runs where.
+    juce::String shortcutColumnText(int row) const {
+        if (row < 0 || row >= static_cast<int>(keymap.bindings.size())) return {};
+        const auto& binding = keymap.bindings[static_cast<std::size_t>(row)];
+        const auto text = keys::shortcutText(binding);
+        if (text.isEmpty()) return locale::tr(locale::Id::appearanceNone);
+        const auto other = keymap.sharedWith(row);
+        if (other.isEmpty()) return text;
+        return text + "  (" + locale::tr(keys::isSongCommand(other) ? locale::Id::appearanceRowSharedSong
+                                                                    : locale::Id::appearanceRowSharedElsewhere)
+               + keys::actionLabel(other) + ")";
+    }
+    juce::String statusText() const { return status.getText(); }
+    juce::ListBox& shortcutList() noexcept { return list; }
+    juce::Button& resetShortcutsButton() noexcept { return resetKeys; }
+    // Gives the selected row a chord, as pressing it after "Set shortcut" does.
+    void assignToSelectedRow(const juce::KeyPress& key) { capturing = true; keyPressed(key, nullptr); }
+
     ~AppearancePanel() override {
         list.setModel(nullptr);
         endCapture();
@@ -376,7 +395,11 @@ private:
                 + locale::tr(locale::Id::appearanceStatusNowBound)
                 + keys::shortcutText(keymap.bindings[static_cast<std::size_t>(row)]) + "."
                 + (result.displaced.isEmpty() ? juce::String()
-                       : " " + keys::actionLabel(result.displaced) + locale::tr(locale::Id::appearanceStatusLostKey)));
+                       : " " + keys::actionLabel(result.displaced) + locale::tr(locale::Id::appearanceStatusLostKey))
+                + (result.shared.isEmpty() ? juce::String()
+                       : locale::tr(keys::isSongCommand(result.shared) ? locale::Id::appearanceStatusSharedSong
+                                                                       : locale::Id::appearanceStatusSharedElsewhere)
+                             + keys::actionLabel(result.shared) + "."));
         return true;
     }
 
@@ -389,9 +412,8 @@ private:
         g.setColour(ui::colours::text);
         g.setFont(ui::font(13.0f));
         g.drawText(keys::actionLabel(binding.action), area.removeFromLeft(area.getWidth() / 2), juce::Justification::centredLeft, true);
-        const auto text = keys::shortcutText(binding);
         g.setColour(ui::colours::textDim);
-        g.drawText(text.isEmpty() ? locale::tr(locale::Id::appearanceNone) : text, area, juce::Justification::centredLeft, true);
+        g.drawText(shortcutColumnText(row), area, juce::Justification::centredLeft, true);
     }
 
     prefs::Appearance appearance;

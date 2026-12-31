@@ -168,6 +168,11 @@ static void classifyTests() {
     check(std::string(statusLabel(statusFromKey(statusKey(Status::timedOut)))) == "TIMED OUT", "status names survive being saved");
 }
 
+// The scanner version a saved database recorded, so a test can take it out again.
+static juce::String scannerVersionText(const juce::File& saved) {
+    return saved.loadFileAsString().fromFirstOccurrenceOf("scanner=\"", false, false).upToFirstOccurrenceOf("\"", false, false);
+}
+
 // ---- the database ---------------------------------------------------------------------------
 static void databaseTests(const juce::File& tmp) {
     ScanDatabase db; auto bundle = makeBundle(tmp.getChildFile("db"), "Keep");
@@ -245,6 +250,21 @@ static void scanTests(const juce::File& tmp) {
     check(total == 1 && calls["I_cannotstart"] == 1, "unchanged files are not scanned again, whether they were good or bad; only the one never scanned is retried (calls=" + juce::String(total) + ")");
     check(report.skippedUnchanged() == 2 && report.count(Status::crashed) == 2 && known.getNumTypes() == 3, "good files are 'unchanged', failed ones stay failed, the list is intact");
     check(log.read().contains("Use \"Retry failed plugins\""), "the log says how to try a failed file again");
+
+    // What an earlier version of the scanner could not load, this one may. Its failures are not held against the file.
+    {
+        const auto saved = tmp.getChildFile("older-scanner.xml");
+        check(db.save(saved), "the database saves");
+        saved.replaceWithText(saved.loadFileAsString().replace("scanner=\"" + scannerVersionText(saved) + "\"", ""));
+        ScanDatabase older; check(older.load(saved), "...and a database with no scanner version loads");
+        calls.clear(); total = 0;
+        runScan(options, older, known, runner, log, cancel, hooks);
+        check(calls["B_crash"] == 1 && calls["C_hang"] == 1 && calls["D_none"] == 1 && calls["E_lib"] == 1 && calls["H_ntcrash"] == 1 && calls["A_two"] == 0 && calls["G_one"] == 0,
+              "files that failed under an older scanner are scanned once more; good ones are not (calls=" + juce::String(total) + ")");
+        calls.clear(); total = 0;
+        runScan(options, older, known, runner, log, cancel, hooks);
+        check(total == 1, "and only once: the new result is remembered (calls=" + juce::String(total) + ")");
+    }
 
     // Retry failed.
     calls.clear(); total = 0; options.retryFailed = true;

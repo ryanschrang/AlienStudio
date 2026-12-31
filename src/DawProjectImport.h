@@ -233,6 +233,14 @@ struct Reader {
                 if (inSeconds(*automation, "timeUnit", seconds)) at = beatsAt(at);
                 if (at <= 0) out.bpm = bpm; else out.tempoChanges.push_back({at, bpm});
             }
+        if (const auto* automation = arrangement->getChildByName("TempoAutomation")) {
+            const juce::XmlElement* last = nullptr;
+            for (const auto* point : automation->getChildWithTagNameIterator("RealPoint")) {
+                if (last != nullptr && last->getStringAttribute("interpolation") == "linear" && number(*last, "value") != number(*point, "value"))
+                    say("Tempo ramps were imported as tempo steps.");
+                last = point;
+            }
+        }
         std::stable_sort(out.tempoChanges.begin(), out.tempoChanges.end(),
                          [](const foreign::TempoPoint& a, const foreign::TempoPoint& b) { return a.beat < b.beat; });
         if (const auto* automation = arrangement->getChildByName("TimeSignatureAutomation"))
@@ -257,6 +265,7 @@ struct Reader {
         note.pitch = n.getIntAttribute("key", -1);
         note.velocity = static_cast<float>(number(n, "vel", 0.8));
         note.channel = n.hasAttribute("channel") ? n.getIntAttribute("channel") + 1 : 0;
+        if (n.getNumChildElements() > 0) say("Per-note expression (such as MPE slides) was not imported.");
         if (note.channel == 1) note.channel = 0;   // channel 0 is what every ordinary note has
         clip.notes.push_back(note);
     }
@@ -307,7 +316,7 @@ struct Reader {
                 const double at = number(*child, "time") + shift;
                 const double length = number(*child, "duration", to - at);
                 const bool inner = inSeconds(*child, "contentTimeUnit", seconds);
-                const double offset = number(*child, "playStart");
+                const double offset = inner ? number(*child, "playStart") * out.bpm / 60.0 : number(*child, "playStart");   // beats
                 for (const auto* grandchild : child->getChildIterator())
                     content(*grandchild, clip, at - offset, std::max(from, at), std::min(to, at + length), inner, depth + 1);
             }
@@ -324,7 +333,7 @@ struct Reader {
             }
         } else if (tag == "Audio") {
             media(e, clip);
-            clip.audioOffsetSeconds = std::max(0.0, -shift);
+            clip.audioOffsetSeconds = std::max(0.0, -shift) * 60.0 / out.bpm;
         } else if (tag == "Points") {
             if (!seconds) expression(e, clip, shift, from, to);
         } else if (tag == "Video") {
@@ -343,9 +352,10 @@ struct Reader {
 
     // One clip of a track's timeline or a launcher slot.
     bool clip(const juce::XmlElement& e, bool seconds, foreign::Clip& to) {
+        // `reference` names the content this clip repeats: a Notes, Lanes, Warps... element (only those have ids).
         const juce::XmlElement* body = &e;
         std::set<const juce::XmlElement*> visited{body};
-        while (body->getChildElement(0) == nullptr && body->hasAttribute("reference")) {   // an alias of another clip
+        while (body->hasTagName("Clip") && body->getChildElement(0) == nullptr && body->hasAttribute("reference")) {
             const auto found = ids.find(body->getStringAttribute("reference"));
             if (found == ids.end() || !visited.insert(found->second).second) break;
             body = found->second;
@@ -353,18 +363,21 @@ struct Reader {
         to.name = e.getStringAttribute("name", body->getStringAttribute("name"));
         const double time = number(e, "time");
         const double duration = number(e, "duration", number(*body, "duration"));
-        const bool contentSeconds = inSeconds(*body, "contentTimeUnit", seconds);
+        const bool contentSeconds = inSeconds(e, "contentTimeUnit", inSeconds(*body, "contentTimeUnit", seconds));
         const double playStart = number(e, "playStart", number(*body, "playStart"));
         to.start = seconds ? beatsAt(time) : time;
         to.length = seconds ? beatsAt(time + duration) - to.start : duration;
         to.muted = !e.getBoolAttribute("enable", true);
-        const bool loop = body->hasAttribute("loopEnd");
-        const double loopStart = number(*body, "loopStart"), loopEnd = number(*body, "loopEnd");
+        const auto& looped = e.hasAttribute("loopEnd") ? e : *body;
+        const bool loop = looped.hasAttribute("loopEnd");
+        const double loopStart = number(looped, "loopStart"), loopEnd = number(looped, "loopEnd");
 
         const double contentFrom = loop ? std::min(playStart, loopStart) : playStart;
         const double contentTo = loop ? loopEnd : contentSeconds ? 1.0e12 : playStart + to.length;
-        for (const auto* child : body->getChildIterator())
-            content(*child, to, 0.0, contentFrom, contentTo, contentSeconds, 0);
+        if (body->hasTagName("Clip"))
+            for (const auto* child : body->getChildIterator())
+                content(*child, to, 0.0, contentFrom, contentTo, contentSeconds, 0);
+        else content(*body, to, 0.0, contentFrom, contentTo, contentSeconds, 0);
         if (to.isAudio()) {
             if (contentSeconds) to.audioOffsetSeconds += playStart; else to.offset = playStart;
             to.loop = loop;

@@ -1,9 +1,11 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "AudioImportFormats.h"
+#include "DrumKits.h"
 #include "DrumSampler.h"
 #include "DrumSliceWaveform.h"
 #include "SessionCapacity.h"
+#include "UiLocale.h"
 #include <functional>
 
 namespace alien {
@@ -12,7 +14,7 @@ public:
     DrumSamplerPanel() : filter(audio_import::wildcard, "*", "Audio samples"),
         browser(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             juce::File{}, &filter, nullptr) {
-        for (auto* c : std::array<juce::Component*, 20>{&track, &pad, &bankBox, &load, &clear, &audition, &slice, &autoSlice, &waveform, &sound,
+        for (auto* c : std::array<juce::Component*, 21>{&track, &pad, &bankBox, &kit, &load, &clear, &audition, &slice, &autoSlice, &waveform, &sound,
             &route, &status, &browser, &startLabel, &endLabel, &startFrame, &endFrame, &applySlice, &wholeSample, &sourceLength}) addAndMakeVisible(c);
         for (int i = 0; i < 4; ++i) track.addItem("Track " + juce::String(i + 1), i + 1);
         for (int i = 0; i < drumPadCount; ++i) pad.addItem("Pad " + juce::String(i + 1)
@@ -24,6 +26,9 @@ public:
         track.setSelectedId(1); pad.setSelectedId(1);
         track.setName("Drum kit track"); pad.setName("Drum pad to load");
         track.onChange = [this] { refresh(); }; pad.onChange = [this] { showBank((pad.getSelectedId() - 1) / drumBankSize); };
+        kit.setName("Load drum kit");
+        kit.onClick = [this] { if (!editingBusy) showKitMenu(); };
+        applyLanguage();
         load.setButtonText("Load selected file"); clear.setButtonText("Clear pad");
         audition.setButtonText("Play pad");
         sound.setButtonText("Pad sound..."); sound.setName("Drum pad sound");
@@ -75,6 +80,11 @@ public:
         refresh();
     }
     std::function<void(int,int,const juce::File&)> onLoad;
+    std::function<void(int,int)> onLoadKit;   // track, index in drum_kits::kits
+    void applyLanguage() {
+        kit.setButtonText(locale::tr(locale::Id::drumKitButton));
+        kit.setTooltip(locale::tr(locale::Id::drumKitButtonTip));
+    }
     std::function<void(int,int)> onClear, onHit, onRelease, onSlice;
     std::function<void(int)> onRoute;
     std::function<void(int, int, const DrumPadSettings&)> onPadSound;
@@ -205,14 +215,14 @@ public:
     }
     void setLiveInput(int destination) { route.setSelectedId(destination+2,juce::dontSendNotification); }
     void setStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); status.setTooltip(text); }
-    void setBusy(bool busy) { editingBusy = busy; load.setEnabled(!busy); clear.setEnabled(!busy); slice.setEnabled(!busy); updateSliceEnabled(); }
+    void setBusy(bool busy) { editingBusy = busy; kit.setEnabled(!busy); load.setEnabled(!busy); clear.setEnabled(!busy); slice.setEnabled(!busy); updateSliceEnabled(); }
     void resized() override {
         const int w = getWidth();
         track.setBounds(12, 8, 110, 28); pad.setBounds(130, 8, 170, 28);
-        sound.setBounds(278, 40, 100, 26);
+        sound.setBounds(278, 40, 100, 26); kit.setBounds(386, 40, 100, 26);
         load.setBounds(308, 8, 145, 28); clear.setBounds(461, 8, 95, 28);
         audition.setBounds(564, 8, 95, 28); route.setBounds(667, 8, w - 679, 28);
-        slice.setBounds(12, 40, 140, 26); autoSlice.setBounds(160, 40, 110, 26); status.setBounds(386, 40, std::max(0, w - 398), 26);
+        slice.setBounds(12, 40, 140, 26); autoSlice.setBounds(160, 40, 110, 26); status.setBounds(494, 40, std::max(0, w - 506), 26);
         startLabel.setBounds(12, 72, 82, 26); startFrame.setBounds(96, 72, 96, 26);
         endLabel.setBounds(202, 72, 120, 26); endFrame.setBounds(324, 72, 96, 26);
         applySlice.setBounds(432, 72, 110, 26); wholeSample.setBounds(550, 72, 125, 26);
@@ -275,6 +285,14 @@ private:
     static constexpr std::array<float, 5> sustains{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
     static constexpr std::array<float, 5> releases{0.0f, 5.0f, 20.0f, 50.0f, 200.0f};
     static constexpr std::array<float, 8> cutoffs{100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f, 20000.0f};
+    void showKitMenu() {
+        juce::PopupMenu menu;
+        for (std::size_t i = 0; i < drum_kits::kits.size(); ++i) menu.addItem(static_cast<int>(i) + 1, locale::tr(drum_kits::kits[i].name));
+        const int t = std::max(0, track.getSelectedId() - 1);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&kit), [safe = juce::Component::SafePointer<DrumSamplerPanel>(this), t](int id) {
+            if (id > 0 && safe != nullptr && !safe->editingBusy && safe->onLoadKit) safe->onLoadKit(t, id - 1);
+        });
+    }
     void showSoundMenu() {
         const int t = std::max(0, track.getSelectedId() - 1), p = std::max(0, pad.getSelectedId() - 1);
         if (editingBusy) return;
@@ -340,7 +358,7 @@ private:
     }
     int bankPage{};
     juce::ComboBox track, pad, route, bankBox;
-    juce::TextButton load, clear, audition, slice, autoSlice, sound;
+    juce::TextButton load, clear, audition, slice, autoSlice, sound, kit;
     juce::Label status, startLabel, endLabel, sourceLength;
     juce::TextEditor startFrame, endFrame;
     juce::TextButton applySlice, wholeSample;

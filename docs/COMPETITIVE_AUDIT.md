@@ -2,6 +2,11 @@
 
 Status: analysis only. No source or build files were changed for this audit.
 
+**Status as of 2026-12-29:** this is a historical baseline. Only the Status column, the recommendation
+marks and the notes that say 2026-12-29 are current; the summary, strengths table, counts, line
+numbers, implementation sketch and appendix describe the code of 2026-12-06. For what is open now,
+read [REMAINING_WORK.md](REMAINING_WORK.md).
+
 **Status as of 2026-12-20:** the text below is the 2026-12-06 baseline. Each gap row now has a Status column and each recommendation a mark: ✅ done, 🟡 partly done, ⬜ open. Marks cite the PARITY ID or PR and were checked against `main`; hardware and listening checks are still owner-only.
 
 This document records what Alien Studio's source actually implements, where that
@@ -71,7 +76,7 @@ These are implemented in code, not just described in the docs.
 
 Differentiators worth protecting in any roadmap: the shared clip model across
 Create, Perform and Arrange; the command engine; the musical-intelligence
-features; the real-time-safe engine; the sampler/synth; and the free,
+features; the real-time-safe engine; the sampler/synth; and the
 open-source positioning. Most competitors have none of the first three.
 
 ## Gap analysis
@@ -82,8 +87,8 @@ open-source positioning. Most competitors have none of the first three.
 | --- | --- | --- | --- | --- |
 | A1 | No MIDI output or external-instrument tracks. MIDI is input-only. | `src/MidiInputPanel.h:36` enumerates input devices only; no `juce::MidiOutput` anywhere in `src/` | Every mainstream DAW routes MIDI to hardware and virtual ports | ✅ done: MIDI out and external instruments (PARITY-27, #713, #715) |
 | A2 | No synchronisation: no Ableton Link, MIDI clock, MTC/SMPTE or OSC | no `Link`, `MidiClock`, `MTC` or `OSC` symbols in `src/` | Link and MIDI clock are standard; OSC is standard in Reaper, Bitwig, Live via tools | ✅ done: Link, MIDI clock, MTC and OSC clock (PARITY-19, #892) |
-| A3 | Control surfaces limited to one keyboard profile and five scene actions | `src/MidiControllerMappings.h:16-18` (`sceneCount = 4`, plus stop-all); `src/MidiControllerProfile.h:26-28` (MPK mini) | MCU/HUI, Mackie, generic MIDI learn for plugin parameters are expected | 🟡 partial: MCU, HUI, FLkey, Launchpad X and learn done (PARITY-21); Push open |
-| A4 | VST3-only hosting; no CLAP, AU or ARA | `CMakeLists.txt:33`, `:75` define only `JUCE_PLUGINHOST_VST3` | CLAP is now widely supported; ARA is expected for Melodyne-style work | 🟡 partial: AU on Apple (#797), VST3 effect sandbox (#799); CLAP and ARA2 open (PARITY-38) |
+| A3 | Control surfaces limited to one keyboard profile and five scene actions | `src/MidiControllerMappings.h:16-18` (`sceneCount = 4`, plus stop-all); `src/MidiControllerProfile.h:26-28` (MPK mini) | MCU/HUI, Mackie, generic MIDI learn for plugin parameters are expected | 🟡 partial: MCU, HUI, FLkey, Launchpad X, Push 2 and learn done (PARITY-21); Push 1 and 3 not supported |
+| A4 | VST3-only hosting; no CLAP, AU or ARA | `CMakeLists.txt:33`, `:75` define only `JUCE_PLUGINHOST_VST3` | CLAP is now widely supported; ARA is expected for Melodyne-style work | ✅ done in code: AU on Apple (#797), CLAP effects (#956) and instruments, ARA 2 hosting (PARITY-38); commercial CLAP and ARA plug-ins not tried |
 | A5 | Export is fixed at 48 kHz stereo, 24-bit or 32-bit float WAV | `src/WavExport.h:62-68` (writer), `:97` (`exportRate = 48000.0`) | Users expect 44.1/48/88.2/96 kHz, 16/24/32-bit, and format choice | ✅ done: rate, depth, dither, formats, lossy (PARITY-36, #764, #767, #949) |
 | A6 | Import is WAV and MP3 only | `src/AudioClipImport.h:36` | FLAC, AIFF, OGG, CAF and others are routine | ✅ done: FLAC, AIFF, OGG, M4A, REX1 (PARITY-03; compressed REX2 refused) |
 | A7 | Automation is point-edit and read only; two curve shapes | `src/Automation.h:17` (`Curve { linear, hold }`); command set has only "Set automation read" and add/move/remove point | Write, latch and touch modes and curved/bezier automation are standard | ✅ done: write, latch, touch and exponential/bezier curves (`src/Automation.h`) |
@@ -98,8 +103,8 @@ open-source positioning. Most competitors have none of the first three.
 | B4 | No track folders, VCA faders, track versions or playlists | no `VCA`, `playlist` or track-group symbols in `src/` | ✅ done: folders, playlists/versions, VCA (PARITY-11, PARITY-32, #878) |
 | B5 | No cue mixes, talkback or hardware inserts | no matching symbols in `src/` | ✅ done: cue bus, talkback, hardware inserts (PARITY-13, PARITY-27) |
 | B6 | Plugin I/O is stereo-only; extra buses are switched off | `src/PluginHost.h:41-48` (`supportedChannels`, "Extra buses ... are switched off") | 🟡 partial: multi-output instruments (PARITY-20, #758); effects stay mono/stereo (`src/PluginHost.h:78`) |
-| B7 | No plugin sandbox; faults are contained in-process | `src/FaultGuard.h:13-16` ("containment of the common faults, not isolation") | 🟡 partial: VST3 effects out of process (#799); instruments, editors, crash-restore open (PARITY-38) |
-| B8 | Hard caps of 16 tracks and 32 scenes | `CMakeLists.txt:8-9` ("only 16 is supported", "only 32 is supported") | ✅ done: 32 tracks and 64 scenes default, up to 64/256 (PARITY-14, #752) |
+| B7 | No plugin sandbox; faults are contained in-process | `src/FaultGuard.h:13-16` ("containment of the common faults, not isolation") | 🟡 partial: opt-in VST3 sandbox for effects and instruments with editor windows, off by default (PARITY-38) |
+| B8 | Hard caps of 16 tracks and 32 scenes | `CMakeLists.txt:8-9` ("only 16 is supported", "only 32 is supported") | ✅ done: 32 tracks and 128 scenes default, up to 64/256 at build time (PARITY-14, #752, format 162) |
 | B9 | No MIDI file export, batch export or render-in-place | MIDI import exists (`src/MidiClipImport.h`); no MIDI writer in `src/` | ✅ done: MIDI export, render-in-place, batch (PARITY-22, PARITY-07, PARITY-36) |
 | B10 | Audio device is opened as 0 in / 2 out | `src/MainComponent.h:272` (`initialiseWithDefaultDevices(0, 2)`) | ✅ done: audio input no longer fixed at 0 (PARITY-02, #724) |
 
@@ -108,20 +113,20 @@ open-source positioning. Most competitors have none of the first three.
 | # | Gap | Code evidence | Status |
 | --- | --- | --- | --- |
 | C1 | No notation or MusicXML | no `MusicXML` or notation symbols in `src/` | 🟡 partial: MusicXML clip export only; no score view |
-| C2 | No video or timecode sync | no `video` symbols; SMPTE appears only to reject SMPTE-timed MIDI files (`src/MidiClipImport.h:75`) | 🟡 partial: external timecode sync only; no video track (PARITY-43) |
+| C2 | No video or timecode sync | no `video` symbols; SMPTE appears only to reject SMPTE-timed MIDI files (`src/MidiClipImport.h:75`) | 🟡 partial: SMPTE scoring, hit points, a video reference with preview and muxed export (PARITY-43); not run on Windows |
 | C3 | No surround or Atmos | no `surround` or `Atmos` symbols in `src/` | 🟡 partial: discrete channel layouts and surround monitor; Atmos deferred |
-| C4 | No per-note pitch/time editing, spectral repair, audio quantise or drum replacement | not present in the audio tooling headers | 🟡 partial: clip pitch/formant (PARITY-08) and pitch correction; note-level editor open (PARITY-39) |
+| C4 | No per-note pitch/time editing, spectral repair, audio quantise or drum replacement | not present in the audio tooling headers | ✅ done in code: note-level pitch and timing editor, spectral editor (PARITY-39) and audio quantise from transients; drum replacement not found |
 | C5 | No AAF/OMF/DDP interchange | no matching symbols in `src/` | ⬜ open: no AAF/OMF/DDP |
 | C6 | Limited accessibility, localisation, custom keymaps and themes | hard-coded shortcuts and layout, per the source audit | ✅ done: keymaps, themes, scaling, localisation (PARITY-40, #731) |
 | C7 | No user-facing scripting UI (the command engine is internal) | `src/CommandEngine.h` is not exposed as a scripting surface | 🟡 partial: Script Console and MIDI SDK (PARITY-42, #760, #761) |
-| C8 | No AI assistance, collaboration or cloud sync | not present; `docs/AI_ASSISTANT_PLAN.md` is a plan, not code | ⬜ open: cloud collaboration not started; AI assistant is a plan only |
+| C8 | No AI assistance, collaboration or cloud sync | not present; `docs/AI_ASSISTANT_PLAN.md` is a plan, not code | 🟡 partial: chord assistant with an optional online part, off by default, and project compare/merge (PARITY-42); the general assistant (AI-01) and cloud collaboration are not built |
 | C9 | No sample tagging or Splice-style integration | not present in the browser headers | ✅ done: tags, collections, similarity (PARITY-12, #727) |
-| C10 | No MIDI 2.0, poly pressure or program-change handling | no `polyPressure`/`aftertouch`/`UMP`/`MIDI 2` symbols in `src/` | 🟡 partial: poly pressure, program change, UMP in/out done (PARITY-41); SysEx librarian and high-res open |
+| C10 | No MIDI 2.0, poly pressure or program-change handling | no `polyPressure`/`aftertouch`/`UMP`/`MIDI 2` symbols in `src/` | 🟡 partial: poly pressure, program change, UMP in/out and a SysEx librarian (PARITY-41); rest of MIDI 2.0 open (MIDI-10) |
 
 ## Prioritised recommendations
 
 Ranked by competitive impact per unit of effort, weighted towards the
-project's identity: composition-first, free and open source, shared clip model.
+project's identity: composition-first, open source, shared clip model.
 
 ### P0 - close the "a professional cannot switch" gaps
 
@@ -153,12 +158,14 @@ The data model, commands, tests and format plan for these five items are in
 
 ✅ 12. Raise the track and scene caps once capacity work lands.
 🟡 13. Notation/MusicXML and video/timecode.
-🟡 14. Per-note pitch/time editing and audio quantise.
+✅ 14. Per-note pitch/time editing and audio quantise.
 🟡 15. A scripting UI over the existing command engine - a genuine open-source
     differentiator, since the engine already exists.
-⬜ 16. CLAP and ARA support.
+✅ 16. CLAP and ARA support.
 
 ## Quick wins
+
+*2026-12-29: all of these have since been built; the list is kept as written.*
 
 High value for low effort, because the underlying model already exists:
 
@@ -241,6 +248,8 @@ tests that would prove it, without committing to a design.
   expected samples.
 
 ## Documentation drift
+
+*2026-12-29: this section describes 2026-12-06. The project format is now 163.*
 
 The docs lag the code and should be reconciled before this audit is turned into
 a roadmap:

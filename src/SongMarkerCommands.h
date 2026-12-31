@@ -23,6 +23,7 @@ struct Edit {
     bool enabled{};                  // setLoop, lockMarker
     int root{};                      // chords: 0 (C) to 11 (B)
     ChordType quality{};             // chords
+    ChordShape shape{};              // chords: inversion, voicing, slash bass
     int bars{};                      // setLength
 };
 
@@ -31,7 +32,7 @@ inline bool isChord(Kind k) noexcept { return k == Kind::addChord || k == Kind::
 inline timeline::Section sectionOf(const Edit& e) {
     return {e.marker, e.tick, e.end, timeline::Timeline::markerName(e.name), static_cast<std::uint8_t>(e.colour)};
 }
-inline timeline::SongChord chordOf(const Edit& e) { return {e.marker, e.tick, e.end, e.root, e.quality}; }
+inline timeline::SongChord chordOf(const Edit& e) { return {e.marker, e.tick, e.end, e.root, e.quality, e.shape}; }
 
 inline bool changesLoop(const Edit& e) noexcept { return e.kind == Kind::setLoop; }
 inline bool changesLength(const Edit& e) noexcept { return e.kind == Kind::setLength; }
@@ -102,6 +103,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (!ranged()) return "A chord must be inside the song and at least one step long.";
         if (!timeline::validChordRoot(e.root)) return "A chord root must be from 0 (C) to 11 (B).";
         if (!timeline::validChordQuality(e.quality)) return "That is not a chord quality.";
+        if (!e.shape.valid()) return "That is not a chord voicing.";
         for (const auto& c : song.chords) if (c.id != e.marker && e.tick < c.end && e.end > c.start) return "Chords cannot overlap.";
         return {};
     }
@@ -132,7 +134,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::addSection: done = song.addSectionWithId(e.marker, e.tick, e.end, e.name, static_cast<std::uint8_t>(e.colour)); break;
     case Kind::editSection: done = song.setSection(sectionOf(e)); break;
     case Kind::removeSection: done = song.removeSection(e.marker); break;
-    case Kind::addChord: done = song.addChordWithId(e.marker, e.tick, e.end, e.root, e.quality); break;
+    case Kind::addChord: done = song.addChordWithId(e.marker, e.tick, e.end, e.root, e.quality, e.shape); break;
     case Kind::editChord: done = song.setChord(chordOf(e)); break;
     case Kind::removeChord: done = song.removeChord(e.marker); break;
     case Kind::setLoop: {

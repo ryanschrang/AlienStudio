@@ -790,7 +790,9 @@ public:
         if (found==nullptr) return {};
         auto& entry=*found;
         auto* processor=entry.processor.get();
-        if (!processor) return {};
+        // Say why nothing opens: a silent button looks broken.
+        if (!processor) return entry.name.isNotEmpty() ? slotLabel(entry,track,slot)+" is not loaded, so it has no editor to open."
+                                                       : juce::String("There is no plugin in this slot to open. Choose one in the browser above and add it.");
         const auto label=slotLabel(entry,track,slot);
         if (entry.faulted.get()) return report("warn",label+" has failed and is switched off, so its editor cannot be opened. Remove it, or reload the plugins, to try it again.");
         if (auto* sandboxed=dynamic_cast<SandboxedPlugin*>(processor)) {   // its window belongs to the worker
@@ -806,7 +808,7 @@ public:
         auto window=tabbed?nullptr:std::make_unique<EditorWindow>(processor->getName());
         juce::AudioProcessorEditor* editor=nullptr; fault::Fault fault;
         const bool created=fault::guarded([&]{
-            editor=processor->createEditorIfNeeded();
+            editor=processor->createEditorAndMakeActive();
             if (editor==nullptr) editor=new juce::GenericAudioProcessorEditor(*processor);
         },fault);
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
@@ -854,7 +856,8 @@ public:
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
         // Sandboxed slots: run the worker watchdog; a dead or stalled worker is restarted and restored (up to 3 times a minute).
-        const auto collect = [this](PluginRuntime::Slot& slot, int rack, int index) {
+        juce::String tooLate;
+        const auto collect = [this, &tooLate](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get()) return;
             if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
             if (auto* sandboxed = dynamic_cast<SandboxedPlugin*>(slot.processor.get())) {
@@ -864,6 +867,10 @@ public:
                     runtime.markFaulted(slot, rack, index, PluginPhase::process, fault);
                     log.write("fault", slot.name + " (" + where(rack, index) + "): sandboxed plugin worker died or stalled");
                 }
+                if (sandboxed->takeLateNotice() && !slot.faulted.get())
+                    tooLate += report("warn", slotLabel(slot, rack, index) + " could not keep up with the audio in its separate process ("
+                        + juce::String(sandboxed->lateBlocks()) + " late blocks), so it is bypassed and the rest keeps playing. "
+                        + "A larger audio buffer gives it more time; switch it off and on to try it again.") + "\n";
             }
         };
         for (int r = 0; r < PluginRuntime::rackCount; ++r) {
@@ -884,7 +891,7 @@ public:
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
         runtime.reserveAlignment();
-        juce::String text; drain(text);
+        juce::String text=tooLate; drain(text);
         if (text.isNotEmpty() && onProblem) onProblem(text.trim());
         if (onLatencyProblem) {
             juce::String latency; latencyProblems(latency);
@@ -964,6 +971,7 @@ public:
             return found!=loadProblems.end() ? "NOT LOADED - "+found->second : juce::String();
         }
         if (entry.faulted.get()) return "FAILED - switched off";
+        if (const auto* sandboxed=dynamic_cast<const SandboxedPlugin*>(entry.processor.get()); sandboxed!=nullptr && sandboxed->bypassedAsLate()) return "TOO SLOW - bypassed";
         if (brokenEditors.count(entry.processor.get())!=0) return "editor crashed";
         return {};
     }
@@ -1032,15 +1040,12 @@ public:
             }
 #endif
             if (auto* hosted = dynamic_cast<juce::AudioPluginInstance*>(processor)) {
-                struct Reader final : juce::ExtensionsVisitor {
-                    juce::MemoryBlock preset;
-                    void visitVST3Client(const VST3Client& client) override { preset = client.getPreset(); }
-                } reader;
-                hosted->getExtensions(reader);
-                if (reader.preset.getSize() < 48) return;
+                const auto* vst3 = hosted->getVST3Client();
+                auto data = vst3 != nullptr ? vst3->getPreset() : juce::MemoryBlock{};
+                if (data.getSize() < 48) return;
                 format = "VST3";
-                id = juce::String::fromUTF8(static_cast<const char*>(reader.preset.getData()) + 8, 32);
-                preset = std::move(reader.preset);
+                id = juce::String::fromUTF8(static_cast<const char*>(data.getData()) + 8, 32);
+                preset = std::move(data);
                 described = true;
             }
         }, fault);
@@ -1386,12 +1391,37 @@ private:
             return;
         }
         if (!PluginRuntime::isPad(rack)) applySidechain(slot,state,index);
-        runtime.prepareSlot(slot,rack,index); slot.processor->addListener(this);
+        runtime.prepareSlot(slot,rack,index);
+        // The saved state is what later reports are compared with: asking the plugin for one here would run its
+        // saving code at every load, and switch off a plugin that only fails when saving.
+        if (!slot.knownState.fromBase64Encoding(state.stateBase64)) slot.knownState.reset();
+        slot.processor->addListener(this);
+    }
+    // False when the plugin crashed saving its state; it is then switched off.
+    bool readState(PluginRuntime::Slot& slot,int rack,int index,juce::MemoryBlock& bytes) {
+        if (!slot.processor || slot.faulted.get()) return false;
+        fault::Fault fault;
+        if (fault::guarded([&]{ slot.processor->getStateInformation(bytes); },fault)) return true;
+        runtime.markFaulted(slot,rack,index,PluginPhase::saveState,fault);
+        return false;
+    }
+    // A plugin's report that its program or parameter list changed says nothing by itself: a VST3 one arrives for
+    // any restart the plugin asks for, and some ask every time they are prepared, which Save does (T1-09). It is an
+    // edit only if the state the project would save is different. When that cannot be told, it counts.
+    bool stateDiffers(juce::AudioProcessor* processor) {
+        if (!juce::MessageManager::existsAndIsCurrentThread()) return true;
+        const auto found=findSlot(processor);
+        juce::MemoryBlock bytes;
+        if (!found || !readState(*found->slot,found->rack,found->index,bytes)) return true;
+        if (bytes==found->slot->knownState) return false;
+        found->slot->knownState=std::move(bytes);
+        return true;
     }
     void capture(PluginRuntime::Slot& slot,PluginState& state,int rack,int index) {
         if (!slot.processor || slot.faulted.get()) return;
-        juce::MemoryBlock bytes; fault::Fault fault;
-        if (!fault::guarded([&]{ slot.processor->getStateInformation(bytes); },fault)) { runtime.markFaulted(slot,rack,index,PluginPhase::saveState,fault); return; }
+        juce::MemoryBlock bytes;
+        if (!readState(slot,rack,index,bytes)) return;
+        slot.knownState=bytes;
         // T1-04 D21: an unchanged state keeps the string it already has. juce::String copies share
         // their text, so every undo step and autosave that copies the document shares this one
         // buffer, instead of holding its own copy of every plugin's state.
@@ -1399,6 +1429,11 @@ private:
         if (encoded!=state.stateBase64) state.stateBase64=std::move(encoded);
     }
     void audioProcessorParameterChanged(juce::AudioProcessor* processor,int index,float value) override {
+        // A read-only value moving off the message thread is the plugin's own output, such as a meter, not an edit.
+        if (!juce::MessageManager::existsAndIsCurrentThread()) {
+            const auto& all=processor->getParameters();
+            if (index>=0 && index<all.size() && !all.getUnchecked(index)->isAutomatable()) return;
+        }
         changed.store(true);
         noteEdit(processor,index,&value,0);
     }
@@ -1467,8 +1502,8 @@ private:
         }
         return std::nullopt;
     }
-    void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails& details) override {
-        if (details.parameterInfoChanged || details.programChanged || details.nonParameterStateChanged) changed.store(true);
+    void audioProcessorChanged(juce::AudioProcessor* processor,const juce::AudioProcessorListener::ChangeDetails& details) override {
+        if (details.nonParameterStateChanged || ((details.parameterInfoChanged || details.programChanged) && stateDiffers(processor))) changed.store(true);
     }
     PluginRuntime& runtime;
     std::uint32_t reportedShortfalls{runtime.alignmentShortfalls()};   // D13: alignment shortfalls already reported

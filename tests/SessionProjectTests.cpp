@@ -151,6 +151,41 @@ static void pluginStateLimitTests() {
     require(root.deleteRecursively(), "remove plugin limit directory");
 }
 
+// PARITY-32 (format 163): a parked playlist keeps an audio clip's file, loop and pitch; loop or pitch without audio is refused.
+static void parkedAudioTests() {
+    alien::SessionProjectData source(2, 2), loaded;
+    alien::SessionPlaylistData active{1, "A", true, {}}, parked{1, "B", false, std::vector<alien::SessionProjectClip>(2)};
+    parked.column[1].audioFilePath = "C:/songs/take.wav";
+    parked.column[1].audioLoop = true;
+    parked.column[1].audioPitch = {3, -20};
+    parked.column[1].link = 9;
+    source.sessionPlaylists = {active, parked};
+    juce::String error;
+    const auto text = alien::serializeSessionProject(source);
+    require(source.valid() && alien::parseSessionProject(text, loaded, error), "parked audio saves and opens");
+    const auto& clip = loaded.sessionPlaylists[1].column[1];
+    require(clip.audioFilePath == "C:/songs/take.wav" && clip.audioLoop && clip.audioPitch == source.sessionPlaylists[1].column[1].audioPitch
+        && alien::serializeSessionProject(loaded) == text, "with its file, loop and pitch");
+    // A format 162 project with MIDI playlists and an audio clip in the grid opens with the same content.
+    auto before = source;
+    auto notes = std::make_shared<alien::PianoRollPattern>();
+    require(notes->add(64, 2.0, 1.5) != 0, "a note");
+    before.sessionPlaylists[1].column[1] = {};
+    before.sessionPlaylists[1].column[1].pattern = *notes;
+    before.sessionPlaylists[1].column[1].link = 9;
+    before.clips[0][0].audioFilePath = "C:/songs/grid.wav";
+    before.clips[0][0].audioLoop = true;
+    const auto current = alien::serializeSessionProject(before);
+    auto older = juce::JSON::parse(current);
+    older.getDynamicObject()->setProperty("version", 162);
+    require(alien::parseSessionProject(juce::JSON::toString(older), loaded, error) && alien::serializeSessionProject(loaded) == current,
+        "a format 162 project opens unchanged");
+    auto bad = source; bad.sessionPlaylists[1].column[1].audioFilePath.clear();
+    require(!bad.valid(), "a loop or pitch without audio is refused");
+    bad = source; bad.sessionPlaylists[1].column[1].rackClip = 5;
+    require(!bad.valid(), "a Channel Rack clip is still refused");
+}
+
 // LIVE-04 (format 162): the supported profile is 128 scenes and 4,096 notes a clip.
 static void capacityLimitTests() {
     require(alien::supportedSessionScenes == 128, "the supported profile has 128 scenes");
@@ -826,17 +861,17 @@ static void warpFormatChecks() {
     require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
         && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
         "Live Stretch round-trips");
-    for (const auto mode : {alien::timeline::WarpMode::beats, alien::timeline::WarpMode::texture}) {   // PARITY-16
+    for (const auto mode : {alien::timeline::WarpMode::beats, alien::timeline::WarpMode::texture, alien::timeline::WarpMode::complex}) {   // PARITY-16, WARP-04
         auto flavoured = source;
         require(flavoured.timeline.setWarp(flavoured.timeline.regions[0].id, flavoured.timeline.regions[0].warp, mode)
-            && flavoured.timeline.regions[0].liveStretch() && !flavoured.timeline.regions[0].needsWarpCache(), "Beats and Texture are live-read modes with no cache");
+            && flavoured.timeline.regions[0].liveStretch() && !flavoured.timeline.regions[0].needsWarpCache(), "Beats, Texture and Complex are live-read modes with no cache");
         require(alien::parseSessionProject(alien::serializeSessionProject(flavoured), loaded, error)
-            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats and Texture round-trip");
+            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats, Texture and Complex round-trip");
         require(!flavoured.timeline.playbackEquals(stretch.timeline), "the stretch flavour is part of what plays");
     }
     stretch.timeline.regions[0].reversed = true;
-    require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
-    require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");
+    require(stretch.timeline.valid(), "a reversed stretch region stays valid");
+    require(!stretch.timeline.regions[0].needsWarpCache() && stretch.timeline.regions[0].liveStretch(), "a reversed stretch region is read live");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
@@ -1698,7 +1733,8 @@ int main() {
     automationFormatTests();
     controllerMappingFormatTests();
     recordingSettingsFormatTests();
-    capacityLimitTests(); masterVolumeFormatTests();
+    capacityLimitTests();
+    parkedAudioTests(); masterVolumeFormatTests();
     pluginStateLimitTests();
     parameterPersistenceTests();
     portableProjectTests();

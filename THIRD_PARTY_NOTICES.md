@@ -1,7 +1,7 @@
 # Third-party notices
 
-Alien Studio's own code and artwork are original (see `LICENSE`). The material below is
-not, and is distributed under its own terms.
+`LICENSE` covers Alien Studio's own source code. The material below comes from other projects
+and is distributed under its own terms.
 
 ## Starter Pack (`content/Starter Pack`)
 
@@ -25,10 +25,41 @@ Alien Studio hosts ARA 2 plug-ins using the ARA SDK 2.3 by Celemony Software Gmb
 modified. ARA is a trademark of Celemony Software GmbH. The test build also fetches
 Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not distributed.
 
+## CLAP
+
+Alien Studio hosts CLAP plug-ins using the CLAP 1.2.7 headers (<https://github.com/free-audio/clap>),
+fetched at configure time and not modified.
+
+```text
+MIT License
+
+Copyright (c) 2021 Alexandre BIQUE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## JUCE
 
-Alien Studio is built with JUCE 8 (<https://juce.com>), used under the terms of its
-license. Check the JUCE license that applies before distributing a build.
+Alien Studio is built with JUCE 9 (<https://juce.com>), used under the GNU Affero General
+Public License version 3 (<https://www.gnu.org/licenses/agpl-3.0.html>), one of the two
+licences JUCE is offered under.
+The third-party code that JUCE itself contains, with its versions and licences, is listed in the `JUCE.spdx.json` file of the JUCE source.
 
 ### QuickJS and CHOC
 
@@ -36,6 +67,19 @@ The Script Console's JavaScript engine is QuickJS, compiled from the copy inside
 
 - QuickJS: Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon, MIT License. The licence text is in that header.
 - CHOC: Copyright (c) 2022 Tracktion Corporation, ISC License (`choc/LICENSE.md` in the module).
+
+## Steinberg ASIO SDK (Windows)
+
+The ASIO Compatible logo (`assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png`) is Steinberg's trademark
+artwork from the ASIO SDK 2.3.5, used unaltered under the Steinberg ASIO Usage Guidelines. The GNU GPL does not
+cover it, and copies of this project may use it only as those guidelines allow.
+
+Windows builds include ASIO support, built from the ASIO SDK 2.3 headers by Steinberg
+Media Technologies GmbH that JUCE contains. The SDK is used under its GNU GPL version 3
+option (<https://github.com/audiosdk/asio>). Use of the ASIO name and logo follows
+Steinberg's ASIO usage guidelines, not the GPL.
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## Ableton Link
 
@@ -49,8 +93,8 @@ licensed separately; see the fetched source tree for its license terms.
 Header-only time-stretch and pitch-shift library, Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
 (<https://github.com/Signalsmith-Audio/signalsmith-stretch>, version 1.3.2, commit 88061fd), and the Signalsmith
 Linear FFT library it uses, Copyright (c) 2025 Signalsmith Audio (<https://github.com/Signalsmith-Audio/linear>,
-commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used only by the optional
-`ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
+commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used by Live Stretch
+and by the optional `ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
 
 ## REX / REX2 (not bundled)
 

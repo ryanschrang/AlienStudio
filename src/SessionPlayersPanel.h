@@ -87,6 +87,149 @@ struct Placed {
     }
 };
 
+// A track that would play a drum part's notes as pitches of its synth sound. A drum kit track and a track with an
+// instrument of its own (which may be a drum plugin) play them as hits.
+inline bool playsSynthSound(const SessionTrack& track) {
+    return track.settings.instrument != 1 && track.plugins.instrument.descriptionXml.isEmpty() && track.plugins.layers.empty();
+}
+// A track whose pads a part's notes would hit: a drum kit with no instrument of its own over it.
+inline bool playsKit(const SessionTrack& track) {
+    return track.settings.instrument == 1 && track.plugins.instrument.descriptionXml.isEmpty() && track.plugins.layers.empty();
+}
+// True when a track has Song clips other than `ignored`, or a Session clip: they would change with its sound.
+inline bool hasOtherClips(const ProjectDocument& d, int row, const timeline::Ids& ignored) {
+    for (const auto& r : d.timeline.regions)
+        if (r.row == row && std::find(ignored.begin(), ignored.end(), r.id) == ignored.end()) return true;
+    for (int scene = 0; scene < d.sceneCount(); ++scene)
+        if (!d.clip(row, scene).isEmpty()) return true;
+    return false;
+}
+inline bool hasPadSounds(const SessionTrack& track) {
+    return std::any_of(track.drumPaths.begin(), track.drumPaths.end(), [](const juce::String& path) { return path.isNotEmpty(); });
+}
+
+// The commands that make track row `row` a drum kit. Pads that already hold sounds are left as they are.
+inline void appendKit(std::vector<command::Command>& commands, int row, const KitSounds& kit, bool keepPads) {
+    commands.push_back(command::SetTrackSound{row, 0, true});
+    if (keepPads) return;
+    if (kit.complete())
+        for (std::size_t i = 0; i < kit.pads.size(); ++i)
+            commands.push_back(command::LoadDrumSample{row, kit.pads[i].pad, kit.files[i].getFullPathName(), kit.clips[i]});
+    // Pads 3 and 4 start as a hat pair that cuts each other off. Here they are the snare and the clap, and the
+    // hats are pads 7 and 11.
+    for (const int pad : {snare - drumBaseNote, clap - drumBaseNote}) commands.push_back(command::SetDrumPadSound{row, pad});
+    for (const int pad : {closedHat - drumBaseNote, openHat - drumBaseNote}) {
+        command::SetDrumPadSound sound{row, pad};
+        sound.choke = 1;
+        commands.push_back(sound);
+    }
+}
+// The commands that make a new track for a part, at track row `row`, with its sound.
+inline void appendTrack(std::vector<command::Command>& commands, const Settings& settings, int row, const KitSounds& kit) {
+    commands.push_back(command::CreateTrack{});
+    commands.push_back(command::RenameTrack{row, playerNames[static_cast<std::size_t>(settings.player)]});
+    if (settings.player == Player::drums) appendKit(commands, row, kit, false);
+    else commands.push_back(command::SetTrackSound{row, std::max(0, soundPreset(settings.player, settings.style)), false});
+}
+// A part's clips, ready to paste on track row `row` from Song tick `from`.
+inline std::shared_ptr<song_clip::Pasted> pastedPart(const std::vector<Piece>& parts, const Settings& settings, int row,
+                                                     std::int64_t from, std::optional<Part> kept) {
+    const juce::String name = juce::String(playerNames[static_cast<std::size_t>(settings.player)]) + " " + styleNames[static_cast<std::size_t>(settings.style)];
+    auto pasted = std::make_shared<song_clip::Pasted>();
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        timeline::Region region;
+        region.id = static_cast<std::uint32_t>(i + 1);
+        region.row = row;
+        region.source = -1;   // a placement clip belongs to no scene
+        region.start = parts[i].start - from;
+        region.length = parts[i].length;
+        region.clip = i + 1;   // names the entry in `placements`; the paste gives it a library clip of its own
+        pasted->placements[region.clip] = {std::make_shared<const PianoRollPattern>(parts[i].pattern), name};
+        pasted->clips.regions.push_back(region);
+    }
+    pasted->part = std::move(kept);
+    return pasted;
+}
+
+// Reads the drum sounds of `style` off the message thread and hands them to `then`: empty when the Starter Pack is not
+// there or the project is busy.
+inline void withKit(ProjectController& controller, const juce::File& starterFolder, Style style, std::function<void(const KitSounds&)> then) {
+    KitSounds kit;
+    kit.pads = kitFor(style);
+    for (const auto& pad : kit.pads) kit.files.push_back(kitFile(starterFolder, pad));
+    if (controller.isBusy() || !std::all_of(kit.files.begin(), kit.files.end(), [](const juce::File& f) { return f.existsAsFile(); })) {
+        then({});
+        return;
+    }
+    const auto files = kit.files;
+    controller.decodeRackSamples(files, [then = std::move(then), kit = std::move(kit)](const std::vector<AudioClipImportResult>& results) mutable {
+        for (const auto& r : results) if (r.clip) kit.clips.push_back(r.clip);
+        then(kit);
+    });
+}
+
+// REQ-36: a pad holds each chord for as long as it lasts, struck again at each bar.
+inline std::vector<Note> padNotes(const timeline::Timeline& song, std::int64_t from, std::int64_t to) {
+    std::vector<Note> notes;
+    ChordPitches before;
+    for (const auto& bar : detail::barsIn(song, from, to))
+        for (const auto& chord : song.chords) {
+            const auto start = std::max({chord.start, bar.start, from}), end = std::min({chord.end, bar.end(), to});
+            if (end <= start) continue;
+            const auto pitches = detail::voicing(chord, before);   // the chord's own voicing, led from the last one
+            before = pitches;
+            for (std::size_t i = 0; i < pitches.count; ++i) notes.push_back({start, end - start, pitches.values[i], 0.5f});
+        }
+    std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
+    return notes;
+}
+
+// REQ-42: a backing track in one Undo step. `commands` (the chord edit) run first, then a drum, a bass and a keys
+// player each get a new track playing from `from` up to `to` over `song`, the Song as it will be after that edit. The
+// bass and keys keep following the chords. Returns why not, or nothing.
+inline juce::String addBacking(ProjectController& controller, std::vector<command::Command> commands, const timeline::Timeline& song,
+                               std::int64_t from, std::int64_t to, const KitSounds& kit, Style style = Style::pop,
+                               bool pad = false, const juce::String& label = "Add backing track") {
+    const auto& d = controller.document();
+    if (controller.isBusy()) return "Wait for the save, import or export to finish first.";
+    if (!controller.canEditMidiClips()) return "Stop recording first.";
+    to = std::min(to, song.length());
+    if (from < 0 || to <= from) return "That part of the Song is no longer there.";
+    int row = d.trackCount();
+    for (const auto player : {Player::drums, Player::bass, Player::keys}) {
+        Settings settings;
+        settings.player = player;
+        settings.style = style;
+        settings.swing = usualSwing(style);
+        const auto parts = pieces(song, from, to, perform(song, from, to, settings, nullptr));
+        if (parts.empty()) return "There is nothing to play there.";
+        std::optional<Part> kept;
+        if (needsChords(player)) kept = Part{settings, std::nullopt, from, to, {}};
+        appendTrack(commands, settings, row, kit);
+        commands.push_back(command::PasteSongClips{pastedPart(parts, settings, row, from, std::move(kept)), from, 0});
+        ++row;
+    }
+    if (pad) {   // REQ-36: a pad that follows the chord track (REQ-41)
+        const auto parts = pieces(song, from, to, padNotes(song, from, to));
+        if (parts.empty()) return "There is nothing to play there.";
+        int preset = 0;
+        for (std::size_t i = 0; i < presetNames.size(); ++i)
+            if (std::string_view(presetNames[i]) == "Soft Pad") preset = static_cast<int>(i);
+        commands.push_back(command::CreateTrack{});
+        commands.push_back(command::RenameTrack{row, "Pad"});
+        commands.push_back(command::SetTrackSound{row, preset, false});
+        Settings settings;
+        settings.player = Player::keys;
+        settings.style = style;
+        auto pasted = pastedPart(parts, settings, row, from, std::nullopt);
+        for (auto& [id, clip] : pasted->placements) clip.second = "Pad";
+        commands.push_back(command::PasteSongClips{pasted, from, 0});
+        commands.push_back(command::SetTrackGroove{row, {}, true});
+    }
+    const auto result = command::CommandEngine(controller).batch(commands, label);
+    return result.ok ? juce::String() : juce::String(result.error);
+}
+
 // Writes the part as one Undo step. No `destination` means a new track. With `replace`, the clips in `placed` give way
 // and the new take goes on their track. Returns why not, or nothing.
 inline juce::String place(ProjectController& controller, std::int64_t from, std::int64_t to, const Settings& settings,
@@ -110,6 +253,16 @@ inline juce::String place(ProjectController& controller, std::int64_t from, std:
         if (r.row == row && r.start < to && r.end() > from
             && !(replace && std::find(placed.clips.begin(), placed.clips.end(), r.id) != placed.clips.end()))
             return "That track already has clips there. Choose a new track or an empty range.";
+    // A chosen track with a synth sound and nothing else on it becomes a drum kit; with other clips it is left alone.
+    const bool needsKit = settings.player == Player::drums && destination && playsSynthSound(d.tracks[static_cast<std::size_t>(row)]);
+    if (needsKit && hasOtherClips(d, row, replace ? placed.clips : timeline::Ids{}))
+        return "That track has other clips on a synth sound, so drum hits would play as notes. Choose a new track or a drum kit track.";
+    // The reverse: an empty drum kit track takes the bass or keys sound, and its pads keep their samples.
+    const bool needsSynth = settings.player != Player::drums && destination && playsKit(d.tracks[static_cast<std::size_t>(row)]);
+    if (needsSynth && hasOtherClips(d, row, replace ? placed.clips : timeline::Ids{}))
+        return "That track has other clips on a drum kit, so these notes would hit its pads. Choose a new track or a synth track.";
+    if (needsSynth && d.tracks[static_cast<std::size_t>(row)].settings.usesCustomPatch)
+        return "That drum kit track also keeps your own synth patch, which a new sound would replace. Choose a new track or a synth track.";
     std::vector<std::int64_t> rhythm;
     if (follow) {
         const int followedRow = d.trackSlot(*follow, TrackRole::session);
@@ -121,39 +274,13 @@ inline juce::String place(ProjectController& controller, std::int64_t from, std:
     const auto parts = pieces(d.timeline, from, to, perform(d.timeline, from, to, settings, follow ? &rhythm : nullptr));
     if (parts.empty()) return "There is nothing to play there.";
 
-    const juce::String name = juce::String(playerNames[static_cast<std::size_t>(settings.player)]) + " " + styleNames[static_cast<std::size_t>(settings.style)];
-    auto pasted = std::make_shared<song_clip::Pasted>();
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        timeline::Region region;
-        region.id = static_cast<std::uint32_t>(i + 1);
-        region.row = row;
-        region.source = -1;   // a placement clip belongs to no scene
-        region.start = parts[i].start - from;
-        region.length = parts[i].length;
-        region.clip = i + 1;   // names the entry in `placements`; the paste gives it a library clip of its own
-        pasted->placements[region.clip] = {std::make_shared<const PianoRollPattern>(parts[i].pattern), name};
-        pasted->clips.regions.push_back(region);
-    }
-    if (keep && needsChords(settings.player)) pasted->part = Part{settings, follow, from, to, {}};
+    std::optional<Part> kept;
+    if (keep && needsChords(settings.player)) kept = Part{settings, follow, from, to, {}};
     std::vector<command::Command> commands;
-    if (!destination) {
-        commands.push_back(command::CreateTrack{});
-        commands.push_back(command::RenameTrack{row, playerNames[static_cast<std::size_t>(settings.player)]});
-        if (settings.player == Player::drums) {
-            commands.push_back(command::SetTrackSound{row, 0, true});
-            if (kit.complete())
-                for (std::size_t i = 0; i < kit.pads.size(); ++i)
-                    commands.push_back(command::LoadDrumSample{row, kit.pads[i].pad, kit.files[i].getFullPathName(), kit.clips[i]});
-            // Pads 3 and 4 start as a hat pair that cuts each other off. Here they are the snare and the clap, and the
-            // hats are pads 7 and 11.
-            for (const int pad : {snare - drumBaseNote, clap - drumBaseNote}) commands.push_back(command::SetDrumPadSound{row, pad});
-            for (const int pad : {closedHat - drumBaseNote, openHat - drumBaseNote}) {
-                command::SetDrumPadSound sound{row, pad};
-                sound.choke = 1;
-                commands.push_back(sound);
-            }
-        } else commands.push_back(command::SetTrackSound{row, std::max(0, soundPreset(settings.player, settings.style)), false});
-    }
+    if (!destination) appendTrack(commands, settings, row, kit);
+    else if (needsKit) appendKit(commands, row, kit, hasPadSounds(d.tracks[static_cast<std::size_t>(row)]));
+    else if (needsSynth) commands.push_back(command::SetTrackSound{row, std::max(0, soundPreset(settings.player, settings.style)), false});
+    const auto pasted = pastedPart(parts, settings, row, from, std::move(kept));
     if (replace) commands.push_back(command::DeleteSongClips{placed.clips});
     commands.push_back(command::PasteSongClips{pasted, from, 0});
 
@@ -327,25 +454,30 @@ private:
         if (!add.isEnabled()) return;
         if (replace) ++takeNumber;
         const auto wanted = settings();
-        if (replace || track.getSelectedId() != newTrack || wanted.player != Player::drums) { finish(wanted, {}, replace, {}); return; }
-        // A new drum track needs its sounds, which are read off the message thread.
+        const auto target = replace ? std::optional<TrackId>{placed.track} : chosenTrack;
+        const auto& d = controller.document();
+        const int row = target ? d.trackSlot(*target, TrackRole::session) : -1;
+        const bool emptyKit = !target || (row >= 0 && playsSynthSound(d.tracks[static_cast<std::size_t>(row)])
+                                          && !hasPadSounds(d.tracks[static_cast<std::size_t>(row)]));
+        if (wanted.player != Player::drums || !emptyKit) { finish(wanted, {}, replace, {}); return; }
+        // A new drum kit needs its sounds, which are read off the message thread.
         KitSounds kit;
         kit.pads = kitFor(wanted.style);
         for (const auto& pad : kit.pads) kit.files.push_back(kitFile(starter, pad));
         const juce::String noSounds = " The Starter Pack's drum sounds could not be loaded, so the track's pads are empty.";
         if (controller.isBusy() || !std::all_of(kit.files.begin(), kit.files.end(), [](const juce::File& f) { return f.existsAsFile(); })) {
-            finish(wanted, {}, false, noSounds);
+            finish(wanted, {}, replace, noSounds);
             return;
         }
         loading = true;
         status.setText("Loading the drum sounds...", juce::dontSendNotification);
         juce::Component::SafePointer<Panel> safe(this);
         const auto files = kit.files;
-        controller.decodeRackSamples(files, [safe, wanted, kit = std::move(kit), noSounds](const std::vector<AudioClipImportResult>& results) mutable {
+        controller.decodeRackSamples(files, [safe, wanted, replace, kit = std::move(kit), noSounds](const std::vector<AudioClipImportResult>& results) mutable {
             if (safe == nullptr) return;
             safe->loading = false;
             for (const auto& r : results) if (r.clip) kit.clips.push_back(r.clip);
-            safe->finish(wanted, kit, false, kit.complete() ? juce::String() : noSounds);
+            safe->finish(wanted, kit, replace, kit.complete() ? juce::String() : noSounds);
         });
         refresh();
     }

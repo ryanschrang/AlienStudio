@@ -267,9 +267,10 @@ enum class FadeEdge { in, out, crossfade };
 // stretch (WARP-04): pitch-preserving like pitchPreserving, but stretched live in the audio callback (LiveStretch.h), so it
 // follows tempo and marker edits at once and never waits for a cache. repitch is the same live read by resampling.
 // PARITY-16: stretch is Live Stretch tuned for tonal material (Tones); beats keeps attacks sharp with short windows; texture
-// smooths them away with long ones. All three are the same live stretcher, so they share every limit below.
-enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture };
-inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture; }
+// smooths them away with long ones. WARP-04: complex is for full mixes, and keeps a transposed voice's formants. All four
+// are the same live stretcher, so they share every limit below.
+enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture, complex };
+inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture || mode == WarpMode::complex; }
 
 struct WarpMarker {
     std::int64_t tick{};
@@ -331,14 +332,13 @@ struct Region {
     WarpMode warpMode{WarpMode::pitchPreserving};
     int transpose{}, detune{}; // semitones and cents
     bool liveRepitch() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
-    // Live Stretch plays forward and untransposed only (the stretcher reads the source ahead of the playhead); a stretch
-    // region that is reversed or transposed falls back to the cached pitch-preserving warp, so it still plays.
-    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty() && !reversed && !pitchShifted(); }
+    // Live Stretch reads the source ahead of the playhead; a reversed region is read through a mirrored source (LiveStretch.h).
+    bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty(); }
     // Read from the source in the audio callback (either way) instead of from a worker's cache.
     bool liveWarp() const noexcept { return liveRepitch() || liveStretch(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
     // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
-    bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && !liveWarp()); }
+    bool needsWarpCache() const noexcept { return (pitchShifted() && !liveStretch()) || (!warp.empty() && !liveWarp()); }   // a live stretcher shifts pitch itself
     bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || liveRepitch(); }
     bool muted{};
     // Set on the playback snapshot, never saved: an ARA plug-in renders this region, so the engine's own player leaves it
@@ -670,7 +670,7 @@ struct Timeline {
         std::int64_t chordEnd = 0;
         for (const auto& c : chords) {
             if (!c.id || c.start < chordEnd || c.start < 0 || c.start > length() || c.end > length() || c.end < c.start
-                || c.end - c.start < ticksPerStep || !validChordRoot(c.root) || !validChordQuality(c.quality)) return false;
+                || c.end - c.start < ticksPerStep || !validChordRoot(c.root) || !validChordQuality(c.quality) || !c.shape.valid()) return false;
             chordEnd = c.end; ids.push_back(c.id);
         }
         std::sort(ids.begin(), ids.end());
@@ -1211,16 +1211,16 @@ struct Timeline {
             if (chord.start < end && chord.end > start) result.push_back(chord);
         return result;
     }
-    std::uint32_t addChord(std::int64_t start, std::int64_t end, int root, ChordType quality) {
+    std::uint32_t addChord(std::int64_t start, std::int64_t end, int root, ChordType quality, const ChordShape& shape = {}) {
         const auto id = newId();
-        return addChordWithId(id, start, end, root, quality) ? id : 0;
+        return addChordWithId(id, start, end, root, quality, shape) ? id : 0;
     }
     // A chord or section command carries its new id, so its Preview and the live edit agree.
-    bool addChordWithId(std::uint32_t id, std::int64_t start, std::int64_t end, int root, ChordType quality) {
-        if (id == 0 || findChord(id) != nullptr || chords.size() >= maxChords || !validChordRoot(root) || !validChordQuality(quality) || start < 0 || start > length()
+    bool addChordWithId(std::uint32_t id, std::int64_t start, std::int64_t end, int root, ChordType quality, const ChordShape& shape = {}) {
+        if (id == 0 || findChord(id) != nullptr || chords.size() >= maxChords || !validChordRoot(root) || !validChordQuality(quality) || !shape.valid() || start < 0 || start > length()
             || end < start || end > length() || end - start < ticksPerStep) return false;
         for (const auto& c : chords) if (start < c.end && end > c.start) return false;
-        SongChord value{id, start, end, root, quality};
+        SongChord value{id, start, end, root, quality, shape};
         chords.insert(std::lower_bound(chords.begin(), chords.end(), start, [](const SongChord& c, auto tick) { return c.start < tick; }), value);
         return true;
     }

@@ -503,7 +503,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             }
             if (next.addSection(e.ticks, e.ticks + length, s->name, s->colour) == 0) return refuse("The section does not fit in the song there.");
             for (const auto& chord : contained) {
-                if (!next.addChord(chord.start + delta, chord.end + delta, chord.root, chord.quality))
+                if (!next.addChord(chord.start + delta, chord.end + delta, chord.root, chord.quality, chord.shape))
                     return refuse("The section's chords do not fit there.");
             }
             auto o = settle(std::move(next), true);
@@ -568,8 +568,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
             if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
                 const auto& audio = d.clip(r.row, r.source).audio;
-                const bool stretch = isLiveStretchMode(e.warpMode.value_or(r.warpMode));
-                if (!audio || (audio->streamed() && !stretch)) return refuse("Live Re-Pitch needs decoded audio.");
+                if (!audio) return refuse("Live warping needs the clip's audio.");
             }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");

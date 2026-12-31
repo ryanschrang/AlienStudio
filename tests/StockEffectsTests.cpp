@@ -82,7 +82,7 @@ static bool allFinite(const std::vector<float>& x) { for (float v : x) if (!dsp:
 
 // ---------------------------------------------------------------------------
 static void catalogueTests() {
-    check(stock::catalog.size() == 35, "thirty-five stock effects");
+    check(stock::catalog.size() == 40, "forty stock effects");
     std::set<juce::String> names, ids;
     for (const auto& info : stock::catalog) {
         auto e = stock::create(info.id);
@@ -636,7 +636,7 @@ static void phaserHostTests() {
     for (const char* id : {stock::phaser::rate, stock::phaser::depth, stock::phaser::feedback, stock::phaser::mix}) checkNear(effect->parameters.getParameter(id)->getValue(), .75, 1e-6, "phaser receives runtime automation");
     checkNear(effect->settings().depth, .75, 1e-6, "phaser DSP sees automated depth rather than stale APVTS cache");
     checkNear(effect->settings().feedback, .75 * .85, 1e-6, "phaser DSP sees automated feedback");
-    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::PhaserEditor*>(editor.get()); check(panel != nullptr, "phaser custom editor available");
     if (panel) { panel->refreshFromParameters(); checkNear(panel->knob(1).slider.getValue(), .75, 1e-6, "phaser editor follows host automation on message thread"); }
     editor.reset();
@@ -705,7 +705,7 @@ static void silentAutomationTests() {
         if (name != "pitchcorrect") check(difference(expected, plain) > 1e-3, name + " test settings are audibly different from the defaults");
         checkNear(difference(heard, expected), 0.0, 1e-6, name + " plays automated settings rather than a stale parameter cache");
 
-        std::unique_ptr<juce::AudioProcessorEditor> editor(automated->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(automated->createEditorAndMakeActive());
         if (auto* panel = dynamic_cast<stock::EffectEditor*>(editor.get())) {
             panel->refreshFromParameters();
             for (std::size_t k = 0; k < panel->knobCount(); ++k) {
@@ -884,7 +884,7 @@ static void editorTests() {
     const char* snapshotDirectory = std::getenv("ALIEN_SNAPSHOT_DIR");
     for (const auto& info : stock::catalog) {
         auto e = make(info.id);
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         check(editor != nullptr && editor->getWidth() >= 300 && editor->getHeight() >= 200, std::string(info.id) + ": editor opens at a sensible size");
         if (!editor) continue;
         auto* base = dynamic_cast<stock::EffectEditor*>(editor.get());
@@ -918,7 +918,7 @@ static void editorTests() {
     // Moving a knob moves the parameter.
     {
         auto e = make("compressor");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* base = dynamic_cast<stock::EffectEditor*>(editor.get());
         auto& threshold = base->knob(0).slider;
         threshold.setValue(-40.0, juce::sendNotificationSync);
@@ -932,7 +932,7 @@ static void editorTests() {
         for (double hz : {20.0, 100.0, 1000.0, 20000.0}) checkNear(stock::eqmap::xToFrequency(stock::eqmap::frequencyToX(hz, 600.0f), 600.0f), hz, hz * 1e-4, "frequency to x and back");
         for (double db : {-18.0, -5.0, 0.0, 7.5, 18.0}) checkNear(stock::eqmap::yToGain(stock::eqmap::gainToY(db, 200.0f), 200.0f), db, 1e-4, "gain to y and back");
         auto e = make("eq");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* eqEditor = dynamic_cast<stock::EqEditor*>(editor.get());
         check(eqEditor != nullptr, "EQ editor type");
         auto& curve = eqEditor->response();
@@ -947,7 +947,7 @@ static void editorTests() {
     // Filter curve and mode controls.
     {
         auto e = make("filter");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* filterEditor = dynamic_cast<stock::FilterEditor*>(editor.get());
         check(filterEditor != nullptr, "filter editor type");
         auto& curve = filterEditor->response();
@@ -969,7 +969,7 @@ static void editorTests() {
     // Saturator shape display and character menu.
     {
         auto e = make("saturator");
-        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
         auto* satEditor = dynamic_cast<stock::SaturatorEditor*>(editor.get());
         check(satEditor != nullptr, "saturator editor type");
         auto& shape = satEditor->display();
@@ -993,7 +993,7 @@ static void transientHostTests() {
     auto* parameter = effect->parameters.getParameter(stock::transient::attack);
     parameter->setValue(.875f); // Host automation does not notify APVTS listeners.
     checkNear(processor->settings().attackDb, 9, 1e-6, "transient DSP reads host-automated attack directly");
-    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(effect->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::TransientEditor*>(editor.get()); check(panel != nullptr, "transient custom editor available");
     if (panel) {
         panel->refreshFromParameters(); checkNear(panel->knob(0).slider.getValue(), 9, 1e-6, "transient editor follows automation");
@@ -1242,7 +1242,7 @@ static void looperTriggerTests() {
 
 static void looperButtonTests() {
     Loop loop;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(loop.effect->createEditorAndMakeActive());
     juce::Button* record = nullptr;
     for (auto* child : editor->getChildren())
         if (child->getTitle() == "Record 1") record = dynamic_cast<juce::Button*>(child);
@@ -1456,7 +1456,7 @@ static void denoiseTests() {
 
     // The editor says what to do next.
     auto fresh = make("denoise");
-    std::unique_ptr<juce::AudioProcessorEditor> window(fresh->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> window(fresh->createEditorAndMakeActive());
     auto* editor = dynamic_cast<stock::DenoiseEditor*>(window.get());
     check(editor != nullptr, "the denoiser has its own editor");
     if (!editor) return;
@@ -1551,11 +1551,11 @@ static void compressorSkinTests() {
     auto e = make("compressor");
     setParam(*e, stock::comp::threshold, -30); setParam(*e, stock::comp::ratio, 10);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::CompressorEditor*>(standard.get()) != nullptr, "the standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SilencersEditor*>(editor.get());
     check(panel != nullptr, "The Silencers opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1653,12 +1653,12 @@ static void missingTimeWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("echo");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::EchoEditor*>(standard.get()) != nullptr, "the Echo's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
     { auto l = sine(1000, 0.5, 96000), r = l; process(*e, l, r); }                           // music was playing before the window opened
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::MissingTimeEditor*>(editor.get());
     check(panel != nullptr, "Missing Time opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1766,11 +1766,11 @@ static void sixEquj5WindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("eq");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::EqEditor*>(standard.get()) != nullptr, "the EQ's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SixEquj5Editor*>(editor.get());
     check(panel != nullptr, "6EQUJ5 opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -1951,11 +1951,11 @@ static void hollowMoonWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("reverb");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::ReverbEditor*>(standard.get()) != nullptr, "the Reverb's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::HollowMoonEditor*>(editor.get());
     check(panel != nullptr, "Hollow Moon opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2172,11 +2172,11 @@ static void blurryEvidenceWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("bitcrusher");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::BitCrusherEditor*>(standard.get()) != nullptr, "the Bit Crusher's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::BlurryEvidenceEditor*>(editor.get());
     check(panel != nullptr, "Blurry Evidence opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2373,11 +2373,11 @@ static void erraticFlightWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("autopan");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::AutoPanEditor*>(standard.get()) != nullptr, "the Auto Pan's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::ErraticFlightEditor*>(editor.get());
     check(panel != nullptr, "Erratic Flight opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2627,11 +2627,11 @@ static void goldenRecordWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("vinyl");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::VinylEditor*>(standard.get()) != nullptr, "Vinyl's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::GoldenRecordEditor*>(editor.get());
     check(panel != nullptr, "Golden Record opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -2902,11 +2902,11 @@ static void firstContactWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
     auto e = make("vocoder");
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::VocoderEditor*>(standard.get()) != nullptr, "the Vocoder's standard window opens unless Field Station is on");
     }
     ui::stationFaces = true;
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::FirstContactEditor*>(editor.get());
     check(panel != nullptr, "First Contact opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3147,6 +3147,520 @@ static void saucerBayTests() {
     ui::applyPalette(ui::graphitePalette());
 }
 
+// Roswell Bench, the Limiter's face: the bars show what leaves the Limiter, and the door hangs at the ceiling.
+static void roswellLimiterTests() {
+    namespace skin = stock::roswellbench;
+    namespace id = stock::limiter;
+    check(skin::levelToY(0.0) < skin::levelToY(-12.0) && skin::levelToY(skin::floorDb) == skin::floorY, "a louder bar is taller");
+    check(skin::levelToY(-90.0) == skin::floorY && skin::levelToY(6.0) == skin::zeroY, "bars stay on the screen");
+    skin::History history;
+    history.push(0.5f, 3.0f);
+    check(history.level.back() == 0.5f && history.newestHeld() == 3.0f, "the newest column is on the right");
+    for (int i = 0; i < skin::columns; ++i) history.push(0.0f, 0.0f);
+    check(history == skin::History{}, "old columns leave on the left");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("limiter");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::LimiterEditor*>(standard.get()) != nullptr, "the Limiter's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::RoswellLimiterEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 4, "a knob each for Ceiling, Gain and Release, and a switch for True peak");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        const auto toggle = panel->truePeakButton().getBounds();
+        check(panel->getLocalBounds().contains(toggle) && toggle.getHeight() >= 18, "the True peak switch is inside the window");
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(toggle), "no knob covers the switch");
+    }
+    panel->truePeakButton().setToggleState(true, juce::sendNotificationSync);
+    check(getParam(*e, id::truePeak) == 1.0, "the switch turns True peak on");
+    setParam(*e, id::truePeak, 0); panel->refreshFromParameters();
+    check(!panel->truePeakButton().getToggleState(), "and follows automation");
+
+    setParam(*e, id::gain, 12); setParam(*e, id::ceiling, -6);
+    for (int tick = 0; tick < 30; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    checkNear(skin::peakDb(panel->bars().level.back()), -6.0, 0.3, "the newest bar is the level going out, at the ceiling");
+    check(panel->bars().newestHeld() > 4.0f, "and shows how much was held back");
+    for (int tick = 0; tick < skin::columns * skin::ticksPerColumn + 6; ++tick) panel->refreshFromParameters();
+    check(panel->bars() == skin::History{}, "the bars empty when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, 0.05 + 0.45 * std::abs(std::sin(tick * 0.11)), 1600), r = l; process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("limiter-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void nightWatchGateTests() {
+    namespace skin = stock::nightwatch;
+    namespace id = stock::gate;
+    check(skin::litSegments(-200.0) == 0 && skin::litSegments(0.0) == skin::segments && skin::litSegments(-40.0) < skin::litSegments(-10.0),
+          "a louder level lights more of its meter");
+    check(skin::levelToY(0.0) == skin::topY && skin::levelToY(-200.0) == skin::floorY, "the screen runs from silence to full scale");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("gate");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::GateEditor*>(standard.get()) != nullptr, "the Gate's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::NightWatchGateEditor*>(editor.get());
+    check(panel != nullptr, "Night Watch opens for the Gate when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 5 && e->getParameters().size() == 5, "a knob for each of the Gate's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    const auto run = [&](double amplitude) {
+        for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, amplitude, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    };
+    setParam(*e, id::threshold, -30);
+    run(0.5);
+    check(panel->gateOpen() && panel->screenHistory().open.back() && panel->meters()[0] > 0.4f && panel->meters()[1] > 0.4f,
+          "a loud sound opens the gate and comes out");
+    {
+        panel->setSize(1200, 720);
+        const auto picture = panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f);
+        const auto lamp = picture.getPixelAt(1000, 584);   // the bottom lock light of the meter for the level coming in
+        check(lamp.getGreen() > 150, "and the meter for it is drawn");
+    }
+    run(0.002);
+    check(!panel->gateOpen() && !panel->screenHistory().open.back() && panel->screenHistory().level.back() > 0.0f,
+          "a sound under the threshold shuts it and is still drawn");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(!panel->gateOpen() && panel->meters()[0] == 0.0f && panel->screenHistory().level.back() == 0.0f, "the screen empties when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 130; ++tick) {
+                auto l = sine(1000, (tick / 12) % 2 == 0 ? 0.05 + 0.4 * (tick % 12) / 12.0 : 0.004, 1600), r = l;
+                process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("night-watch-gate-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void nightWatchRingTests() {
+    namespace id = stock::ringmod;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("ringmod");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::RingModEditor*>(standard.get()) != nullptr, "the Ring Modulator's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::NightWatchRingEditor*>(editor.get());
+    check(panel != nullptr, "Night Watch opens for the Ring Modulator when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 4, "a knob for each of the Ring Modulator's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    setParam(*e, id::frequency, 30);
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    const auto& shown = panel->screen();
+    float loudest = 0;
+    for (const float v : shown.wave) loudest = std::max(loudest, std::abs(v));
+    check(loudest > 0.05f && shown.beat.back() > 0.05f, "the screens draw the sound that leaves");
+    for (int tick = 0; tick < 70; ++tick) panel->refreshFromParameters();
+    loudest = 0;
+    for (const float v : panel->screen().wave) loudest = std::max(loudest, std::abs(v));
+    check(loudest == 0.0f && panel->screen().beat.front() == 0.0f, "the screens empty when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 70; ++tick) { auto l = sine(400, 0.7, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("night-watch-ring-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void timberlineTests() {
+    namespace skin = stock::timberline;
+    namespace id = stock::saturator;
+    namespace dsp = alien::dsp;
+    check(skin::timberlineDb(dsp::SaturationCurve::soft, 24.0) < skin::timberlineDb(dsp::SaturationCurve::soft, 6.0),
+          "more drive brings the timberline down");
+    check(skin::levelToY(0.0) == skin::topY && skin::levelToY(-200.0) == skin::groundY, "the trees run from silence to full scale");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("saturator");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::SaturatorEditor*>(standard.get()) != nullptr, "the Saturator's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::TimberlineEditor*>(editor.get());
+    check(panel != nullptr, "Timberline opens for the Saturator when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 5, "four knobs and the Character switches cover the Saturator's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto button = panel->characterButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, "each Character switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        panel->characterButton(static_cast<std::size_t>(i)).onClick();
+        check(getParam(*e, id::character) == i && panel->characterButton(static_cast<std::size_t>(i)).getToggleState(), "each switch picks its curve");
+    }
+    setParam(*e, id::character, 1); panel->refreshFromParameters();
+    check(panel->characterButton(1).getToggleState() && !panel->characterButton(2).getToggleState(), "and follows automation");
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    check(panel->stand().peak.back() > 0.4f, "a tree grows for the sound coming in");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(panel->stand().peak.front() == 0.0f && panel->stand().peak.back() == 0.0f, "the stand empties when no sound arrives");
+    setParam(*e, id::character, 0);
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 45; ++tick) {
+                auto l = sine(1000, 0.04 + 0.7 * std::abs(std::sin(tick * 0.23)), 1600), r = l;
+                process(*e, l, r); panel->refreshFromParameters();
+            }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("timberline-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void cryptidCamTests() {
+    namespace skin = stock::cryptidcam;
+    namespace id = stock::beatrepeat;
+    check(skin::caughtFrames(0.0) == 0 && skin::caughtFrames(0.5) == 8 && skin::caughtFrames(1.0) == 16, "the gate covers that share of the sixteen frames");
+    check(skin::frameFor(0.0) == 0 && skin::frameFor(0.999) == 15, "the frames follow the interval");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("beatrepeat");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::BeatRepeatEditor*>(standard.get()) != nullptr, "Beat Repeat's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::CryptidCamEditor*>(editor.get());
+    check(panel != nullptr, "Cryptid Cam opens for Beat Repeat when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 4 && e->getParameters().size() == 4, "a knob for each of Beat Repeat's settings");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+    }
+    setParam(*e, id::gate, 0.75f); panel->refreshFromParameters();
+    check(panel->caughtShown() == 12 && panel->frameNow() == -1, "the gate sets the caught frames and no frame runs without sound");
+    setParam(*e, id::interval, 6);
+    { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    const int first = panel->frameNow();
+    for (int tick = 0; tick < 8; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); }
+    panel->refreshFromParameters();
+    check(first == 0 && panel->frameNow() == 2, "the current frame moves along the bar with the sound");
+    for (int tick = 0; tick < 10; ++tick) panel->refreshFromParameters();
+    check(panel->frameNow() == -1, "and goes out when no sound arrives");
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        setParam(*e, id::gate, 0.5f);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 12; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("cryptid-cam-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+// The checks every face of the shared layout gets: it opens only when Field Station is on, its knobs and switches fit
+// at both window sizes, and its picture is saved when asked for.
+template <typename Face, typename Standard, typename Checks>
+static void drawnFaceTest(const char* effectId, const char* snapshot, std::size_t knobCount, std::size_t switchCount, Checks checks) {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make(effectId);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<Standard*>(standard.get()) != nullptr, std::string(effectId) + ": the standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<Face*>(editor.get());
+    check(panel != nullptr, std::string(effectId) + ": its face opens when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == knobCount && panel->switchCount() == switchCount, std::string(effectId) + ": its knobs and switches");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < panel->switchCount(); ++i) {
+            const auto button = panel->switchButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, std::string(effectId) + ": each switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+            for (std::size_t j = 0; j < i; ++j) check(!panel->switchButton(j).getBounds().intersects(button), "no switch covers another");
+        }
+    }
+    panel->setSize(1200, 720);
+    checks(*e, *panel);
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            panel->refreshFromParameters();
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile(juce::String(snapshot) + "-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
+static void signalReturnTests() {
+    namespace id = stock::delay;
+    check(stock::signalreturn::echoes(0.0).size() == 1 && stock::signalreturn::echoes(0.5).size() > 3
+              && stock::signalreturn::echoes(0.95).size() == stock::signalreturn::mostEchoes, "more feedback draws more repeats");
+    drawnFaceTest<stock::SignalReturnEditor, stock::DelayEditor>("delay", "signal-return", 4, 3, [](stock::Effect& e, stock::SignalReturnEditor& panel) {
+        namespace id = stock::delay;
+        panel.switchButton(2).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(e, id::pingPong) == 1.0, "the Ping-pong switch turns it on");
+        panel.switchButton(0).setToggleState(true, juce::sendNotificationSync);
+        panel.refreshFromParameters();
+        check(getParam(e, id::sync) == 1.0 && panel.switchButton(1).isEnabled(), "Sync hands the time to the tempo");
+        const double before = getParam(e, id::division);
+        panel.switchButton(1).onClick();
+        panel.refreshFromParameters();
+        check(getParam(e, id::division) == before + 1.0, "the note value button goes to the next value");
+    });
+}
+
+static void sheetOneTests() {
+    check(stock::chamber::tail({}).front() > stock::chamber::tail({}).back(), "the chamber's tail dies away");
+    check(stock::chamber::tail(std::vector<float>(240, 0.25f)).back() == 1.0f, "a loaded response is drawn from its own samples");
+    check(stock::mothershippa::speakers(0) == 1 && stock::mothershippa::speakers(2) == 4 && stock::mothershippa::speakers(3) == 2, "a speaker drawn for each in the cabinet");
+    check(stock::meteorshower::streaks(1.0) > stock::meteorshower::streaks(0.0), "more density draws more streaks");
+    check(stock::landinglock::classes(9, 1, 0) == stock::landinglock::classes(0, 0, 0), "A minor allows the notes of C major");
+    drawnFaceTest<stock::ChamberEditor, stock::ConvolutionEditor>("convolution", "chamber", 3, 0, [](stock::Effect&, stock::ChamberEditor&) {});
+    drawnFaceTest<stock::MothershipPaEditor, stock::CabinetAmpEditor>("cabinet", "mothership-pa", 6, 0, [](stock::Effect&, stock::MothershipPaEditor&) {});
+    drawnFaceTest<stock::MeteorShowerEditor, stock::GrainDelayEditor>("graindelay", "meteor-shower", 4, 0, [](stock::Effect&, stock::MeteorShowerEditor&) {});
+    drawnFaceTest<stock::LandingLockEditor, stock::PitchCorrectEditor>("pitchcorrect", "landing-lock", 4, 1, [](stock::Effect& e, stock::LandingLockEditor& panel) {
+        panel.switchButton(0).onClick();
+        check(getParam(e, stock::pitchcorrect::source) == 1.0, "the source button switches to the project scale");
+        panel.switchButton(0).onClick();
+        for (int tick = 0; tick < 40; ++tick) { auto l = sine(452, 0.5, 1600), r = l; process(e, l, r); panel.refreshFromParameters(); }
+        check(panel.notes().heard.back() > 0.0f && std::abs(panel.notes().landing.back() - 69.0f) < 0.01f, "a slightly sharp A is shown landing on A");
+    });
+}
+
+static void lastOfSheetOneTests() {
+    check(stock::craterforge::rings(12.0) > stock::craterforge::rings(-12.0), "more boom spreads more rings");
+    dsp::LiveDenoiser::Profile quiet;
+    quiet.magnitudes[0].fill(0.0f);
+    check(stock::radiosweep::floor(quiet)[10] == 0.0f, "no noise learned draws no noise");
+    quiet.magnitudes[0].fill(0.5f);
+    check(stock::radiosweep::floor(quiet)[10] == 1.0f, "learned noise is drawn from its own bins");
+    drawnFaceTest<stock::CraterForgeEditor, stock::DrumBusEditor>("drumbus", "crater-forge", 11, 0, [](stock::Effect& e, stock::CraterForgeEditor& panel) {
+        setParam(e, stock::drumbus::threshold, -30.0f);
+        auto l = sine(200, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud hit shows gain held back");
+    });
+    drawnFaceTest<stock::RadioSweepEditor, stock::DenoiseEditor>("denoise", "radio-sweep", 3, 3, [](stock::Effect& e, stock::RadioSweepEditor& panel) {
+        panel.switchButton(1).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(e, stock::denoise::noiseOnly) == 1.0, "the Noise only switch turns it on");
+        panel.switchButton(1).setToggleState(false, juce::sendNotificationSync);
+        check(!panel.switchButton(2).isEnabled(), "there is nothing to forget before anything is learned");
+    });
+    drawnFaceTest<stock::OrbitDeckEditor, stock::LooperEditor>("looper", "orbit-deck", 6, 18, [](stock::Effect& e, stock::OrbitDeckEditor& panel) {
+        panel.switchButton(0).setState(juce::Button::buttonDown);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() > 0.5f, "Record is pressed while the button is held");
+        panel.switchButton(0).setState(juce::Button::buttonNormal);
+        check(e.parameters.getParameter(stock::looper::record[0])->getValue() < 0.5f, "and released with it");
+        const auto before = e.parameters.getParameter(stock::looper::snap)->getValue();
+        panel.switchButton(17).onClick();
+        check(e.parameters.getParameter(stock::looper::snap)->getValue() != before, "the snap button changes the snap");
+    });
+}
+
+static void sheetTwoTests() {
+    drawnFaceTest<stock::PhaseRingsEditor, stock::PhaserEditor>("phaser", "phase-rings", 4, 0, [](stock::Effect&, stock::PhaseRingsEditor&) {});
+    drawnFaceTest<stock::JetWakeEditor, stock::FlangerEditor>("flanger", "jet-wake", 4, 0, [](stock::Effect&, stock::JetWakeEditor&) {});
+    drawnFaceTest<stock::TractorSweepEditor, stock::AutoFilterEditor>("autofilter", "tractor-sweep", 6, 3, [](stock::Effect&, stock::TractorSweepEditor&) {});
+    drawnFaceTest<stock::TreeLineEditor, stock::SoftClipEditor>("softclip", "tree-line", 4, 0, [](stock::Effect&, stock::TreeLineEditor&) {});
+    drawnFaceTest<stock::ThreeMoonsEditor, stock::MultibandEditor>("multiband", "three-moons", 8, 0, [](stock::Effect& e, stock::ThreeMoonsEditor& panel) {
+        setParam(e, stock::multiband::low, -40.0f);
+        setParam(e, stock::multiband::mid, -40.0f);
+        setParam(e, stock::multiband::high, -40.0f);
+        auto l = sine(200, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
+    });
+    drawnFaceTest<stock::WhisperTrapEditor, stock::DeEsserEditor>("deesser", "whisper-trap", 4, 0, [](stock::Effect& e, stock::WhisperTrapEditor& panel) {
+        setParam(e, stock::deesser::threshold, -40.0f);
+        auto l = sine(8000, 0.9, 4800), r = l;
+        process(e, l, r);
+        panel.refreshFromParameters();
+        check(panel.heldShown() > 1.0f, "a loud signal shows gain held back");
+    });
+    drawnFaceTest<stock::ImpactEditor, stock::TransientEditor>("transient", "impact", 4, 0, [](stock::Effect&, stock::ImpactEditor&) {});
+    drawnFaceTest<stock::DopplerEditor, stock::FrequencyShifterEditor>("freqshift", "doppler", 4, 0, [](stock::Effect&, stock::DopplerEditor&) {});
+    drawnFaceTest<stock::ReactorCoreEditor, stock::OverdriveEditor>("overdrive", "reactor-core", 5, 0, [](stock::Effect&, stock::ReactorCoreEditor&) {});
+    drawnFaceTest<stock::WideArrayEditor, stock::StereoImagerEditor>("imager", "wide-array", 3, 0, [](stock::Effect&, stock::WideArrayEditor&) {});
+}
+
+static void roswellUtilityTests() {
+    namespace skin = stock::roswellbench::utility_bench;
+    namespace id = stock::utility;
+    check(skin::litSegments(0.0f) == 0 && skin::litSegments(1.0f) == skin::segments && skin::litSegments(0.25f) < skin::litSegments(0.5f),
+          "a louder side lights more of its meter");
+
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("utility");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::UtilityEditor*>(standard.get()) != nullptr, "the Utility's standard window opens unless Field Station is on");
+    }
+    ui::stationFaces = true;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::RoswellUtilityEditor*>(editor.get());
+    check(panel != nullptr, "Roswell Bench opens for the Utility when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    check(panel->knobCount() == 3 && e->getParameters().size() == 6, "knobs for Gain, Balance and Width, switches for the other three");
+    for (const float scale : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto button = panel->switchButton(i).getBounds();
+            check(panel->getLocalBounds().contains(button) && button.getHeight() >= 18, "each switch is inside the window");
+            for (std::size_t k = 0; k < panel->knobCount(); ++k) check(!panel->knob(k).getBounds().intersects(button), "no knob covers a switch");
+            for (std::size_t j = 0; j < i; ++j) check(!panel->switchButton(j).getBounds().intersects(button), "no switch covers another");
+        }
+    }
+    const std::array<const char*, 3> ids{id::invertLeft, id::invertRight, id::mono};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        panel->switchButton(i).setToggleState(true, juce::sendNotificationSync);
+        check(getParam(*e, ids[i]) == 1.0, "each switch turns its setting on");
+        setParam(*e, ids[i], 0); panel->refreshFromParameters();
+        check(!panel->switchButton(i).getToggleState(), "and follows automation");
+    }
+    setParam(*e, id::balance, 1);
+    for (int tick = 0; tick < 10; ++tick) { auto l = sine(1000, 0.5, 1600), r = l; process(*e, l, r); panel->refreshFromParameters(); }
+    check(panel->meters()[1] > 0.3f && panel->meters()[0] < 0.05f, "with the balance hard right only the right meter moves");
+    for (int tick = 0; tick < 60; ++tick) panel->refreshFromParameters();
+    check(panel->meters()[0] == 0.0f && panel->meters()[1] == 0.0f, "the meters fall when no sound arrives");
+    setParam(*e, id::balance, 0);
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->setSize(1200, 720);
+            panel->sendLookAndFeelChange();
+            for (int tick = 0; tick < 6; ++tick) { auto l = sine(1000, 0.5, 1600), r = sine(1000, 0.2, 1600); process(*e, l, r); panel->refreshFromParameters(); }
+            juce::File(directory).createDirectory();
+            juce::FileOutputStream out(juce::File(directory).getChildFile("utility-bench-" + juce::String(name) + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f), out);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 static void saucerBayWindowTests() {
     namespace skin = stock::saucerbay;
     namespace id = stock::filter;
@@ -3155,7 +3669,7 @@ static void saucerBayWindowTests() {
     auto e = make("filter");
     auto& effect = static_cast<stock::FilterEffect&>(*e);
     {
-        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::FilterEditor*>(standard.get()) != nullptr, "the Filter's standard window opens unless Field Station is on");
     }
     {
@@ -3163,13 +3677,13 @@ static void saucerBayWindowTests() {
         chosen.stationFaces = true;
         chosen.theme = prefs::ThemeId::highContrast;
         ui::stationFaces = prefs::showsStationFaces(chosen);
-        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorAndMakeActive());
         check(dynamic_cast<stock::FilterEditor*>(plain.get()) != nullptr, "High contrast keeps the Filter's standard window, also with Field Station on");
         chosen.theme = prefs::ThemeId::graphite;
         ui::stationFaces = prefs::showsStationFaces(chosen);
         check(ui::stationFaces, "any other theme shows the face once Field Station is on");
     }
-    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
     auto* panel = dynamic_cast<stock::SaucerBayEditor*>(editor.get());
     check(panel != nullptr, "Saucer Bay opens when Field Station is on");
     if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
@@ -3215,7 +3729,7 @@ static void saucerBayWindowTests() {
     // The standard window's curve, to compare the drag with.
     auto other = make("filter");
     ui::stationFaces = false;
-    std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorAndMakeActive());
     ui::stationFaces = true;
     auto* standard = dynamic_cast<stock::FilterEditor*>(standardEditor.get());
     check(standard != nullptr, "a second Filter opens the standard window for comparison");
@@ -3386,6 +3900,437 @@ static void saucerBayWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// ---- Saucer Bay for the Chorus: two craft in orbit ----------------------------------------------------------------
+static void bayOrbitTests() {
+    namespace skin = stock::bayorbit;
+    namespace id = stock::chorus;
+    using Engine = dsp::StereoChorus;
+    const auto with = [](double hz, double depth, double mix) { skin::Settings s; s.rateHz = hz; s.depth = depth; s.mix = mix; return s; };
+    const auto named = [](const skin::Settings& s) { return " (rate " + std::to_string(s.rateHz) + " Hz, depth " + std::to_string(s.depth) + ", mix " + std::to_string(s.mix) + ")"; };
+    const auto chorusWith = [](const skin::Settings& s) {
+        auto e = make("chorus");
+        setParam(*e, id::rate, s.rateHz); setParam(*e, id::depth, s.depth); setParam(*e, id::mix, s.mix);
+        return e;
+    };
+    const juce::Point<float> planet{skin::centreX, skin::centreY};
+
+    // The figures come from the Chorus itself.
+    checkNear(skin::centreMs, Engine::centreSeconds * 1000.0, 1e-9, "the middle orbit is the Chorus's own middle delay");
+    checkNear(skin::reachMs, Engine::swingSeconds * 1000.0, 1e-9, "and the widest swing is its own");
+    check(Engine::tailSeconds >= Engine::centreSeconds + Engine::swingSeconds, "the longest delay is inside the tail the Chorus reports");
+    const auto usual = with(0.8, 0.5, 0.35);
+    checkNear(skin::swingMs(usual), 4.0, 1e-9, "Swing is how far Depth moves a voice each way");
+    checkNear(skin::closestMs(usual), 16.0, 1e-9, "the closest pass is the middle less the swing");
+    checkNear(skin::farthestMs(usual), 24.0, 1e-9, "and the farthest is the middle and the swing");
+    checkNear(skin::tripSeconds(usual), 1.25, 1e-9, "one trip round takes one turn of Rate");
+    checkNear(skin::swingMs(with(0.8, 0.0, 0.35)), 0.0, 1e-9, "without Depth nothing swings");
+    const auto tidied = skin::tidy(with(90.0, -3.0, 7.0));
+    check(tidied.rateHz == 5.0 && tidied.depth == 0.0 && tidied.mix == 1.0, "settings outside the Chorus's range are drawn as the Chorus hears them");
+    check(skin::same(usual, with(0.8, 0.5, 0.35)) && !skin::same(usual, with(0.8, 0.5, 0.36)), "the window knows when a setting changed");
+
+    // Where a craft is: as far out as its voice is late, and a quarter of a trip apart.
+    for (const auto& s : {usual, with(2.0, 1.0, 1.0), with(0.05, 0.2, 0.5)})
+        for (const double turn : {0.0, 0.1, 0.25, 0.6, 0.875}) {
+            checkNear(skin::delayMs(s, turn, 0), 20.0 + 8.0 * s.depth * std::sin(2.0 * dsp::pi * turn), 1e-9, "the left voice is late by the middle delay and its swing" + named(s));
+            checkNear(skin::delayMs(s, turn, 1), 20.0 + 8.0 * s.depth * std::cos(2.0 * dsp::pi * turn), 1e-9, "the right voice by its own" + named(s));
+            checkNear(skin::delayMs(s, turn, 1), skin::delayMs(s, turn + 0.25, 0), 1e-9, "the right voice is a quarter of a trip ahead of the left" + named(s));
+            for (const int voice : {0, 1}) {
+                const auto place = skin::craftPlace(s, turn, voice);
+                const double across = (place.x - planet.x) / skin::pixelsPerMs, up = (planet.y - place.y) / (skin::pixelsPerMs * skin::tilt);
+                checkNear(std::hypot(across, up), skin::delayMs(s, turn, voice), 1e-3, "a craft is as far from the planet as its voice is late" + named(s));
+                checkNear(skin::craftPlace(s, turn, voice).getDistanceFrom(skin::orbitPlace(skin::delayMs(s, turn, voice), skin::craftTurn(turn, voice))), 0.0, 1e-4, "and that is a place on its orbit");
+                check(skin::glass.reduced(skin::craftRadius).contains(place), "a craft and its light stay on the glass" + named(s));
+                check(place.getDistanceFrom(planet) > skin::planetRadius + 6.0f, "and clear of the planet" + named(s));
+            }
+            checkNear(skin::craftTurn(turn, 1) - skin::craftTurn(turn, 0), 0.25, 1e-12, "the two craft are a quarter of the way round from each other");
+        }
+    checkNear(skin::craftPlace(usual, 0.25, 0).x, planet.x + skin::pixelsPerMs * 24.0, 1e-3, "a quarter of a trip in, the left craft is at its farthest, out to the right");
+    checkNear(skin::craftPlace(usual, 0.75, 0).x, planet.x - skin::pixelsPerMs * 16.0, 1e-3, "and three quarters in at its closest, on the other side");
+    checkNear(skin::craftPlace(with(0.8, 0.0, 0.35), 0.3, 0).getDistanceFrom(skin::orbitPlace(20.0, 0.3)), 0.0, 1e-4, "without Depth the orbit is the 20 ms circle");
+    check(skin::orbitPlace(skin::highestMs, 0.25).x + skin::craftRadius < skin::glass.getRight() && skin::orbitPlace(skin::highestMs, 0.75).x - skin::craftRadius > skin::glass.getX(), "the widest orbit is on the glass");
+    checkNear(skin::lowestMs, 12.0, 1e-9, "the nearest ring is the shortest delay the Chorus can have");
+    checkNear(skin::highestMs, 28.0, 1e-9, "and the outer ring the longest");
+
+    // The small screen: across for the left voice, up for the right.
+    const auto& plot = skin::pairPlot;
+    checkNear(skin::pairPlace(with(1.0, 1.0, 1.0), 0.25).x, plot.getRight(), 1e-3, "the dot is at the right edge when the left voice is at its latest");
+    checkNear(skin::pairPlace(with(1.0, 1.0, 1.0), 0.0).y, plot.getY(), 1e-3, "and at the top when the right voice is");
+    checkNear(skin::pairPlace(with(1.0, 0.0, 1.0), 0.4).getDistanceFrom(plot.getCentre()), 0.0, 1e-3, "without Depth both voices stay at 20 ms, in the middle");
+    for (const double turn : {0.0, 0.2, 0.55, 0.9}) {
+        const auto dot = skin::pairPlace(usual, turn);
+        checkNear(plot.getX() + plot.getWidth() * (skin::delayMs(usual, turn, 0) - skin::lowestMs) / (skin::highestMs - skin::lowestMs), dot.x, 1e-3, "the dot is as far across as the left voice is late");
+        checkNear(plot.getBottom() - plot.getHeight() * (skin::delayMs(usual, turn, 1) - skin::lowestMs) / (skin::highestMs - skin::lowestMs), dot.y, 1e-3, "and as high as the right voice is late");
+        checkNear(dot.getDistanceFrom(plot.getCentre()), 0.5 * plot.getWidth() * usual.depth, 1e-3, "its path is a circle as wide as Depth, as the voices are a quarter of a trip apart");
+    }
+    checkNear(plot.getWidth(), plot.getHeight(), 1e-6, "both voices are drawn to the same scale");
+
+    // What is drawn is what the Chorus does to a sound. A click comes back from each voice as late as its craft is far out.
+    for (const auto& s : {with(0.8, 0.5, 1.0), with(2.0, 1.0, 1.0), with(0.3, 0.25, 1.0)}) {
+        auto e = chorusWith(s);
+        auto& effect = static_cast<stock::ChorusEffect&>(*e);
+        const int gap = 1920, clicks = 30;   // 40 ms apart: longer than the longest delay
+        std::vector<float> l(static_cast<std::size_t>(gap * clicks), 0.0f), r;
+        for (int i = 0; i < clicks; ++i) l[static_cast<std::size_t>(i * gap)] = 1.0f;
+        r = l;
+        process(*e, l, r);
+        double worstLeft = 0, worstRight = 0;
+        for (int i = 0; i + 1 < clicks; ++i) {
+            for (const int voice : {0, 1}) {
+                const auto& heard = voice == 0 ? l : r;
+                int loudest = i * gap + 1;
+                for (int n = i * gap + 1; n < (i + 1) * gap; ++n) if (std::abs(heard[static_cast<std::size_t>(n)]) > std::abs(heard[static_cast<std::size_t>(loudest)])) loudest = n;
+                const double turn = std::fmod(s.rateHz * loudest / rate, 1.0);
+                const double late = (loudest - i * gap) * 1000.0 / rate;
+                auto& worst = voice == 0 ? worstLeft : worstRight;
+                worst = std::max(worst, std::abs(late - skin::delayMs(s, turn, voice)));
+            }
+        }
+        checkNear(worstLeft, 0.0, 0.05, "the left voice plays a click as late as its craft is far out, all the way round" + named(s));
+        checkNear(worstRight, 0.0, 0.05, "and so does the right voice" + named(s));
+        checkNear(effect.sweepPosition(), std::fmod(s.rateHz * gap * clicks / rate, 1.0), 1e-6, "the Chorus says how far round its trip it is" + named(s));
+        const auto drawn = static_cast<stock::ChorusEffect&>(*e).settings();
+        checkNear(drawn.rateHz, s.rateHz, 1e-6, "the window is given the Rate in use");
+        checkNear(drawn.depth, s.depth, 1e-6, "and the Depth");
+    }
+    {
+        auto e = chorusWith(usual);
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.0, 1e-12, "before any sound the trip has not begun");
+        std::vector<float> l(15000, 0.1f), r = l;   // a quarter of a trip at 0.8 Hz
+        process(*e, l, r);
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.25, 1e-6, "a quarter of a trip's worth of sound moves it a quarter of the way");
+        e->reset();
+        checkNear(static_cast<stock::ChorusEffect&>(*e).sweepPosition(), 0.0, 1e-12, "and a reset puts it back at the start");
+    }
+    // Pitch: a steady tone comes back from a voice bent by as much as the screen says, at most.
+    for (const auto& s : {with(2.0, 1.0, 1.0), with(0.8, 0.5, 1.0), with(5.0, 0.6, 1.0)}) {
+        auto e = chorusWith(s);
+        auto l = sine(1000.0, 0.5, 96000), r = l;
+        process(*e, l, r);
+        double longest = 0, last = -1;
+        for (std::size_t n = 4800; n + 1 < l.size(); ++n) {
+            if (!(l[n] < 0.0f && l[n + 1] >= 0.0f)) continue;
+            const double crossing = static_cast<double>(n) + l[n] / (l[n] - l[n + 1]);
+            if (last >= 0) longest = std::max(longest, crossing - last);
+            last = crossing;
+        }
+        const double flattest = 1200.0 * std::log2((rate / longest) / 1000.0);
+        checkNear(-flattest, skin::pitchCents(s), 0.03 * skin::pitchCents(s) + 0.5, "Pitch bend is how far a voice's pitch is pulled, at most" + named(s));
+    }
+    checkNear(skin::pitchCents(with(0.8, 0.0, 1.0)), 0.0, 1e-9, "without Depth the pitch is not bent");
+    check(skin::pitchCents(with(1.6, 0.5, 1.0)) > 1.9 * skin::pitchCents(usual) && skin::pitchCents(with(0.8, 1.0, 1.0)) > 1.9 * skin::pitchCents(usual), "a faster trip or a wider swing bends it more");
+    // Mix: the dry sound gives way to the voices.
+    for (const double mix : {0.0, 0.3, 1.0}) {
+        auto e = chorusWith(with(0.8, 0.0, mix));
+        std::vector<float> l(4800, 0.0f), r;
+        l[0] = 1.0f; r = l;
+        process(*e, l, r);
+        double voices = 0;
+        for (std::size_t n = 1; n < l.size(); ++n) voices += l[n];
+        checkNear(l[0], skin::dryShare(mix), 1e-6, "the dry sound is as strong as its bar says at Mix " + std::to_string(mix));
+        checkNear(voices, skin::voiceShare(mix), 0.01, "and the voice as strong as its own");
+    }
+    check(skin::craftLight(0.0) > 0.0f && skin::craftLight(0.0) < skin::craftLight(0.5) && skin::craftLight(0.5) < skin::craftLight(1.0) && skin::craftLight(1.0) == 1.0f, "the craft are brighter the more of them is heard, and never dark");
+
+    const auto dash = ui::utf8("\xe2\x80\x93");
+    check(skin::rateText(0.8) == "0.80 Hz" && skin::rateText(5.0) == "5.00 Hz" && skin::rateText(0.05) == "0.05 Hz", "the rate reads as on the knob");
+    check(skin::swingText(4.0) == "4.0 ms" && skin::swingText(0.0) == "0.0 ms" && skin::swingText(8.0) == "8.0 ms", "the swing has one decimal");
+    check(skin::delayText(16.0) == "16.0 ms" && skin::delayText(27.96) == "28.0 ms", "and so has a delay");
+    check(skin::tripText(1.25) == "1.25 s" && skin::tripText(0.2) == "200 ms" && skin::tripText(20.0) == "20.00 s", "a trip's time is short to read");
+    locale::setLanguage(locale::Language::english);
+    check(skin::centsText(34.4) == "34 cents" && skin::centsText(3.44) == "3.4 cents" && skin::centsText(0.0) == "0.0 cents" && skin::centsText(501.2) == "501 cents", "the pitch bend is in cents");
+    check(skin::centsText(skin::pitchCents(with(0.8, 0.0, 1.0))) == "0.0 cents" && skin::figuresFor(with(0.05, 0.0, 0.0)).pitch == "0.0 cents", "and has no sign when there is none");
+    check(skin::shareText(0.35) == "35 %" && skin::shareText(1.0) == "100 %" && skin::shareText(0.0) == "0 %", "a share reads as Mix does");
+    check(stock::station::capitals(dash + juce::String::fromUTF8("\xc3\xb3rbita, vaiv\xc3\xa9n, m\xc3\xa1s, var\xc3\xad" "a, ping\xc3\xbcino, a\xc3\xb1o")) == dash + juce::String::fromUTF8("\xc3\x93RBITA, VAIV\xc3\x89N, M\xc3\x81S, VAR\xc3\x8d" "A, PING\xc3\x9cINO, A\xc3\x91O"),
+          "capitals raise the accented letters Spanish has, and leave the rest alone");
+    check(stock::station::capitals("Left and right 12 ms") == "LEFT AND RIGHT 12 MS", "and plain letters as before");
+
+    // Every word is in English and in Spanish, and is shown whole at the largest and the smallest size.
+    std::set<juce::String> spoken;
+    for (const auto language : {locale::Language::english, locale::Language::spanish}) {
+        locale::setLanguage(language);
+        const std::string in = language == locale::Language::spanish ? " (Spanish)" : " (English)";
+        for (const auto id : skin::wordIds) {
+            check(locale::tr(id).isNotEmpty(), "a word of the face has a text" + in);
+            spoken.insert(locale::tr(id));
+        }
+        check(locale::tr(locale::Id::orbitCents).isNotEmpty(), "the unit of the pitch bend has a text" + in);
+        for (const float scale : {0.6f, 1.0f}) {
+            const auto width = [&](const juce::String& text, float size, bool bold = false, float spacing = 0.08f) { return juce::GlyphArrangement::getStringWidth(stock::station::lettering(size * scale, bold, spacing), text); };
+            for (const auto& word : skin::words)
+                check(width(stock::station::capitals(locale::tr(word.id)), word.size) <= word.area.getWidth() * scale, "a word on the face is shown whole: " + locale::tr(word.id).toStdString() + in);
+            for (const auto id : skin::headings)
+                check(width(stock::station::capitals(locale::tr(id)), 17.0f, false, 0.1f) <= 200.0f * scale, "a heading is shown whole: " + locale::tr(id).toStdString());
+            for (const double depth : {0.0, 0.5, 1.0}) {
+                const auto s = with(0.8, depth, 0.5);
+                check(width(skin::swingText(skin::swingMs(s)), skin::swingSize, true, 0.0f) <= skin::swingArea.getWidth() * scale, "the swing on the read-out is shown whole");
+                check(width(skin::skySwing(s), skin::skySize, false, 0.04f) <= skin::skySwingArea.getWidth() * scale, "and so is the one on the glass" + in);
+                for (const auto& value : {skin::delayText(skin::closestMs(s)), skin::delayText(skin::farthestMs(s))})
+                    check(width(value, skin::valueSize, true, 0.0f) <= skin::valueArea(0).getWidth() * scale, "a delay on the Reading screen is shown whole");
+            }
+            for (const double hz : {0.05, 0.8, 5.0}) {
+                check(width(skin::skyOrbit(with(hz, 0.5, 0.5)), skin::skySize, false, 0.04f) <= skin::skyOrbitArea.getWidth() * scale, "the rate on the glass is shown whole" + in);
+                check(width(stock::station::capitals(locale::tr(locale::Id::orbitTrip)), 18.0f, false, 0.1f) + 12.0f * scale + width(skin::tripText(1.0 / hz), 19.0f, true, 0.02f) <= 410.0f * scale, "the line at the foot is shown whole" + in);
+            }
+            for (const double cents : {0.0, 34.0, 501.0})
+                check(width(skin::centsText(cents), skin::valueSize, true, 0.0f) <= skin::valueArea(2).getWidth() * scale, "the pitch bend is shown whole" + in);
+            check(width(stock::station::capitals(locale::tr(locale::Id::orbitTwoCraft)), skin::skySize, false, 0.04f) <= skin::skyCountArea.getWidth() * scale, "the line at the top of the glass is shown whole" + in);
+            for (const int voice : {0, 1}) {
+                check(width(stock::station::capitals(skin::voiceName(voice)), skin::skySize, false, 0.04f) <= skin::skyVoiceArea(voice).getWidth() * scale, "a craft's name on the glass is shown whole" + in);
+                check(width(stock::station::capitals(skin::voiceName(voice)), skin::skySize, false, 0.04f) <= skin::pairVoiceArea(voice).getWidth() * scale, "and on the small screen" + in);
+            }
+            for (const double share : {0.0, 0.35, 1.0}) check(width(skin::shareText(share), skin::shareSize, true, 0.0f) <= skin::shareValueArea(0).getWidth() * scale, "a share of the mix is shown whole");
+            check(width(stock::station::capitals(locale::tr(locale::Id::stationStockEffect)), 15.0f, false, 0.12f) <= 220.0f * scale, "the line under the maker's name is shown whole" + in);
+            check(stock::saucerbay::hintHeight(locale::tr(locale::Id::orbitHint), skin::hintArea.getWidth() * scale, skin::hintSize * scale) <= skin::hintArea.getHeight() * scale, "the hint fits its place" + in);
+        }
+    }
+    locale::setLanguage(locale::Language::english);
+    check(spoken.size() == 2 * skin::wordIds.size(), "no word is the same in Spanish as in English, or as another word");
+
+    // Lettering has its own place: no two boxes overlap, and none is on a control.
+    std::vector<std::pair<std::string, juce::Rectangle<float>>> boxes;
+    for (const auto& word : skin::words) boxes.push_back({locale::tr(word.id).toStdString(), word.area});
+    for (int row = 0; row < 3; ++row) boxes.push_back({"reading value " + std::to_string(row), skin::valueArea(row)});
+    for (int row = 0; row < 2; ++row) { boxes.push_back({"share bar " + std::to_string(row), skin::shareBarArea(row)}); boxes.push_back({"share value " + std::to_string(row), skin::shareValueArea(row)}); }
+    for (int voice = 0; voice < 2; ++voice) boxes.push_back({"small screen voice " + std::to_string(voice), skin::pairVoiceArea(voice)});
+    boxes.push_back({"small screen plot", skin::pairPlot}); boxes.push_back({"small screen low end", skin::pairLowArea}); boxes.push_back({"small screen high end", skin::pairHighArea});
+    boxes.push_back({"swing read-out", skin::swingArea}); boxes.push_back({"hint", skin::hintArea}); boxes.push_back({"sky", skin::display}); boxes.push_back({"foot line", skin::footArea});
+    for (std::size_t k = 0; k < 3; ++k) boxes.push_back({"knob " + std::to_string(k), skin::knobArea(k)});
+    for (std::size_t a = 0; a < boxes.size(); ++a)
+        for (std::size_t b = 0; b < a; ++b)
+            check(!boxes[a].second.intersects(boxes[b].second), "two things on the face do not overlap: " + boxes[a].first + " and " + boxes[b].first);
+    for (const auto& [name, area] : boxes) check(juce::Rectangle<float>(16.0f, 14.0f, 1168.0f, 692.0f).contains(area), "everything is on the metal: " + name);
+    // On the glass: the lettering keeps clear of the orbits, whatever the settings.
+    std::vector<std::pair<std::string, juce::Rectangle<float>>> onGlass{{"craft count", skin::skyCountArea}, {"orbit rate", skin::skyOrbitArea}, {"swing", skin::skySwingArea},
+                                                                       {"left craft's name", skin::skyVoiceArea(0)}, {"right craft's name", skin::skyVoiceArea(1)}};
+    const auto widest = juce::Rectangle<float>(2.0f * skin::pixelsPerMs * static_cast<float>(skin::highestMs), 2.0f * skin::pixelsPerMs * skin::tilt * static_cast<float>(skin::highestMs)).withCentre(planet).expanded(skin::craftRadius);
+    for (std::size_t a = 0; a < onGlass.size(); ++a) {
+        check(skin::glass.reduced(10.0f).contains(onGlass[a].second), "lettering on the glass is inside it: " + onGlass[a].first);
+        check(!onGlass[a].second.intersects(widest), "and clear of the widest orbit: " + onGlass[a].first);
+        for (std::size_t b = 0; b < a; ++b) check(!onGlass[a].second.intersects(onGlass[b].second), "two lines on the glass do not overlap: " + onGlass[a].first + " and " + onGlass[b].first);
+    }
+    check(skin::pair.reduced(4.0f).contains(skin::pairPlot) && skin::pair.contains(skin::pairVoiceArea(0)) && skin::pair.contains(skin::pairVoiceArea(1)) && skin::pair.contains(skin::pairLowArea) && skin::pair.contains(skin::pairHighArea),
+          "the small screen holds its plot and its lettering");
+    check(skin::reading.contains(skin::valueArea(0)) && skin::reading.contains(skin::valueArea(2)), "the Reading screen holds its figures");
+
+    for (const auto& [name, palette] : stationThemes()) {
+        ui::applyPalette(palette);
+        for (const auto& colour : {skin::light(), skin::craftColour(0), skin::craftColour(1)})
+            check(ui::contrastRatio(colour, stock::station::screen()) >= 4.5, std::string("the orbit and both craft are clear on the screen: ") + name);
+        check(ui::contrastRatio(skin::lamp(), stock::station::plate()) >= 4.5, std::string("the lamp's colour is clear on the metal: ") + name);
+        check(skin::craftColour(0) != skin::craftColour(1), std::string("the two craft have their own colours: ") + name);
+    }
+    ui::applyPalette(ui::graphitePalette());
+}
+
+static void bayOrbitWindowTests() {
+    namespace skin = stock::bayorbit;
+    namespace id = stock::chorus;
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    auto e = make("chorus");
+    auto& effect = static_cast<stock::ChorusEffect&>(*e);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> standard(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::ChorusEditor*>(standard.get()) != nullptr, "the Chorus's standard window opens unless Field Station is on");
+    }
+    {
+        prefs::Appearance chosen;
+        chosen.stationFaces = true;
+        chosen.theme = prefs::ThemeId::highContrast;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        std::unique_ptr<juce::AudioProcessorEditor> plain(e->createEditorAndMakeActive());
+        check(dynamic_cast<stock::ChorusEditor*>(plain.get()) != nullptr, "High contrast keeps the Chorus's standard window, also with Field Station on");
+        chosen.theme = prefs::ThemeId::graphite;
+        ui::stationFaces = prefs::showsStationFaces(chosen);
+        check(ui::stationFaces, "any other theme shows the face once Field Station is on");
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> editor(e->createEditorAndMakeActive());
+    auto* panel = dynamic_cast<stock::SaucerBayChorusEditor*>(editor.get());
+    check(panel != nullptr, "Saucer Bay opens for the Chorus when Field Station is on");
+    if (!panel) { editor.reset(); ui::stationFaces = false; juce::LookAndFeel::setDefaultLookAndFeel(nullptr); return; }
+    {
+        using Board = stock::station::Board;
+        const auto opened = Board::sizeFor(Board::scaleFor(Board::screenArea()));
+        check(panel->getWidth() == opened.x && panel->getHeight() == opened.y, "it opens at the size the screen has room for");
+        check(panel->getWidth() >= 720 && panel->getWidth() <= 1200 && panel->getHeight() >= 432 && panel->getHeight() <= 720, "that size is between the smallest and the full board");
+    }
+
+    // The same controls as the standard window, on the same settings.
+    check(panel->knobCount() == 3 && e->getParameters().size() == 3, "every Chorus setting has a knob, and there is no other");
+    const std::array<const char*, 3> knobIds{id::rate, id::depth, id::mix};
+    const std::array<const char*, 3> knobNames{"Rate", "Depth", "Mix"};
+    {
+        auto other = make("chorus");
+        ui::stationFaces = false;
+        std::unique_ptr<juce::AudioProcessorEditor> standardEditor(other->createEditorAndMakeActive());
+        ui::stationFaces = true;
+        auto* standard = dynamic_cast<stock::ChorusEditor*>(standardEditor.get());
+        check(standard != nullptr && standard->knobCount() == panel->knobCount(), "the standard window has the same number of knobs");
+        for (std::size_t k = 0; standard != nullptr && k < panel->knobCount() && k < 3; ++k) {
+            check(standard->knob(k).parameter().getParameterID() == panel->knob(k).parameter().getParameterID(), std::string("a knob is on the setting the standard window's is: ") + knobNames[k]);
+            check(standard->knob(k).slider.getName() == panel->knob(k).slider.getName() && standard->knob(k).slider.getTitle() == panel->knob(k).slider.getTitle(), std::string("with the same name: ") + knobNames[k]);
+            check(standard->knob(k).slider.getTextFromValue(0.37) == panel->knob(k).slider.getTextFromValue(0.37), std::string("and reads the same: ") + knobNames[k]);
+            checkNear(standard->knob(k).slider.getDoubleClickReturnValue(), panel->knob(k).slider.getDoubleClickReturnValue(), 1e-9, std::string("a double-click puts it back to the same value: ") + knobNames[k]);
+        }
+    }
+    for (std::size_t k = 0; k < panel->knobCount() && k < 3; ++k) {
+        check(&panel->knob(k).parameter() == e->parameters.getParameter(knobIds[k]), std::string("a knob is on its own setting: ") + knobNames[k]);
+        check(panel->knob(k).slider.getName() == knobNames[k], std::string("and carries its name: ") + knobNames[k]);
+    }
+    for (const auto& [k, value] : std::initializer_list<std::pair<std::size_t, double>>{{0, 2.5}, {1, 0.8}, {2, 0.4}}) {
+        panel->knob(k).slider.setValue(value, juce::sendNotificationSync);
+        checkNear(getParam(*e, knobIds[k]), value, std::abs(value) * 1e-3, std::string("turning a knob changes its setting: ") + knobNames[k]);
+    }
+    const auto shownText = [&](std::size_t k) { return panel->knob(k).slider.getTextFromValue(panel->knob(k).slider.getValue()); };
+    check(shownText(0) == "2.50 Hz" && shownText(1) == "80 %" && shownText(2) == "40 %", "the values read as in the standard window: " + (shownText(0) + ", " + shownText(1) + ", " + shownText(2)).toStdString());
+    const auto set = [&](double hz, double depth, double mix) {
+        setParam(*e, id::rate, hz); setParam(*e, id::depth, depth); setParam(*e, id::mix, mix);
+        panel->refreshFromParameters();
+    };
+    set(0.8, 0.5, 0.35);
+    check(shownText(0) == "0.80 Hz" && shownText(1) == "50 %" && shownText(2) == "35 %", "the knobs follow automation too");
+
+    for (const float scale : {1.0f, 0.6f}) {
+        const std::string size = scale < 1.0f ? " (smallest window)" : "";
+        const auto wanted = stock::station::Board::sizeFor(scale);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds().toFloat();
+            checkNear(r.getCentreX(), skin::knobArea(k).getCentreX() * scale, 1.0, "a knob is in its place on the board" + size);
+            for (const auto& part : {skin::display, skin::readout, skin::reading, skin::pair, skin::hintArea, skin::footArea})
+                check(!r.intersects(part * scale), "no knob covers a screen, the hint or the line at the foot" + size);
+            for (const auto& word : skin::words) check(!r.intersects(word.area * scale), "no knob covers a word" + size);
+            for (int row = 0; row < 2; ++row) check(!r.intersects(skin::shareBarArea(row) * scale) && !r.intersects(skin::shareValueArea(row) * scale), "no knob covers a bar of the mix" + size);
+        }
+    }
+    check(stock::station::Board::sizeFor(0.6f) == juce::Point<int>(720, 432), "the smallest window is 720 x 432");
+    panel->setSize(1200, 720);
+
+    // The craft are where the Chorus is on its trip. They only move while sound runs.
+    e->reset();
+    panel->refreshFromParameters();
+    checkNear(panel->sweep(), 0.0, 1e-9, "before any sound the craft wait at the start of a trip");
+    {
+        std::vector<float> l(15000, 0.1f), r = l;   // a quarter of a trip at 0.8 Hz
+        process(*e, l, r);
+    }
+    panel->refreshFromParameters();
+    checkNear(panel->sweep(), 0.25, 1e-6, "a quarter of a trip of sound on, the craft are a quarter of the way round");
+    checkNear(panel->craftPlace(0).getDistanceFrom(skin::craftPlace(effect.settings(), 0.25, 0)), 0.0, 1e-3, "the left craft is where its voice is");
+    checkNear(panel->craftPlace(1).getDistanceFrom(skin::craftPlace(effect.settings(), 0.25, 1)), 0.0, 1e-3, "and the right craft where its own is");
+    checkNear(panel->craftPlace(0).x, skin::centreX + skin::pixelsPerMs * 24.0, 0.01, "which for the left voice is its farthest, 24 ms out");
+
+    const auto shot = [&] { panel->refreshFromParameters(); return panel->createComponentSnapshot(panel->getLocalBounds(), true, 1.0f); };
+    const auto differs = [](const juce::Image& a, const juce::Image& b, juce::Rectangle<float> part) {
+        const auto r = part.toNearestInt();
+        for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return true;
+        return false;
+    };
+    const auto sky = skin::glass.reduced(60.0f, 120.0f);   // where the orbits are
+    const auto still = shot();
+    check(!differs(still, shot(), {0.0f, 0.0f, 1200.0f, 720.0f}), "with no sound and nothing changed, the picture stays as it is");
+    {
+        std::vector<float> l(6000, 0.1f), r = l;
+        process(*e, l, r);
+    }
+    const auto flown = shot();
+    check(differs(still, flown, sky) && differs(still, flown, skin::pairPlot), "sound moves the craft, and the dot on the small screen");
+    check(!differs(still, flown, skin::readout) && !differs(still, flown, skin::reading) && !differs(still, flown, skin::footArea), "but none of the figures");
+
+    // The picture follows every control, also when automation moves it.
+    set(0.8, 0.5, 0.35);
+    const auto first = shot();
+    setParam(*e, id::rate, 2.0);
+    const auto faster = shot();
+    check(differs(first, faster, skin::footArea) && differs(first, faster, skin::skyOrbitArea) && differs(first, faster, skin::valueArea(2)), "Rate changes the trip's time at the foot, the rate on the glass and the pitch bend");
+    check(!differs(first, faster, skin::swingArea) && !differs(first, faster, skin::valueArea(0)) && !differs(first, faster, skin::valueArea(1)) && !differs(first, faster, sky), "and leaves the swing, the delays and the orbit alone");
+    setParam(*e, id::depth, 0.9);
+    const auto deeper = shot();
+    check(differs(faster, deeper, sky) && differs(faster, deeper, skin::pairPlot), "Depth changes the orbit and the path on the small screen");
+    check(differs(faster, deeper, skin::swingArea) && differs(faster, deeper, skin::skySwingArea) && differs(faster, deeper, skin::valueArea(0)) && differs(faster, deeper, skin::valueArea(1)) && differs(faster, deeper, skin::valueArea(2)),
+          "and the swing, both delays and the pitch bend");
+    check(!differs(faster, deeper, skin::footArea) && !differs(faster, deeper, skin::skyOrbitArea), "which leaves the trip's time alone");
+    setParam(*e, id::mix, 0.9);
+    const auto wetter = shot();
+    check(differs(deeper, wetter, skin::shareBarArea(0)) && differs(deeper, wetter, skin::shareBarArea(1)) && differs(deeper, wetter, skin::shareValueArea(0)) && differs(deeper, wetter, skin::shareValueArea(1)), "Mix changes both of its bars and their figures");
+    check(differs(deeper, wetter, sky), "and how bright the craft are");
+    check(!differs(deeper, wetter, skin::readout) && !differs(deeper, wetter, skin::reading) && !differs(deeper, wetter, skin::footArea) && !differs(deeper, wetter, skin::pairPlot), "but no figure of the orbit");
+    check(!differs(wetter, shot(), {0.0f, 0.0f, 1200.0f, 720.0f}), "with nothing changed, the picture stays as it is");
+
+    // Spanish: the names change while the window is open, and still fit at the smallest size.
+    const auto english = shot();
+    locale::setLanguage(locale::Language::spanish);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == locale::tr(locale::Id::orbitRate) && panel->knob(1).slider.getName() == locale::tr(locale::Id::orbitDepth) && panel->knob(2).slider.getName() == "Mezcla", "the knobs have their Spanish names");
+    check(panel->knob(0).slider.getName() != "Rate" && panel->knob(1).slider.getName() != "Depth", "which are not the English ones");
+    check(panel->knob(0).slider.getTitle() == "Rate", "a knob keeps its title");
+    const auto spanish = shot();
+    check(differs(english, spanish, skin::hintArea) && differs(english, spanish, skin::footArea) && differs(english, spanish, skin::skyCountArea) && differs(english, spanish, {40.0f, 110.0f, 262.0f, 26.0f}) && differs(english, spanish, skin::pairVoiceArea(0)),
+          "the hint, the line at the foot, the lettering on the glass and the headings are redrawn in Spanish");
+    for (const float size : {1.0f, 0.6f}) {
+        const auto wanted = stock::station::Board::sizeFor(size);
+        panel->setSize(wanted.x, wanted.y);
+        checkStationKnobs(*panel);
+        // The lettering's face differs between systems (Bahnschrift on Windows is the wider), so a name needs room to spare.
+        for (std::size_t k = 0; k < panel->knobCount(); ++k) {
+            const auto r = panel->knob(k).getBounds();
+            const auto& slider = panel->knob(k).slider;
+            const auto face = stock::station::lettering(stock::station::KnobLook::nameSize(static_cast<float>(r.getWidth()), static_cast<float>(r.getHeight() - slider.getTextBoxHeight())));
+            check(juce::GlyphArrangement::getStringWidth(face, stock::station::capitals(slider.getName())) * 1.2f <= static_cast<float>(r.getWidth()),
+                  "a knob's Spanish name has room to spare: " + slider.getName().toStdString());
+        }
+    }
+    panel->setSize(1200, 720);
+    locale::setLanguage(locale::Language::english);
+    panel->refreshFromParameters();
+    check(panel->knob(0).slider.getName() == "Rate" && panel->knob(2).slider.getName() == "Mix", "and back in English");
+
+    const auto frame = [&] { return shot().getPixelAt(panel->getWidth() / 4, panel->getHeight() - 12); };
+    const auto graphite = frame();
+    ui::applyPalette(ui::outrunSynthwavePalette());
+    check(frame() != graphite, "the metal takes the new theme's tint");
+    check(panel->knob(0).slider.findColour(juce::Slider::rotarySliderFillColourId) == skin::lamp(), "the knobs take the new theme's colour");
+    ui::applyPalette(ui::graphitePalette());
+    panel->refreshFromParameters();
+
+    if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {   // pictures of every theme, for a person to look at
+        juce::File(directory).createDirectory();
+        const auto save = [&](const juce::String& name) {
+            juce::FileOutputStream out(juce::File(directory).getChildFile("saucerbay-chorus-" + name + ".png"));
+            out.setPosition(0); out.truncate();
+            juce::PNGImageFormat().writeImageToStream(shot(), out);
+        };
+        const auto fly = [&](double turn) {   // sound enough to take the craft this far round from the start
+            e->reset();
+            std::vector<float> l(static_cast<std::size_t>(turn * rate / getParam(*e, id::rate)), 0.1f), r = l;
+            process(*e, l, r);
+        };
+        set(0.8, 0.5, 0.35); fly(0.62);
+        for (const auto& [name, palette] : stationThemes()) {
+            ui::applyPalette(palette);
+            look.applyCurrentColours();
+            panel->sendLookAndFeelChange();
+            save(name);
+        }
+        ui::applyPalette(ui::graphitePalette());
+        look.applyCurrentColours();
+        panel->sendLookAndFeelChange();
+        e->reset(); save("new");
+        set(5.0, 1.0, 1.0); fly(0.1); save("fastest-and-widest");
+        set(0.05, 0.0, 0.0); fly(0.4); save("slowest-no-depth-no-mix");
+        set(1.5, 0.8, 0.6); fly(0.3);
+        locale::setLanguage(locale::Language::spanish);
+        save("spanish");
+        panel->setSize(720, 432); save("spanish-small");
+        locale::setLanguage(locale::Language::english);
+        save("small");
+    }
+    editor.reset();
+    ui::stationFaces = false;
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -3429,6 +4374,18 @@ int main() {
     firstContactWindowTests();
     saucerBayTests();
     saucerBayWindowTests();
+    roswellLimiterTests();
+    roswellUtilityTests();
+    nightWatchGateTests();
+    nightWatchRingTests();
+    timberlineTests();
+    cryptidCamTests();
+    signalReturnTests();
+    sheetOneTests();
+    lastOfSheetOneTests();
+    sheetTwoTests();
+    bayOrbitTests();
+    bayOrbitWindowTests();
     pitchCorrectTests();
     looperTriggerTests();
     looperButtonTests();

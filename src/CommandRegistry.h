@@ -16,8 +16,16 @@ struct Chord {
     bool command{false}, shift{false}, alt{false};
 };
 
+// UISCALE-14: where a command's key chord acts. An application command's chord acts anywhere in the main
+// window. A view's command acts only while that view has the keyboard, and there it comes first, so one chord
+// may belong to one application command and one command of each view at once. To give another view its own
+// keys: add a value here, set it where that view's commands are registered, and have the view's keyPressed
+// ask the keymap for its scope (keys::Keymap::commandFor) before it lets the key go on to the window.
+enum class Scope { application, song };
+
 struct Command {
     juce::String id;                          // stable; saved key bindings store it
+    Scope scope{Scope::application};          // where its key chord acts
     int number{0};                            // what a JUCE menu item or a palette row carries; 0 for none
     std::function<juce::String()> label;      // the text menus and the palette show now (may follow state)
     std::function<juce::String()> title;      // a fixed name for the shortcut list; empty uses the label

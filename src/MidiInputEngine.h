@@ -97,7 +97,8 @@ public:
         sourceResetMask.fetch_or(static_cast<std::uint32_t>(1u << source), std::memory_order_acq_rel);
     }
     void requestReset() noexcept { revision.fetch_add(1, std::memory_order_acq_rel); }
-    bool push(Token token, int status, int a, int b) noexcept {
+    // arrivalMs is when the message came in, on the engine's millisecond clock; 0 when not known.
+    bool push(Token token, int status, int a, int b, double arrivalMs = 0.0) noexcept {
         if (!active(token) || token == 0
             || !MidiNoteState::supported(status, a, b)) return false;
         received.fetch_add(1, std::memory_order_relaxed);
@@ -108,7 +109,7 @@ public:
         if (next == read.load(std::memory_order_acquire)) {
             writer.clear(std::memory_order_release); overflow(); return false;
         }
-        events[w] = {token, eventRevision, sourceFor(token), status, a, b};
+        events[w] = {token, eventRevision, sourceFor(token), status, a, b, arrivalMs};
         write.store(next, std::memory_order_release);
         writer.clear(std::memory_order_release);
         return true;
@@ -177,6 +178,7 @@ public:
     template<class Send, class Control, class NoteTap, class ChannelVoice>
     void processRoutedWithToken(Send&& send, Control&& control, NoteTap&& noteTap, ChannelVoice&& channelVoice) noexcept {
         auto resetSources = [&]() noexcept {
+            currentArrivalMs = 0.0;
             for (std::size_t source = 0; source < states.size(); ++source)
                 states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
         };
@@ -193,6 +195,7 @@ public:
             read.store((r + 1) % events.size(), std::memory_order_release);
             if (active(e.token) && e.revision == appliedRevision
                 && e.revision == revision.load(std::memory_order_acquire)) {
+                currentArrivalMs = e.arrivalMs;
                 if ((e.status & 0xf0) == 0xb0)
                     control(e.status & 15, e.a, e.b, e.source, e.token);
                 else if ((e.status & 0xf0) == 0xe0)
@@ -214,9 +217,12 @@ public:
                     [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
             }
         }
+        currentArrivalMs = 0.0;
         if (synchronize(resetSources)) control(-1, -1, -1, 0, 0);
         publish();
     }
+    // Inside a process callback: when the message being handled came in, or 0 (not known, or a reset's release).
+    double eventArrivalMs() const noexcept { return currentArrivalMs; }
     template<class Send> void resetAudio(Send&& send) noexcept {
         requestReset();
         synchronize([]() noexcept { });
@@ -253,7 +259,7 @@ private:
             if (activeTokens[i].load(std::memory_order_acquire) == token) return static_cast<std::uint8_t>(i);
         return 0;
     }
-    struct Event { Token token{}, revision{}; std::uint8_t source{}; int status{}, a{}, b{}; };
+    struct Event { Token token{}, revision{}; std::uint8_t source{}; int status{}, a{}, b{}; double arrivalMs{}; };
     std::array<SystemEvent, 256> systemEvents{};
     std::atomic<std::size_t> systemRead{}, systemWrite{};
     std::atomic_flag systemWriter = ATOMIC_FLAG_INIT;
@@ -267,6 +273,7 @@ private:
     std::array<std::atomic<std::uint16_t>, 128> published{};
     std::array<MidiNoteState, maxSources> states{};
     Token appliedRevision{};
+    double currentArrivalMs{};   // consumer only
     static_assert(std::atomic<Token>::is_always_lock_free && std::atomic<std::uint16_t>::is_always_lock_free
         && std::atomic<std::size_t>::is_always_lock_free);
 };

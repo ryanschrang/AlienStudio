@@ -98,6 +98,37 @@ static void assistantPanelTests() {
     require(c.timeline().chords.size() == 4 && text("Assistant status").contains("replacing 4 chords"), "chords in the way are replaced");
     c.undo(); c.undo(); require(c.timeline().chords.empty(), "Undo takes them away again");
 
+    require(child("Circle of fifths")->getWidth() >= 100 && child("Drag chords as MIDI")->getWidth() >= 100, "buttons keep their room");
+
+    // REQ-44: a row kept as a file comes back as its own row.
+    panel.progressionFolder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("alien-progressions-" + juce::Uuid().toString());
+    require(panel.saveRow(), "the row is saved");
+    const auto kept = music::savedProgressions(panel.progressionFolder);
+    require(kept.size() == 1 && panel.loadRow(kept[0]), "and listed and loaded");
+    require(!panel.row(4).empty() && child("Mine chord 1")->isVisible(), "shown as my row");
+    click(button("Mine play"));
+    require(sounding() >= 3 && button("Mine play")->getButtonText() == "Stop", "my row's button stops it while it plays");
+    click(button("Mine play"));
+    require(sounding() == 0 && button("Mine play")->getButtonText() == "Play", "and plays it again afterwards");
+    const auto moved = music::loadProgression(kept[0], {true, 2, ScaleType::major});
+    require(moved && moved->size() == panel.row(4).size() && (*moved)[0].root == (panel.row(4)[0].root + 2) % 12, "it moves to the project's key");
+    require(kept[0].replaceWithText("{\"format\":\"alien-progression\",\"version\":1,\"chords\":[{\"bar\":0}]}")
+                && !music::loadProgression(kept[0], {}), "a damaged file is refused");
+    panel.progressionFolder.deleteRecursively();
+
+    // REQ-42: one button writes the chords with drums, bass and keys, as one Undo step.
+    const int tracksBefore = c.document().trackCount();
+    click(button("Add backing track"));
+    pump(200);   // a drum kit's sounds are read off the message thread
+    require(c.timeline().chords.size() == 4 && c.document().trackCount() == tracksBefore + 3 && c.undoLabel() == "Add backing track",
+            "chords and three new tracks");
+    int written = 0;
+    for (const auto& region : c.timeline().regions) written += region.row >= tracksBefore;
+    require(written >= 3, "each player wrote a part");
+    c.undo();
+    require(c.timeline().chords.empty() && c.document().trackCount() == tracksBefore, "one Undo removes it all");
+
     // The online assistant, once set up.
     click(button("Assistant settings")); click(button("Assistant enabled"));
     auto* key = dynamic_cast<juce::TextEditor*>(child("Assistant API key"));

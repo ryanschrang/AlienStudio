@@ -535,6 +535,11 @@ inline Fingerprint fingerprintOf(const juce::File& bundle) {
     return {file.getSize(), file.getLastModificationTime().toMilliseconds()};
 }
 
+// What scanned a file. A failure recorded by another build of JUCE, or before a change here that can load
+// more files, is retried once: raise scannerRevision with such a change.
+inline constexpr int scannerRevision = 1;
+inline juce::String scannerVersion() { return juce::SystemStats::getJUCEVersion() + " r" + juce::String(scannerRevision); }
+
 class ScanDatabase {
 public:
     struct Entry {
@@ -544,6 +549,7 @@ public:
         juce::String detail, stage;
         int plugins{0}, attempts{0};
         juce::int64 scannedAt{0};
+        juce::String scanner;   // scannerVersion() when recorded; a failure is only held against the file by the same scanner
     };
     const Entry* find(const juce::File& bundle) const { auto it = entries.find(key(bundle)); return it == entries.end() ? nullptr : &it->second; }
     void put(Entry e) { const auto k = key(juce::File(e.path)); entries[k] = std::move(e); }
@@ -557,6 +563,7 @@ public:
             x->setAttribute("path", e.path); x->setAttribute("size", juce::String(e.fingerprint.size)); x->setAttribute("modified", juce::String(e.fingerprint.modified));
             x->setAttribute("status", statusKey(e.status)); x->setAttribute("detail", e.detail); x->setAttribute("stage", e.stage);
             x->setAttribute("plugins", e.plugins); x->setAttribute("attempts", e.attempts); x->setAttribute("scannedAt", juce::String(e.scannedAt));
+            x->setAttribute("scanner", e.scanner);
         }
         if (!file.getParentDirectory().createDirectory()) return false;
         return root.writeTo(file);
@@ -570,6 +577,7 @@ public:
             e.fingerprint = {x->getStringAttribute("size").getLargeIntValue(), x->getStringAttribute("modified").getLargeIntValue()};
             e.status = statusFromKey(x->getStringAttribute("status")); e.detail = x->getStringAttribute("detail"); e.stage = x->getStringAttribute("stage");
             e.plugins = x->getIntAttribute("plugins"); e.attempts = x->getIntAttribute("attempts"); e.scannedAt = x->getStringAttribute("scannedAt").getLargeIntValue();
+            e.scanner = x->getStringAttribute("scanner");
             put(std::move(e));
         }
         return true;
@@ -712,7 +720,7 @@ inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, ju
         const int attempts = previous != nullptr ? previous->attempts : 0;
         const auto record = [&](Status status, const juce::String& detail, const juce::String& stage, int plugins) {
             ScanDatabase::Entry e; e.path = bundle.getFullPathName(); e.fingerprint = fingerprint; e.status = status; e.detail = detail; e.stage = stage;
-            e.plugins = plugins; e.attempts = attempts + 1; e.scannedAt = juce::Time::currentTimeMillis(); database.put(std::move(e));
+            e.plugins = plugins; e.attempts = attempts + 1; e.scannedAt = juce::Time::currentTimeMillis(); e.scanner = scannerVersion(); database.put(std::move(e));
         };
 
         if (info.problem.isNotEmpty()) {   // no need to start anything: the file says it cannot work
@@ -728,7 +736,8 @@ inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, ju
                 line("info", "UNCHANGED", "scanned earlier, " + juce::String(previous->plugins) + " plugin(s); not scanned again");
                 finish(); continue;
             }
-            if (previous->status != Status::ok && previous->status != Status::couldNotStart && !options.retryFailed) {
+            if (previous->status != Status::ok && previous->status != Status::couldNotStart && !options.retryFailed
+                && previous->scanner == scannerVersion()) {
                 entry.action = BundleReport::Action::skippedKnownFailure; entry.status = previous->status;
                 entry.detail = previous->detail + " (Failed on an earlier scan and the file has not changed since. Use \"Retry failed plugins\" to try again.)";
                 line("warn", juce::String("SKIPPED ") + statusLabel(previous->status), entry.detail);

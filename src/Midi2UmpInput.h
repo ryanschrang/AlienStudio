@@ -78,7 +78,7 @@ inline std::size_t feedPipe(MidiInputPipe& pipe, MidiInputPipe::Token token,
                 pipe.pushSystem(token, &byte, 1, timestampMs);
                 return;
             }
-            pipe.push(token, status, a, b);
+            pipe.push(token, status, a, b, timestampMs);
         });
         i += packet.wordCount;
     }

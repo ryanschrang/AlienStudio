@@ -171,14 +171,15 @@ static void savedBindingsStillLoad() {
     bool ok = false;
     auto loaded = keys::loadKeymap(path, &ok);
     require(ok && loaded.bindings.size() == 23, "a keymap file from before the registry loads, row for row, and gains the Song rows");
-    require(loaded.shortcutFor("song.split") == "S" && loaded.shortcutFor("song.mute") == "M",
-            "a Song key the file already gave to something else (Ctrl+E, to Save as) stays with that; the rest get their defaults");
+    require(loaded.shortcutFor("song.split") == "S / Ctrl+E" && loaded.shortcutFor("song.mute") == "M",
+            "the Song rows get their defaults, also Ctrl+E, which Save as has in the application's scope (UISCALE-14)");
     require(loaded.shortcutFor(keys::Action::saveAs) == "Ctrl+E" && loaded.shortcutFor("redo") == "Ctrl+Shift+Z"
             && loaded.shortcutFor("save") == "Ctrl+S" && loaded.shortcutFor("commandPalette") == "Ctrl+K",
             "the person's own chords and the cleared row are kept");
     require(loaded.commandFor(chord('E', juce::ModifierKeys::commandModifier)) == "saveAs"
+            && loaded.commandFor(chord('E', juce::ModifierKeys::commandModifier), commands::Scope::song) == "song.split"
             && loaded.commandFor(chord('Y', juce::ModifierKeys::commandModifier)).isEmpty(),
-            "the rebound chord runs Save as, and the cleared one runs nothing");
+            "the rebound chord runs Save as from the window and Split on the timeline, and the cleared one runs nothing");
     require(loaded.bindings[9].action == "openMenus" && loaded.bindings[9].keyCode == 65657, "an unusual key code is kept as stored");
 
     // Saving and loading again gives the same rows, under the same ids.
@@ -221,72 +222,176 @@ static const palette::Entry* find(const std::vector<palette::Entry>& entries, in
     return nullptr;
 }
 
-// UISCALE-13: an application command may take a chord the Song timeline uses by default.
-static void applicationCommandsTakeSongChords() {
+// UISCALE-14: a chord may belong to an application command and a Song command at once, and inside one scope
+// it moves to the command it is given to. (UISCALE-13 emptied the Song row and refused everything else.)
+static void chordScopesAndTakeover() {
+    using commands::Scope;
+    locale::setLanguage(locale::Language::english);
     const auto ctrlC = chord('C', juce::ModifierKeys::commandModifier);
+    const auto ctrlX = chord('X', juce::ModifierKeys::commandModifier);
     const auto rowOf = [](const keys::Keymap& map, const char* action) {
         for (int i = 0; i < static_cast<int>(map.bindings.size()); ++i)
             if (map.bindings[static_cast<std::size_t>(i)].action == action) return i;
         return -1;
     };
-    require(keys::isSongCommand("song.copy") && !keys::isSongCommand("openProject") && !keys::isSongCommand("nope"),
-            "a Song command is told from an application command by its number");
+    const auto sameRows = [](const keys::Keymap& a, const keys::Keymap& b) {
+        if (a.bindings.size() != b.bindings.size()) return false;
+        for (std::size_t i = 0; i < a.bindings.size(); ++i)
+            if (a.bindings[i].action != b.bindings[i].action || a.bindings[i].keyCode != b.bindings[i].keyCode
+                || a.bindings[i].command != b.bindings[i].command || a.bindings[i].shift != b.bindings[i].shift
+                || a.bindings[i].alt != b.bindings[i].alt) return false;
+        return true;
+    };
+    require(keys::isSongCommand("song.copy") && !keys::isSongCommand("openProject") && !keys::isSongCommand("nope")
+            && keys::scopeOf("song.copy") == Scope::song && keys::scopeOf("openProject") == Scope::application
+            && keys::scopeOf("nope") == Scope::application,
+            "a row has its command's scope, and an unknown command counts as the application's");
+    for (const auto& command : commands::catalog())
+        require((command.scope == Scope::song) == command.id.startsWith("song."), "the song.* commands, and only those, have the Song scope");
 
+    // One chord, two scopes: both rows keep it.
     auto map = keys::Keymap::stock();
-    require(map.commandFor(ctrlC) == "song.copy", "Ctrl+C is the timeline's Copy by default");
+    require(map.commandFor(ctrlC, Scope::song) == "song.copy" && map.commandFor(ctrlC).isEmpty(),
+            "by default Ctrl+C is the timeline's Copy and no application command's");
     const auto took = map.tryRebind(rowOf(map, "openProject"), ctrlC);
-    require(took.ok && took.displaced == "song.copy" && took.message.isEmpty(), "Open project takes Ctrl+C and reports what lost it");
-    require(map.shortcutFor("openProject") == "Ctrl+C" && map.shortcutFor("song.copy").isEmpty() && map.commandFor(ctrlC) == "openProject"
-            && map.bindings.size() == keys::Keymap::stock().bindings.size() && rowOf(map, "song.copy") >= 0,
-            "the chord is Open project's, and Copy keeps its row in the list, empty");
+    require(took.ok && took.displaced.isEmpty() && took.shared == "song.copy" && took.message.isEmpty(),
+            "Open project takes Ctrl+C, nothing loses it, and the Song command that shares it is named");
+    require(map.shortcutFor("openProject") == "Ctrl+C" && map.shortcutFor("song.copy") == "Ctrl+C"
+            && map.commandFor(ctrlC) == "openProject" && map.commandFor(ctrlC, Scope::song) == "song.copy"
+            && map.bindings.size() == keys::Keymap::stock().bindings.size(),
+            "the chord is Open project's for the window and still Copy's for the timeline");
+    require(map.sharedWith(rowOf(map, "openProject")) == "song.copy" && map.sharedWith(rowOf(map, "song.copy")) == "openProject"
+            && map.sharedWith(rowOf(map, "save")).isEmpty() && map.sharedWith(-1).isEmpty(),
+            "each of the two rows knows the other, and a row with a chord of its own knows none");
     require(map.shortcutFor("song.cut") == "Ctrl+X" && map.shortcutFor("song.paste") == "Ctrl+V" && map.shortcutFor("save") == "Ctrl+S",
             "no other row changes");
 
-    // What stays refused: two application commands, a Song command taking from the application, two Song commands.
-    auto same = map;
-    const auto appClash = same.tryRebind(rowOf(same, "save"), ctrlC);
-    require(!appClash.ok && appClash.displaced.isEmpty() && appClash.message.contains("Open project") && same.shortcutFor("save") == "Ctrl+S",
-            "an application command's chord is still refused to another application command");
-    const auto songTakes = same.tryRebind(rowOf(same, "song.copy"), ctrlC);
-    require(!songTakes.ok && same.shortcutFor("song.copy").isEmpty() && same.commandFor(ctrlC) == "openProject",
-            "the Song command cannot take the chord back while the application command has it");
-    const auto songClash = same.tryRebind(rowOf(same, "song.copy"), chord('X', juce::ModifierKeys::commandModifier));
-    require(!songClash.ok && same.shortcutFor("song.cut") == "Ctrl+X", "one Song command does not take another's chord");
-    require(same.tryRebind(rowOf(same, "song.copy"), chord('C', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier)).ok
-            && same.shortcutFor("song.copy") == "Ctrl+Alt+C",
-            "a Song command that lost its key can be given a free one");
+    // What the two key handlers do with it: the timeline asks for its scope first while it has the keyboard,
+    // and a key it did not take reaches the window, which asks for the application scope.
+    {
+        commands::Registry two;
+        int ranApp = 0, ranSong = 0;
+        auto app = command("app.thing", 1, "Thing");   app.shortcuts = {{'C', true, false, false}}; app.action = [&] { ++ranApp; };
+        auto song = command("song.thing", 2, "Song thing"); song.shortcuts = {{'C', true, false, false}}; song.action = [&] { ++ranSong; };
+        song.scope = Scope::song;
+        two.add(app); two.add(song);
+        const auto keymap = keys::Keymap::stock(two);
+        const auto press = [&](bool timelineHasTheKeyboard) {
+            if (timelineHasTheKeyboard)
+                if (const auto id = keymap.commandFor(ctrlC, Scope::song, two); id.isNotEmpty()) { two.runFromKey(id); return; }
+            two.runFromKey(keymap.commandFor(ctrlC, Scope::application, two));
+        };
+        require(keymap.bindings.size() == 2 && keymap.shortcutFor("app.thing") == "Ctrl+C" && keymap.shortcutFor("song.thing") == "Ctrl+C",
+                "two commands of different scopes may have the same default chord");
+        press(true);
+        require(ranSong == 1 && ranApp == 0, "with the keyboard on the timeline the Song command runs");
+        press(false);
+        require(ranSong == 1 && ranApp == 1, "and anywhere else the application command runs");
+    }
 
-    // Save and load: the same rows come back, Ctrl+C still Open project's and Copy still without a key.
+    // Inside one scope the chord moves, and the command that lost it is named.
+    auto same = map;
+    const auto appTake = same.tryRebind(rowOf(same, "save"), ctrlC);
+    require(appTake.ok && appTake.displaced == "openProject" && appTake.shared == "song.copy",
+            "Save takes Ctrl+C from Open project, which is named; the Song command still shares it");
+    require(same.shortcutFor("save") == "Ctrl+C" && same.shortcutFor("openProject").isEmpty() && rowOf(same, "openProject") >= 0
+            && same.shortcutFor("song.copy") == "Ctrl+C" && same.commandFor(ctrlC) == "save"
+            && same.commandFor(chord('S', juce::ModifierKeys::commandModifier)).isEmpty() && same.bindings.size() == map.bindings.size(),
+            "Open project keeps its row, empty; Save's old chord is free; no row is added or removed");
+    const auto songTake = same.tryRebind(rowOf(same, "song.copy"), ctrlX);
+    require(songTake.ok && songTake.displaced == "song.cut" && songTake.shared.isEmpty(),
+            "the timeline's Copy takes Ctrl+X from Cut, which is named");
+    require(same.shortcutFor("song.copy") == "Ctrl+X" && same.shortcutFor("song.cut").isEmpty()
+            && same.commandFor(ctrlX, Scope::song) == "song.copy" && same.commandFor(ctrlX).isEmpty() && same.commandFor(ctrlC) == "save"
+            && same.commandFor(ctrlC, Scope::song).isEmpty(),
+            "Cut keeps its row, empty, and the application's rows are untouched");
+    const auto songShares = same.tryRebind(rowOf(same, "song.cut"), chord('N', juce::ModifierKeys::commandModifier));
+    require(songShares.ok && songShares.displaced.isEmpty() && songShares.shared == "newProject"
+            && same.shortcutFor("song.cut") == "Ctrl+N" && same.shortcutFor("newProject") == "Ctrl+N",
+            "a Song command given a chord an application command holds shares it too");
+
+    // A command with two rows given the same chord twice keeps it once and has lost nothing.
+    auto own = keys::Keymap::stock();
+    const int splitCtrlE = rowOf(own, "song.split") + 1;
+    require(own.bindings[static_cast<std::size_t>(splitCtrlE)].action == "song.split", "Split has a second row");
+    const auto twice = own.tryRebind(splitCtrlE, chord('S'));
+    require(twice.ok && twice.displaced.isEmpty() && twice.shared.isEmpty() && own.shortcutFor("song.split") == "S"
+            && own.bindings.size() == keys::Keymap::stock().bindings.size(),
+            "the command's other row is emptied and nothing is reported as lost");
+
+    // What is still refused: the keys dialogs keep, and no row. Nothing changes, and the reason is translated.
+    const auto escape = own.tryRebind(rowOf(own, "save"), chord(juce::KeyPress::escapeKey));
+    const auto enter = own.tryRebind(rowOf(own, "song.mute"), chord(juce::KeyPress::returnKey));
+    const auto noRow = own.tryRebind(-1, ctrlC);
+    require(!escape.ok && escape.message == "Escape and Return stay with dialogs." && !enter.ok && enter.message == escape.message
+            && !noRow.ok && noRow.message == "Select a shortcut first."
+            && own.shortcutFor("save") == "Ctrl+S" && own.shortcutFor("song.mute") == "M",
+            "Escape, Return and a missing row are refused with a reason, and the rows stay as they were");
+    locale::setLanguage(locale::Language::spanish);
+    const auto escapeEs = own.tryRebind(rowOf(own, "save"), chord(juce::KeyPress::escapeKey));
+    const auto noRowEs = own.tryRebind(999, ctrlC);
+    locale::setLanguage(locale::Language::english);
+    require(!escapeEs.ok && escapeEs.message.isNotEmpty() && escapeEs.message != escape.message
+            && !noRowEs.ok && noRowEs.message.isNotEmpty() && noRowEs.message != noRow.message,
+            "both reasons have Spanish text of their own");
+
+    // Save and load: the shared chord comes back on both rows, and the emptied rows stay empty.
     const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-        .getChildFile("AlienStudioCommandRegistryTests_take_" + juce::String(juce::Random::getSystemRandom().nextInt(1000000)));
+        .getChildFile("AlienStudioCommandRegistryTests_scope_" + juce::String(juce::Random::getSystemRandom().nextInt(1000000)));
     require(dir.createDirectory().wasOk(), "test folder");
     const auto path = dir.getChildFile("Keymap.json");
-    require(keys::saveKeymap(map, path), "keymap saved");
     bool ok = false;
+    require(keys::saveKeymap(map, path), "keymap saved");
     const auto loaded = keys::loadKeymap(path, &ok);
-    require(ok && loaded.bindings.size() == map.bindings.size(), "the saved keymap loads with every row");
-    for (std::size_t i = 0; i < loaded.bindings.size(); ++i)
-        require(loaded.bindings[i].action == map.bindings[i].action && loaded.bindings[i].keyCode == map.bindings[i].keyCode
-                && loaded.bindings[i].command == map.bindings[i].command && loaded.bindings[i].shift == map.bindings[i].shift
-                && loaded.bindings[i].alt == map.bindings[i].alt,
-                "every row loads as it was saved");
-    require(loaded.commandFor(ctrlC) == "openProject" && loaded.shortcutFor("song.copy").isEmpty() && loaded.shortcutFor("openProject") == "Ctrl+C",
-            "after loading, Ctrl+C is still Open project's and the timeline's Copy still has no key");
+    require(ok && sameRows(loaded, map), "a keymap with a shared chord loads row for row");
+    require(loaded.commandFor(ctrlC) == "openProject" && loaded.commandFor(ctrlC, Scope::song) == "song.copy",
+            "after loading, Ctrl+C is still Open project's for the window and Copy's for the timeline");
+    require(!path.loadFileAsString().contains("scope") && path.loadFileAsString().contains("\"version\": 1"),
+            "the file is the same format as before: no scope is stored");
+    require(keys::saveKeymap(same, path), "keymap saved");
+    const auto loadedSame = keys::loadKeymap(path, &ok);
+    require(ok && sameRows(loadedSame, same) && loadedSame.shortcutFor("openProject").isEmpty(), "rows emptied by a takeover load empty");
 
-    // A file that gives one chord to both (written by hand) loads with the application command keeping it.
-    auto both = keys::Keymap::stock();
-    both.bindings[static_cast<std::size_t>(rowOf(both, "openProject"))] = keys::bindingFrom("openProject", ctrlC);
-    require(both.shortcutFor("song.copy") == "Ctrl+C" && keys::saveKeymap(both, path), "a file with the chord on both rows is written");
-    const auto settled = keys::loadKeymap(path, &ok);
-    require(ok && settled.commandFor(ctrlC) == "openProject" && settled.shortcutFor("song.copy").isEmpty()
-            && settled.shortcutFor("song.cut") == "Ctrl+X" && settled.bindings.size() == both.bindings.size(),
-            "the Song row loads empty and nothing else changes");
+    // A file the UISCALE-13 build wrote after Open project took Ctrl+C: the Song row is there, empty. It
+    // stays empty; the default is not put back behind the person's back.
+    auto era13 = keys::Keymap::stock();
+    era13.bindings[static_cast<std::size_t>(rowOf(era13, "openProject"))] = keys::bindingFrom("openProject", ctrlC);
+    era13.clear(rowOf(era13, "song.copy"));
+    require(keys::saveKeymap(era13, path), "a UISCALE-13 file is written");
+    auto from13 = keys::loadKeymap(path, &ok);
+    require(ok && sameRows(from13, era13) && from13.shortcutFor("song.copy").isEmpty() && from13.commandFor(ctrlC, Scope::song).isEmpty()
+            && from13.commandFor(ctrlC) == "openProject",
+            "an emptied Song row from the UISCALE-13 build stays empty");
+    const auto giveBack = from13.tryRebind(rowOf(from13, "song.copy"), ctrlC);
+    require(giveBack.ok && giveBack.displaced.isEmpty() && giveBack.shared == "openProject" && from13.commandFor(ctrlC, Scope::song) == "song.copy"
+            && from13.commandFor(ctrlC) == "openProject",
+            "and the person can now give Copy its key back without taking it from Open project");
 
-    // Reset to defaults is the stock map, which gives the chord back.
-    require(keys::Keymap::stock().commandFor(ctrlC) == "song.copy" && keys::Keymap::stock().shortcutFor("openProject") == "Ctrl+O",
-            "the stock keymap returns Ctrl+C to the timeline");
+    // A file written by hand with one chord on two rows of one scope loads as written; the first row runs.
+    auto twoRows = keys::Keymap::stock();
+    twoRows.bindings[static_cast<std::size_t>(rowOf(twoRows, "openProject"))] = keys::bindingFrom("openProject", ctrlC);
+    twoRows.bindings[static_cast<std::size_t>(rowOf(twoRows, "save"))] = keys::bindingFrom("save", ctrlC);
+    twoRows.bindings[static_cast<std::size_t>(rowOf(twoRows, "song.cut"))] = keys::bindingFrom("song.cut", ctrlC);
+    require(keys::saveKeymap(twoRows, path), "a file with a chord twice in a scope is written");
+    const auto tied = keys::loadKeymap(path, &ok);
+    require(ok && sameRows(tied, twoRows) && tied.commandFor(ctrlC) == "openProject" && tied.commandFor(ctrlC, Scope::song) == "song.copy",
+            "the rows load as written, and in each scope the first row with the chord runs");
+
+    // A file from before the Song commands, where Open project already had Ctrl+C: Copy still gets its default.
+    require(path.replaceWithText(R"({"format": "AlienStudioKeymap", "version": 1, "bindings": [{"action": "openProject", "key": 67, "command": true, "shift": false, "alt": false}]})"),
+            "an old short file is written");
+    const auto grownUp = keys::loadKeymap(path, &ok);
+    require(ok && grownUp.shortcutFor("openProject") == "Ctrl+C" && grownUp.shortcutFor("song.copy") == "Ctrl+C"
+            && grownUp.shortcutFor("save") == "Ctrl+S" && grownUp.bindings.size() == keys::Keymap::stock().bindings.size(),
+            "a command the file does not mention gets its default chord even when a command of another scope has it");
+
+    // Reset to defaults is the stock map: every chord back where it started.
+    const auto stock = keys::Keymap::stock();
+    require(stock.commandFor(ctrlC, Scope::song) == "song.copy" && stock.commandFor(ctrlC).isEmpty() && stock.shortcutFor("openProject") == "Ctrl+O"
+            && stock.shortcutFor("song.cut") == "Ctrl+X" && stock.shortcutFor("save") == "Ctrl+S",
+            "the stock keymap gives every chord back");
     dir.deleteRecursively();
-    std::cout << "PASS: an application command takes a Song chord, through save and load\n";
+    std::cout << "PASS: a chord is shared across scopes and taken over inside one, through save and load\n";
 }
 
 static void paletteListsEveryCommand() {
@@ -589,7 +694,7 @@ int main() {
     songCommandsAreRegistered();
     keymapReadsTheRegistry();
     savedBindingsStillLoad();
-    applicationCommandsTakeSongChords();
+    chordScopesAndTakeover();
     paletteListsEveryCommand();
     menusReadTheRegistry();
     std::cout << "CommandRegistryTests: all passed\n";

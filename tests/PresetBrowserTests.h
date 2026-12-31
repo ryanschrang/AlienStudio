@@ -513,6 +513,56 @@ static void presetBrowserChecks() {
         require(!damaged.isFavourite(fourth), "a damaged favourites file means no stars");
         favouriteFile.deleteFile();
         browser.setFavouritesFile(juce::File{});
+
+        // INST-08: a saved patch can be renamed, tagged and deleted; factory sounds cannot.
+        browser.setFavouritesFile(favouriteFile);
+        auto* manage = named("Manage the selected saved patch");
+        require(manage != nullptr, "the browser has a Manage button");
+        query(""); list->selectRow(0);
+        require(!manage->isEnabled(), "a factory sound has nothing to manage");
+        const auto stored = [&](const juce::String& name) {
+            const auto all = alien::user_synth::load(patchFile);
+            require(all.has_value(), "the patch file stays readable");
+            for (const auto& saved : *all) if (saved.name == name) return std::optional<alien::user_synth::Preset>(saved);
+            return std::optional<alien::user_synth::Preset>{};
+        };
+        std::vector<int> offered; std::function<void(int)> choose; juce::String prompted, answer;
+        browser.menuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+            offered.clear();
+            juce::PopupMenu::MenuItemIterator it(menu, true);
+            while (it.next()) if (it.getItem().itemID != 0 && it.getItem().subMenu == nullptr) offered.push_back(it.getItem().itemID);
+            choose = std::move(done);
+        };
+        browser.textPrompt = [&](const juce::String&, const juce::String& initial, std::function<void(const juce::String&)> accept) { prompted = initial; accept(answer); };
+        const auto pick = [&](int item) { clickButton(*manage); require(offered == std::vector<int>({1, 2, 3}), "Manage offers rename, tags and delete"); choose(item); };
+        const auto oldName = custom.name;
+        const auto before = alien::user_synth::load(patchFile)->size();
+        query("saved test");
+        require(browser.resultCount() == 1 && manage->isEnabled(), "a saved patch can be managed");
+        clickButton(*star);
+        answer = "  Night swarm "; pick(1);
+        require(prompted == oldName && !stored(oldName) && stored("Night swarm") && stored("Night swarm")->patch.cutoff == custom.patch.cutoff,
+                "renaming keeps the sound under the new name");
+        query("night swarm");
+        require(browser.resultCount() == 1 && browser.isFavourite(browser.selectedPreset()), "its star goes with it");
+        answer = "   "; pick(1);
+        require(stored("Night swarm").has_value(), "a patch keeps its name when the new one is empty");
+        for (const auto& saved : *alien::user_synth::load(patchFile)) if (saved.name != "Night swarm") { answer = saved.name.toUpperCase(); break; }
+        pick(1);
+        require(stored("Night swarm").has_value() && alien::user_synth::load(patchFile)->size() == before, "a name another patch has is refused");
+        answer = "evening zither"; pick(2);
+        query("zither");
+        require(browser.resultCount() == 1 && stored("Night swarm")->tags == "evening zither", "tags are saved and searched");
+        clickButton(*manage);
+        const auto late = choose;
+        pick(3);
+        query("night swarm");
+        require(browser.resultCount() == 0 && !stored("Night swarm") && alien::user_synth::load(patchFile)->size() == before - 1, "deleting removes that patch only");
+        late(3);
+        require(alien::user_synth::load(patchFile)->size() == before - 1, "a menu left open from before does nothing");
+        browser.menuLauncher = {}; browser.textPrompt = {};
+        favouriteFile.deleteFile();
+        browser.setFavouritesFile(juce::File{});
     }
     require(patchFile.deleteFile(), "removes preset fixture");
     browser.onPatchAudition = {};

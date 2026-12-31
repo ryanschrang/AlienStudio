@@ -1,5 +1,5 @@
 #pragma once
-#include <charconv>
+#include "EditorNumber.h"
 #include <array>
 #include "FlLook.h"
 #include "UserSynthPatchControls.h"
@@ -515,10 +515,10 @@ public:
             menu.addItem(tempoFromClip, sourceClip.audio != nullptr && sourceClip.audio->detectedBpm > 0.0
                              ? "Set the project tempo from this clip (heard " + juce::String(sourceClip.audio->detectedBpm, 1) + " BPM)"
                              : juce::String("Set the project tempo from this clip (detect)"),
-                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+                         canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())   // PARITY-29: audio → Groove Pool
             menu.addItem(extractAudioGroove, "Extract groove from audio to Groove Pool",
-                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && onAddGrooveToPool != nullptr);
+                         canEdit && sourceClip.audio != nullptr && onAddGrooveToPool != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(matchTempo, "Match to the project tempo (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
@@ -832,9 +832,7 @@ public:
         for (const auto& point : existing.points) {
             if (text.isNotEmpty()) text += ", ";
             // Round-trip a float through the text field without changing it on Apply.
-            std::array<char, 32> number{};
-            const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
-            text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
+            text += juce::String(point.tick) + ":" + juce::String(editorNumber::formatPoint(point.value));
         }
         const auto title = velocity ? "Velocity envelope" : "CC envelope";
         juce::Component::SafePointer<SessionView> safe(this);
@@ -1678,7 +1676,13 @@ private:
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
         menu.addSeparator();
+        {
+            const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;   // REQ-41
+            menu.addItem(9, "Follow the chord track", controller.canEditMidiClips() && !s.frozen() && s.instrument == 0 && (s.followsChords() || !d.timeline.chords.empty()), s.followsChords());
+        }
         menu.addItem(8, "Notes...", controller.canEditMidiClips(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
+        const auto playlists = playlistNames(track);
+        menu.addSubMenu("Playlists", playlistMenu(track), controller.canEditMidiClips(), nullptr, !playlists.empty());
         menu.addItem(6, "Colour tracks by name", !coloursByName().empty());
         menu.addItem(7, "Colour a track by name when renaming it", true, colourOnRename);
         // Drum or string settings (INST-06, INST-05) when the track's synth plays a drum or string preset.
@@ -1696,8 +1700,9 @@ private:
             menu.addSubMenu("String settings", sound_menu::stringMenu(soundMenuBase, settings.strings, editable, bowed), true, nullptr, !settings.strings.isDefault());
         }
         juce::Component::SafePointer<SessionView> safe(this);
-        std::function<void(int)> done = [safe, track](int result) {
+        std::function<void(int)> done = [safe, track, playlists, playlistTrack = d.trackId(TrackRole::session, track), scope = d.identityScope](int result) {
             if (safe == nullptr) return;
+            if (result >= playlistMenuBase && result < playlistMenuBase + playlistMenuSpan) { safe->choosePlaylist(scope, playlistTrack, playlists, result); return; }
             if (result >= soundMenuBase && result < soundMenuBase + sound_menu::span) { safe->chooseSoundSetting(track, result); return; }
             if (result == 1) safe->renameTrackAt(track);
             else if (result == 2) safe->executeTrackCommand(command::MoveTrack{track, track - 1});
@@ -1706,6 +1711,7 @@ private:
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
             else if (result == 6) safe->colourTracksByName();
             else if (result == 8) safe->editTrackNotes(track);
+            else if (result == 9) safe->executeTrackCommand(command::SetTrackGroove{track, {}, !safe->controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
             else if (result == 7) {
                 safe->colourOnRename = !safe->colourOnRename;
                 colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
@@ -1878,6 +1884,67 @@ private:
         else showNoteBox(*this, title, current.notes, timeline::maxNoteCharacters, std::move(apply));
     }
 
+    // PARITY-32: a track's playlists, alternative columns of clips of which one is showing.
+    std::vector<juce::String> playlistNames(int track) const {
+        std::vector<juce::String> names;
+        const auto& d = controller.document();
+        for (const auto* p : d.playlistsOf(d.tracks[static_cast<std::size_t>(track)].id)) names.push_back(p->name);
+        return names;
+    }
+    juce::PopupMenu playlistMenu(int track) const {
+        const auto& d = controller.document();
+        const auto list = d.playlistsOf(d.tracks[static_cast<std::size_t>(track)].id);
+        juce::PopupMenu menu, remove;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            menu.addItem(playlistMenuBase + static_cast<int>(i), list[i]->name, true, list[i]->active);
+            if (!list[i]->active) remove.addItem(playlistRemoveBase + static_cast<int>(i), list[i]->name);
+        }
+        if (!list.empty()) menu.addSeparator();
+        menu.addItem(playlistNew, "New playlist...", list.size() < maxSessionPlaylistsPerTrack);
+        if (!list.empty()) {
+            menu.addItem(playlistRename, "Rename this playlist...");
+            menu.addSubMenu("Delete playlist", remove);
+        }
+        return menu;
+    }
+    // `names` is the list the menu showed: a playlist is a place in that list, so a list that changed since is left alone.
+    void choosePlaylist(std::uint32_t scope, TrackId trackId, const std::vector<juce::String>& names, int item) {
+        using K = session_playlist::Kind;
+        const auto slotNow = [this, scope, trackId, names] {
+            const auto& d = controller.document();
+            const int slot = d.identityScope == scope ? d.trackSlot(trackId, TrackRole::session) : -1;
+            return slot >= 0 && playlistNames(slot) == names ? slot : -1;
+        };
+        const int track = slotNow();
+        if (track < 0) return;
+        juce::Component::SafePointer<SessionView> safe(this);
+        const auto list = controller.document().playlistsOf(controller.document().tracks[static_cast<std::size_t>(track)].id);
+        if (item == playlistNew) {
+            // Say why before asking for a name, not after.
+            const auto why = session_playlist::refusal(controller.document(), {K::create, track, -1, {}});
+            if (why.isNotEmpty()) { setImportStatus(why, {}); return; }
+            askForName("New playlist", "Playlist " + juce::String(std::max(2, static_cast<int>(names.size()) + 1)), [safe, slotNow](const juce::String& name) {
+                if (!safe) return;
+                if (const int slot = slotNow(); slot >= 0) safe->editPlaylist({K::create, slot, -1, name.trim()});
+            }, "Add");
+        } else if (item == playlistRename) {
+            const auto active = std::find_if(list.begin(), list.end(), [](const auto* p) { return p->active; });
+            if (active == list.end()) return;
+            const int place = static_cast<int>(active - list.begin());
+            askForName("Rename playlist", (*active)->name, [safe, slotNow, place](const juce::String& name) {
+                if (!safe) return;
+                if (const int slot = slotNow(); slot >= 0) safe->editPlaylist({K::rename, slot, place, name});
+            });
+        } else if (item >= playlistRemoveBase) {
+            editPlaylist({K::remove, track, item - playlistRemoveBase, {}});
+        } else editPlaylist({K::switchTo, track, item - playlistMenuBase, {}});
+    }
+    void editPlaylist(const command::EditSessionPlaylist& edit) {
+        const auto result = command::CommandEngine(controller).execute(edit);
+        if (!result.ok) { setImportStatus(result.error, {}); return; }
+        if (result.changed) structureChanged(true);
+    }
+
     // The tracks whose names ask for a colour they do not have.
     std::vector<command::Command> coloursByName() const {
         std::vector<command::Command> commands;
@@ -2019,6 +2086,7 @@ private:
 
     // A Drum settings or String settings choice from a track's menu, as one Undo step (read against the track as it is now).
     static constexpr int soundMenuBase = 10000;
+    static constexpr int playlistMenuBase = 9000, playlistNew = 9100, playlistRename = 9101, playlistRemoveBase = 9200, playlistMenuSpan = 300;   // PARITY-32
     void chooseSoundSetting(int track, int id) {
         const auto& d = controller.document();
         if (track < 0 || track >= d.trackCount()) return;
@@ -2261,8 +2329,7 @@ private:
                 const auto percent = [window](const char* field) -> std::optional<double> {
                     const auto text = window->getTextEditorContents(field).trim().toStdString();
                     double number = 0.0;
-                    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-                    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) return std::nullopt;
+                    if (!editorNumber::parse(text, number)) return std::nullopt;
                     return number / 100.0;
                 };
                 const auto minimum = percent("minimum"), maximum = percent("maximum");

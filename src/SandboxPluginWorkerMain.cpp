@@ -193,7 +193,7 @@ bool showEditor(juce::AudioProcessor& plugin, std::unique_ptr<PluginWindow>& win
     if (window == nullptr) {
         fault::Fault fault;
         if (!fault::guarded([&] {
-                juce::AudioProcessorEditor* editor = plugin.createEditorIfNeeded();
+                juce::AudioProcessorEditor* editor = plugin.createEditorAndMakeActive();
                 if (editor == nullptr) editor = new juce::GenericAudioProcessorEditor(plugin);
                 auto made = std::make_unique<PluginWindow>(plugin.getName());
                 made->setUsingNativeTitleBar(true);

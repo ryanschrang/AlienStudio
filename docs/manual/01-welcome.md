@@ -8,7 +8,7 @@ This manual is written for musicians, producers and engineers of every level. If
 
 The appendices list keyboard shortcuts, troubleshooting steps, specifications and a glossary of terms. An index of controls and features follows the appendices.
 
-This edition describes Alien Studio as of December 25, 2026 (main branch commit 9947a6f7). The screenshots show the Windows application of December 23, 2026. The pictures of the Pad Bank and the FX device dock are older, so a few of their controls can look slightly different in your version.
+This edition describes Alien Studio as of December 31, 2026 (main branch commit d045401b). The screenshots show the Windows application of December 23, 2026. The pictures of the chord and session player windows, the chord track, the step grid and the DJ module are newer. The pictures of the Pad Bank and the FX device dock are older, so a few of their controls can look slightly different in your version.
 
 ## Conventions used in this manual
 
@@ -43,7 +43,7 @@ Numbered lists describe procedures. Complete the steps in order. Bulleted lists 
 
 ## Licence
 
-Alien Studio is free software released under the GNU General Public License, version 3 (GPLv3). The source code and build instructions are available in the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio). Third-party components, the Starter Pack content and the plugins you install have their own licences. The application installer includes the third-party notices.
+This version of Alien Studio is released under the GNU General Public License, version 3 (GPLv3). The source code and build instructions are available in the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio). Third-party components, the Starter Pack content and the plugins you install have their own licences. The application installer includes the third-party notices.
 
 ## Getting help
 

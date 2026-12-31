@@ -38,6 +38,8 @@ build-rel/AlienDeviceTiming_artefacts/Release/AlienDeviceTiming.exe --type "Wind
 | `--inputs` | Also open the first two inputs of the type's default input device, for the input-monitoring and recording workloads (D33-D35, below); without it those workloads are skipped |
 | `--plugin FILE.vst3` | A VST3 effect to put on every playing track, for the VST3 workload (D36, below); without it that workload is skipped |
 | `--instrument FILE.vst3` | A VST3 instrument to play every playing track's MIDI, for the VST3 instrument workload (D37, below); without it that workload is skipped |
+| `--offline` | Open no device: call the callback one period apart on a thread with Windows' "Pro Audio" scheduling, at `--rate` and `--buffers` (both required), for sizes a device will not open (D40, below) |
+| `--note-cost` | Time `prepare`, `setPatch` and `noteOn` on a built-in synth, the calls a Channel Rack synth note makes, then exit (D40) |
 
 **The output is muted by default.** The engine renders everything, and then the device is given
 silence, so 16 tracks of test chords do not come out of the speakers. With `--audible` they do.
@@ -405,4 +407,170 @@ p95, and a project that starts 32 instances at once can drop one block about 4 s
 Surge XT's behaviour rather than the engine's; the app cannot remove it, short of starting the instruments before
 playback.
 
-Not shown: buffers under 256 frames, an audio interface or ASIO (the app is not built with ASIO), and a second machine.
+Not shown: buffers under 256 frames, an audio interface or ASIO (not measured; ASIO support was added after these were taken), and a second machine.
+
+## Performance baseline: 32-256 frames, fast LFOs, a busy Channel Rack (T1-04 D40)
+
+Audit item D. One machine: the development laptop (Intel Core Ultra 9 288V, 8 cores, built-in Realtek output),
+Windows 11, on mains power, "High performance" power plan, the 32-track / 128-scene Release build, 2026-12-29.
+
+**What else was running.** Both passes held the shared build queue's turn, so no queued build ran beside them.
+Desktop apps stayed open (Task Manager, Explorer, a browser, AI assistants); a 5-second sample before and after the
+second pass showed none of them using more than 1.1 CPU seconds (of 40 available). Other activity during the run
+was not recorded.
+
+**Buffer sizes.** In exclusive mode this output opens at 144 or 256 frames only, at 44.1 and 48 kHz: asked for
+32, 64 or 128, it gave 144. So the device tables have 144 and 256, and 32 to 256 come from `--offline`, which runs
+the same engine work with no driver. At 256 frames the two agree at the median; offline numbers are not evidence
+that a device would keep up at 32 frames.
+
+```powershell
+AlienDeviceTiming.exe --type "Windows Audio (Exclusive Mode)" --rate 48000 --buffers 32,64,128,256 --workloads 1,3,5,9,10,22,31,32,33,34,35,36 --seconds 4
+AlienDeviceTiming.exe --offline --rate 48000 --buffers 32,64,128,256 --workloads 1,3,5,9,10,22,31,32,33,34,35,36 --seconds 4
+```
+
+Workloads 32-36 are new (`baselineCases()` in `src/CapacityWorkloads.h`, this tool only). The LFO rows are the
+"16 MIDI, EQ + comp" row with macro LFOs on each moved track's EQ and compressor: eight at 5 Hz, one at 200 Hz
+audio rate, or eight at 200 Hz. The rack rows play 32 channels, every one on every sixteenth at 120 BPM.
+
+The tables are the second of two passes, 4 s per row. No device row in either pass had a callback over one period,
+and no callback allocated. Device medians of the two passes agreed within 4 % at 144 frames and 17 % at 256. In
+the second pass the 144-frame rows at 44.1 kHz started 240 callbacks late between them, idle row included (none at
+48 kHz or at 256 frames).
+
+**Device (WASAPI exclusive, muted), 44.1 kHz**, microseconds. Period: 144 frames = 3265, 256 = 5805.
+
+| Workload | 144 p50 | 144 p95 | 144 max | 144 p95 % | 256 p50 | 256 p95 | 256 max | 256 p95 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle, 16 tracks | 99 | 180 | 345 | 6 | 132 | 208 | 404 | 4 |
+| 16 rack occurrences | 289 | 420 | 647 | 13 | 491 | 631 | 972 | 11 |
+| 16 MIDI tracks | 288 | 405 | 616 | 12 | 451 | 594 | 771 | 10 |
+| 16 MIDI, EQ + comp | 359 | 479 | 610 | 15 | 570 | 741 | 1219 | 13 |
+| 16 drum tracks | 179 | 277 | 482 | 8 | 278 | 365 | 543 | 6 |
+| 32 MIDI, EQ + comp | 680 | 856 | 1053 | 26 | 1100 | 1371 | 1627 | 24 |
+| 32 tracks at the clip note limit | 1296 | 1489 | 1756 | 46 | 2275 | 2581 | 2974 | 44 |
+| 16 MIDI, EQ + comp, 8 LFOs at 5 Hz | 362 | 500 | 598 | 15 | 563 | 728 | 954 | 12 |
+| 16 MIDI, EQ + comp, **1 audio-rate LFO** | 784 | 943 | 1179 | 29 | 1314 | 1519 | 1637 | 26 |
+| 16 MIDI, EQ + comp, **8 audio-rate LFOs** | 776 | 922 | 1499 | 28 | 1318 | 1541 | 1756 | 26 |
+| Rack, 32 synth channels on every 16th | 243 | 351 | 631 | 11 | 399 | 573 | 776 | 10 |
+| Rack, 32 sample channels on every 16th | 61 | 122 | 227 | 4 | 99 | 186 | 323 | 3 |
+
+**Device (WASAPI exclusive, muted), 48 kHz**, microseconds. Period: 144 frames = 3000, 256 = 5333.
+
+| Workload | 144 p50 | 144 p95 | 144 max | 144 p95 % | 256 p50 | 256 p95 | 256 max | 256 p95 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle, 16 tracks | 100 | 220 | 332 | 7 | 138 | 258 | 349 | 5 |
+| 16 rack occurrences | 301 | 428 | 691 | 14 | 499 | 667 | 1060 | 12 |
+| 16 MIDI tracks | 286 | 398 | 549 | 13 | 443 | 593 | 785 | 11 |
+| 16 MIDI, EQ + comp | 362 | 489 | 701 | 16 | 563 | 738 | 980 | 14 |
+| 16 drum tracks | 179 | 286 | 453 | 10 | 277 | 389 | 502 | 7 |
+| 32 MIDI, EQ + comp | 697 | 911 | 1127 | 30 | 1086 | 1349 | 1750 | 25 |
+| 32 tracks at the clip note limit | 1302 | 1520 | 1825 | 51 | 2241 | 2532 | 2936 | 48 |
+| 16 MIDI, EQ + comp, 8 LFOs at 5 Hz | 366 | 497 | 749 | 17 | 573 | 736 | 900 | 14 |
+| 16 MIDI, EQ + comp, **1 audio-rate LFO** | 764 | 907 | 1126 | 30 | 1292 | 1529 | 1788 | 29 |
+| 16 MIDI, EQ + comp, **8 audio-rate LFOs** | 786 | 938 | 1183 | 31 | 1302 | 1522 | 1928 | 28 |
+| Rack, 32 synth channels on every 16th | 238 | 358 | 923 | 12 | 405 | 561 | 788 | 10 |
+| Rack, 32 sample channels on every 16th | 71 | 146 | 234 | 5 | 116 | 209 | 309 | 4 |
+
+**Offline (no device), 44.1 kHz**: p50 / p95 microseconds, and in brackets the callbacks over one period. Periods: 32 frames = 726, 64 frames = 1451, 128 frames = 2902, 256 frames = 5805.
+
+| Workload | 32 | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: | ---: |
+| Idle, 16 tracks | 56 / 81 (0) | 80 / 118 (4) | 84 / 148 (0) | 120 / 168 (0) |
+| 16 rack occurrences | 92 / 133 (0) | 160 / 215 (0) | 246 / 357 (0) | 449 / 570 (0) |
+| 16 MIDI tracks | 95 / 133 (0) | 163 / 235 (0) | 241 / 344 (0) | 435 / 587 (0) |
+| 16 MIDI, EQ + comp | 113 / 152 (0) | 193 / 259 (0) | 327 / 460 (0) | 574 / 815 (0) |
+| 16 drum tracks | 71 / 94 (0) | 108 / 146 (0) | 164 / 216 (0) | 284 / 384 (0) |
+| 32 MIDI, EQ + comp | 210 / 276 (2) | 359 / 472 (0) | 602 / 880 (0) | 1070 / 1364 (0) |
+| 32 tracks at the clip note limit | 342 / 429 (29) | 644 / 831 (2) | 1159 / 1433 (2) | 2182 / 2521 (0) |
+| 16 MIDI, EQ + comp, 8 LFOs at 5 Hz | 113 / 156 (0) | 184 / 285 (1) | 313 / 492 (0) | 553 / 711 (0) |
+| 16 MIDI, EQ + comp, **1 audio-rate LFO** | 159 / 206 (1) | 336 / 419 (0) | 658 / 807 (0) | 1269 / 1556 (0) |
+| 16 MIDI, EQ + comp, **8 audio-rate LFOs** | 171 / 239 (16) | 342 / 474 (3) | 695 / 869 (1) | 1314 / 1592 (0) |
+| Rack, 32 synth channels on every 16th | 59 / 85 (2) | 115 / 170 (0) | 220 / 312 (0) | 412 / 544 (0) |
+| Rack, 32 sample channels on every 16th | 21 / 32 (1) | 31 / 54 (0) | 51 / 87 (0) | 88 / 149 (0) |
+
+**Offline (no device), 48 kHz**: p50 / p95 microseconds, and in brackets the callbacks over one period. Periods: 32 frames = 667, 64 frames = 1333, 128 frames = 2667, 256 frames = 5333.
+
+| Workload | 32 | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: | ---: |
+| Idle, 16 tracks | 58 / 87 (0) | 69 / 105 (0) | 86 / 122 (0) | 124 / 196 (0) |
+| 16 rack occurrences | 99 / 133 (1) | 149 / 200 (0) | 249 / 321 (0) | 439 / 564 (0) |
+| 16 MIDI tracks | 93 / 125 (0) | 149 / 228 (0) | 246 / 344 (0) | 441 / 710 (0) |
+| 16 MIDI, EQ + comp | 110 / 151 (0) | 187 / 300 (0) | 315 / 436 (0) | 555 / 715 (0) |
+| 16 drum tracks | 73 / 94 (0) | 108 / 137 (0) | 164 / 215 (0) | 280 / 370 (0) |
+| 32 MIDI, EQ + comp | 214 / 281 (3) | 361 / 484 (0) | 613 / 766 (0) | 1081 / 1425 (0) |
+| 32 tracks at the clip note limit | 350 / 431 (26) | 624 / 748 (2) | 1169 / 1374 (0) | 2209 / 2516 (0) |
+| 16 MIDI, EQ + comp, 8 LFOs at 5 Hz | 114 / 161 (0) | 184 / 253 (0) | 315 / 429 (0) | 551 / 706 (0) |
+| 16 MIDI, EQ + comp, **1 audio-rate LFO** | 159 / 201 (1) | 345 / 429 (0) | 678 / 860 (0) | 1294 / 1573 (0) |
+| 16 MIDI, EQ + comp, **8 audio-rate LFOs** | 164 / 219 (1) | 359 / 482 (0) | 678 / 810 (0) | 1310 / 1552 (0) |
+| Rack, 32 synth channels on every 16th | 57 / 76 (0) | 107 / 158 (0) | 216 / 307 (0) | 390 / 558 (0) |
+| Rack, 32 sample channels on every 16th | 21 / 35 (0) | 34 / 58 (0) | 57 / 98 (0) | 103 / 171 (0) |
+
+The first pass ran `--offline` on a normal-priority thread and had long preemptions (one 137 ms callback), so its
+offline tails were discarded. Offline over-budget counts at 32 frames still move between runs (8 audio-rate LFOs:
+16 at 44.1 kHz, 1 at 48 kHz); read them as "sometimes", not as a rate.
+
+### The worst costs
+
+1. **Project size**, the largest absolute cost: 32 tracks at the clip note limit take 46-51 % of a 144-frame
+   period at p95, and go over a 32-frame period about 30 times in 4 s offline. 32 MIDI tracks with EQ and
+   compressor take 26-30 %.
+2. **One audio-rate LFO**, the largest cost of any single feature: the whole callback takes **2.1 to 2.3 times as
+   long** at p50 on the device (362 to 776 us at 144 frames and 563 to 1318 us at 256, at 44.1 kHz), which puts a
+   16-track project at the cost of a 32-track one (p95 28-31 % of a 144-frame period). Offline the factor is
+   1.4-1.5 at 32 frames, 1.8-2.0 at 64 and 2.1-2.4 at 128 and 256. One LFO costs what eight do, and eight 5 Hz LFOs
+   cost nothing measurable, so the cost is running the whole engine every 16 samples, not the LFOs or the
+   parameter changes. Not measured: a 32-track project with an audio-rate LFO.
+3. **Channel Rack synth note-on.** `synth.prepare()` took 4.9 us (44.1 kHz run) and 5.4 us (48 kHz run) per note,
+   timed inside the running rack with a temporary patch (1.5 us in a hot loop with `--note-cost`; `setPatch` 0.14,
+   `noteOn` 0.11; a `SynthEngine` is 47 KB). With 32 synth notes on one step that is about 0.16-0.17 ms added to
+   that one callback: about 5 % of a 144-frame period and, by the same per-note cost, a quarter of a 32-frame one.
+   At 16th notes and 144 frames only about 1 callback in 40 pays it, so it shows at p99 and not at p50. The rest of
+   the rack synth rows' cost over the sample rows is rendering the voices. Each rack voice has its own synth, so
+   the `allSoundOff()` inside `prepare` resets only the voice being reused.
+
+### What item E should fix
+
+- **Fast modulation first:** move the affected devices every 16 samples without re-running the rest of the engine.
+  An audio-rate LFO should cost roughly what its targets cost, not double the callback.
+- **Rack note-on second, and only as a small change:** stop calling `prepare()` for every note (the rate is already
+  set in `RackPlayer::prepare`), keeping the reset a reused voice needs. It is worth about 5 us a note and no
+  over-budget callback in these runs was traced to it.
+- Nothing else here calls for a change in item E. Slow LFOs are free.
+
+## After audit item E (T1-04 D41)
+
+Measured on the same laptop on 2026-12-30 with `--offline` (no device, so WASAPI was not used), 4 s per row. "Before"
+is the tool built from the D40 source and "after" from D41, run one after the other while holding the build turn, with
+no compiler running at the end.
+
+48000 Hz, p50 / p95 microseconds, before -> after:
+
+| Workload | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| 16 MIDI tracks, EQ + compressor, no LFO | 124/183 -> 126/182 | 210/295 -> 206/293 | 340/518 -> 333/532 | 607/832 -> 609/844 |
+| 8 slow (5 Hz) LFOs | 125/198 -> 121/172 | 208/279 -> 200/289 | 340/464 -> 344/488 | 605/935 -> 613/842 |
+| 1 audio-rate (200 Hz) LFO | 180/244 -> 126/191 | 388/491 -> 205/308 | 720/889 -> 355/487 | 1424/1792 -> 628/832 |
+| 8 audio-rate (200 Hz) LFOs | 176/235 -> 141/201 | 380/490 -> 230/350 | 737/994 -> 410/556 | 1408/1715 -> 743/951 |
+| Channel Rack, 32 synth channels | 60/92 -> 61/93 | 118/182 -> 119/175 | 236/374 -> 212/312 | 424/615 -> 387/586 |
+| Channel Rack, 32 sample channels | 23/40 -> 24/40 | 40/68 -> 40/68 | 64/113 -> 67/121 | 126/225 -> 117/186 |
+
+44100 Hz, p50 / p95 microseconds, before -> after:
+
+| Workload | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| 16 MIDI tracks, EQ + compressor, no LFO | 120/165 -> 121/180 | 208/313 -> 207/295 | 337/457 -> 343/484 | 601/800 -> 601/839 |
+| 8 slow (5 Hz) LFOs | 120/184 -> 122/173 | 216/283 -> 206/283 | 333/464 -> 345/555 | 589/777 -> 595/822 |
+| 1 audio-rate (200 Hz) LFO | 169/238 -> 122/185 | 380/481 -> 209/290 | 695/893 -> 349/467 | 1339/1655 -> 613/799 |
+| 8 audio-rate (200 Hz) LFOs | 178/292 -> 133/202 | 383/483 -> 235/322 | 705/979 -> 404/522 | 1396/1717 -> 700/904 |
+| Channel Rack, 32 synth channels | 60/109 -> 60/97 | 119/176 -> 118/176 | 221/332 -> 216/320 | 420/590 -> 411/569 |
+| Channel Rack, 32 sample channels | 22/44 -> 22/42 | 33/72 -> 35/67 | 56/113 -> 56/113 | 100/158 -> 97/172 |
+
+- With an audio-rate LFO the callback at 64 to 256 frames is now within 7% of the no-LFO one for one LFO, and 10 to 23%
+  longer for eight (16 devices stepped). Before, it was about 1.8 to 2.3 times as long.
+- The no-LFO and slow-LFO rows are unchanged within run-to-run noise.
+- Channel Rack: `--note-cost` at 48 kHz gives 2.17 us for `prepare()` on a synth a note has used (D40's note-on) and
+  0.147 us for the `allSoundOff()` a note-on does now. That is too small to show in the Channel Rack rows above, whose
+  differences are within noise.
+- Over-budget callbacks in all rows: 44 before, 43 after. At 32 frames these follow scheduling
+  noise; do not read a difference into them.

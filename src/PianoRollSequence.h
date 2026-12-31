@@ -4,7 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
-#include <charconv>
+#include "EditorNumber.h"
 #include <optional>
 #include <string_view>
 #include <cmath>
@@ -238,10 +238,7 @@ struct MidiClipEnvelope {
             return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
         };
         const auto number = [&trim](std::string_view value, auto& result) {
-            value = trim(value);
-            if (value.empty()) return false;
-            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-            return error == std::errc{} && end == value.data() + value.size();
+            return editorNumber::parse(trim(value), result);
         };
         MidiClipEnvelope out;
         repeatText = trim(repeatText);

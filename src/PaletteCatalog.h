@@ -1,6 +1,7 @@
 #pragma once
 #include "CommandPaletteSearch.h"
 #include "PluginBrowser.h"
+#include "presets/PresetNames.h"
 #include "SynthEngine.h"
 #include <vector>
 
@@ -26,7 +27,7 @@ inline std::vector<Entry> factoryPresetEntries() {
     for (int i = 0; i < presetCount; ++i) {
         Entry e;
         e.id = factoryPresetIdBase + i;
-        e.label = presetNames[static_cast<std::size_t>(i)];
+        e.label = preset_names::synthName(i);
         e.group = "Preset";
         e.enabled = true;
         out.push_back(std::move(e));

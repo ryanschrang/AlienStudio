@@ -21,7 +21,7 @@
 #include "AraCoordinator.h"
 #include "AlertColumns.h"
 #include "AraNotesToSong.h"
-#include "StepSequencerView.h"
+#include "NoteEditorView.h"
 #include "ChannelRackView.h"
 #include "HistoryPanel.h"
 #include "TimelineView.h"
@@ -32,6 +32,7 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "DjModuleLoader.h"
+#include "BuildInfo.h"
 #include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjTrackDecoder.h"
@@ -64,7 +65,10 @@
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
 #include "AssistantHost.h"
+#include "ChordPadsPanel.h"
+#include "ChordName.h"
 #include "SessionPlayersPanel.h"
+#include "GenreTemplates.h"
 #include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
 #include "SpeakerSets.h"
@@ -84,6 +88,7 @@
 #include "RackPreset.h"
 #include "PlugStudioView.h"
 #include "PluginPresetBrowser.h"
+#include "presets/StockPresetList.h"
 #include "PluginPreflight.h"
 #include "PluginBlocklist.h"
 #include "HelpDocuments.h"
@@ -118,6 +123,12 @@ public:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        noteEditor.applyLanguage();
+        topBar.applyLanguage();
+        mixerPanel.applyLanguage();
+        pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
+        drumPanel.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -175,8 +186,7 @@ public:
             return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
         };
 
-        addWorkspace(alien::views::steps, "16-step sequencer", stepsView);
-        addWorkspace(alien::views::pianoRoll, "Piano roll", pianoRoll);
+        addWorkspace(alien::views::pianoRoll, "Piano roll", noteEditor);
         addWorkspace(alien::views::session, "Session", sessionView);
         addWorkspace(alien::views::mixer, "Mixer", mixerPanel);
         addWorkspace(alien::views::drums, "Drums", drumPanel);
@@ -229,6 +239,7 @@ public:
         };
         alien::command::routeAudioRecordingEdits(controller);
         drumPanel.onLoad = [this](int t, int p, const juce::File& f) { controller.loadDrum(f, t, p); };
+        drumPanel.onLoadKit = [this](int t, int kit) { controller.loadDrumKit(kit, t, alien::starterPack::folder()); };
         drumPanel.onApplySlice = [this](const alien::DrumSliceTarget& target, alien::DrumSlice range) { return controller.editDrumSlice(target, range); };
         drumPanel.onSlice = [this](int t, int p) { controller.sliceDrum(t, p); };
         drumPanel.onAutoSlice = [this](const alien::DrumSliceTarget& target) { controller.autoSliceDrum(target); };
@@ -396,6 +407,8 @@ public:
         rackPresets.host.applyMacros = [this](bool all) { applyMacros(all); };
         rackPresets.host.refreshPlugins = [this] { refreshPlugins(); };
         rackPresets.host.dialogParent = this;
+        rackPresets.host.audition = &engine.deviceAudition;
+        rackPresets.host.deviceRate = [this] { return engine.deviceRate(); };
         pluginPanel.onRackPreset = [this] { rackPresets.showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         // UISCALE-08: macro knobs, menus and the channel macro window (src/coordinators/MacroCoordinator.h).
@@ -523,6 +536,7 @@ public:
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
         if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
         if (chordAssistantWindow != nullptr) delete chordAssistantWindow.getComponent();   // so does this one's
+        if (chordPadsWindow != nullptr) delete chordPadsWindow.getComponent();   // and this one's
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
         audio.removeAudioCallback(&engine);
@@ -904,6 +918,10 @@ private:
             switch(id) {
                 case Menu::newProject:newProject();break;
                 case Menu::newEmptyProject:newEmptyProject();break;
+                case Menu::genreEdm:openGenreTemplate(alien::genre::Genre::edm);break;
+                case Menu::genrePop:openGenreTemplate(alien::genre::Genre::pop);break;
+                case Menu::genreRock:openGenreTemplate(alien::genre::Genre::rock);break;
+                case Menu::genrePunk:openGenreTemplate(alien::genre::Genre::punk);break;
                 case Menu::openProject:openProject();break;
                 case Menu::openPluginsOff:openProjectPluginsOff();break;
                 case Menu::importTracks:importProjectTracks();break;
@@ -967,6 +985,7 @@ private:
                 case Menu::oscSettings:showOscSettings();break;
                 case Menu::chordAssistant:showChordAssistant();break;
                 case Menu::sessionPlayers:showSessionPlayers();break;
+                case Menu::chordPads:showChordPads();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
                 case Menu::plugins:showView(alien::views::plugins);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
@@ -986,10 +1005,23 @@ private:
                 case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
                 case Menu::djModule:openDjModule();break;
-                case Menu::about:
-                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
-                        "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
-                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.","OK",this);break;
+                case Menu::about: {
+                    const juce::String about = juce::String("Alien Studio Version ") + alien::build::version() + " (" + alien::build::commit() + ")"
+                        + juce::String("\nAn original, open-source digital audio workstation.\n\n"
+                        "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.")
+                       #if JUCE_ASIO
+                        + juce::String(juce::CharPointer_UTF8("\n\nASIO\xc2\xae support, used under the GNU GPL version 3.\n"
+                            "ASIO is a registered trademark of Steinberg Media Technologies GmbH."))
+                       #endif
+                        ;
+                   #if JUCE_ASIO
+                    constexpr bool asio = true;
+                   #else
+                    constexpr bool asio = false;
+                   #endif
+                    (new alien::branding::AboutBox(about, this, asio))->enterModalState(true, nullptr, true);
+                    break;
+                }
                 default:break;
             }
             applicationToolbar.refreshState();
@@ -1062,6 +1094,14 @@ private:
     void wireTopBar() {
         topBar.onViewSelected = [this](alien::views::Id view) { showView(view); };
         topBar.onPlayToggled = [this] { togglePlay(); };
+        topBar.setSimple(appearance.simple);   // REQ-39
+        mixerPanel.setSimple(appearance.simple);
+        topBar.onSimpleToggled = [this](bool on) {
+            appearance.simple = on;
+            alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
+            topBar.setSimple(on);
+            mixerPanel.setSimple(on);
+        };
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
             const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
@@ -1224,6 +1264,7 @@ private:
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
         timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
         timelineView.onShowVideo = [this] { showVideoWindow(); };   // PARITY-43
+        timelineView.onAuditionNote = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };   // REQ-43
         timelineView.onExportVideo = [this] { chooseVideoExport(); };
         timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
             return pianoRoll.addGrooveToPool(name, groove);
@@ -1335,6 +1376,7 @@ private:
         controller.selectClip(row, source);
         rollTarget = {};
         loadSelectedClip();
+        noteEditor.showClip();
         sessionView.refreshFromDocument();
         if (controller.document().selectedClip().isAudioClip()) showView(alien::views::session);
         else { showView(alien::views::pianoRoll); pianoRoll.grabKeyboardFocus(); }
@@ -1349,6 +1391,7 @@ private:
         controller.selectClip(region->row, controller.document().selectedScene);
         rollTarget = {false, 0, clip, id};
         loadSelectedClip();
+        noteEditor.showClip();
         sessionView.refreshFromDocument();
         showView(alien::views::pianoRoll);
         pianoRoll.grabKeyboardFocus();
@@ -1422,7 +1465,9 @@ private:
             const auto& d = controller.document();
             pianoRoll.setProjectScaleContext(d.musicalScale, d.identityScope);
             engine.liveScaleMask.store(alien::music::scaleClasses(d.musicalScale));   // INTEL-01 Play in key
+            applyChordSettings();   // REQ-33
             alien::stock::projectScaleClasses.store(d.musicalScale.defined ? alien::music::scaleClasses(d.musicalScale) : std::uint16_t{0});   // INTEL-01 Pitch Correct
+            alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(d.musicalScale.defined ? d.musicalScale.rootPitchClass : 0));
             devicesView.samples().setProjectScale(d.musicalScale);
             rackView.graphEditor().repaint();
             updateEditorTitle();
@@ -1495,7 +1540,16 @@ private:
         };
         pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
-        stepsView.noteGrid().onAudition = [this](int note, float velocity) { engine.notes.push(note, velocity); };
+        // Step entry over a clip sounds like that clip; over the step loop, like the built-in synth it plays through.
+        noteEditor.stepView().noteGrid().onAudition = [this](int note, float velocity) {
+            if (noteEditor.stepView().noteGrid().editsLoop()) engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
+            else auditionPianoRoll(note, velocity);
+        };
+        noteEditor.onTargetChanged = [this] {
+            const int mode = modeForView(currentView());
+            if (engine.patternMode.exchange(mode) != mode) releaseNotes();
+            updateEditorTitle();
+        };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
         pianoRoll.onImportMidiFile = [this](const juce::File& file) {
@@ -1579,7 +1633,7 @@ private:
             const auto result = phrase.empty() ? alien::NoteInsertResult{} : pianoRoll.importNotes(phrase.notes, growable ? &growth : nullptr);
             pianoRoll.showStatus(juce::String(alien::capture::describe(phrase, result)));
         };
-        sessionView.onSelectionChanged = [this] { rollTarget = {}; loadSelectedClip(); };
+        sessionView.onSelectionChanged = [this] { rollTarget = {}; noteEditor.showClip(); loadSelectedClip(); };
         // Launching a clip plays it. With Song mode on, Play plays the Song instead, so say so rather than stay silent.
         sessionView.onLaunched = [this](bool) {
             if (songPlayback && !engine.playing.load())
@@ -1717,7 +1771,7 @@ private:
             releaseNotes();
             if (!alien::command::CommandEngine(controller).execute(alien::command::SetLivePreset{preset}).changed) return;
             devicesView.setPreset(preset);
-            stepsView.repaint();
+            noteEditor.repaint();
             updateEditorTitle();
         };
         devicesView.onUserPatchChanged = [this](alien::user_synth::Preset preset) {
@@ -1731,7 +1785,7 @@ private:
                      .changed)
                 return;
             devicesView.setUserPatch(preset);
-            stepsView.repaint();
+            noteEditor.repaint();
             updateEditorTitle();
         };
         devicesView.onRackUserPatch = [this](alien::user_synth::Preset preset) {
@@ -1848,7 +1902,9 @@ private:
         pianoRoll.setProjectScaleContext(controller.document().musicalScale, controller.document().identityScope);
         topBar.setTuning(controller.document().tuning);   // MIDI-09
         engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));   // INTEL-01 Play in key
+        applyChordSettings();   // REQ-33
         alien::stock::projectScaleClasses.store(controller.document().musicalScale.defined ? alien::music::scaleClasses(controller.document().musicalScale) : std::uint16_t{0});
+        alien::stock::projectScaleRoot.store(static_cast<std::uint8_t>(controller.document().musicalScale.defined ? controller.document().musicalScale.rootPitchClass : 0));
         devicesView.samples().setProjectScale(controller.document().musicalScale);
         if (rollTarget.rack && !controller.channelRack().validChannel(rollTarget.channel)) rollTarget = {};
         if (rollTarget.placement != 0 && controller.placementTrack(rollTarget.placement) < 0) rollTarget = {};   // no region plays it any more
@@ -2102,7 +2158,8 @@ private:
 
     // The engine plays what the view shows; the piano roll editing a rack channel plays the rack's pattern.
     int modeForView(alien::views::Id view) const {
-        if (view == alien::views::pianoRoll && rollTarget.rack && !songPlayback && !engine.rackPerformMode.load()) return alien::rackMode;
+        if (view == alien::views::pianoRoll && noteEditor.editsLoop()) view = alien::views::steps;   // REQ-38: the step loop plays
+        else if (view == alien::views::pianoRoll && rollTarget.rack && !songPlayback && !engine.rackPerformMode.load()) return alien::rackMode;
         return alien::patternModeForView(view, engine.patternMode.load(), songPlayback, engine.rackPerformMode.load());
     }
     // FL Studio's channel piano roll: the piano roll edits a rack channel's steps in the selected pattern as notes.
@@ -2111,6 +2168,7 @@ private:
         rollTarget = {true, channel};
         rollEditRefused = false;
         loadSelectedClip();
+        noteEditor.showClip();
         showView(alien::views::pianoRoll);
         const int mode = modeForView(alien::views::pianoRoll);
         if (engine.patternMode.exchange(mode) != mode) releaseNotes();
@@ -2128,6 +2186,7 @@ public:
             const auto clip = alien::midi_import::read(file);
             return clip.ok() && clip.drums();
         });
+        if (view == alien::views::pianoRoll) noteEditor.showNotes();   // a MIDI file drops on the notes
         if (!view.empty()) showView(view);
     }
     void filesDropped(const juce::StringArray& files, int, int) override {
@@ -2152,7 +2211,7 @@ private:
         const auto& d = controller.document();
         const auto dot = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
         const auto view = currentView();
-        if (view == alien::views::steps) workspace.setEditorTitle("Step Sequencer", stepsView.subtitle());
+        if (view == alien::views::pianoRoll && noteEditor.editsLoop()) workspace.setEditorTitle("Step Sequencer", noteEditor.stepView().subtitle());
         else if (view == alien::views::pianoRoll) {
             if (rollTarget.rack) {
                 const auto& rack = controller.channelRack();
@@ -2339,6 +2398,17 @@ private:
         }
         confirmDiscardChanges("start a session from a template", [this, file] { controller.openTemplate(file); });
     }
+    // REQ-37: a genre template is a Song, so it opens on the Song view with Song mode on.
+    void openGenreTemplate(alien::genre::Genre genre) {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        confirmDiscardChanges("start a session from a template", [this, genre] {
+            alien::genre::start(controller, genre, alien::starterPack::folder(), [this](juce::String note) {
+                showView(alien::views::song);
+                setSongMode(true);
+                if (note.isNotEmpty()) statusBar.setProjectStatus(note, {});
+            });
+        });
+    }
     void clearDefaultTemplate() {
         if (projectBusy || controller.isBusy() || controller.isRecording()) return;
         const bool cleared = alien::ProjectController::clearDefaultTemplate();
@@ -2386,13 +2456,18 @@ private:
         updateUndoState();
     }
 
+    // The application command a chord runs from the window. The Song timeline's commands are not looked at.
+    juce::String windowCommandFor(const juce::KeyPress& key) const {
+        return keymap.commandFor(key, alien::commands::Scope::application);
+    }
+
     // Window-level shortcuts. Text fields and the piano roll handle their own
     // Ctrl+Z first; this only sees keys nothing else used.
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
         if (key.getKeyCode()==juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
         // PARITY-40: the keymap supplies these chords. Ctrl+K still toggles the palette, and while it is open
         // nothing else acts, so typing in the palette does not trigger the other bindings.
-        const auto command = keymap.commandFor(key);
+        const auto command = windowCommandFor(key);
         if (command == alien::keys::Action::commandPalette) {
             if (palette.isOpen()) palette.close(); else { releaseNotes(); openCommandPalette(); }
             return true;
@@ -2400,7 +2475,8 @@ private:
         if (palette.isOpen()) return false;
         // UISCALE-05: every other chord runs its command from the registry, the same one the menus run.
         // A chord that belongs to the Song timeline (UISCALE-10) is the timeline's own key: it runs there while the
-        // timeline has the keyboard, and is nobody's here.
+        // timeline has the keyboard, and is nobody's here. UISCALE-14: so the window asks for the application
+        // scope only; a chord both hold reaches this point only when the timeline did not take it.
         if (command.isNotEmpty() && applicationToolbar.commandRegistry().find(command) != nullptr) {
             applicationToolbar.commandRegistry().runFromKey(command);
             return true;
@@ -2578,7 +2654,7 @@ private:
         tickOscFeedback();
         const bool stepMode = engine.patternMode.load() == 0;
         const int currentStep = stepMode && isPlaying ? engine.currentStep.load() : -1;
-        stepsView.setPlayhead(currentStep);
+        if (noteEditor.editsLoop()) noteEditor.stepView().setPlayhead(currentStep);
         const auto& d = controller.document();
         const bool rackMode = engine.patternMode.load() == 3;
         const int rackStep = rackMode && isPlaying ? engine.rackStep.load() : -1;
@@ -2652,6 +2728,13 @@ private:
                 else keyboardState.noteOff(4, note, 0.0f);
             }
         }
+        {   // REQ-46: name the chord held on any source (computer keys, on-screen keys, MIDI).
+            alien::music::ChordNotes held;
+            for (int note = 0; note < 128; ++note)
+                if (keyboardState.isNoteOnForChannels(0xffff, note)) held.add(note);
+            statusBar.setChordReadout(juce::String::fromUTF8(held.reading(d.musicalScale).c_str()),
+                                      alien::locale::tr(alien::locale::Id::chordReadoutTip));
+        }
         if (rollTarget.rack) pianoRoll.setPlayheadStep(rackEditorPlaying ? engine.rackStep.load() : -1.0);
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);
         pluginHost.poll();   // plugins that failed on the audio thread are reported here, never from it
@@ -2680,18 +2763,20 @@ private:
         if (channel == 4) return; // MIDI highlight only; sound uses its own audio pipe.
         if (pianoRoll.isShowing()) pianoRoll.stepNote(note, velocity);
         if (!keyboardState.isNoteOnForChannels(0x7 & ~(1 << (channel - 1)), note))
-            engine.notes.push(note, velocity);
+            engine.notes.push(note, velocity, juce::Time::getMillisecondCounterHiRes());
     }
     void handleNoteOff(juce::MidiKeyboardState*, int channel, int note, float) override {
         if (channel == 4) return;
         if (!keyboardState.isNoteOnForChannels(0x7, note)) {
-            engine.notes.push(note, 0);
+            engine.notes.push(note, 0, juce::Time::getMillisecondCounterHiRes());
             pianoRoll.stepNote(note, 0.0f);
         }
     }
 
     void applyUserAppearance(const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {
+        const bool simple = appearance.simple;   // REQ-39: the toolbar owns it, not the Options panel
         appearance = nextAppearance;
+        appearance.simple = simple;
         appearance.scale = alien::prefs::snapUiScale(appearance.scale);
         keymap = nextKeymap;
         alien::locale::setLanguage(appearance.language);
@@ -2722,6 +2807,13 @@ private:
         timelineView.timelineCanvas().setKeymap(keymap);   // UISCALE-10: the Song commands' keys and menu shortcuts
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
+        noteEditor.applyLanguage();
+        topBar.applyLanguage();
+        mixerPanel.applyLanguage();
+        pluginPanel.applyLanguage();
+        devicesView.applyLanguage();
+        drumPanel.applyLanguage();
+        refreshPlugins();   // the target and slot lists and the macro knobs take the new language
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
     }
@@ -2934,6 +3026,40 @@ private:
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
     }
 
+    // REQ-40 chord pads and REQ-33 one-key chords. The window turns one-key chords off again when it closes.
+    void showChordPads() {
+        if (projectBusy) return;
+        if (chordPadsWindow != nullptr) { chordPadsWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        alien::chord_pads::Panel::Host host;
+        host.project = [safe] { return safe == nullptr ? alien::ProjectMusicalScale{} : safe->controller.document().musicalScale; };
+        host.changed = [safe](const alien::chord_pads::State&) { if (safe != nullptr) safe->applyChordSettings(); };
+        host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
+        auto* panel = new alien::chord_pads::Panel(std::move(host), chordPadsState);
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = alien::locale::tr(alien::locale::Id::chordPadsTitle);
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        chordPadsWindow = alien::ui::launchThemedDialog(options);
+        if (chordPadsWindow != nullptr) {
+            chordPadsWindow->addKeyListener(this);
+            typingInput.addAuxiliaryRoot(*chordPadsWindow);
+            panel->grabKeyboardFocus();
+        }
+    }
+    void applyChordSettings() {
+        const auto& state = chordPadsState;
+        engine.chordKey.store(ToneEngine::chordKeyValue(alien::chord_pads::scaleFor(state, controller.document().musicalScale)));
+        engine.chordSevenths.store(state.sevenths);
+        engine.chordSmooth.store(state.smooth);
+        engine.chordStrumMs.store(state.strumMs);
+        engine.chordHumanize.store(state.humanize);
+        engine.chordKeys.store(state.keys);
+    }
+
     // PLAYER-01: a drummer, a bassist and a keyboard player who follow the Song's chords, bars and sections.
     void showSessionPlayers() {
         if (projectBusy || activeCapture) return;
@@ -2995,7 +3121,13 @@ private:
                 addAndMakeVisible(layout);
                 addAndMakeVisible(status);
                 addAndMakeVisible(selector);
+               #if JUCE_ASIO
+                // ASIO is chosen by hand here, so this dialog carries the logo.
+                addAndMakeVisible(asioLogo);
+                setSize(560, 480 + alien::branding::AsioLogo::height);
+               #else
                 setSize(560, 480);
+               #endif
             }
             void resized() override {
                 auto area = getLocalBounds().reduced(12);
@@ -3003,6 +3135,10 @@ private:
                 row.removeFromLeft(110);
                 layout.setBounds(row.removeFromLeft(160));
                 status.setBounds(area.removeFromTop(36).reduced(0, 4));
+               #if JUCE_ASIO
+                auto logoRow = area.removeFromBottom(alien::branding::AsioLogo::height);
+                asioLogo.setBounds(logoRow.removeFromRight(alien::branding::AsioLogo::width));
+               #endif
                 selector.setBounds(area);
             }
             juce::AudioDeviceManager& audio;
@@ -3010,6 +3146,9 @@ private:
             juce::Label layoutLabel, status;
             juce::ComboBox layout;
             juce::AudioDeviceSelectorComponent selector;
+           #if JUCE_ASIO
+            alien::branding::AsioLogo asioLogo;
+           #endif
         };
         auto* panel = new Panel(audio, engine);
         juce::DialogWindow::LaunchOptions options; options.content.setOwned(panel);
@@ -3390,12 +3529,14 @@ private:
         const auto target = alien::freeze_edit::capture(assets, track);
         auto project=std::make_shared<alien::SessionProjectData>(alien::toProjectData(assets));
         alien::WavExportOptions options;options.freezeTrack=track;options.toTick=controller.freezeEndTick(track);
-        auto renderEngine=std::make_shared<ToneEngine>();renderEngine->prepare(48000);
+        options.file.sampleRate=assets.exportSettings.sampleRate;   // as Export song last chose
+        const double renderRate=static_cast<double>(options.file.sampleRate);
+        auto renderEngine=std::make_shared<ToneEngine>();renderEngine->prepare(renderRate);
         auto renderHost=std::make_shared<alien::PluginHost>(*renderEngine->plugins,alien::PluginLibraryCoordinator::hostLogFile());
         std::vector<alien::PluginRackState> racks(static_cast<std::size_t>(assets.trackCount()));
         racks[static_cast<std::size_t>(track)]=assets.tracks[static_cast<std::size_t>(track)].plugins;
-        auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},48000);
-        errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);   // rack instruments played on this track
+        auto errors=renderHost->restore(racks,{},alien::ReturnRacks{},renderRate);
+        errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);   // rack instruments played on this track
         std::shared_ptr<alien::ara::Coordinator> renderAra=newAraCoordinator();
         if(errors.isEmpty())errors=decorateAra(*song,*renderHost,*renderAra);
         if(errors.isNotEmpty()){timelineView.setStatus("Freeze stopped: "+errors);return;}
@@ -3552,7 +3693,8 @@ private:
             auto ask = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
                 .withTitle("Add the stems to the Song?")
                 .withMessage("Create four tracks (Drums, Bass, Other, Vocals) with the stems of the selected range, starting where the range does?")
-                .withAssociatedComponent(this).withButton("At the selected range").withButton("Not now");
+                .withAssociatedComponent(this).withButton("At the selected range", 1)
+                .withButton(juce::MessageBoxButtonOptions("Not now", 0).withRole(juce::MessageBoxButtonRole::cancel));
             juce::Component::SafePointer<MainComponent> safeRange(this);
             juce::AlertWindow::showAsync(ask, [safeRange, stems, tick = range->tick](int result) {
                 if (safeRange && result == 1) safeRange->addStemsToSong(stems, alien::stem_import::atTick(tick));
@@ -3573,8 +3715,8 @@ private:
             .withMessage(juce::String("Create four tracks (Drums, Bass, Other, Vocals) with every stem starting at the same place?")
                 + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip; \"Replace the original clip\" does the same but takes that clip off the Song (Undo puts it back)." : ""))
             .withAssociatedComponent(this);
-        for (const auto& choice : choices) options = options.withButton(choice.first);
-        options = options.withButton("Not now");
+        for (std::size_t i = 0; i < choices.size(); ++i) options = options.withButton(choices[i].first, static_cast<int>(i) + 1);
+        options = options.withButton(juce::MessageBoxButtonOptions("Not now", 0).withRole(juce::MessageBoxButtonRole::cancel));
         juce::Component::SafePointer<MainComponent> safe(this);
         juce::AlertWindow::showAsync(options, [safe, stems, choices](int result) {
             // Buttons are numbered 1, 2, ... in order, except that the last one ("Not now") returns 0.
@@ -3662,7 +3804,9 @@ private:
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
         // PARITY-36: the stems can carry the same compressed copies a Song export offers, made in the same pass.
-        auto* window = new juce::AlertWindow("Export stems", "Each stem is a 48 kHz 24-bit WAV. Compressed copies are made from the same render.",
+        const auto rate = alien::ExportFileSettings::rateName(controller.document().exportSettings.sampleRate);
+        auto* window = new juce::AlertWindow("Export stems", "Each stem is a " + rate + " 24-bit WAV, at the sample rate last chosen in Export song. "
+                                             "Compressed copies are made from the same render.",
                                              juce::MessageBoxIconType::NoIcon, this);
         window->addComboBox("copies", {"WAV only", "WAV + Ogg", "WAV + MP3", "WAV + Ogg + MP3", "WAV + M4A", "WAV + Ogg + M4A",
                                        "WAV + MP3 + M4A", "WAV + Ogg + MP3 + M4A"}, "Deliverables");
@@ -3834,6 +3978,7 @@ private:
         options.consolidate = consolidate.has_value();
         options.projectName = exportNamingValues().project;
         if (!stems && !analyse) options.file = fileSettings;
+        if (stems) options.file.sampleRate = controller.document().exportSettings.sampleRate;   // as Export song last chose
         if (!stems && !analyse && !consolidate) options.delivery = delivery;
         if (stems) {   // PARITY-36: only the compressed copies apply to stems
             options.delivery.oggCopy = delivery.oggCopy; options.delivery.mp3Copy = delivery.mp3Copy; options.delivery.aacCopy = delivery.aacCopy;
@@ -3842,8 +3987,8 @@ private:
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
-        // P0-04: a Song file is rendered at its own rate, its plugins prepared at it; stems and the analysis stay at 48 kHz.
-        const double renderRate = stems || analyse ? 48000.0 : static_cast<double>(options.file.sampleRate);
+        // P0-04: Song files and stems are rendered at the chosen rate, their plugins prepared at it; the analysis stays at 48 kHz.
+        const double renderRate = static_cast<double>(options.file.sampleRate);
         auto renderEngine = std::make_shared<ToneEngine>();
         renderEngine->prepare(renderRate);
         // Kept until the export ends: a plugin that fails during the render is reported through it.
@@ -3987,6 +4132,7 @@ private:
         exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
         setProjectBusy(true); timelineView.setExporting(true);
         realtimeExport = true;
+        rackPresets.stopAudition();   // the export records the project, not the device being tried
         // Set the engine to play the range and hear it. The song is the Arrangement's, with its loop off; it is put back after.
         releaseNotes();
         const auto previousMode = engine.patternMode.load();
@@ -4652,6 +4798,14 @@ private:
     // Application-owned preset choices are prepared without changing the live plugin,
     // then submitted as one undoable command. Browser requests follow device identities.
     juce::String loadPluginPreset(const alien::preset_edit::Target& target, const alien::plugin_presets::Preset& preset) {
+        if (const auto why = alien::preset_edit::fileTargetRefusal(controller.document(), target); why.isNotEmpty()) return why;
+        return installPreset(target, [&](const alien::PluginState& before, int slot, juce::String& state) {
+            return pluginHost.preparePreset(before, slot == -1, preset, deviceRate(), state);
+        });
+    }
+    // Captures the live sound, lets `prepare` make the new state from it on an isolated instance, and installs that.
+    juce::String installPreset(const alien::preset_edit::Target& target,
+        const std::function<juce::String(const alien::PluginState&, int, juce::String&)>& prepare) {
         if (projectBusy || !controller.canEditMidiClips()) return "Stop recording and wait for the current operation to finish.";
         if (const auto why = alien::preset_edit::targetRefusal(controller.document(), target); why.isNotEmpty()) return why;
         const auto [rack, slot] = alien::preset_edit::resolve(controller.document(), target);
@@ -4665,7 +4819,7 @@ private:
         const auto captured = pluginHost.capturePresetSource(runtimeRack, slot, saved, prepared.before);
         audio.addAudioCallback(&engine);
         if (captured.isNotEmpty()) { refreshPlugins(); return captured; }
-        const auto why = pluginHost.preparePreset(prepared.before, slot == -1, preset, deviceRate(), prepared.state);
+        const auto why = prepare(prepared.before, slot, prepared.state);
         if (why.isNotEmpty()) return why;
         // Only a successfully prepared preset captures dirty state into Undo history.
         const auto result = alien::command::installPluginPreset(controller, prepared,
@@ -4677,6 +4831,7 @@ private:
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before changing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy())return;
         const int rack=pluginTarget();
+        if(showStockPresets(rack,slot))return;
         alien::plugin_presets::Found found; std::uint64_t instance=0;
         const int hostSlot=alien::fxSlotCode(slot);   // the host names an FX by its slot number
         const auto problem=pluginHost.presets(rack,hostSlot,found,instance);
@@ -4692,6 +4847,37 @@ private:
         });
         auto& button=pluginPanel.presetsButton();
         juce::CallOutBox::launchAsynchronously(std::move(browser),button.getScreenBounds(),nullptr);
+    }
+
+    // INST-08: the factory presets of the stock effect in that slot; false when it is not one that has any.
+    bool showStockPresets(int rack,int slot) {
+        const auto [stage, address] = pluginRackAddress();
+        const auto target = alien::preset_edit::capture(controller.document(), stage, address, slot);
+        if (alien::preset_edit::targetRefusal(controller.document(), target).isNotEmpty()) return false;
+        const auto effect = alien::stock_presets::effectOf(alien::preset_edit::deviceAt(controller.document(), target));
+        auto presets = alien::stock_presets::forEffect(effect.toRawUTF8());
+        if (presets.empty()) return false;
+        const int hostSlot = alien::fxSlotCode(slot);
+        const bool onReturn = stage == alien::RackStage::returnTrack;
+        const auto* processor = pluginHost.processorAt(rack, hostSlot);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        auto list = std::make_unique<alien::StockPresetList>(processor != nullptr ? processor->getName() : effect, std::move(presets),
+            [safe, target, onReturn](const alien::stock_presets::Preset& preset) -> juce::String {
+                if (safe == nullptr) return "Alien Studio is closing.";
+                return safe->installPreset(target, [&](const alien::PluginState& before, int, juce::String& state) {
+                    return alien::stock_presets::prepare(before, preset, onReturn, state);
+                });
+            },
+            [safe, rack, hostSlot, target, onReturn](const alien::stock_presets::Preset& preset) {
+                if (safe == nullptr) return false;
+                const auto* live = safe->pluginHost.processorAt(rack, hostSlot);
+                return live != nullptr && alien::preset_edit::resolve(safe->controller.document(), target).first >= 0
+                    && alien::stock_presets::matches(*live, preset, onReturn);
+            });
+        // Parented to this window, so the rows' tooltips show.
+        auto& button = pluginPanel.presetsButton();
+        juce::CallOutBox::launchAsynchronously(std::move(list), getLocalArea(&button, button.getLocalBounds()), this);
+        return true;
     }
 
     void pluginAction(int op,int slot) {
@@ -4802,7 +4988,10 @@ private:
     // Help > User manual / What's New: the PDF the build put in Documentation beside the app, in the default
     // PDF viewer; without a local copy (or a viewer), the same file on GitHub in the browser.
     void openHelpDocument(alien::help::Document document) {
-        const auto appFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        auto appFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+       #if JUCE_MAC
+        appFolder = appFolder.getSiblingFile("Resources");
+       #endif
         const auto file = alien::help::installedFile(appFolder, document);
         if (file.existsAsFile() && file.startAsProcess()) return;
         if (alien::help::onlineUrl(document).launchInDefaultBrowser()) return;
@@ -4859,8 +5048,8 @@ private:
     alien::StatusBar statusBar;
     alien::HintBar hintBar;
     alien::KeyboardDock keyboardDock{keyboardState};
-    alien::StepSequencerView stepsView{controller};
     alien::PianoRollEditor pianoRoll;
+    alien::NoteEditorView noteEditor{controller, pianoRoll};
     alien::SessionView sessionView{controller, engine};
     alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
     alien::AutomationWriter automationWriter;           // P0 WS-5: armed automation lanes record mixer moves
@@ -4911,7 +5100,8 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow, chordPadsWindow;
+    alien::chord_pads::State chordPadsState;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;
     alien::dj::LoadResult djLoad;

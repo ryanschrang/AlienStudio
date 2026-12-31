@@ -41,10 +41,10 @@ jobs:
         id: build
         timeout-minutes: 150
         run: cmake --build build --config Debug --parallel 4
-      # --timeout: no single test may run longer than 10 minutes. The slowest, TimelinePlaybackTests in
-      # Debug, takes about 2.
+      # --timeout: a test without a TIMEOUT of its own in CMakeLists.txt may not run longer than 10 minutes.
+      # The whole suite has taken 39 to 45 minutes here, so the step allows 75.
       - name: Test
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: ctest --test-dir build -C Debug --output-on-failure --no-tests=error --timeout 600
       # The fault guard regression runs 50 times in a row to catch intermittent failures. It used to be
       # its own pair of jobs that configured and compiled again; here it reuses this job's build, and it
@@ -65,6 +65,8 @@ jobs:
         group: [ReleaseAppChecks, ReleaseTestGroupA, ReleaseTestGroupB]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # the build number is the commit count
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source

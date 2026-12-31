@@ -32,12 +32,15 @@ namespace alien {
 
 // PARITY-16: how the stretcher trades attack sharpness against smoothness. The library's window length sets it: short
 // windows keep an attack's shape and smear less across it, long ones blend neighbouring material into a smooth wash.
-enum class StretchFlavour { tones, beats, texture };
+// complex (WARP-04) is for full mixes: twice as many overlapping windows, and a transposed clip keeps its formants, so a
+// voice keeps its character instead of sounding smaller or larger. It costs about twice the CPU of the others.
+enum class StretchFlavour { tones, beats, texture, complex };
 
 // Where the stretcher reads source frames from. `read` fills `count` frames from `start` into both outputs, with silence
 // for anything it does not hold (outside the clip, or a streamed window that is not ready), and allocates nothing.
 struct PointerSource {
     const float* left{}; const float* right{}; std::int64_t frames{};
+    void readBackwards(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept { read(start, count, outLeft, outRight); }
     void read(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept {
         for (int n = 0; n < count; ++n) {
             const auto at = start + n;
@@ -45,6 +48,18 @@ struct PointerSource {
             outLeft[n] = inside && std::isfinite(left[at]) ? left[at] : 0.0f;
             outRight[n] = inside && std::isfinite(right[at]) ? right[at] : 0.0f;
         }
+    }
+};
+
+// A reversed clip: the stretcher and its map work in the clip's own forward order, and this turns each read round,
+// so frame 0 here is the source's last frame. It wraps a PointerSource or a streamed window.
+template<class Source>
+struct ReversedSource {
+    Source& source; std::int64_t frames{};
+    void read(std::int64_t start, int count, float* outLeft, float* outRight) const noexcept {
+        source.readBackwards(frames - start - count, count, outLeft, outRight);
+        std::reverse(outLeft, outLeft + count);
+        std::reverse(outRight, outRight + count);
     }
 };
 
@@ -62,7 +77,9 @@ public:
         stretch = std::make_unique<signalsmith::stretch::SignalsmithStretch<float>>();
         // The library's default block and interval, with its work spread over the callbacks.
         const double block = flavour == StretchFlavour::beats ? 0.06 : flavour == StretchFlavour::texture ? 0.25 : 0.12;
-        stretch->configure(2, static_cast<int>(sampleRate * block), static_cast<int>(sampleRate * block * 0.25), true);
+        const double overlap = flavour == StretchFlavour::complex ? 0.125 : 0.25;
+        stretch->configure(2, static_cast<int>(sampleRate * block), static_cast<int>(sampleRate * block * overlap), true);
+        if (flavour == StretchFlavour::complex) stretch->setFormantSemitones(0.0f, true);   // formants stay where they were
         capacity = stretch->outputSeekLength(static_cast<float>(fastest)) + 4 * chunk * static_cast<int>(fastest) + 64;
         for (auto& side : input) side.assign(static_cast<std::size_t>(capacity), 0.0f);
         pointers = {input[0].data(), input[1].data()};

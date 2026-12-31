@@ -23,16 +23,31 @@ inline double liveSourceFrame(const SessionAudioClip& clip, const timeline::Regi
     return frame;
 }
 
+// The fractional frame of the file Live Re-Pitch plays at a Song position, or a negative number when there is none.
+inline double liveRepitchFrame(const SessionAudioClip& clip, const timeline::Region& region, double tick) noexcept {
+    const double frames = static_cast<double>(clip.frames);
+    double frame = liveSourceFrame(clip, region, tick);
+    if (!std::isfinite(frame) || frame < 0.0) return -1.0;
+    if (region.reversed) frame = frames - 1.0 - frame;
+    return frame < frames ? frame : -1.0;
+}
+
+// Where the disk window of a live-warped region has to be for the region to play from `tick`.
+inline std::int64_t liveWindowFrame(const SessionAudioClip& clip, const timeline::Region& region, double tick) noexcept {
+    const double frames = static_cast<double>(clip.frames);
+    double frame = liveSourceFrame(clip, region, tick);
+    if (!std::isfinite(frame)) frame = 0.0;
+    if (region.reversed) frame = frames - 1.0 - frame;
+    return static_cast<std::int64_t>(std::clamp(frame, 0.0, frames));
+}
+
 // Render from the Song's musical position, so tempo and marker edits change
 // the source cursor without rebuilding a clip or accumulating cursor error.
 inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
                                               const timeline::Region& region, double tick) noexcept {
     if (clip.streamed() || clip.frames == 0 || !region.liveWarp()) return {};
-    const double frames = static_cast<double>(clip.frames);
-    double frame = liveSourceFrame(clip, region, tick);
-    if (!std::isfinite(frame) || frame < 0.0) return {};
-    if (region.reversed) frame = frames - 1.0 - frame;
-    if (frame < 0.0 || frame >= frames) return {};
+    const double frame = liveRepitchFrame(clip, region, tick);
+    if (frame < 0.0) return {};
     const auto first = static_cast<std::size_t>(frame);
     const auto second = std::min(first + 1, clip.frames - 1);
     const float fraction = static_cast<float>(frame - first);
@@ -40,6 +55,23 @@ inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
     const float right = clip.channels == 2
         ? std::lerp(clip.sampleAt(1, first), clip.sampleAt(1, second), fraction) : left;
     return {left, right};
+}
+
+// The same for a clip that streams from disk, read through the window the engine keeps loaded for the region
+// (StreamWindow.h). A frame the window does not hold yet is silent.
+template <typename Window>
+inline std::array<float, 2> streamedRepitchSample(Window& window, const SessionAudioClip& clip,
+                                                  const timeline::Region& region, double tick) noexcept {
+    if (clip.frames == 0 || !region.liveWarp()) return {};
+    const double frame = liveRepitchFrame(clip, region, tick);
+    if (frame < 0.0) return {};
+    const auto first = static_cast<std::int64_t>(frame);
+    const int count = first + 1 < static_cast<std::int64_t>(clip.frames) ? 2 : 1;
+    std::array<float, 2> left{}, right{};
+    window.read(first, count, left.data(), right.data(), region.reversed);
+    if (count == 1) { left[1] = left[0]; right[1] = right[0]; }
+    const float fraction = static_cast<float>(frame - static_cast<double>(first));
+    return {std::lerp(left[0], left[1], fraction), std::lerp(right[0], right[1], fraction)};
 }
 
 } // namespace alien

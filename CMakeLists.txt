@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(AlienStudio VERSION 0.1.0 LANGUAGES C CXX)
+# Major and minor only: the last number is the build number, which cmake/AlienVersion.cmake adds at build time.
+project(AlienStudio VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Threads REQUIRED)
@@ -8,8 +9,9 @@ set(ALIEN_SESSION_TRACKS 32 CACHE STRING "Compiled Session track capacity (16-64
 set(ALIEN_SESSION_SCENES 128 CACHE STRING "Compiled Session scene capacity (32-256; default 128)")
 add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_MAX_SESSION_SCENES=${ALIEN_SESSION_SCENES})
 include(FetchContent)
-FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
+FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 9.0.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+include(tools/patch_juce.cmake)   # WASAPI shared mode: no 64-channel search when a device opens
 # CLAP (MIT, header-only): the C headers the CLAP host and the test CLAP plugin are written against (PARITY-38).
 FetchContent_Declare(Clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.7 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(Clap)
@@ -69,16 +71,54 @@ endif()
 # CommandEngine.h): together they are the largest compile in the project, so they are compiled once and split up.
 set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
-juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
+juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Alien Studio uses audio input to record and monitor tracks.")
+# The version every program shows and is stamped with: 1.0.<build number>. JUCE's own version properties stay at
+# PROJECT_VERSION, because they reach JuceHeader.h and a change there recompiles everything.
+set(ALIEN_VERSION_DIR "${CMAKE_BINARY_DIR}/version")
+set(ALIEN_VERSION_STAMP ${CMAKE_COMMAND} "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    "-DOUTPUT=${ALIEN_VERSION_DIR}/AlienVersion.h" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AlienVersion.cmake")
+execute_process(COMMAND ${ALIEN_VERSION_STAMP} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(AlienVersionStamp COMMAND ${ALIEN_VERSION_STAMP}
+    BYPRODUCTS "${ALIEN_VERSION_DIR}/AlienVersion.h" VERBATIM)
+add_library(AlienBuildInfo STATIC src/BuildInfo.cpp)
+target_include_directories(AlienBuildInfo PRIVATE "${ALIEN_VERSION_DIR}" PUBLIC src)
+add_dependencies(AlienBuildInfo AlienVersionStamp)
+# Windows file properties. JUCE programs include the file from JUCE's own .rc; a plain library compiles it.
+function(alien_stamp_version target description)
+    if(NOT WIN32)
+        return()
+    endif()
+    set(ALIEN_FILE_DESCRIPTION "${description}")
+    set(rc "${ALIEN_VERSION_DIR}/${target}Version.rc")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/resources/AlienVersion.rc.in" "${rc}" @ONLY)
+    target_include_directories(${target} PRIVATE "${ALIEN_VERSION_DIR}")
+    if(TARGET ${target}_rc_lib)
+        target_compile_definitions(${target} PRIVATE "JUCE_USER_DEFINED_RC_FILE=\"${rc}\"")
+        add_dependencies(${target}_rc_lib AlienVersionStamp)
+    else()
+        enable_language(RC)
+        target_sources(${target} PRIVATE "${rc}")
+        add_dependencies(${target} AlienVersionStamp)
+    endif()
+endfunction()
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp src/ScriptHost.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/VideoMedia.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp src/AssistantKeyStore.cpp ${ALIEN_COMMAND_SOURCES})
 # A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple; CLAP effects through src/ClapHost.h. ARA 2: docs/ARA2_HOST_DESIGN.md.
 set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1 ALIEN_PLUGINHOST_CLAP=1)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_JACK=1)
+endif()
 if(APPLE)
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
 endif()
 if(ALIEN_PLUGINHOST_ARA AND (WIN32 OR APPLE))
     list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_ARA=1)
+endif()
+# ASIO (T1-04 D42): the SDK headers inside JUCE, used under Steinberg's GPLv3 option. See THIRD_PARTY_NOTICES.md.
+if(WIN32)
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_ASIO=1)
 endif()
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
@@ -89,9 +129,17 @@ endif()
 # Branding artwork embedded for the splash screen and in-app logo (the Windows
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
-    SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE clap AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
+    SOURCES assets/branding/AlienStudio_Icon_Corrected.png
+        # Steinberg's trademark artwork, unaltered (T1-04 D42); not under the GPL.
+        assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png)
+target_link_libraries(AlienStudio PRIVATE clap AlienBuildInfo AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
 juce_generate_juce_header(AlienStudio)
+alien_stamp_version(AlienStudio "Alien Studio")
+if(APPLE)
+    add_custom_command(TARGET AlienStudio POST_BUILD
+        COMMAND ${ALIEN_VERSION_STAMP} "-DPLIST=$<TARGET_BUNDLE_CONTENT_DIR:AlienStudio>/Info.plist"
+        VERBATIM)
+endif()
 # 8 MB of stack for every thread (Windows gives 1 MB): the Piano Roll tools keep note selections on the stack,
 # and at 4,096 notes a clip (LIVE-04) one Debug frame is 660 KB and calls another of 340 KB.
 if(MSVC)
@@ -100,8 +148,12 @@ endif()
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
 set(ALIEN_STARTER_PACK "${CMAKE_CURRENT_SOURCE_DIR}/content/Starter Pack")
+set(ALIEN_DATA_DIR "$<TARGET_FILE_DIR:AlienStudio>")
+if(APPLE)
+    set(ALIEN_DATA_DIR "$<TARGET_BUNDLE_CONTENT_DIR:AlienStudio>/Resources")
+endif()
 add_custom_command(TARGET AlienStudio POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ALIEN_STARTER_PACK}" "$<TARGET_FILE_DIR:AlienStudio>/Starter Pack"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ALIEN_STARTER_PACK}" "${ALIEN_DATA_DIR}/Starter Pack"
     VERBATIM)
 
 # Help > User manual and Help > What's New open these PDFs from a Documentation folder next to the executable
@@ -118,8 +170,8 @@ foreach(entry IN LISTS ALIEN_HELP_DOCUMENTS)
     set(source_file "${CMAKE_CURRENT_SOURCE_DIR}/docs/${source_name}")
     if(EXISTS "${source_file}")
         add_custom_command(TARGET AlienStudio POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:AlienStudio>/Documentation"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source_file}" "$<TARGET_FILE_DIR:AlienStudio>/Documentation/${installed_name}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ALIEN_DATA_DIR}/Documentation"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source_file}" "${ALIEN_DATA_DIR}/Documentation/${installed_name}"
             VERBATIM)
     else()
         message(STATUS "Help document docs/${source_name} not found; Help will open it on GitHub")
@@ -133,7 +185,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 juce_add_console_app(AlienPluginCheck PRODUCT_NAME "AlienPluginCheck" COMPANY_NAME "Alien Studio")
 target_sources(AlienPluginCheck PRIVATE src/PluginCheckMain.cpp)
 target_include_directories(AlienPluginCheck PRIVATE src)
-target_compile_definitions(AlienPluginCheck PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginCheck" JUCE_APPLICATION_VERSION_STRING="0.1")
+target_compile_definitions(AlienPluginCheck PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginCheck" JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}")
+alien_stamp_version(AlienPluginCheck "AlienPluginCheck")
 target_link_libraries(AlienPluginCheck PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 # AlienPluginWorker: out-of-process VST3 effect host (B7 / roadmap 8.2 part 2). The DAW starts one
@@ -141,7 +194,8 @@ target_link_libraries(AlienPluginCheck PRIVATE Threads::Threads ${CMAKE_DL_LIBS}
 juce_add_console_app(AlienPluginWorker PRODUCT_NAME "AlienPluginWorker" COMPANY_NAME "Alien Studio")
 target_sources(AlienPluginWorker PRIVATE src/SandboxPluginWorkerMain.cpp)
 target_include_directories(AlienPluginWorker PRIVATE src)
-target_compile_definitions(AlienPluginWorker PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginWorker" JUCE_APPLICATION_VERSION_STRING="0.1")
+target_compile_definitions(AlienPluginWorker PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginWorker" JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}")
+alien_stamp_version(AlienPluginWorker "AlienPluginWorker")
 target_link_libraries(AlienPluginWorker PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 # AlienDeviceTiming: times the shared playback callback on a real audio device, one capacity workload at
@@ -149,7 +203,8 @@ target_link_libraries(AlienPluginWorker PRIVATE Threads::Threads ${CMAKE_DL_LIBS
 juce_add_console_app(AlienDeviceTiming PRODUCT_NAME "AlienDeviceTiming" COMPANY_NAME "Alien Studio")
 target_sources(AlienDeviceTiming PRIVATE src/DeviceTimingMain.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp)
 target_include_directories(AlienDeviceTiming PRIVATE src)
-target_compile_definitions(AlienDeviceTiming PRIVATE JUCE_APPLICATION_NAME_STRING="AlienDeviceTiming" JUCE_APPLICATION_VERSION_STRING="0.1")
+target_compile_definitions(AlienDeviceTiming PRIVATE JUCE_APPLICATION_NAME_STRING="AlienDeviceTiming" JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}")
+alien_stamp_version(AlienDeviceTiming "AlienDeviceTiming")
 target_link_libraries(AlienDeviceTiming PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 # AlienDJ: the optional DJ module (DJ-01), shipped by its own Setup beside the app. No JUCE: the app loads it
@@ -157,7 +212,7 @@ target_link_libraries(AlienDeviceTiming PRIVATE Threads::Threads ${CMAKE_DL_LIBS
 # <build>/dj/<config> so the main installer, which packages *.exe from the app folder, never picks it up.
 add_library(AlienDJ SHARED src/dj/DjModule.cpp)
 target_compile_features(AlienDJ PRIVATE cxx_std_20)
-target_compile_definitions(AlienDJ PRIVATE ALIEN_DJ_VERSION="${PROJECT_VERSION}")
+alien_stamp_version(AlienDJ "Alien Studio DJ module")
 set_target_properties(AlienDJ PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dj"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/dj/Debug"
@@ -176,7 +231,7 @@ target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
 target_link_libraries(AlienHostToolsJuceShared PUBLIC clap)
 target_link_libraries(AlienHostToolsJuceShared INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
-target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared)
+target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared AlienBuildInfo)
 target_link_libraries(AlienPluginWorker PRIVATE AlienHostToolsJuceShared)
 target_link_libraries(AlienDeviceTiming PRIVATE AlienHostToolsJuceShared Ableton::Link)
 
@@ -208,6 +263,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_test(NAME JuceWasapiPatch COMMAND ${CMAKE_COMMAND} "-DJUCE_DIR=${juce_SOURCE_DIR}" -DCHECK=ON
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_juce.cmake")
+
     add_executable(DrumSamplerTests tests/DrumSamplerTests.cpp)
     target_include_directories(DrumSamplerTests PRIVATE src)
     add_test(NAME DrumSamplerTests COMMAND DrumSamplerTests)
@@ -219,6 +277,9 @@ if(BUILD_TESTING)
     add_executable(ChordIdeasTests tests/ChordIdeasTests.cpp)
     target_include_directories(ChordIdeasTests PRIVATE src)
     add_test(NAME ChordIdeasTests COMMAND ChordIdeasTests)
+    add_executable(ChordFollowTests tests/ChordFollowTests.cpp)
+    target_include_directories(ChordFollowTests PRIVATE src)
+    add_test(NAME ChordFollowTests COMMAND ChordFollowTests)
 
     add_executable(TimecodeTests tests/TimecodeTests.cpp)
     target_include_directories(TimecodeTests PRIVATE src)
@@ -228,6 +289,13 @@ if(BUILD_TESTING)
     target_include_directories(VideoDecoderTests PRIVATE src)
     target_link_libraries(VideoDecoderTests PRIVATE Threads::Threads)
     add_test(NAME VideoDecoderTests COMMAND VideoDecoderTests)
+
+    if(WIN32)
+        add_executable(VideoMediaTests tests/VideoMediaTests.cpp src/VideoMedia.cpp)
+        target_include_directories(VideoMediaTests PRIVATE src)
+        add_test(NAME VideoMediaTests COMMAND VideoMediaTests)
+        set_tests_properties(VideoMediaTests PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
@@ -301,6 +369,10 @@ if(BUILD_TESTING)
     add_executable(SessionAudioClipTests tests/SessionAudioClipTests.cpp)
     target_include_directories(SessionAudioClipTests PRIVATE src)
     add_test(NAME SessionAudioClipTests COMMAND SessionAudioClipTests)
+    add_executable(SampleRateConversionTests tests/SampleRateConversionTests.cpp)
+    target_include_directories(SampleRateConversionTests PRIVATE src)
+    target_link_libraries(SampleRateConversionTests PRIVATE Threads::Threads)
+    add_test(NAME SampleRateConversionTests COMMAND SampleRateConversionTests)
     add_executable(ClipEditTests tests/ClipEditTests.cpp)
     target_include_directories(ClipEditTests PRIVATE src)
     target_compile_definitions(ClipEditTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -346,6 +418,11 @@ if(BUILD_TESTING)
     target_compile_definitions(AbletonExportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(AbletonExportTests PRIVATE juce::juce_core)
     add_test(NAME AbletonExportTests COMMAND AbletonExportTests)
+    add_executable(FlStudioExportTests tests/FlStudioExportTests.cpp)
+    target_include_directories(FlStudioExportTests PRIVATE src)
+    target_compile_definitions(FlStudioExportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(FlStudioExportTests PRIVATE juce::juce_core)
+    add_test(NAME FlStudioExportTests COMMAND FlStudioExportTests)
     add_executable(FlStudioImportTests tests/FlStudioImportTests.cpp)
     target_include_directories(FlStudioImportTests PRIVATE src)
     target_compile_definitions(FlStudioImportTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
@@ -409,6 +486,20 @@ if(BUILD_TESTING)
     add_executable(MidiFxTests tests/MidiFxTests.cpp)
     target_include_directories(MidiFxTests PRIVATE src)
     add_test(NAME MidiFxTests COMMAND MidiFxTests)
+    add_executable(LiveChordsTests tests/LiveChordsTests.cpp)
+    target_include_directories(LiveChordsTests PRIVATE src)
+    add_test(NAME LiveChordsTests COMMAND LiveChordsTests)
+    add_executable(PianoRollHarmonizeTests tests/PianoRollHarmonizeTests.cpp)
+    target_include_directories(PianoRollHarmonizeTests PRIVATE src)
+    add_test(NAME PianoRollHarmonizeTests COMMAND PianoRollHarmonizeTests)
+    add_executable(ChordNameTests tests/ChordNameTests.cpp)
+    target_include_directories(ChordNameTests PRIVATE src)
+    add_test(NAME ChordNameTests COMMAND ChordNameTests)
+    add_executable(ChordPadsPanelTests tests/ChordPadsPanelTests.cpp)
+    target_include_directories(ChordPadsPanelTests PRIVATE src)
+    target_compile_definitions(ChordPadsPanelTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ChordPadsPanelTests PRIVATE juce::juce_gui_basics juce::juce_events juce::juce_graphics juce::juce_core)
+    add_test(NAME ChordPadsPanelTests COMMAND ChordPadsPanelTests)
     add_executable(MidiFxPanelTests tests/MidiFxPanelTests.cpp)
     target_include_directories(MidiFxPanelTests PRIVATE src)
     target_compile_definitions(MidiFxPanelTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -496,6 +587,15 @@ if(BUILD_TESTING)
     target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 180)   # a Debug run on CI took 43 s of the old 60 s before PARITY-32 added its checks
+    add_executable(StockPresetTests tests/StockPresetTests.cpp)
+    target_include_directories(StockPresetTests PRIVATE src)
+    target_compile_definitions(StockPresetTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        "ALIEN_FIXTURES=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures\"")
+    target_link_libraries(StockPresetTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics juce::juce_audio_utils juce::juce_gui_extra)
+    target_link_options(StockPresetTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
+    add_test(NAME StockPresetTests COMMAND StockPresetTests)
+    set_tests_properties(StockPresetTests PROPERTIES TIMEOUT 300)
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
     target_include_directories(RackProjectTests PRIVATE src)
     target_compile_definitions(RackProjectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -1117,6 +1217,13 @@ if(BUILD_TESTING)
     add_test(NAME StockEffectsTests COMMAND StockEffectsTests)
     set_tests_properties(StockEffectsTests PROPERTIES TIMEOUT 300)
 
+    add_executable(StockDevicesTests tests/StockDevicesTests.cpp)
+    target_include_directories(StockDevicesTests PRIVATE src)
+    target_compile_definitions(StockDevicesTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(StockDevicesTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
+    add_test(NAME StockDevicesTests COMMAND StockDevicesTests)
+    set_tests_properties(StockDevicesTests PROPERTIES TIMEOUT 600)
+
     add_executable(ExternalDeviceTests tests/ExternalDeviceTests.cpp)
     target_include_directories(ExternalDeviceTests PRIVATE src)
     target_compile_definitions(ExternalDeviceTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -1190,6 +1297,15 @@ if(BUILD_TESTING)
     target_link_libraries(RepresentativeProjectTests PRIVATE juce::juce_audio_formats)
     add_test(NAME RepresentativeProjectTests COMMAND RepresentativeProjectTests "${CMAKE_CURRENT_SOURCE_DIR}/examples")
     set_tests_properties(RepresentativeProjectTests PROPERTIES TIMEOUT 30)
+    # QA-01: the reference projects opened, exported, played live, saved and reopened, and looped for minutes.
+    add_executable(ReferenceProjectRegressionTests tests/ReferenceProjectRegressionTests.cpp)
+    target_include_directories(ReferenceProjectRegressionTests PRIVATE src)
+    target_compile_definitions(ReferenceProjectRegressionTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(ReferenceProjectRegressionTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics)
+    target_link_options(ReferenceProjectRegressionTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_test(NAME ReferenceProjectRegressionTests COMMAND ReferenceProjectRegressionTests "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    set_tests_properties(ReferenceProjectRegressionTests PROPERTIES TIMEOUT 600)
 endif()
 
 
@@ -1369,7 +1485,7 @@ if(BUILD_TESTING)
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
-        TimelineViewTests TrackCapacityTests)
+        StockPresetTests TimelineViewTests TrackCapacityTests ReferenceProjectRegressionTests)
     foreach(target IN LISTS ALIEN_PROJECT_CONTROLLER_TESTS)
         if(NOT TARGET ${target})
             continue()
@@ -1399,9 +1515,9 @@ if(BUILD_TESTING)
         MixerRoutingTests PianoRollKeyboardTests PianoRollMultiClipTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests SandboxAraExportTests RackPluginInstrumentTests RackProjectTests
         ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
-        TrackCapacityTests)
+        StockPresetTests TrackCapacityTests ReferenceProjectRegressionTests)
     set(ALIEN_SESSION_PROJECT_TESTS
-        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockEffectsTests)
+        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockDevicesTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
@@ -1450,7 +1566,7 @@ if(BUILD_TESTING AND ALIEN_HEAVY_TEST_LANES GREATER 0)
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
         RackPluginInstrumentTests RackProjectTests ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests
-        TimelineViewTests TrackCapacityTests)
+        TimelineViewTests TrackCapacityTests ReferenceProjectRegressionTests)
     set(alien_lane 0)
     set(alien_chained 0)
     foreach(target IN LISTS alien_heavy_tests)
@@ -1481,8 +1597,8 @@ if(ALIEN_WINDOWS_RELEASE_CI_GROUPS)
     set(release_group_a CommandEngineTests TimelineViewTests ChannelRackViewTests
         ProjectControllerTests SidechainTests RackProjectTests MemoryPeakTests
         TrackCapacityTests SessionViewTests)
-    # These CTest entries run Python scripts and have no same-named build targets.
-    set(release_script_tests BrandingAssets DjInstallerScript)
+    # These CTest entries run scripts and have no same-named build targets.
+    set(release_script_tests BrandingAssets DjInstallerScript JuceWasapiPatch)
     get_property(release_tests DIRECTORY PROPERTY TESTS)
     foreach(test_name IN LISTS release_group_a)
         if(NOT test_name IN_LIST release_tests)

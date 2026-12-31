@@ -34,6 +34,7 @@ struct AppIds {
         exportForeignProject = 1072,             // File > Export project for another DAW..., REQ-30
         chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
         sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
+        chordPads = 1075,                        // Tools > Chord pads..., REQ-40
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
@@ -43,6 +44,7 @@ struct AppIds {
         fileNaming,                              // File > File naming..., REQ-24
         chooseBackupFolder = 1120, backUpNow, openBackupFolder, stopBackups,   // File > Backup folder, CLOUD-01
         openMenuBar = 1130,                        // F10: opens the menu bar; in no menu
+        genreEdm = 1140, genrePop, genreRock, genrePunk,   // File > New from template, REQ-37
         openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000,                         // View > one item per view, in viewMenu order
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
@@ -68,7 +70,7 @@ struct AppState {
     bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
     bool metronome{}, songMode{}, hasSong{}, hasLoop{};
     bool viewDetached{}, hasDetachedViews{};
-    views::Id view{views::steps};            // the view showing; empty for none
+    views::Id view{views::pianoRoll};            // the view showing; empty for none
     juce::String undoLabel, redoLabel;
     bool pluginsOff{};
     bool djModuleFound{};
@@ -79,8 +81,8 @@ struct AppTemplates { bool hasDefault{}; juce::StringArray labels; };
 
 // The View menu's view items, in the order shown. A command number is viewBase plus the place here.
 struct ViewItem { views::Id view; locale::Id name; };
-inline constexpr std::array<ViewItem, 9> viewMenu{{
-    {views::steps, locale::Id::viewSteps}, {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
+inline constexpr std::array<ViewItem, 8> viewMenu{{
+    {views::pianoRoll, locale::Id::viewPianoRoll}, {views::session, locale::Id::viewSession},
     {views::mixer, locale::Id::viewMixer}, {views::drums, locale::Id::viewDrums}, {views::song, locale::Id::viewSong},
     {views::audioLab, locale::Id::viewAudioLab}, {views::plugins, locale::Id::viewPlugins}, {views::rack, locale::Id::viewChannelRack}
 }};
@@ -141,6 +143,10 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const auto backup = under(L::menuFile, L::backupFolder);
     keyed(make(id::newProject, N::newProject, tr(L::newProject), file), L::actionNewProject, {ctrl('N')}, true);
     add("newEmptyProject", N::newEmptyProject, tr(L::emptySession), fromTemplate);
+    add("genreEdm", N::genreEdm, tr(L::genreEdm), fromTemplate);
+    add("genrePop", N::genrePop, tr(L::genrePop), fromTemplate);
+    add("genreRock", N::genreRock, tr(L::genreRock), fromTemplate);
+    add("genrePunk", N::genrePunk, tr(L::genrePunk), fromTemplate);
     add("saveTemplate", N::saveTemplate, tr(L::saveAsTemplate), fromTemplate);
     add("saveDefaultTemplate", N::saveDefaultTemplate, tr(L::saveAsDefaultTemplate), fromTemplate);
     {
@@ -245,6 +251,7 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const auto tools = tr(L::menuTools);
     add("scriptConsole", N::scriptConsole, tr(L::scriptConsole), tools);
     add("chordAssistant", N::chordAssistant, plain("Chord assistant..."), tools);
+    add("chordPads", N::chordPads, tr(L::menuChordPads), tools);
     add("sessionPlayers", N::sessionPlayers, plain("Session players..."), tools);
     shownWhen(make("djModule", N::djModule, tr(L::djModule), tools, appAlways), [state] { return state().djModuleFound; });
 

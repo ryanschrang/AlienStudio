@@ -46,9 +46,13 @@ public:
         for (auto& line : lines) std::fill(line.begin(), line.end(), 0.0f);
         write = 0; filled = 0; accumulator = 0.0; accumulated = 0; sinceTrack = 0;
         ratio = targetRatio = 1.0; phase = 0.5;
+        heard = landing = 0.0;
     }
     int latencySamples() const noexcept { return window / 2; }
     double currentRatio() const noexcept { return ratio; }
+    // The note last heard and the note it is pulled to, as MIDI numbers; 0 while there is no clear pitch. Audio thread.
+    double heardNote() const noexcept { return heard; }
+    double landingNote() const noexcept { return landing; }
 
     void process(float* left, float* right, int samples, const Settings& s) noexcept {
         if (history.empty() || lines[0].empty()) return;
@@ -106,6 +110,7 @@ private:
     }
     // The ratio that brings the tracked pitch to the nearest allowed note, or 1 when there is no clear pitch.
     double track(std::uint16_t classes) noexcept {
+        heard = landing = 0.0;
         if (filled < history.size()) return 1.0;
         const auto start = std::size_t{0};
         double energy = 0.0;
@@ -138,6 +143,7 @@ private:
         double target = midi, nearest = 1e9;
         for (int candidate = static_cast<int>(std::floor(midi)) - 6; candidate <= static_cast<int>(std::ceil(midi)) + 6; ++candidate)
             if (((classes >> (((candidate % 12) + 12) % 12)) & 1u) && std::abs(candidate - midi) < nearest) { nearest = std::abs(candidate - midi); target = candidate; }
+        heard = midi; landing = target;
         return std::exp2(std::clamp(target - midi, -6.0, 6.0) / 12.0);
     }
 
@@ -145,6 +151,7 @@ private:
     int factor{4}, minLag{12}, maxLag{172}, span{172}, window{1920}, accumulated{}, sinceTrack{};
     double accumulator{}, ratio{1.0}, targetRatio{1.0}, phase{0.5};
     std::size_t filled{}, write{}, delaySize{};
+    double heard{}, landing{};
     std::vector<float> history;
     std::vector<double> difference;
     std::array<std::vector<float>, 2> lines;

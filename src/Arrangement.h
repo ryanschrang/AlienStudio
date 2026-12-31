@@ -1,4 +1,5 @@
 #pragma once
+#include "ChordFollow.h"
 #include "StreamWindow.h"
 #include "RetiringMailbox.h"
 #include "SessionAudioClip.h"
@@ -46,6 +47,8 @@ struct ArrangementPlayback {
     std::vector<automation::ChannelPlayback> channelLanes;
     // The macros whose LFO is on (PARITY-34 part 1), with the parameters each moves; played in every view.
     std::vector<automation::MacroLfoPlayback> lfos;
+    // REQ-41: for each track that follows the chord track, the chords its part was written against.
+    std::array<chord_follow::Written, maxSessionTracks> follow{};
     struct WarpedRegion {
         std::uint32_t id{};
         std::shared_ptr<const SessionAudioClip> owner;
@@ -53,7 +56,7 @@ struct ArrangementPlayback {
         WarpedRegion(std::uint32_t region, std::shared_ptr<const SessionAudioClip> clip) : id(region), owner(std::move(clip)), content{{},owner.get()} {}
     };
     std::vector<WarpedRegion> warped; // playback-only cache ownership
-    // PARITY-16: the disk window each Live Stretch region of a streamed clip reads, ascending by region id. The message thread
+    // PARITY-16: the disk window each live-warped region (Live Stretch or Live Re-Pitch) of a streamed clip reads, ascending by region id. The message thread
     // fills it as the snapshot is published (the snapshot is otherwise immutable); the audio thread only looks one up.
     mutable std::vector<std::pair<std::uint32_t, std::shared_ptr<StreamWindow>>> streamWindows;
     StreamWindow* windowFor(std::uint32_t region) const noexcept {

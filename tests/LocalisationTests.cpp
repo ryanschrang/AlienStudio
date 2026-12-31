@@ -4,6 +4,7 @@
 #include "Keymap.h"
 #include "PianoRollEditor.h"
 #include "UiLocale.h"
+#include "presets/PresetNames.h"
 #include <cstdlib>
 #include <iostream>
 #include <algorithm>
@@ -326,9 +327,30 @@ int main() {
         const char* es = alien::locale::spanish(static_cast<Id>(i));
         require(es != nullptr && es[0] != '\0', "every Piano Roll id has Spanish text");
     }
+    // UISCALE-14: the shortcut list's refusal and its notes about a shared chord are ids with Spanish text.
+    for (const Id id : {Id::appearanceStatusLostKey, Id::appearanceStatusReservedKey, Id::appearanceStatusSharedSong,
+                        Id::appearanceStatusSharedElsewhere, Id::appearanceRowSharedSong, Id::appearanceRowSharedElsewhere}) {
+        alien::locale::setLanguage(alien::locale::Language::english);
+        const auto english = alien::locale::tr(id);
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        require(alien::locale::spanish(id) != nullptr && alien::locale::tr(id) != english, "a shortcut-list wording has Spanish text of its own");
+    }
+    {
+        alien::locale::setLanguage(alien::locale::Language::spanish);
+        auto map = alien::keys::Keymap::stock();
+        const auto refused = map.tryRebind(0, juce::KeyPress(juce::KeyPress::escapeKey));
+        require(!refused.ok && refused.message == alien::locale::tr(Id::appearanceStatusReservedKey)
+                && map.tryRebind(-1, juce::KeyPress('Q')).message == alien::locale::tr(Id::appearanceStatusSelectShortcut),
+                "the keymap's own refusals come from the catalogue, in the language that is set");
+        alien::locale::setLanguage(alien::locale::Language::english);
+        require(map.tryRebind(0, juce::KeyPress(juce::KeyPress::escapeKey)).message == "Escape and Return stay with dialogs.",
+                "and read as before in English");
+    }
     for (const Id id : {Id::undo, Id::redo, Id::viewPianoRoll})
         require(alien::locale::spanish(id) != nullptr, "the shared ids the Piano Roll toolbar shows have Spanish text");
-    require(static_cast<int>(Id::count) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");
+    require(static_cast<int>(Id::mixNoVca) - static_cast<int>(Id::rollSnap) == 141 + 16, "the 141 former wordings and the 16 added for the leftovers");
+    for (int i = static_cast<int>(Id::mixNoVca); i < static_cast<int>(Id::count); ++i)   // T1-11: every Mixer wording has both languages
+        require(alien::locale::english(static_cast<Id>(i))[0] != 0 && alien::locale::spanish(static_cast<Id>(i)) != nullptr, "a Mixer wording is missing a language");
     alien::locale::setLanguage(alien::locale::Language::spanish);
     require(alien::locale::tr(Id::rollArticulation) == utf8("Articulación") && alien::locale::tr(Id::rollEdit) == "Editar"
                 && alien::locale::tr(Id::rollVelocityPercent) == "Velocidad (%)", "the added wordings read in Spanish");
@@ -367,6 +389,19 @@ int main() {
         toolbarFits(roll, 960, true, "the English toolbar fits the smallest window with every word whole");
         toolbarFits(roll, 768, false, "the English toolbar stays in order and uncut at 125% of the smallest window");
     }
+
+    // INST-08 item H: the English shown for a factory sound is the name it is stored under.
+    alien::locale::setLanguage(alien::locale::Language::english);
+    for (int i = 0; i < alien::presetCount; ++i)
+        require(alien::preset_names::synthName(i) == alien::presetNames[static_cast<std::size_t>(i)], "every synth sound keeps its English name");
+    const auto& chains = alien::midifx_presets::factoryPresets();
+    require(chains.size() == alien::preset_names::midiFx.size(), "every built-in MIDI chain has a wording");
+    for (int i = 0; i < static_cast<int>(chains.size()); ++i)
+        require(alien::preset_names::midiFxName(i) == chains[static_cast<std::size_t>(i)].name, "and keeps its English name");
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    require(alien::preset_names::synthName(9) == juce::String::fromUTF8("\xc3\x93rgano")
+                && alien::preset_names::midiFxName(0) == juce::String::fromUTF8("Tr\xc3\xad" "ada mayor"),
+            "and has a Spanish one");
 
     alien::locale::setLanguage(alien::locale::Language::english);
     dir.deleteRecursively();

@@ -3,6 +3,8 @@
 // lanes for plugins that are missing, replaced or switched off do nothing; a plugin that crashes while receiving
 // automation is switched off like any other failure. The automation editor offers the track's plugin parameters.
 // RACK-01 part 2: a rack macro's Song lane moves every parameter mapped to the macro the same way.
+#include <array>
+#include <thread>
 #include "ToneEngine.h"
 #include "PluginHost.h"
 #include "ProjectController.h"
@@ -44,7 +46,16 @@ struct TestEffect final : juce::AudioProcessor {
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { if (cutoff != nullptr) { lowest = std::min(lowest, cutoff->get()); highest = std::max(highest, cutoff->get()); } ++processed; }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
+        for (const auto metadata : midi) { if (heard++ == 0) heardAt = frames + metadata.samplePosition; }
+        frames += buffer.getNumSamples();
+        if (seen < static_cast<int>(sizes.size())) {
+            const auto at = static_cast<std::size_t>(seen);
+            sizes[at] = buffer.getNumSamples();
+            if (auto* head = getPlayHead()) if (const auto position = head->getPosition()) times[at] = position->getTimeInSamples().orFallback(-1);
+        }
+        ++seen;
+        if (cutoff != nullptr) { lowest = std::min(lowest, cutoff->get()); highest = std::max(highest, cutoff->get()); } ++processed; }
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++bypassed; }
     int processed{}, bypassed{};
     double getTailLengthSeconds() const override { return 0; }
@@ -61,6 +72,10 @@ struct TestEffect final : juce::AudioProcessor {
     void setStateInformation(const void*, int) override {}
     juce::AudioParameterFloat* cutoff{};
 float lowest{1.0f}, highest{0.0f};   // the cutoff values processBlock has seen
+    // How processBlock was called since `seen` was last zeroed: each block's size and the playhead's sample time in it.
+    int seen{}, frames{}, heard{}, heardAt{-1};   // and the MIDI it was given: how much, and where the first event fell
+    std::array<int, 64> sizes{};
+    std::array<juce::int64, 64> times{};
     juce::AudioParameterFloat* mix{};
 };
 
@@ -104,6 +119,68 @@ static void lookups() {
     automation::sortBindings(bindings);
     require(automation::findSorted({7, "a"}, bindings) == nullptr, "an ambiguous target drives nothing");
     std::puts("PASS: bindings are found by instance and parameter ID");
+}
+
+// A plugin that reports things by itself, as real ones do (T1-09): Steinberg's Tranceformer reports "program and
+// parameter list changed" every time it is prepared, and a meter reports values from the audio thread.
+class SelfReportingEffect final : public juce::AudioProcessor {
+public:
+    SelfReportingEffect() : AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())) {
+        addParameter(depth = new juce::AudioParameterFloat(juce::ParameterID{"depth", 1}, "Depth", 0.0f, 1.0f, 0.5f));
+        addParameter(meter = new juce::AudioParameterFloat(juce::ParameterID{"meter", 1}, "Meter", juce::NormalisableRange<float>(0.0f, 1.0f), 0.0f,
+                                                           juce::AudioParameterFloatAttributes().withAutomatable(false)));
+    }
+    void report() { updateHostDisplay(ChangeDetails().withProgramChanged(true).withParameterInfoChanged(true)); }
+    const juce::String getName() const override { return "Self-reporting effect"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock& out) override { juce::MemoryOutputStream stream(out, false); stream.writeInt(patch); stream.writeFloat(depth->get()); }
+    void setStateInformation(const void*, int) override {}
+    juce::AudioParameterFloat* depth{};
+    juce::AudioParameterFloat* meter{};
+    int patch{};   // state that is not a parameter, such as which sound a sampler has loaded
+};
+
+static void selfReports() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, [](const juce::PluginDescription&, double, int, juce::String&) -> std::unique_ptr<juce::AudioProcessor> {
+        return std::make_unique<SelfReportingEffect>();
+    });
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("reporter")};
+    juce::MemoryBlock saved; SelfReportingEffect().getStateInformation(saved);   // a saved project, opened
+    racks[0].effects[0].stateBase64 = saved.toBase64Encoding();
+    require(host.restore(racks, master, 48000).isEmpty(), "the reporting effect loads");
+    auto& plugin = *dynamic_cast<SelfReportingEffect*>(rt->racks[0].effects[0].processor.get());
+    const auto reported = [&](auto&& action) { host.changed.store(false); action(); return host.changed.load(); };
+    const auto elsewhere = [](auto&& action) { std::thread(action).join(); };
+
+    require(!reported([&] { plugin.report(); }), "a report with nothing different is not an edit");
+    require(!reported([&] { rt->prepare(48000); plugin.report(); }), "nor is the report a plugin makes when Save prepares it again");
+    require(!reported([&] { elsewhere([&] { plugin.meter->setValueNotifyingHost(0.7f); }); }), "a meter moving on the audio thread is not an edit");
+    require(reported([&] { elsewhere([&] { plugin.depth->setValueNotifyingHost(0.2f); }); }), "a parameter a MIDI controller moves on the audio thread is");
+    require(reported([&] { plugin.depth->setValueNotifyingHost(0.9f); }), "so is one set in the plugin's window or by a MIDI mapping");
+    require(reported([&] { plugin.patch = 5; plugin.report(); }), "a program change that alters the state is an edit");
+    require(!reported([&] { plugin.report(); }), "and is counted once");
+    require(reported([&] { plugin.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true)); }),
+            "a plugin that says its state changed is believed");
+    plugin.patch = 8;
+    host.snapshot(racks, master);
+    require(!reported([&] { plugin.report(); }), "a state that has just been saved is the one later reports are compared with");
+    std::puts("PASS: what a plugin reports by itself does not count as an edit");
 }
 
 static void runtime() {
@@ -585,6 +662,88 @@ static void audioRateLfo() {
     std::puts("PASS: an audio-rate macro LFO steps inside a device block");
 }
 
+// T1-04 D41: an audio-rate LFO cuts only the device it moves into 16-sample steps. Every other device still gets the
+// whole block, and the stepped device's playhead moves along with its steps.
+static void audioRateLfoStepsOnlyItsDevices() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].effects = {effect("first"), effect("second")};
+    racks[1].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the stepping test effects load");
+    auto& moved = effectAt(*engine->plugins, 0, 0);
+    auto& beside = effectAt(*engine->plugins, 0, 1);
+    auto& elsewhere = effectAt(*engine->plugins, 1, 0);
+    auto song = std::make_unique<ArrangementPlayback>();
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 0; playback.base = 0.5f;
+    playback.lfo.on = true; playback.lfo.shape = static_cast<int>(LfoShape::square); playback.lfo.sync = false;
+    playback.lfo.rate = 500.0f; playback.lfo.depth = 0.5f; playback.lfo.fast = true;
+    playback.targets = {{{racks[0].effects[0].instanceId, "cutoff"}, 0.0f, 1.0f}};
+    song->lfos.push_back(playback);
+    require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+    engine->playing.store(true);
+    std::array<float, 512> left{}, right{};
+    float* outputs[]{left.data(), right.data()};
+    const auto render = [&] { engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {}); };
+    for (int b = 0; b < 3; ++b) render();
+    moved.seen = beside.seen = elsewhere.seen = 0;
+    render();
+    require(beside.seen == 1 && beside.sizes[0] == 512, "a device beside the modulated one gets the whole block");
+    require(elsewhere.seen == 1 && elsewhere.sizes[0] == 512, "a device on another track gets the whole block");
+    require(moved.seen == 32, "the modulated device is stepped 32 times in a 512-sample block");
+    for (std::size_t k = 0; k < 32; ++k) {
+        require(moved.sizes[k] == alien::fastModulationChunk, "each step is 16 samples");
+        require(std::llabs(moved.times[k] - (moved.times[0] + static_cast<juce::int64>(16 * k))) <= 1, "the playhead moves with each step");
+    }
+    require(moved.times[0] == beside.times[0], "and the first step starts where the block does");
+    std::puts("PASS: an audio-rate macro LFO steps only the device it moves");
+}
+
+// T1-04 D41: a stepped instrument hears each note at its own sample, and the track's layers still hear the notes after
+// it. A bypass moved at audio rate switches within the block.
+static void steppedInstrumentAndBypass() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].instrument = instrument("lead", 601);
+    racks[0].layers = {InstrumentLayer{instrument("pad", 602), 0, 127, 1.0f}};
+    racks[0].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the stepped instrument loads");
+    auto& lead = *dynamic_cast<TestEffect*>(rt->racks[0].instrument.processor.get());
+    auto& pad = *dynamic_cast<TestEffect*>(rt->racks[0].layers[0].processor.get());
+    auto& fx = effectAt(*rt, 0, 0);
+    automation::MacroLfoPlayback playback;
+    playback.track = 0; playback.macro = 0; playback.base = 0.5f;
+    playback.lfo.on = true; playback.lfo.shape = static_cast<int>(LfoShape::square); playback.lfo.sync = false;
+    playback.lfo.rate = 500.0f; playback.lfo.depth = 0.5f; playback.lfo.fast = true;
+    playback.targets = {{{601, "cutoff"}, 0.0f, 1.0f}, {{racks[0].effects[0].instanceId, automation::bypassParameterId}, 0.0f, 1.0f}};
+    const std::vector<automation::MacroLfoPlayback> lfos{playback};
+    const auto never = [](const automation::MacroLfoPlayback&) { return false; };
+    const auto block = [&] {
+        rt->begin(512, 120.0, false, 0.0);
+        rt->useTracks(1);
+        rt->beginAutomationBlock();
+        rt->midi[0].addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 100);
+        rt->applyMacroLfos(lfos, 0.0, 0.0, never);
+        rt->stepAudioRateLfos(lfos, 0.0, 0.0, 120.0, never, nullptr, 0, nullptr, 0);
+        rt->instruments(512);
+        rt->effectsAndAlign(512);
+    };
+    block();   // the first block may grow buffers
+    for (auto* device : {&lead, &pad, &fx}) device->seen = device->frames = device->heard = device->bypassed = 0;
+    const auto before = allocations;
+    block();
+    require(allocations == before, "stepping a device does not allocate");
+    require(lead.seen == 32 && lead.heard == 1 && lead.heardAt == 100, "a stepped instrument hears its note at its own sample, once");
+    require(pad.seen == 1 && pad.heard == 1 && pad.heardAt == 100, "the layer, not stepped, still hears the track's note");
+    require(rt->midi[0].getNumEvents() == 1, "and the track's notes are as they were");
+    require(fx.seen > 0 && fx.bypassed > 0 && fx.seen + fx.bypassed == 32, "a bypass at audio rate switches between steps");
+    std::puts("PASS: a stepped instrument keeps its notes in place, and a bypass switches between steps");
+}
+
 // REQ-29: a note envelope on a macro: its shape per block, the notes that start it, and what it adds to the knob.
 // PARITY-34 (format 153): the Shaper adds its step to the macro, then the formula bends the sum; neither allocates.
 static void macroShapersAndFormulas() {
@@ -915,11 +1074,12 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     midiFxEditor();
     lookups();
+    selfReports();
     runtime();
     macros();
     macroLanes();
     macroLfos();
-    macroFollowers(); macroEnvelopes(); envelopeInEngine(); audioRateLfo(); macroShapersAndFormulas();
+    macroFollowers(); macroEnvelopes(); envelopeInEngine(); audioRateLfo(); audioRateLfoStepsOnlyItsDevices(); steppedInstrumentAndBypass(); macroShapersAndFormulas();
     macroEngine();
     engine();
     rackAndMaster();

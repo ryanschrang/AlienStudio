@@ -1,6 +1,6 @@
 # MDA plugins
 
-Alien Studio can host the MDA JUCE port as VST3 effects and instruments. This optional build uses the [MIT-licensed upstream project](https://github.com/hollance/mda-plugins-juce) at a pinned revision with JUCE 8.0.10, the DAW's JUCE version. The upstream source is credited to Paul Kellett and M. I. Hollemans. Every resulting bundle contains the MDA and JUCE license notices and the pinned build script. The open-source JUCE 8 modules use AGPLv3 terms, as stated in the [JUCE license](https://github.com/juce-framework/JUCE/blob/8.0.10/LICENSE.md).
+Alien Studio can host the MDA JUCE port as VST3 effects and instruments. This optional build uses the [MIT-licensed upstream project](https://github.com/hollance/mda-plugins-juce) at a pinned revision with JUCE 9.0.7, the DAW's JUCE version. The upstream source is credited to Paul Kellett and M. I. Hollemans. Every resulting bundle contains the MDA and JUCE license notices and the pinned build script. The open-source JUCE 9 modules use AGPLv3 terms, as stated in the [JUCE license](https://github.com/juce-framework/JUCE/blob/9.0.7/LICENSE.md).
 
 ## Build on Windows
 

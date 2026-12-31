@@ -1,0 +1,35 @@
+name: Publish wiki manual
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/manual/**'
+      - 'tools/sync_wiki.py'
+      - '.github/workflows/wiki.yml'
+permissions:
+  contents: write
+concurrency: wiki-manual
+jobs:
+  publish:
+    if: github.repository == 'ryanschrang/AlienStudio' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Refresh generated chapters only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='!gh auth git-credential'
+          wiki="$RUNNER_TEMP/wiki"
+          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$wiki"
+          python3 tools/test_sync_wiki.py
+          python3 tools/sync_wiki.py "$wiki"
+          cd "$wiki"
+          git add -- '*.md'
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Refresh manual from $GITHUB_SHA"
+          git push origin HEAD

@@ -1,5 +1,7 @@
 #pragma once
+#include "TrackMask.h"
 #include "BusRouting.h"
+#include "CallbackDeadline.h"
 #include "CrossoverFilter.h"
 #include "EffectSlotMix.h"
 #include "InternalInput.h"
@@ -35,13 +37,16 @@ public:
     // Racks: one per Session track, then the master, then the return slots (A-H), then the group buses.
     static constexpr int blockSize = 512, maxDelay = 96000, masterIndex = maxSessionTracks;
     HardwareIO hardware;   // the audio device's channels for the block being rendered; external devices read it
+    CallbackDeadline callbackDeadline;   // the engine starts it at the top of each device callback; sandboxed plugins share it
     static constexpr int maxPluginChannels = 64;   // the most channels a hosted instrument may keep (T1-09)
     static constexpr int returnBase = masterIndex + 1, busBase = returnBase + maxReturns, rackCount = busBase + maxBuses;
     static constexpr int returnIndex(int r) noexcept { return returnBase + r; }
     // Channel Rack channels played by plugin instruments (T1-09): one slot per channel, reported in faults as
     // "rack" channelBase + channel (outside the mixer's racks).
-    static constexpr int maxRackChannels = 64, channelBase = 1000;
-    static constexpr int padBase = 2000;
+    // Both sit above every mixer rack's address whatever the track limit is (LIVE-04).
+    static constexpr int maxRackChannels = 64, channelBase = (rackCount + 999) / 1000 * 1000;
+    static constexpr int padBase = channelBase + 1000;
+    static_assert(rackCount <= channelBase && maxRackChannels <= 1000);
     static constexpr int padAddress(int track, int pad) noexcept { return padBase + track * drumPadCount + pad; }
     static constexpr bool isPad(int rack) noexcept { return rack >= padBase && rack < padBase + maxSessionTracks * drumPadCount; }
     // T1-04 D9: the most notes one block gives a rack channel's instrument: the rack player's whole list for the
@@ -90,10 +95,12 @@ public:
         // PARITY-33: a Song bypass lane's value for the block numbered `laneBlock` (audio thread).
         std::uint32_t laneBlock{};
         bool laneBypass{};
+        std::uint16_t stepStamp{};   // T1-04 D41: the block in which an audio-rate LFO moves this slot (in padding)
         std::uint64_t instanceId{}; // assigned by the host off the audio thread
         Flag faulted;               // set by whichever thread saw the failure; cleared only by unloading the slot
         juce::String name;          // for reports; the host fills it in when it loads the plugin
         juce::String description;   // the plugin's saved description (message thread), so a crash can be traced to its file
+        juce::MemoryBlock knownState;   // its state as last loaded, saved or reported (message thread)
         int keyIndex{-1};           // what keys this effect's sidechain input (set while the slot is loaded), or -1
         KeySource keyFrom{KeySource::track};
     };
@@ -394,7 +401,7 @@ public:
     bool configureInstrumentOutputs(std::span<const InstrumentAuxRoute> routes) {
         std::size_t installed = 0;
         auxSource.fill({});
-        auxDestinations.fill(0);
+        for (auto& destinations : auxDestinations) destinations.reset();
         for (const auto& route : routes) {
             if (route.source < 0 || route.source >= maxSessionTracks || route.destination < 0
                 || route.destination >= maxSessionTracks || route.source == route.destination || route.bus < 1)
@@ -410,7 +417,7 @@ public:
             if (auxSource[dest].track >= 0 || slotLatency(slot) + effectsLatency(racks[dest]) > maxDelay) continue;
             ++installed;
             auxSource[dest] = {route.source, first, first + channels - 1};
-            auxDestinations[static_cast<std::size_t>(route.source)] |= std::uint64_t{1} << dest;
+            auxDestinations[static_cast<std::size_t>(route.source)].set(dest);
             auxiliary[dest].setSize(2, blockSize);
         }
         for (std::size_t t = 0; t < auxSource.size(); ++t)
@@ -551,6 +558,7 @@ public:
         // so its key is cleared here rather than left over from when it did.
         for (auto& key : returnKeys) for (auto& channel : key) channel.fill(0.0f);
         sampleOffset = 0; currentSamples = samples; eventCounts.fill(0);
+        stepping.lfos = nullptr;
         for (auto& buffer : auxiliary)
             if (buffer.getNumChannels() != 0) buffer.clear(0, std::min(samples, blockSize));
         playHead.info.setBpm(bpm);
@@ -626,11 +634,9 @@ public:
     int setAutomated(const automation::ParameterTarget& target, ValueFor&& valueFor) noexcept {
         const bool bypass = automation::isBypass(target);
         const auto* binding = automation::findSorted(target, bypass ? bypassBindings : parameterBindings);
-        if (binding == nullptr || binding->rack < 0 || (binding->rack >= rackCount && !isRackChannel(binding->rack))) return 0;
-        // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
-        auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
-                   : racks[static_cast<std::size_t>(binding->rack)].slotAt(binding->slot);
-        if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) return 0;
+        auto* found = binding != nullptr ? boundSlot(binding->rack, binding->slot, binding->instance) : nullptr;
+        if (found == nullptr) return 0;
+        auto& slot = *found;
         if (bypass) {
             const bool value = valueFor(bypassed(slot) ? 1.0f : 0.0f) >= 0.5f;
             const int flipped = value != bypassed(slot) ? 1 : 0;
@@ -649,6 +655,64 @@ public:
         }, fault);
         if (!completed) markFaulted(slot, binding->rack, binding->slot, PluginPhase::automation, fault);
         return changed;
+    }
+    // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack, when the bound plugin is loaded and working.
+    Slot* boundSlot(int rack, int index, std::uint64_t instance) noexcept {
+        if (rack < 0 || (rack >= rackCount && !isRackChannel(rack))) return nullptr;
+        auto& slot = isRackChannel(rack) ? rackChannels[static_cast<std::size_t>(rack - channelBase)]
+                   : racks[static_cast<std::size_t>(rack)].slotAt(index);
+        return slot.processor && !slot.faulted.get() && slot.instanceId == instance ? &slot : nullptr;
+    }
+    // ---- Audio-rate LFOs (REQ-29, T1-04 D41) ------------------------------------------------------------
+    // Only the devices such an LFO moves are processed in 16-sample steps; the rest of the engine keeps the block.
+    static bool audioRate(const automation::MacroLfoPlayback& m) noexcept { return m.lfo.on && m.lfo.fast && !m.lfo.sync; }
+    // What a stepped slot needs to work the LFOs out again part way through the block. The pointers are the caller's
+    // and hold until the next begin().
+    struct Stepping {
+        const std::vector<automation::MacroLfoPlayback>* lfos{};   // null: nothing is stepped this block
+        double seconds{}, beats{}, beatsPerSecond{};
+        const float* followers{}; std::size_t followerCount{};
+        const float* envelopes{}; std::size_t envelopeCount{};
+        const void* skipContext{};
+        bool (*skip)(const void*, const automation::MacroLfoPlayback&){};
+    } stepping;
+    std::uint16_t stepStamp() const noexcept { return static_cast<std::uint16_t>(automationBlock); }
+    // Each macro that moves something and is not left out, with its value `seconds` and `beats` into the run.
+    template <class Skip, class Fn>
+    static void forEachMacroValue(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip,
+                                  const float* followerLevels, std::size_t levelCount,
+                                  const float* envelopeLevels, std::size_t envelopeCount, Fn&& fn) noexcept {
+        std::size_t index = 0, envelopeIndex = 0;
+        for (const auto& macro : lfos) {
+            const auto at = index++;
+            // PARITY-34 part 2: an envelope follower adds the level it follows (0 to 1, smoothed by the caller) times its depth.
+            const bool following = macro.follower.on && macro.source >= 0 && followerLevels != nullptr && at < levelCount;
+            // REQ-29: the envelopes are numbered among themselves, in list order.
+            const auto envelopeAt = envelopeIndex;
+            if (macro.envelope.on) ++envelopeIndex;
+            const bool enveloped = macro.envelope.on && macro.envelopeSource >= 0 && envelopeLevels != nullptr && envelopeAt < envelopeCount;
+            if ((!macro.lfo.on && !following && !enveloped && !macro.shaper.on && !macro.formula.on) || skip(macro)) continue;
+            float value = macro.base;
+            if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
+            if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
+            if (enveloped) value += envelopeLevels[envelopeAt] * macro.envelope.depth;
+            if (macro.shaper.on) value += macro.shaper.level(beats) * macro.shaper.depth;   // PARITY-34, format 153
+            value = std::clamp(value, 0.0f, 1.0f);
+            if (macro.formula.on) value = MacroFormula::run(macro.formulaProgram, value, beats, seconds);
+            fn(macro, value);
+        }
+    }
+    // Audio thread: sets `slot`'s audio-rate parameters to their values `at` samples into the block.
+    void stepParameters(const Slot& slot, int at) noexcept {
+        const double into = at / rate;
+        forEachMacroValue(*stepping.lfos, stepping.seconds + into, stepping.beats + into * stepping.beatsPerSecond,
+            [&](const automation::MacroLfoPlayback& m) { return !audioRate(m) || stepping.skip(stepping.skipContext, m); },
+            stepping.followers, stepping.followerCount, stepping.envelopes, stepping.envelopeCount,
+            [&](const automation::MacroLfoPlayback& m, float value) {
+                for (const auto& target : m.targets)
+                    if (target.parameter.instance == slot.instanceId)
+                        setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
+            });
     }
     // The instrument stage of a track: its instrument and layers play side by side, so it lasts as long as the slowest.
     int instrumentLatency(const Rack& rack) const noexcept {
@@ -848,27 +912,34 @@ public:
                        const float* followerLevels = nullptr, std::size_t levelCount = 0,
                        const float* envelopeLevels = nullptr, std::size_t envelopeCount = 0) noexcept {
         int changed = 0;
-        std::size_t index = 0, envelopeIndex = 0;
-        for (const auto& macro : lfos) {
-            const auto at = index++;
-            // PARITY-34 part 2: an envelope follower adds the level it follows (0 to 1, smoothed by the caller) times its depth.
-            const bool following = macro.follower.on && macro.source >= 0 && followerLevels != nullptr && at < levelCount;
-            // REQ-29: the envelopes are numbered among themselves, in list order.
-            const auto envelopeAt = envelopeIndex;
-            if (macro.envelope.on) ++envelopeIndex;
-            const bool enveloped = macro.envelope.on && macro.envelopeSource >= 0 && envelopeLevels != nullptr && envelopeAt < envelopeCount;
-            if ((!macro.lfo.on && !following && !enveloped && !macro.shaper.on && !macro.formula.on) || skip(macro)) continue;
-            float value = macro.base;
-            if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
-            if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
-            if (enveloped) value += envelopeLevels[envelopeAt] * macro.envelope.depth;
-            if (macro.shaper.on) value += macro.shaper.level(beats) * macro.shaper.depth;   // PARITY-34, format 153
-            value = std::clamp(value, 0.0f, 1.0f);
-            if (macro.formula.on) value = MacroFormula::run(macro.formulaProgram, value, beats, seconds);
-            for (const auto& target : macro.targets)
-                changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
-        }
+        forEachMacroValue(lfos, seconds, beats, skip, followerLevels, levelCount, envelopeLevels, envelopeCount,
+            [&](const automation::MacroLfoPlayback& macro, float value) {
+                for (const auto& target : macro.targets)
+                    changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
+            });
         return changed;
+    }
+    // Audio thread, after applyMacroLfos: marks the devices the audio-rate LFOs move, so each is processed in 16-sample
+    // steps with its parameters set before every step. `lfos`, `skip` and the levels must hold until the next begin().
+    // A hardware device is left at one value a block: its sends are claimed once a block.
+    template <class Skip>
+    void stepAudioRateLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, double bpm, const Skip& skip,
+                           const float* followerLevels, std::size_t levelCount,
+                           const float* envelopeLevels, std::size_t envelopeCount) noexcept {
+        bool any = false;
+        for (const auto& macro : lfos) {
+            if (!audioRate(macro) || skip(macro)) continue;
+            for (const auto& target : macro.targets) {
+                const auto* binding = automation::findSorted(target.parameter, automation::isBypass(target.parameter) ? bypassBindings : parameterBindings);
+                auto* slot = binding != nullptr ? boundSlot(binding->rack, binding->slot, binding->instance) : nullptr;
+                if (slot == nullptr || dynamic_cast<HardwareDevice*>(slot->processor.get()) != nullptr) continue;
+                slot->stepStamp = stepStamp();
+                any = true;
+            }
+        }
+        if (!any) return;
+        stepping = {&lfos, seconds, beats, bpm / 60.0, followerLevels, levelCount, envelopeLevels, envelopeCount, &skip,
+                    [](const void* context, const automation::MacroLfoPlayback& m) { return (*static_cast<const Skip*>(context))(m); }};
     }
     // Audio thread: plays one block of a rack channel's plugin instrument. `notes` are this block's notes for it
     // (sample offset, MIDI note, velocity; velocity 0 ends the note). Returns the plugin's stereo output (the
@@ -1154,6 +1225,7 @@ public:
         const bool ready=fault::guarded([&]{
             slot.processor->setPlayHead(&playHead);
             if (auto* device=dynamic_cast<HardwareDevice*>(slot.processor.get())) { device->bindHardware(&hardware); device->bindTrack(rack); }
+            if (auto* remote=dynamic_cast<CallbackDeadlineUser*>(slot.processor.get())) remote->bindCallbackDeadline(&callbackDeadline);
             slot.processor->setRateAndBufferSizeDetails(rate,blockSize);
             slot.processor->prepareToPlay(rate,blockSize);
         },fault);
@@ -1431,10 +1503,12 @@ private:
         juce::AudioBuffer<float> view(pointers.data(),keyed?4:std::max(2,wide),samples);
         fault::Fault fault;
         const auto started=juce::Time::getHighResolutionTicks();
-        const bool completed=fault::guarded([&]{
-            if (off && isEffect) slot.processor->processBlockBypassed(view,messages);
-            else { slot.processor->processBlock(view,messages); if (off) view.clear(); }
-        },fault);
+        const bool completed = stepping.lfos != nullptr && slot.stepStamp == stepStamp()
+            ? processStepped(slot, rack, index, pointers.data(), view.getNumChannels(), messages, samples, fault)
+            : fault::guarded([&]{
+                if (off && isEffect) slot.processor->processBlockBypassed(view,messages);
+                else { slot.processor->processBlock(view,messages); if (off) view.clear(); }
+            },fault);
         if (rack>=0 && rack<rackCount && index>=-1 && index<=midiEffectSlot) {   // REQ-22: one store, no lock
             auto& load=slotLoad[static_cast<std::size_t>(rack)*loadCodes+static_cast<std::size_t>(index+1)];
             load.store(track_load::smoothed(load.load(std::memory_order_relaxed),
@@ -1442,22 +1516,21 @@ private:
         }
         if (completed && outputs==1) std::memcpy(pointers[1],pointers[0],sizeof(float)*static_cast<std::size_t>(samples));
         const auto aux = index == -1 && rack >= 0 && rack < maxSessionTracks
-            ? auxDestinations[static_cast<std::size_t>(rack)] : 0;
+            ? &auxDestinations[static_cast<std::size_t>(rack)] : nullptr;
         bool finite = completed && alien::allFinite(pointers[0], samples) && alien::allFinite(pointers[1], samples);
-        for (auto mask = aux; finite && mask != 0; mask &= mask - 1) {
-            const auto& from = auxSource[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (from.right < outputs)
+        if (aux != nullptr) forEachSet(*aux, [&](std::size_t dest) {
+            const auto& from = auxSource[dest];
+            if (finite && from.right < outputs)
                 finite = alien::allFinite(pointers[from.left], samples) && alien::allFinite(pointers[from.right], samples);
-        }
+        });
         const bool producedGarbage = completed && !finite;
         if (completed && !producedGarbage) {
-            for (auto mask = aux; mask != 0; mask &= mask - 1) {
-                const auto dest = static_cast<std::size_t>(std::countr_zero(mask));
+            if (aux != nullptr) forEachSet(*aux, [&](std::size_t dest) {
                 const auto& from = auxSource[dest];
-                if (dest >= inUse || from.right >= outputs) continue;
+                if (dest >= inUse || from.right >= outputs) return;
                 auxiliary[dest].copyFrom(0, 0, pointers[from.left], samples);
                 auxiliary[dest].copyFrom(1, 0, pointers[from.right], samples);
-            }
+            });
             if (effect && !slot.mix.process(pointers[0], pointers[1], dry[0].data(), dry[1].data(), samples,
                                            slot.processor->getLatencySamples(), slot.wet.get()) && !shortBlock) {
                 shortBlock = true;
@@ -1470,6 +1543,47 @@ private:
             if (effect) std::memcpy(pointers[c],dry[static_cast<std::size_t>(c)].data(),sizeof(float)*static_cast<std::size_t>(samples));
             else std::memset(pointers[c],0,sizeof(float)*static_cast<std::size_t>(samples));
         }
+    }
+    // T1-04 D41: processes a slot an audio-rate LFO moves, fastModulationChunk samples at a time, with the playhead
+    // moved along. The first step keeps what the block's start set, so anything written after the LFOs there stands.
+    // No buffer of its own: emptyMidi carries a step's MIDI, and layerMidi (idle while a track's instrument runs)
+    // gathers what a track instrument puts out for its layers to read. Answers false when the plugin crashed.
+    bool processStepped(Slot& slot, int rack, int index, float* const* channels, int channelCount,
+                        juce::MidiBuffer& messages, int samples, fault::Fault& fault) noexcept {
+        const bool isEffect = index >= 0 && !isLayerSlot(index);
+        const bool keeps = index == -1 && rack >= 0 && rack < rackCount;
+        if (keeps) layerMidi.clear();
+        const auto position = playHead.info;
+        std::array<float*, maxPluginChannels> pointers{};
+        bool completed = true;
+        for (int at = 0; completed && at < samples; at += fastModulationChunk) {
+            const int count = std::min(fastModulationChunk, samples - at);
+            if (at > 0) {
+                stepParameters(slot, at);
+                if (slot.faulted.get()) break;   // setting a parameter crashed it: it is already switched off
+                if (position.getIsPlaying()) {
+                    const double into = at / rate;
+                    if (const auto time = position.getTimeInSamples()) playHead.info.setTimeInSamples(*time + at);
+                    if (const auto seconds = position.getTimeInSeconds()) playHead.info.setTimeInSeconds(*seconds + into);
+                    if (const auto ppq = position.getPpqPosition()) playHead.info.setPpqPosition(*ppq + into * stepping.beatsPerSecond);
+                }
+            }
+            for (int c = 0; c < channelCount; ++c) pointers[static_cast<std::size_t>(c)] = channels[c] + at;
+            juce::AudioBuffer<float> view(pointers.data(), channelCount, count);
+            const bool off = bypassed(slot);
+            // An effect's MIDI is always empty. An instrument gets the events of this step, at their places within it.
+            if (!isEffect) { emptyMidi.clear(); emptyMidi.addEvents(messages, at, at + count < samples ? count : -1, -at); }
+            else emptyMidi.clear();
+            completed = fault::guarded([&] {
+                if (off && isEffect) slot.processor->processBlockBypassed(view, emptyMidi);
+                else { slot.processor->processBlock(view, emptyMidi); if (off) view.clear(); }
+            }, fault);
+            if (keeps && completed) layerMidi.addEvents(emptyMidi, 0, count, at);
+        }
+        playHead.info = position;
+        emptyMidi.clear();
+        if (keeps && completed) { messages.clear(); messages.addEvents(layerMidi, 0, -1, 0); }
+        return completed;
     }
     static std::atomic<std::size_t>& quarantineTally() { static std::atomic<std::size_t> tally{0}; return tally; }
     using Key = std::array<std::array<float,blockSize>,2>;
@@ -1495,9 +1609,8 @@ private:
         return keys[i];
     }
     struct AuxSource { int track{-1}, left{}, right{}; };
-    static_assert(maxSessionTracks <= 64);
     std::array<AuxSource, maxSessionTracks> auxSource{};
-    std::array<std::uint64_t, maxSessionTracks> auxDestinations{};
+    std::array<TrackMask, maxSessionTracks> auxDestinations{};
     std::array<juce::AudioBuffer<float>, maxSessionTracks> auxiliary;
     std::array<std::array<float,blockSize>,2> dry{};
     std::array<Key,maxSessionTracks> keys{};       // each track before its FX, this block

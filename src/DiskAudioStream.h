@@ -92,6 +92,29 @@ public:
             right = a.right + (b.right - a.right) * fraction;
             return true;
         }
+        // Every frame from `first` to `last` in order, or false and nothing is consumed past `first` when one of them
+        // is not buffered. Frames before `first` are released, as by releaseBefore().
+        template <typename Use>
+        bool read(std::uint64_t generation, std::int64_t first, std::int64_t last, Use&& use) noexcept {
+            if (!ready(generation) || failed(generation) || first < 0 || last < first
+                || static_cast<std::uint64_t>(last - first) >= ringFrames) return false;
+            if (deterministic.load(std::memory_order_acquire) && !readAhead(generation, first, last)) return false;
+            Frame frame;
+            for (std::size_t discarded = 0; discarded < ringFrames; ++discarded) {
+                if (!ring.peek(0, frame)) return false;
+                if (frame.generation == generation && frame.position >= first) break;
+                ring.consume(1);
+            }
+            // The newest frame first, so a late stream is known before any is used.
+            const auto count = static_cast<std::size_t>(last - first) + 1;
+            if (!ring.peek(count - 1, frame) || frame.generation != generation || frame.position != last) return false;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!ring.peek(i, frame) || frame.generation != generation
+                    || frame.position != first + static_cast<std::int64_t>(i)) return false;
+                use(frame.position, frame.left, frame.right);
+            }
+            return true;
+        }
         // Audio consumer releases samples strictly before its next first frame.
         // Kept separate from sample() so interpolation can reuse a source frame.
         void releaseBefore(std::uint64_t generation, std::int64_t next) noexcept {

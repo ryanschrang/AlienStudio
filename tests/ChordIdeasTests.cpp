@@ -196,7 +196,78 @@ void auditionTests() {
 }
 } // namespace
 
+// REQ-34: a style and the new moods lean the chords their way.
+void styleTests() {
+    int jazzSevenths = 0, popSevenths = 0, darkMinor = 0, upliftingMinor = 0;
+    for (std::uint32_t take = 1; take <= 6; ++take) {
+        auto r = ask({true, 0, ScaleType::major}, 8, take);
+        r.style = music::IdeaStyle::jazz;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::colour)) jazzSevenths += c.quality == ChordType::major7 || c.quality == ChordType::minor7 || c.quality == ChordType::dominant7;
+        r.style = music::IdeaStyle::pop;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::colour)) popSevenths += c.quality == ChordType::major7 || c.quality == ChordType::minor7 || c.quality == ChordType::dominant7;
+        r.style = music::IdeaStyle::any;
+        r.mood = music::IdeaMood::dark;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::safe)) darkMinor += c.quality == ChordType::minor;
+        r.mood = music::IdeaMood::uplifting;
+        for (const auto& c : music::chordIdea(r, music::IdeaKind::safe)) upliftingMinor += c.quality == ChordType::minor;
+    }
+    if (!(jazzSevenths > popSevenths) || !(darkMinor > upliftingMinor)) { std::cerr << "style and mood lean\n"; std::exit(1); }
+}
+
+// REQ-43: the new chord types, how voicings spread a chord and what a slash bass adds.
+void richChordTests() {
+    const auto notes = [](ChordType type, ChordShape shape = {}) {
+        const auto p = shapedChord(60, type, shape);
+        return std::vector<int>(p.values.begin(), p.values.begin() + static_cast<std::ptrdiff_t>(p.count));
+    };
+    using V = std::vector<int>;
+    require(notes(ChordType::major9) == V{60, 64, 67, 71, 74}, "major ninth");
+    require(notes(ChordType::dominant13) == V{60, 64, 67, 70, 74, 81}, "thirteenth leaves out the eleventh");
+    require(notes(ChordType::dominant11) == V{60, 67, 70, 74, 77}, "eleventh leaves out the third");
+    require(notes(ChordType::dominant7sharp9) == V{60, 64, 67, 70, 75}, "sharp nine");
+    require(notes(ChordType::major7, {1}) == V{64, 67, 71, 72}, "first inversion");
+    require(notes(ChordType::major7, {0, ChordVoicing::drop2}) == V{55, 60, 64, 71}, "drop 2");
+    require(notes(ChordType::major7, {0, ChordVoicing::drop3}) == V{52, 60, 67, 71}, "drop 3");
+    require(notes(ChordType::major, {0, ChordVoicing::open}) == V{60, 67, 76}, "open voicing");
+    require(notes(ChordType::major, {0, ChordVoicing::close, 4}) == V{52, 60, 64, 67}, "slash bass goes underneath");
+    require(notes(ChordType::major, {0, ChordVoicing::close, 0}) == V{60, 64, 67}, "a bass that is already lowest adds nothing");
+    require(notes(ChordType::major, {5}) == notes(ChordType::major, {2}), "an inversion past the chord's notes is its last");
+    for (int q = 0; q < timeline::chordQualityCount; ++q) {
+        const auto type = static_cast<ChordType>(q);
+        require(chordIntervals(type).count >= 3, "every quality has notes");
+        require(!music::chordSymbol(0, type).empty() && std::string(timeline::chordQualityName(type)) != "?", "every quality has a name");
+        for (int v = 0; v < chordVoicingCount; ++v)
+            require(shapedChord(60, type, {1, static_cast<ChordVoicing>(v), 7}).count > 0, "every quality voices around middle C");
+    }
+}
+
+// REQ-43: passing chords and a key change in the assistant's rows.
+void variationTests() {
+    for (const auto kind : kinds) {
+        auto request = ask(cMajor, 8, 2);
+        const auto plain = music::chordIdea(request, kind);
+        request.passing = true;
+        const auto passing = music::chordIdea(request, kind);
+        require(plain.size() == passing.size(), "passing chords add no bars");
+        int added = 0;
+        for (std::size_t i = 0; i < plain.size(); ++i) {
+            require(plain[i].root == passing[i].root && plain[i].quality == passing[i].quality && plain[i].passRoot < 0, "the main chords stay");
+            added += passing[i].passRoot >= 0;
+        }
+        require(added > 0 && passing.back().passRoot < 0, "a passing chord leads into the next, never past the end");
+
+        request.passing = false;
+        request.lift = music::IdeaLift::wholeStep;
+        const auto lifted = music::chordIdea(request, kind);
+        for (std::size_t i = 0; i < plain.size(); ++i)
+            require(lifted[i].root == (i < 4 ? plain[i].root : (plain[i].root + 2) % 12), "the second half moves up a whole step");
+        require(lifted[3].passRoot == 9 && lifted[3].passQuality == ChordType::dominant7, "the new key's dominant prepares the change");
+    }
+}
+
 int main() {
+    richChordTests();
+    variationTests();
     rowTests();
     takeTests();
     lockTests();
@@ -206,6 +277,7 @@ int main() {
     swapTests();
     voicingTests();
     auditionTests();
+    styleTests();
     for (const auto& scale : {cMajor, aMinor}) for (std::uint32_t take = 1; take <= 3; ++take) for (const auto kind : kinds) {   // for a person to read
         std::cout << music::ideaKindName(kind) << ":";
         for (const auto& c : music::chordIdea(ask(scale, 8, take), kind)) std::cout << ' ' << music::chordSymbol(c.root, c.quality);

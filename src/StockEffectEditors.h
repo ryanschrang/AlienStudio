@@ -9,6 +9,31 @@
 #include "FirstContactSkin.h"
 #include "HollowMoonSkin.h"
 #include "MissingTimeSkin.h"
+#include "SaucerBayChorusSkin.h"
+#include "NightWatchSkin.h"
+#include "RoswellBenchSkin.h"
+#include "TimberlineSkin.h"
+#include "CryptidCamSkin.h"
+#include "DrawnFace.h"
+#include "SignalReturnSkin.h"
+#include "ChamberSkin.h"
+#include "LandingLockSkin.h"
+#include "MothershipPaSkin.h"
+#include "MeteorShowerSkin.h"
+#include "CraterForgeSkin.h"
+#include "RadioSweepSkin.h"
+#include "OrbitDeckSkin.h"
+#include "WideArraySkin.h"
+#include "UmbilicalSkin.h"
+#include "ReactorCoreSkin.h"
+#include "DopplerSkin.h"
+#include "ImpactSkin.h"
+#include "WhisperTrapSkin.h"
+#include "ThreeMoonsSkin.h"
+#include "TreeLineSkin.h"
+#include "TractorSweepSkin.h"
+#include "JetWakeSkin.h"
+#include "PhaseRingsSkin.h"
 #include "SaucerBaySkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
@@ -64,7 +89,10 @@ public:
     static constexpr int headerHeight = 46, margin = 18;
     EffectEditor(Effect& e, juce::Colour accentColour, int width, int height)
         : juce::AudioProcessorEditor(e), effect(e), accent(accentColour), desiredWidth(width), desiredHeight(height) {}
-    ~EffectEditor() override { stopTimer(); }
+    ~EffectEditor() override {
+        stopTimer();
+        processor.editorBeingDeleted(this);   // or the processor keeps a dead editor and never makes another
+    }
     void paint(juce::Graphics& g) override {
         using namespace ui::colours;
         g.fillAll(surface);
@@ -689,6 +717,990 @@ private:
     juce::Rectangle<int> noteArea;
 };
 
+// Night Watch for the Gate: the level coming in on a night camera, with lock lights that are green while it is open.
+class NightWatchGateEditor final : public StationEditor {
+public:
+    explicit NightWatchGateEditor(GateEffect& e) : StationEditor(e, [] { return nightwatch::night(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        shownThreshold = e.settings().thresholdDb;
+        finishSetup();
+    }
+    const nightwatch::History& screenHistory() const noexcept { return history; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    bool gateOpen() const noexcept { return open; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { nightwatch::paintStill(still, effect.getName()); });
+        nightwatch::paintLive(g, board, history, meter, open, shownThreshold);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 35.0f, 364.0f, 118.0f, 168.0f, 22.0f); placeKnob(4, 153.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        auto& source = static_cast<GateEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto nextHistory = history;
+        auto nextMeter = meter;
+        bool nextOpen = open;
+        if (now.fresh) {
+            nextOpen = now.input > 0.0f && std::abs(now.attenuationDb) < nightwatch::openBelowDb;
+            nextHistory.push(now.input, nextOpen);
+        } else if (stale > 3) {   // no sound is running, not just a tick between two blocks
+            nextOpen = false;
+            nextHistory.push(0.0f, false);
+        }
+        const std::array<float, 2> heard{now.fresh ? now.input : 0.0f, now.fresh ? now.output : 0.0f};
+        for (std::size_t side = 0; side < 2; ++side) {
+            nextMeter[side] = std::max(heard[side], meter[side] * 0.86f);
+            if (nextMeter[side] < 0.001f) nextMeter[side] = 0.0f;
+        }
+        const double threshold = source.settings().thresholdDb;
+        if (!(nextHistory == history) || threshold != shownThreshold) redraw(nightwatch::display);
+        if (nextMeter != meter || threshold != shownThreshold) redraw(nightwatch::meterScreen);
+        if (nextOpen != open) { redraw(nightwatch::display); redraw(nightwatch::stateReadout); }
+        if (threshold != shownThreshold) redraw(nightwatch::footArea);
+        history = nextHistory; meter = nextMeter; open = nextOpen; shownThreshold = threshold;
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 5> knobNames{{{gate::threshold, locale::Id::gateThreshold},
+                                                                                  {gate::range, locale::Id::gateRange},
+                                                                                  {gate::attack, locale::Id::gateAttack},
+                                                                                  {gate::hold, locale::Id::gateHold},
+                                                                                  {gate::release, locale::Id::gateRelease}}};
+    nightwatch::History history;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    double shownThreshold{};
+    int stale{};
+    bool open{};
+};
+
+// Timberline for the Saturator: the sound coming in as a stand of pines, trimmed where the curve bends it.
+class TimberlineEditor final : public StationEditor {
+public:
+    explicit TimberlineEditor(SaturatorEffect& e) : StationEditor(e, [] { return timberline::amber(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            characters[i].setLookAndFeel(&switchLook);
+            characters[i].onClick = [this, i] { choose(static_cast<int>(i)); };
+            addAndMakeVisible(characters[i]);
+        }
+        speak();
+        follow();
+        finishSetup();
+    }
+    ~TimberlineEditor() override { for (auto& b : characters) b.setLookAndFeel(nullptr); }
+    juce::ToggleButton& characterButton(std::size_t i) { return characters[i]; }
+    const timberline::Stand& stand() const noexcept { return shown; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { timberline::paintStill(still, effect.getName()); });
+        timberline::paintLive(g, board, shown, shownCurve, shownDrive);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 352.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            const auto area = timberline::switchArea(i);
+            characters[i].setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        namespace skin = timberline;
+        auto& source = static_cast<SaturatorEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto next = shown;
+        if (now.fresh) next.push(now.input);
+        else if (stale > 3) next.push(0.0f);   // no sound is running
+        if (!(next == shown)) { shown = next; redraw(skin::display); }
+        follow();
+        followTheme();
+    }
+private:
+    void follow() {
+        const auto s = static_cast<SaturatorEffect&>(effect).settings();
+        for (std::size_t i = 0; i < characters.size(); ++i)
+            characters[i].setToggleState(static_cast<int>(s.curve) == static_cast<int>(i), juce::dontSendNotification);
+        if (s.curve == shownCurve && s.driveDb == shownDrive) return;
+        shownCurve = s.curve; shownDrive = s.driveDb;
+        redraw(timberline::display); redraw(timberline::curveScreen); redraw(timberline::heatReadout); redraw(timberline::footArea);
+    }
+    void choose(int index) {
+        auto* p = effect.parameters.getParameter(saturator::character);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(index)));
+        p->endChangeGesture();
+        follow();
+    }
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            characters[i].setButtonText(locale::tr(characterNames[i]));
+            characters[i].setTitle(locale::tr(characterNames[i]));
+        }
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{saturator::drive, locale::Id::timberDrive},
+                                                                                  {saturator::tone, locale::Id::timberTone},
+                                                                                  {saturator::mix, locale::Id::timberMix},
+                                                                                  {saturator::output, locale::Id::timberOutput}}};
+    static constexpr std::array<locale::Id, 3> characterNames{locale::Id::timberSoft, locale::Id::timberWarm, locale::Id::timberHard};
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 3> characters;
+    timberline::Stand shown;
+    locale::Language spoken{};
+    dsp::SaturationCurve shownCurve{};
+    double shownDrive{-1000.0};
+    int stale{};
+};
+
+// Cryptid Cam for Beat Repeat: sixteen trail camera frames are sixteen steps of the interval.
+class CryptidCamEditor final : public StationEditor {
+public:
+    explicit CryptidCamEditor(BeatRepeatEffect& e) : StationEditor(e, [] { return cryptidcam::lime(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        caught = cryptidcam::caughtFrames(e.settings(120.0).gate);
+        finishSetup();
+    }
+    int caughtShown() const noexcept { return caught; }
+    int frameNow() const noexcept { return current; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { cryptidcam::paintStill(still, effect.getName()); });
+        cryptidcam::paintLive(g, board, caught, current);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 94.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 920.0f, 132.0f, 118.0f, 138.0f, 22.0f); placeKnob(3, 1052.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        namespace skin = cryptidcam;
+        auto& source = static_cast<BeatRepeatEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        const int nextFrame = now.fresh ? skin::frameFor(now.progress) : stale > 3 ? -1 : current;
+        const int nextCaught = skin::caughtFrames(source.settings(120.0).gate);
+        if (nextFrame != current || nextCaught != caught) { redraw(skin::display); redraw(skin::repeatScreen); }
+        if (nextCaught != caught) { redraw(skin::caughtReadout); redraw(skin::footArea); }
+        current = nextFrame; caught = nextCaught;
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{beatrepeat::interval, locale::Id::camInterval},
+                                                                                  {beatrepeat::variation, locale::Id::camVariation},
+                                                                                  {beatrepeat::gate, locale::Id::camGate},
+                                                                                  {beatrepeat::mix, locale::Id::camMix}}};
+    locale::Language spoken{};
+    int caught{}, current{-1}, stale{};
+};
+
+// The shared half of the later faces (see DrawnFace.h): knobs placed once, switches, a read-out, and a picture that
+// is drawn again when a setting it shows changes. A face gives its words and its picture.
+class DrawnEditor : public StationEditor {
+public:
+    ~DrawnEditor() override { for (auto& s : switches) s->button.setLookAndFeel(nullptr); }
+    std::size_t switchCount() const noexcept { return switches.size(); }
+    juce::ToggleButton& switchButton(std::size_t i) { return switches[i]->button; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) {
+            drawn::paintStill(still, effect.getName(), faceName, lamp(), secondColour(), locale::tr(leftHeading), locale::tr(rightHeading));
+        });
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            g.reduceClipRegion(drawn::art.getSmallestIntegerContainer());
+            paintArt(g);
+        }
+        const float s = board.scale;
+        const auto at = [&](float x, float y, float w, float h) { return juce::Rectangle<float>(x, y, w, h) * s; };
+        station::write(g, station::capitals(locale::tr(readoutName())), at(932.0f, 28.0f, 100.0f, 46.0f), 14.0f * s,
+                       station::readable(ui::colours::textDim, station::screen()), juce::Justification::centredLeft);
+        station::write(g, readoutValue(), at(1034.0f, 28.0f, 118.0f, 46.0f), 23.0f * s, lamp(), juce::Justification::centredRight, true, 0.0f);
+        station::paintWords(g, board, faceName, lamp(), locale::tr(footName), footValue(), locale::tr(locale::Id::stationStockEffect));
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t k = 0; k < places.size(); ++k)
+            placeKnob(k, places[k].getX(), places[k].getY(), places[k].getWidth(), places[k].getHeight(), 22.0f);
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto area = drawn::switchArea(i, switches.size());
+            switches[i]->button.setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        const bool moved = advance();
+        const auto key = settingsKey();
+        if (key != shownKey) {
+            shownKey = key;
+            nameCycles();
+            settingsChanged();
+            redraw(drawn::art); redraw(drawn::readout); redraw(drawn::footArea);
+        } else if (moved) {
+            redraw(drawn::art);
+        }
+        followTheme();
+    }
+protected:
+    DrawnEditor(Effect& e, Lamp lampColour, const char* face, locale::Id left, locale::Id right, locale::Id foot)
+        : StationEditor(e, lampColour), faceName(face), leftHeading(left), rightHeading(right), footName(foot) {}
+    void addFaceKnob(const char* id, locale::Id name, juce::Rectangle<float> place) {
+        addStationKnob(id, locale::tr(name));
+        knobNames.push_back(name);
+        places.push_back(place);
+    }
+    // A switch for an on/off setting.
+    void addSwitch(const char* id, locale::Id name) {
+        auto& s = newSwitch();
+        s.name = name;
+        s.button.setClickingTogglesState(true);
+        s.attachment = std::make_unique<Attachments::ButtonAttachment>(effect.parameters, id, s.button);
+        follow(s.button, id);
+    }
+    // A button showing a choice setting's value; a click goes to the next one.
+    void addCycle(const char* id, juce::StringArray names) {
+        auto& s = newSwitch();
+        s.choice = effect.parameters.getParameter(id);
+        s.choices = std::move(names);
+        s.button.onClick = [this, &s] {
+            const int next = (juce::roundToInt(plainValue(*s.choice)) + 1) % juce::jmax(1, s.choices.size());
+            s.choice->beginChangeGesture();
+            s.choice->setValueNotifyingHost(s.choice->convertTo0to1(static_cast<float>(next)));
+            s.choice->endChangeGesture();
+        };
+    }
+    // The same, with its names in the language in use.
+    void addCycle(const char* id, std::vector<locale::Id> names) {
+        addCycle(id, juce::StringArray{});
+        switches.back()->choiceNames = std::move(names);
+        for (const auto name : switches.back()->choiceNames) switches.back()->choices.add(locale::tr(name));
+    }
+    // A button that does something once.
+    void addAction(locale::Id name, std::function<void()> act) {
+        auto& s = newSwitch();
+        s.name = name;
+        s.button.onClick = std::move(act);
+    }
+    // Call once, after the knobs and switches.
+    void open() {
+        speak();
+        shownKey = settingsKey();
+        settingsChanged();
+        finishSetup();
+    }
+    double setting(const char* id) const { return plainValue(*effect.parameters.getParameter(id)); }
+    virtual void paintArt(juce::Graphics&) = 0;                  // in board coordinates
+    virtual juce::Colour secondColour() const { return lamp(); }
+    virtual locale::Id readoutName() const = 0;
+    virtual juce::String readoutValue() const = 0;
+    virtual juce::String footValue() const { return readoutValue(); }
+    virtual std::vector<double> settingsKey() const {           // what the picture is drawn from
+        std::vector<double> key;
+        for (auto* p : effect.getParameters()) key.push_back(p->getValue());
+        return key;
+    }
+    virtual void settingsChanged() {}
+    virtual bool advance() { return false; }                     // true when sound moved the picture
+    juce::Colour lamp() const { return accent; }
+    struct Switch {
+        juce::ToggleButton button;
+        locale::Id name{};
+        juce::RangedAudioParameter* choice{};
+        juce::StringArray choices;
+        std::vector<locale::Id> choiceNames;
+        std::unique_ptr<Attachments::ButtonAttachment> attachment;
+    };
+    std::vector<std::unique_ptr<Switch>> switches;
+private:
+    Switch& newSwitch() {
+        switches.push_back(std::make_unique<Switch>());
+        switches.back()->button.setLookAndFeel(&switchLook);
+        addAndMakeVisible(switches.back()->button);
+        return *switches.back();
+    }
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k]));
+        for (auto& s : switches) {
+            if (!s->choiceNames.empty()) {
+                s->choices.clear();
+                for (const auto name : s->choiceNames) s->choices.add(locale::tr(name));
+            }
+            if (!s->choice) { s->button.setButtonText(locale::tr(s->name)); s->button.setTitle(locale::tr(s->name)); }
+        }
+        nameCycles();
+        shownKey.clear();
+        picture.redrawNext();
+        repaint();
+    }
+    void nameCycles() {
+        for (auto& s : switches)
+            if (s->choice) {
+                const auto words = s->choices[juce::roundToInt(plainValue(*s->choice))];
+                s->button.setButtonText(words);
+                s->button.setTitle(words);
+            }
+    }
+    juce::String faceName;
+    locale::Id leftHeading, rightHeading, footName;
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::vector<locale::Id> knobNames;
+    std::vector<juce::Rectangle<float>> places;
+    std::vector<double> shownKey;
+    locale::Language spoken{};
+};
+
+// Signal Return for the Delay.
+class SignalReturnEditor final : public DrawnEditor {
+public:
+    explicit SignalReturnEditor(DelayEffect& e)
+        : DrawnEditor(e, [] { return signalreturn::teal(); }, "Signal Return", locale::Id::delaySend, locale::Id::delayReturn, locale::Id::drawnEchoes) {
+        addFaceKnob(delay::time, locale::Id::delayTime, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::feedback, locale::Id::delayFeedback, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::tone, locale::Id::delayTone, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(delay::mix, locale::Id::delayMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        addSwitch(delay::sync, locale::Id::delaySync);
+        addCycle(delay::division, {"1/16", "1/8 triplet", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "1 bar"});
+        addSwitch(delay::pingPong, locale::Id::delayPingPong);
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { signalreturn::paint(g, setting(delay::feedback), setting(delay::pingPong) > 0.5); }
+    juce::Colour secondColour() const override { return signalreturn::violet(); }
+    locale::Id readoutName() const override { return locale::Id::delayEvery; }
+    // The set time, or the note value while the tempo sets it.
+    juce::String readoutValue() const override {
+        if (setting(delay::sync) > 0.5) return switches[1]->choices[juce::roundToInt(setting(delay::division))];
+        return juce::String(juce::roundToInt(setting(delay::time))) + " ms";
+    }
+    juce::String footValue() const override { return locale::tr(setting(delay::pingPong) > 0.5 ? locale::Id::delayPingPong : locale::Id::delayStraight); }
+    void settingsChanged() override {
+        const bool synced = setting(delay::sync) > 0.5;
+        knobs[0]->setEnabledLook(!synced);
+        auto& division = *switches[1];
+        division.button.setEnabled(synced);
+        division.button.setAlpha(synced ? 1.0f : 0.45f);
+        division.button.setButtonText(readoutDivision());
+    }
+    juce::String readoutDivision() const { return switches[1]->choices[juce::roundToInt(setting(delay::division))]; }
+};
+
+// The Chamber for the Convolution Reverb.
+class ChamberEditor final : public DrawnEditor {
+public:
+    explicit ChamberEditor(ConvolutionEffect& e)
+        : DrawnEditor(e, [] { return chamber::violet(); }, "The Chamber", locale::Id::chamberSpace, locale::Id::chamberOut, locale::Id::chamberTail) {
+        addFaceKnob(convolution::tone, locale::Id::chamberTone, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(convolution::output, locale::Id::chamberOutput, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(convolution::mix, locale::Id::chamberMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    ConvolutionEffect& source() const { return static_cast<ConvolutionEffect&>(effect); }
+    void paintArt(juce::Graphics& g) override {
+        chamber::paint(g, shape, setting(convolution::tone), setting(convolution::mix), !source().customResponse().empty());
+    }
+    locale::Id readoutName() const override { return locale::Id::chamberTone; }
+    juce::String readoutValue() const override { return juce::String(setting(convolution::tone) / 1000.0, 1) + " kHz"; }
+    juce::String footValue() const override {
+        return locale::tr(source().customResponse().empty() ? locale::Id::chamberBuiltIn : locale::Id::chamberOwn);
+    }
+    std::vector<double> settingsKey() const override {   // a loaded response changes the picture without moving a setting
+        auto key = DrawnEditor::settingsKey();
+        const auto& response = source().customResponse();
+        key.push_back(static_cast<double>(response.size()));
+        key.push_back(response.empty() ? 0.0 : static_cast<double>(response[response.size() / 2]));
+        return key;
+    }
+    void settingsChanged() override { shape = chamber::tail(source().customResponse()); }
+    std::array<float, chamber::bars> shape{};
+};
+
+// Landing Lock for Pitch Correct.
+class LandingLockEditor final : public DrawnEditor {
+public:
+    explicit LandingLockEditor(PitchCorrectEffect& e)
+        : DrawnEditor(e, [] { return landinglock::green(); }, "Landing Lock", locale::Id::lockVoice, locale::Id::lockTarget, locale::Id::lockHeard) {
+        addFaceKnob(pitchcorrect::speed, locale::Id::lockSpeed, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::mix, locale::Id::lockMix, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::key, locale::Id::lockKey, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(pitchcorrect::scale, locale::Id::lockScale, {988.0f, 364.0f, 118.0f, 168.0f});
+        addCycle(pitchcorrect::source, std::vector<locale::Id>{locale::Id::lockOwnKey, locale::Id::lockProject});
+        open();
+    }
+    const landinglock::Trace& notes() const noexcept { return trace; }
+private:
+    void paintArt(juce::Graphics& g) override {
+        const auto project = setting(pitchcorrect::source) >= 0.5 ? projectScaleClasses.load(std::memory_order_relaxed) : std::uint16_t{0};
+        landinglock::paint(g, trace, landinglock::classes(juce::roundToInt(setting(pitchcorrect::key)), juce::roundToInt(setting(pitchcorrect::scale)), project));
+    }
+    locale::Id readoutName() const override { return locale::Id::lockHeard; }
+    juce::String readoutValue() const override {
+        if (trace.heard.back() <= 0.0f) return "-";
+        return landinglock::noteName(trace.heard.back()) + ui::utf8(" \xe2\x86\x92 ") + landinglock::noteName(trace.landing.back());
+    }
+    juce::String footValue() const override { return trace.heard.back() > 0.0f ? readoutValue() : locale::tr(locale::Id::lockQuiet); }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(static_cast<double>(juce::roundToInt(trace.heard.back())));
+        key.push_back(static_cast<double>(projectScaleClasses.load(std::memory_order_relaxed)));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<PitchCorrectEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        if (now.fresh) landinglock::push(trace, now.heard, now.landing);
+        else if (stale > patience) {
+            const bool shown = std::any_of(trace.heard.begin(), trace.heard.end(), [](float n) { return n > 0.0f; });
+            if (!shown) return false;
+            landinglock::push(trace, 0.0f, 0.0f);
+        } else return false;
+        return true;
+    }
+    landinglock::Trace trace;
+    int stale{};
+};
+
+// Mothership PA for the Cabinet/Amp.
+class MothershipPaEditor final : public DrawnEditor {
+public:
+    explicit MothershipPaEditor(CabinetAmpEffect& e)
+        : DrawnEditor(e, [] { return mothershippa::amber(); }, "Mothership PA", locale::Id::paAmp, locale::Id::paCabinet, locale::Id::paRig) {
+        addFaceKnob(cabinet::drive, locale::Id::paDrive, {94.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::character, locale::Id::paCharacter, {94.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::tone, locale::Id::paTone, {94.0f, 470.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::cab, locale::Id::paCab, {988.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::mix, locale::Id::paMix, {988.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(cabinet::output, locale::Id::paOutput, {988.0f, 470.0f, 118.0f, 152.0f});
+        open();
+    }
+private:
+    int cab() const { return juce::roundToInt(setting(cabinet::cab)); }
+    void paintArt(juce::Graphics& g) override {
+        mothershippa::paint(g, cab(), setting(cabinet::drive),
+                            cabinet::characterNames()[juce::roundToInt(setting(cabinet::character))] + " " + locale::tr(locale::Id::paInto) + " " + cabinet::cabNames()[cab()]);
+    }
+    locale::Id readoutName() const override { return locale::Id::paCab; }
+    juce::String readoutValue() const override { return cabinet::cabNames()[cab()].upToFirstOccurrenceOf(" Closed", false, false); }
+    juce::String footValue() const override { return cabinet::cabNames()[cab()]; }
+};
+
+// Meteor Shower for the Grain Delay.
+class MeteorShowerEditor final : public DrawnEditor {
+public:
+    explicit MeteorShowerEditor(GrainDelayEffect& e)
+        : DrawnEditor(e, [] { return meteorshower::violet(); }, "Meteor Shower", locale::Id::meteorGrain, locale::Id::meteorCloud, locale::Id::meteorEach) {
+        addFaceKnob(graindelay::size, locale::Id::meteorSize, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::pitch, locale::Id::meteorPitch, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::density, locale::Id::meteorDensity, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(graindelay::mix, locale::Id::meteorMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override {
+        meteorshower::paint(g, setting(graindelay::size), setting(graindelay::pitch), setting(graindelay::density), setting(graindelay::mix),
+                            locale::tr(locale::Id::meteorCaption));
+    }
+    locale::Id readoutName() const override { return locale::Id::meteorEach; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(graindelay::size))) + " ms"; }
+};
+
+// Crater Forge for the Drum Bus.
+class CraterForgeEditor final : public DrawnEditor {
+public:
+    explicit CraterForgeEditor(DrumBusEffect& e)
+        : DrawnEditor(e, [] { return craterforge::red(); }, "Crater Forge", locale::Id::forgeHit, locale::Id::forgeLow, locale::Id::forgeRings) {
+        const auto left = [](int column, int row) { return juce::Rectangle<float>(34.0f + 124.0f * static_cast<float>(column), 142.0f + 164.0f * static_cast<float>(row), 114.0f, 152.0f); };
+        const auto right = [&](int column, int row) { return left(column, row).translated(894.0f, 0.0f); };
+        addFaceKnob(drumbus::drive, locale::Id::forgeDrive, left(0, 0)); addFaceKnob(drumbus::crunch, locale::Id::forgeCrunch, left(1, 0));
+        addFaceKnob(drumbus::threshold, locale::Id::forgeThreshold, left(0, 1)); addFaceKnob(drumbus::ratio, locale::Id::forgeRatio, left(1, 1));
+        addFaceKnob(drumbus::attack, locale::Id::forgeAttack, left(0, 2)); addFaceKnob(drumbus::release, locale::Id::forgeRelease, left(1, 2));
+        addFaceKnob(drumbus::transients, locale::Id::forgeTransients, right(0, 0)); addFaceKnob(drumbus::boomHz, locale::Id::forgeBoomHz, right(1, 0));
+        addFaceKnob(drumbus::boomDb, locale::Id::forgeBoom, right(0, 1)); addFaceKnob(drumbus::mix, locale::Id::forgeMix, right(1, 1));
+        addFaceKnob(drumbus::output, locale::Id::forgeOutput, right(0, 2));
+        open();
+    }
+    float heldShown() const noexcept { return held; }
+private:
+    void paintArt(juce::Graphics& g) override {
+        craterforge::paint(g, setting(drumbus::boomHz), setting(drumbus::boomDb), setting(drumbus::drive), held);
+    }
+    locale::Id readoutName() const override { return locale::Id::forgeRings; }
+    juce::String readoutValue() const override { return (held < 0.05f ? juce::String("0.0") : "-" + juce::String(held, 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(juce::roundToInt(held * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<DrumBusEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        const float next = static_cast<float>(settle(held, now.fresh ? now.heldDb : stale > patience ? 0.0 : held));
+        const bool moved = next != held;
+        held = next;
+        return moved;
+    }
+    float held{};
+    int stale{};
+};
+
+// Radio Sweep for Denoise.
+class RadioSweepEditor final : public DrawnEditor {
+public:
+    explicit RadioSweepEditor(DenoiseEffect& e)
+        : DrawnEditor(e, [] { return radiosweep::teal(); }, "Radio Sweep", locale::Id::sweepListen, locale::Id::sweepOut, locale::Id::sweepNoise) {
+        addFaceKnob(denoise::amount, locale::Id::sweepAmount, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(denoise::reduction, locale::Id::sweepReduction, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(denoise::mix, locale::Id::sweepMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addSwitch(denoise::learn, locale::Id::sweepLearn);
+        addSwitch(denoise::noiseOnly, locale::Id::sweepNoiseOnly);
+        addAction(locale::Id::sweepForget, [this] { source().forgetNoise(); refreshFromParameters(); });
+        open();
+    }
+private:
+    DenoiseEffect& source() const { return static_cast<DenoiseEffect&>(effect); }
+    bool learning() const { return setting(denoise::learn) >= 0.5; }
+    bool known() const { return source().denoiser().hasProfile(); }
+    locale::Id state() const { return learning() ? locale::Id::sweepLearning : known() ? locale::Id::sweepKnown : locale::Id::sweepNothing; }
+    void paintArt(juce::Graphics& g) override {
+        radiosweep::paint(g, noise, known(), learning(), setting(denoise::amount), setting(denoise::reduction), locale::tr(state()));
+    }
+    locale::Id readoutName() const override { return locale::Id::sweepReduction; }
+    juce::String readoutValue() const override { return juce::String(setting(denoise::reduction), 0) + " dB"; }
+    juce::String footValue() const override { return locale::tr(state()); }
+    std::vector<double> settingsKey() const override {   // learning changes the noise without moving a setting
+        auto key = DrawnEditor::settingsKey();
+        key.push_back(static_cast<double>(source().denoiser().profileVersion()));
+        key.push_back(known() ? 1.0 : 0.0);
+        return key;
+    }
+    void settingsChanged() override {
+        noise = known() ? radiosweep::floor(source().denoiser().profile()) : std::array<float, radiosweep::bars>{};
+        switches[2]->button.setEnabled(known() && !learning());
+        switches[2]->button.setAlpha(switches[2]->button.isEnabled() ? 1.0f : 0.45f);
+    }
+    std::array<float, radiosweep::bars> noise{};
+};
+
+// Orbit Deck for the Looper.
+class OrbitDeckEditor final : public StationEditor {
+public:
+    explicit OrbitDeckEditor(LooperEffect& e) : StationEditor(e, [] { return orbitdeck::lane(0); }) {
+        for (std::size_t l = 0; l < 4; ++l) {
+            addStationKnob(looper::level[l], locale::tr(locale::Id::deckLevel));
+            bind(buttons[l * 4], looper::record[l]); bind(buttons[l * 4 + 1], looper::mute[l]);
+            bind(buttons[l * 4 + 2], looper::undo[l]); bind(buttons[l * 4 + 3], looper::clear[l]);
+        }
+        addStationKnob(looper::feedback, locale::tr(locale::Id::deckFeedback));
+        addStationKnob(looper::dry, locale::tr(locale::Id::deckDry));
+        bind(buttons[16], looper::stop);
+        buttons[17].setLookAndFeel(&switchLook);
+        addAndMakeVisible(buttons[17]);
+        buttons[17].onClick = [this] {
+            auto* p = effect.parameters.getParameter(looper::snap);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(plainValue(*p) >= 0.5 ? 0.0f : 1.0f);
+            p->endChangeGesture();
+        };
+        speak();
+        finishSetup();
+    }
+    ~OrbitDeckEditor() override { for (auto& b : buttons) b.setLookAndFeel(nullptr); }
+    std::size_t switchCount() const noexcept { return buttons.size(); }
+    juce::ToggleButton& switchButton(std::size_t i) { return buttons[i]; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { orbitdeck::paintStill(still, effect.getName()); });
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            for (int l = 0; l < 4; ++l) orbitdeck::paintLane(g, l, lanes[static_cast<std::size_t>(l)]);
+        }
+        station::paintWords(g, board, "Orbit Deck", orbitdeck::lane(0), locale::tr(locale::Id::deckFoot), {}, locale::tr(locale::Id::stationStockEffect));
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t l = 0; l < 4; ++l) {
+            const auto card = orbitdeck::card(static_cast<int>(l));
+            placeKnob(l, card.getCentreX() - 59.0f, 420.0f, 118.0f, 176.0f, 22.0f);
+            for (std::size_t i = 0; i < 4; ++i) {
+                const float x = card.getX() + (i % 2 == 0 ? 17.0f : 147.0f), y = i < 2 ? 320.0f : 366.0f;
+                buttons[l * 4 + i].setBounds(board.place(x, y, 118.0f, 38.0f));
+            }
+        }
+        placeKnob(4, 888.0f, 606.0f, 118.0f, 104.0f, 20.0f);
+        placeKnob(5, 1024.0f, 606.0f, 118.0f, 104.0f, 20.0f);
+        buttons[16].setBounds(board.place(60.0f, 616.0f, 150.0f, 34.0f));
+        buttons[17].setBounds(board.place(226.0f, 616.0f, 180.0f, 34.0f));
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        refreshLanes();
+        followTheme();
+    }
+    juce::Colour knobColour(std::size_t i) const override { return orbitdeck::lane(i < 4 ? static_cast<int>(i) : 0); }
+private:
+    LooperEffect& source() const { return static_cast<LooperEffect&>(effect); }
+    void refreshLanes() {
+        const auto& engine = source().engine();
+        for (int l = 0; l < 4; ++l) {
+            const auto at = static_cast<std::size_t>(l);
+            const auto state = engine.state(l);
+            const int length = engine.length(l);
+            orbitdeck::Lane next;
+            next.filled = state != dsp::Looper::State::empty;
+            next.writing = state == dsp::Looper::State::recording || state == dsp::Looper::State::overdubbing;
+            next.muted = engine.muted(l);
+            next.progress = state == dsp::Looper::State::recording ? 1.0f : length > 0 ? static_cast<float>(engine.position(l)) / static_cast<float>(length) : 0.0f;
+            next.words = locale::tr(state == dsp::Looper::State::empty ? locale::Id::deckEmpty : state == dsp::Looper::State::recording ? locale::Id::deckRecording
+                : state == dsp::Looper::State::overdubbing ? locale::Id::deckOverdub : next.muted ? locale::Id::deckMuted
+                : engine.stopped() ? locale::Id::deckStopped : locale::Id::deckPlaying);
+            if (next.filled && engine.sampleRate() > 0)
+                next.words << "  " << juce::String((state == dsp::Looper::State::recording ? engine.position(l) : length) / engine.sampleRate(), 1) << " s";
+            if (source().notSaved(l)) next.words = locale::tr(locale::Id::deckTooLong);
+            auto& old = lanes[at];
+            if (next.progress != old.progress || next.filled != old.filled || next.writing != old.writing || next.muted != old.muted || next.words != old.words) {
+                redraw(orbitdeck::orbit(l)); redraw(orbitdeck::status(l));
+                old = next;
+            }
+            buttons[at * 4].setToggleState(next.writing, juce::dontSendNotification);
+            buttons[at * 4 + 1].setToggleState(next.muted, juce::dontSendNotification);
+        }
+        const auto words = locale::tr(plainValue(*effect.parameters.getParameter(looper::snap)) >= 0.5 ? locale::Id::deckSnapBar : locale::Id::deckSnapOff);
+        if (buttons[17].getButtonText() != words) { buttons[17].setButtonText(words); buttons[17].setTitle(words); }
+    }
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k)
+            knobs[k]->slider.setName(locale::tr(k < 4 ? locale::Id::deckLevel : k == 4 ? locale::Id::deckFeedback : locale::Id::deckDry));
+        const locale::Id names[] = {locale::Id::deckRecord, locale::Id::deckMute, locale::Id::deckUndo, locale::Id::deckClear};
+        for (std::size_t i = 0; i < 16; ++i) {
+            buttons[i].setButtonText(locale::tr(names[i % 4]));
+            buttons[i].setTitle(locale::tr(names[i % 4]) + " " + juce::String(static_cast<int>(i / 4) + 1));
+        }
+        buttons[16].setButtonText(locale::tr(locale::Id::deckStop));
+        buttons[16].setTitle(locale::tr(locale::Id::deckStop));
+        refreshLanes();
+        picture.redrawNext();
+        repaint();
+    }
+    // The setting is high while the button is held, so the effect sees one press.
+    void bind(juce::ToggleButton& button, const char* id) {
+        auto* p = effect.parameters.getParameter(id);
+        button.setClickingTogglesState(false);
+        button.setLookAndFeel(&switchLook);
+        button.onStateChange = [&button, p, down = false]() mutable {
+            if (button.isDown() == down) return;
+            down = button.isDown();
+            if (down) p->beginChangeGesture();
+            p->setValueNotifyingHost(down ? 1.0f : 0.0f);
+            if (!down) p->endChangeGesture();
+        };
+        addAndMakeVisible(button);
+    }
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 18> buttons;
+    std::array<orbitdeck::Lane, 4> lanes;
+    locale::Language spoken{};
+};
+
+// Phase Rings for the Phaser.
+class PhaseRingsEditor final : public DrawnEditor {
+public:
+    explicit PhaseRingsEditor(PhaserEffect& e)
+        : DrawnEditor(e, [] { return phaserings::colour(); }, "Phase Rings", locale::Id::ringsSweep, locale::Id::ringsBlend, locale::Id::ringsRate) {
+        addFaceKnob(phaser::rate, locale::Id::ringsRate, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::depth, locale::Id::ringsDepth, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::feedback, locale::Id::ringsFeedback, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(phaser::mix, locale::Id::ringsMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { phaserings::paint(g, setting(phaser::depth), setting(phaser::feedback), setting(phaser::mix)); }
+    locale::Id readoutName() const override { return locale::Id::ringsRate; }
+    juce::String readoutValue() const override { return juce::String(setting(phaser::rate), 2) + " Hz"; }
+};
+
+// Jet Wake for the Flanger.
+class JetWakeEditor final : public DrawnEditor {
+public:
+    explicit JetWakeEditor(FlangerEffect& e)
+        : DrawnEditor(e, [] { return jetwake::colour(); }, "Jet Wake", locale::Id::wakeSweep, locale::Id::wakeBlend, locale::Id::wakeFeedback) {
+        addFaceKnob(flanger::rate, locale::Id::wakeRate, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::depth, locale::Id::wakeDepth, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::feedback, locale::Id::wakeFeedback, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(flanger::mix, locale::Id::wakeMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { jetwake::paint(g, setting(flanger::depth), setting(flanger::feedback)); }
+    locale::Id readoutName() const override { return locale::Id::wakeFeedback; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(flanger::feedback) * 100.0)) + " %"; }
+};
+
+// Tractor Sweep for the Auto Filter.
+class TractorSweepEditor final : public DrawnEditor {
+public:
+    explicit TractorSweepEditor(AutoFilterEffect& e)
+        : DrawnEditor(e, [] { return tractorsweep::colour(); }, "Tractor Sweep", locale::Id::tractorFilter, locale::Id::tractorBlend, locale::Id::tractorCutoff) {
+        addFaceKnob(autofilter::cutoff, locale::Id::tractorCutoff, {34.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::resonance, locale::Id::tractorReso, {158.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::rate, locale::Id::tractorRate, {34.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::depth, locale::Id::tractorDepth, {158.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(autofilter::mix, locale::Id::tractorMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(autofilter::output, locale::Id::tractorOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        addCycle(autofilter::mode, std::vector<locale::Id>{locale::Id::tractorLowPass, locale::Id::tractorHighPass, locale::Id::tractorBandPass, locale::Id::tractorNotch});
+        addCycle(autofilter::slope, std::vector<locale::Id>{locale::Id::tractorSlope12, locale::Id::tractorSlope24});
+        addCycle(autofilter::shape, std::vector<locale::Id>{locale::Id::tractorSine, locale::Id::tractorTriangle});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { tractorsweep::paint(g, juce::roundToInt(setting(autofilter::mode)), juce::roundToInt(setting(autofilter::slope)), setting(autofilter::cutoff), setting(autofilter::resonance), setting(autofilter::depth)); }
+    locale::Id readoutName() const override { return locale::Id::tractorCutoff; }
+    juce::String readoutValue() const override { return juce::String(setting(autofilter::cutoff) >= 1000.0 ? setting(autofilter::cutoff) / 1000.0 : setting(autofilter::cutoff), setting(autofilter::cutoff) >= 1000.0 ? 2 : 0) + (setting(autofilter::cutoff) >= 1000.0 ? " kHz" : " Hz"); }
+};
+
+// Tree Line for the Soft Clipper.
+class TreeLineEditor final : public DrawnEditor {
+public:
+    explicit TreeLineEditor(SoftClipEffect& e)
+        : DrawnEditor(e, [] { return treeline::colour(); }, "Tree Line", locale::Id::treePush, locale::Id::treeOut, locale::Id::treeCeiling) {
+        addFaceKnob(softclip::drive, locale::Id::treeDrive, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::ceiling, locale::Id::treeCeiling, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::mix, locale::Id::treeMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(softclip::output, locale::Id::treeOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { treeline::paint(g, setting(softclip::drive), setting(softclip::ceiling)); }
+    locale::Id readoutName() const override { return locale::Id::treeCeiling; }
+    juce::String readoutValue() const override { return juce::String(setting(softclip::ceiling), 1) + " dB"; }
+};
+
+// Three Moons for the Multiband Compressor.
+class ThreeMoonsEditor final : public DrawnEditor {
+public:
+    explicit ThreeMoonsEditor(MultibandEffect& e)
+        : DrawnEditor(e, [] { return threemoons::colour(); }, "Three Moons", locale::Id::moonsBands, locale::Id::moonsShape, locale::Id::moonsHeld) {
+        addFaceKnob(multiband::low, locale::Id::moonsLow, {34.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::mid, locale::Id::moonsMid, {158.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::high, locale::Id::moonsHigh, {34.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::ratio, locale::Id::moonsRatio, {158.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::attack, locale::Id::moonsAttack, {928.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::release, locale::Id::moonsRelease, {1052.0f, 142.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::output, locale::Id::moonsOutput, {928.0f, 306.0f, 114.0f, 152.0f});
+        addFaceKnob(multiband::mix, locale::Id::moonsMix, {1052.0f, 306.0f, 114.0f, 152.0f});
+        open();
+    }
+    float heldShown() const noexcept { return *std::max_element(held.begin(), held.end()); }
+private:
+    void paintArt(juce::Graphics& g) override { threemoons::paint(g, held); }
+    locale::Id readoutName() const override { return locale::Id::moonsHeld; }
+    juce::String readoutValue() const override { return (held[0] < 0.05f && held[1] < 0.05f && held[2] < 0.05f ? juce::String("0.0") : "-" + juce::String(std::max({held[0], held[1], held[2]}), 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const float value : held) key.push_back(juce::roundToInt(value * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<MultibandEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        bool moved = false;
+        for (std::size_t b = 0; b < held.size(); ++b) {
+            const float next = static_cast<float>(settle(held[b], now.fresh ? now.heldDb[b] : stale > patience ? 0.0 : held[b]));
+            moved = moved || next != held[b];
+            held[b] = next;
+        }
+        return moved;
+    }
+    std::array<float, 3> held{};
+    int stale{};
+};
+
+// Whisper Trap for the De-Esser.
+class WhisperTrapEditor final : public DrawnEditor {
+public:
+    explicit WhisperTrapEditor(DeEsserEffect& e)
+        : DrawnEditor(e, [] { return whispertrap::colour(); }, "Whisper Trap", locale::Id::whisperCatch, locale::Id::whisperTame, locale::Id::whisperHeld) {
+        addFaceKnob(deesser::frequency, locale::Id::whisperFrequency, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::threshold, locale::Id::whisperThreshold, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::reduction, locale::Id::whisperReduction, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(deesser::mix, locale::Id::whisperMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+    float heldShown() const noexcept { return *std::max_element(held.begin(), held.end()); }
+private:
+    void paintArt(juce::Graphics& g) override { whispertrap::paint(g, setting(deesser::frequency), held[0]); }
+    locale::Id readoutName() const override { return locale::Id::whisperHeld; }
+    juce::String readoutValue() const override { return (held[0] < 0.05f ? juce::String("0.0") : "-" + juce::String(held[0], 1)) + " dB"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const float value : held) key.push_back(juce::roundToInt(value * 10.0f));
+        return key;
+    }
+    bool advance() override {
+        const auto now = static_cast<DeEsserEffect&>(effect).takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, patience + 1);
+        bool moved = false;
+        for (std::size_t b = 0; b < held.size(); ++b) {
+            const float next = static_cast<float>(settle(held[b], now.fresh ? now.heldDb[b] : stale > patience ? 0.0 : held[b]));
+            moved = moved || next != held[b];
+            held[b] = next;
+        }
+        return moved;
+    }
+    std::array<float, 1> held{};
+    int stale{};
+};
+
+// Impact for the Transient Shaper.
+class ImpactEditor final : public DrawnEditor {
+public:
+    explicit ImpactEditor(TransientEffect& e)
+        : DrawnEditor(e, [] { return impact::colour(); }, "Impact", locale::Id::impactShape, locale::Id::impactOut, locale::Id::impactAttack) {
+        addFaceKnob(transient::attack, locale::Id::impactAttack, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::sustain, locale::Id::impactSustain, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::mix, locale::Id::impactMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(transient::output, locale::Id::impactOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { impact::paint(g, setting(transient::attack), setting(transient::sustain)); }
+    locale::Id readoutName() const override { return locale::Id::impactAttack; }
+    juce::String readoutValue() const override { return juce::String(setting(transient::attack), 1) + " dB"; }
+};
+
+// Doppler for the Frequency Shifter.
+class DopplerEditor final : public DrawnEditor {
+public:
+    explicit DopplerEditor(FrequencyShifterEffect& e)
+        : DrawnEditor(e, [] { return doppler::colour(); }, "Doppler", locale::Id::dopplerMove, locale::Id::dopplerBlend, locale::Id::dopplerShift) {
+        addFaceKnob(freqshift::shift, locale::Id::dopplerShift, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::fine, locale::Id::dopplerFine, {94.0f, 364.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::spread, locale::Id::dopplerSpread, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(freqshift::mix, locale::Id::dopplerMix, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { doppler::paint(g, setting(freqshift::shift) + setting(freqshift::fine)); }
+    locale::Id readoutName() const override { return locale::Id::dopplerShift; }
+    juce::String readoutValue() const override { return juce::String(setting(freqshift::shift) + setting(freqshift::fine), 1) + " Hz"; }
+};
+
+// Reactor Core for the Overdrive.
+class ReactorCoreEditor final : public DrawnEditor {
+public:
+    explicit ReactorCoreEditor(OverdriveEffect& e)
+        : DrawnEditor(e, [] { return reactorcore::colour(); }, "Reactor Core", locale::Id::reactorCore, locale::Id::reactorOut, locale::Id::reactorDrive) {
+        addFaceKnob(overdrive::drive, locale::Id::reactorDrive, {94.0f, 142.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::tone, locale::Id::reactorTone, {94.0f, 306.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::dynamics, locale::Id::reactorDynamics, {94.0f, 470.0f, 118.0f, 152.0f});
+        addFaceKnob(overdrive::mix, locale::Id::reactorMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(overdrive::output, locale::Id::reactorOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { reactorcore::paint(g, setting(overdrive::drive)); }
+    locale::Id readoutName() const override { return locale::Id::reactorDrive; }
+    juce::String readoutValue() const override { return juce::String(setting(overdrive::drive), 1) + " dB"; }
+};
+
+// Wide Array for the Stereo Imager.
+class WideArrayEditor final : public DrawnEditor {
+public:
+    explicit WideArrayEditor(StereoImagerEffect& e)
+        : DrawnEditor(e, [] { return widearray::colour(); }, "Wide Array", locale::Id::arrayWidth, locale::Id::arrayOut, locale::Id::arrayWidth) {
+        addFaceKnob(imager::width, locale::Id::arrayWidth, {94.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::mix, locale::Id::arrayMix, {988.0f, 160.0f, 118.0f, 168.0f});
+        addFaceKnob(imager::output, locale::Id::arrayOutput, {988.0f, 364.0f, 118.0f, 168.0f});
+        open();
+    }
+private:
+    void paintArt(juce::Graphics& g) override { widearray::paint(g, setting(imager::width)); }
+    locale::Id readoutName() const override { return locale::Id::arrayWidth; }
+    juce::String readoutValue() const override { return juce::String(juce::roundToInt(setting(imager::width) * 100.0)) + " %"; }
+};
+
+// Night Watch for the Ring Modulator: the carrier and your sound as two orbs, and the wave that leaves.
+class NightWatchRingEditor final : public StationEditor {
+public:
+    explicit NightWatchRingEditor(RingModEffect& e) : StationEditor(e, [] { return nightwatch::ring::pink(); }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        speak();
+        shownHz = e.carrierHz();
+        finishSetup();
+    }
+    const nightwatch::ring::Picture& screen() const noexcept { return shown; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { nightwatch::ring::paintStill(still, effect.getName()); });
+        nightwatch::ring::paintLive(g, board, shown, shownHz);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(3, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 988.0f, 132.0f, 118.0f, 138.0f, 22.0f);
+    }
+    void tick() override {
+        namespace skin = nightwatch::ring;
+        auto& source = static_cast<RingModEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        stale = now.fresh ? 0 : std::min(stale + 1, 8);
+        auto next = shown;
+        if (now.fresh) { next.wave = now.wave; next.push(now.peak); }
+        else if (stale > 3) { next.wave.fill(0.0f); next.push(0.0f); }   // no sound is running
+        const double hz = source.carrierHz();
+        if (!(next == shown)) { shown = next; redraw(skin::display); redraw(skin::beatScreen); }
+        if (hz != shownHz) { shownHz = hz; redraw(skin::display); redraw(skin::toneReadout); redraw(skin::footArea); }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 4> knobNames{{{ringmod::frequency, locale::Id::ringFrequency},
+                                                                                  {ringmod::fine, locale::Id::ringFine},
+                                                                                  {ringmod::width, locale::Id::ringWidth},
+                                                                                  {ringmod::mix, locale::Id::ringMix}}};
+    nightwatch::ring::Picture shown;
+    locale::Language spoken{};
+    double shownHz{};
+    int stale{};
+};
+
 // ---- Saturator ---------------------------------------------------------------------
 
 // The curve as heard: input level (-1..1) against output for the current drive and character.
@@ -803,6 +1815,77 @@ private:
     juce::ToggleButton truePeak;
     std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
     juce::Rectangle<int> noteArea;
+};
+
+// The Limiter's Field Station face (RoswellBenchSkin.h): the ceiling is a hangar door over the level going out.
+class RoswellLimiterEditor final : public StationEditor {
+public:
+    explicit RoswellLimiterEditor(LimiterEffect& e) : StationEditor(e, [] { return ui::colours::danger; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        truePeak.setTitle(locale::tr(locale::Id::limiterTruePeak));
+        addAndMakeVisible(truePeak);
+        truePeakAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, limiter::truePeak, truePeak);
+        follow(truePeak, limiter::truePeak);
+        speak();
+        shownCeiling = e.settings().ceilingDb;
+        finishSetup();
+    }
+    juce::ToggleButton& truePeakButton() { return truePeak; }
+    const roswellbench::History& bars() const noexcept { return history; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::paintStill(still, effect.getName()); });
+        roswellbench::paintLive(g, board, history, shownCeiling, shownTruePeak);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        const auto& t = roswellbench::truePeakArea;
+        truePeak.setBounds(board.place(t.getX(), t.getY(), t.getWidth(), t.getHeight()));
+    }
+    void tick() override {
+        auto& source = static_cast<LimiterEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        if (const auto now = source.takeActivity(); now.fresh) {
+            peak = std::max(peak, now.output);
+            held = std::max(held, now.heldDb);
+        }
+        const auto settings = source.settings();
+        if (settings.ceilingDb != shownCeiling) {
+            shownCeiling = settings.ceilingDb;
+            redraw(roswellbench::display); redraw(roswellbench::footArea);
+        }
+        if (settings.truePeak != shownTruePeak) { shownTruePeak = settings.truePeak; redraw(roswellbench::noteArea); }
+        if (++ticks >= roswellbench::ticksPerColumn) {
+            const auto before = history;
+            history.push(peak, held);
+            ticks = 0; peak = 0.0f; held = 0.0f;
+            if (!(before == history))
+                for (const auto& part : {roswellbench::display, roswellbench::heldGraph, roswellbench::heldReadout}) redraw(part);
+        }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        truePeak.setButtonText(locale::tr(locale::Id::limiterTruePeak));
+        truePeak.setTooltip(locale::tr(locale::Id::limiterTruePeakHint));
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{limiter::ceiling, locale::Id::limiterCeiling},
+                                                                                  {limiter::gain, locale::Id::limiterGain},
+                                                                                  {limiter::release, locale::Id::limiterRelease}}};
+    juce::ToggleButton truePeak;
+    std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
+    roswellbench::History history;
+    locale::Language spoken{};
+    double shownCeiling{};
+    bool shownTruePeak{};
+    float peak{}, held{};
+    int ticks{};
 };
 
 // ---- Time-based -----------------------------------------------------------------------
@@ -1315,6 +2398,63 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 3, area.getWidth() / 3); }
 };
 
+// The Chorus's Field Station face (SaucerBayChorusSkin.h): the standard window's three knobs round a sky in which
+// each voice is a craft in orbit.
+class SaucerBayChorusEditor final : public StationEditor {
+public:
+    explicit SaucerBayChorusEditor(ChorusEffect& e) : StationEditor(e, bayorbit::lamp) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        followSettings();
+        finishSetup();
+    }
+    double sweep() const noexcept { return flown; }   // how far through a trip the craft are drawn, 0 to 1
+    juce::Point<float> craftPlace(int voice) const { return bayorbit::craftPlace(shown, flown, voice); }   // on the board
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { bayorbit::paintStill(still, effect.getName()); });
+        bayorbit::paintLive(g, board, figures, shown, flown);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        for (std::size_t k = 0; k < knobs.size(); ++k) {
+            const auto r = bayorbit::knobArea(k);
+            placeKnob(k, r.getX(), r.getY(), r.getWidth(), r.getHeight(), 22.0f);
+        }
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        followSettings();
+        if (const double now = static_cast<ChorusEffect&>(effect).sweepPosition(); now != flown) {   // it only moves while sound runs
+            flown = now;
+            redraw(bayorbit::display);
+            redraw(bayorbit::pair);
+        }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        figures = bayorbit::figuresFor(shown);
+        repaint();
+    }
+    void followSettings() {
+        namespace skin = bayorbit;
+        const auto settings = skin::tidy(static_cast<ChorusEffect&>(effect).settings());
+        if (drawn && skin::same(settings, shown)) return;
+        shown = settings;
+        drawn = true;
+        figures = skin::figuresFor(settings);
+        for (const auto& part : {skin::display, skin::readout, skin::reading, skin::pair, skin::fleetPlate, skin::footArea}) redraw(part);
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{chorus::rate, locale::Id::orbitRate}, {chorus::depth, locale::Id::orbitDepth}, {chorus::mix, locale::Id::bayMix}}};
+    bayorbit::Settings shown;
+    bayorbit::Figures figures;
+    double flown{};
+    locale::Language spoken{locale::language()};
+    bool drawn{};
+};
+
 class PhaserEditor final : public EffectEditor {
 public:
     explicit PhaserEditor(PhaserEffect& e) : EffectEditor(e, ui::colours::solo, 520, 220) {
@@ -1483,6 +2623,79 @@ public:
 private:
     juce::ToggleButton mono, invertLeft, invertRight;
     std::unique_ptr<Attachments::ButtonAttachment> monoAttachment, leftAttachment, rightAttachment;
+};
+
+// The Utility's Field Station face (RoswellBenchSkin.h): a patch bay cabled to a parked craft.
+class RoswellUtilityEditor final : public StationEditor {
+public:
+    explicit RoswellUtilityEditor(UtilityEffect& e) : StationEditor(e, [] { return ui::colours::warning; }) {
+        for (const auto& [id, name] : knobNames) addStationKnob(id, locale::tr(name));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setLookAndFeel(&switchLook);
+            switches[i].setClickingTogglesState(true);
+            addAndMakeVisible(switches[i]);
+            attachments[i] = std::make_unique<Attachments::ButtonAttachment>(e.parameters, switchNames[i].first, switches[i]);
+            follow(switches[i], switchNames[i].first);
+        }
+        speak();
+        shownMono = e.settings().mono;
+        finishSetup();
+    }
+    ~RoswellUtilityEditor() override { for (auto& b : switches) b.setLookAndFeel(nullptr); }
+    juce::ToggleButton& switchButton(std::size_t i) { return switches[i]; }
+    const std::array<float, 2>& meters() const noexcept { return meter; }
+    void paint(juce::Graphics& g) override {
+        picture.draw(g, getLocalBounds(), board, [this](juce::Graphics& still) { roswellbench::utility_bench::paintStill(still, effect.getName()); });
+        roswellbench::utility_bench::paintLive(g, board, meter, shownMono);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        placeKnob(0, 35.0f, 160.0f, 118.0f, 168.0f, 22.0f); placeKnob(1, 153.0f, 160.0f, 118.0f, 168.0f, 22.0f);
+        placeKnob(2, 94.0f, 364.0f, 118.0f, 168.0f, 22.0f);
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            const auto area = roswellbench::utility_bench::switchArea(i);
+            switches[i].setBounds(board.place(area.getX(), area.getY(), area.getWidth(), area.getHeight()));
+        }
+    }
+    void tick() override {
+        namespace skin = roswellbench::utility_bench;
+        auto& source = static_cast<UtilityEffect&>(effect);
+        if (locale::language() != spoken) speak();
+        const auto now = source.takeActivity();
+        const std::array<float, 2> heard{now.fresh ? now.left : 0.0f, now.fresh ? now.right : 0.0f};
+        auto next = meter;
+        for (std::size_t side = 0; side < 2; ++side) {
+            next[side] = std::max(heard[side], meter[side] * 0.86f);   // falls back at its own pace
+            if (next[side] < 0.001f) next[side] = 0.0f;
+        }
+        if (next != meter) { meter = next; redraw(skin::meterScreen); redraw(skin::levelReadout); }
+        if (const bool mono = source.settings().mono; mono != shownMono) { shownMono = mono; redraw(skin::footArea); }
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) knobs[k]->slider.setName(locale::tr(knobNames[k].second));
+        for (std::size_t i = 0; i < switches.size(); ++i) {
+            switches[i].setButtonText(locale::tr(switchNames[i].second));
+            switches[i].setTitle(locale::tr(switchNames[i].second));
+        }
+        picture.redrawNext();
+        repaint();
+    }
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> knobNames{{{utility::gain, locale::Id::utilityGain},
+                                                                                  {utility::balance, locale::Id::utilityBalance},
+                                                                                  {utility::width, locale::Id::utilityWidth}}};
+    static constexpr std::array<std::pair<const char*, locale::Id>, 3> switchNames{{{utility::invertLeft, locale::Id::utilityFlipLeft},
+                                                                                    {utility::invertRight, locale::Id::utilityFlipRight},
+                                                                                    {utility::mono, locale::Id::utilityMono}}};
+    roswellbench::utility_bench::SwitchLook switchLook;
+    std::array<juce::ToggleButton, 3> switches;
+    std::array<std::unique_ptr<Attachments::ButtonAttachment>, 3> attachments;
+    std::array<float, 2> meter{};
+    locale::Language spoken{};
+    bool shownMono{};
 };
 
 class AutoPanEditor final : public EffectEditor {
@@ -2124,6 +3337,117 @@ private:
     juce::String shown, midi;
 };
 
+// Umbilical for the External Audio Effect.
+class UmbilicalEditor final : public DrawnEditor {
+public:
+    explicit UmbilicalEditor(ExternalEffect& e)
+        : DrawnEditor(e, [] { return umbilical::teal(); }, "Umbilical", locale::Id::umbilLevels, locale::Id::umbilBlend, locale::Id::umbilLatency), device(e) {
+        addFaceKnob(external::sendGain, locale::Id::umbilSendGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::returnGain, locale::Id::umbilReturnGain, {78.0f, 364.0f, 150.0f, 168.0f});
+        addFaceKnob(external::mix, locale::Id::umbilMix, {972.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::umbilOffset, {972.0f, 364.0f, 150.0f, 168.0f});
+        addAction(locale::Id::umbilPing, [this] { device.startPing(); });
+        addAndMakeVisible(sends); addAndMakeVisible(returns);
+        sends.onChange = [this] { device.setSendPort(externalmenu::port(sends.getSelectedId())); tick(); };
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& sendMenu() noexcept { return sends; }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    void resized() override {
+        DrawnEditor::resized();
+        sends.setBounds(board.place(330.0f, 576.0f, 196.0f, 34.0f));
+        returns.setBounds(board.place(538.0f, 576.0f, 196.0f, 34.0f));
+        pingButton().setBounds(board.place(750.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(sends, sendKey, device.sendPort(), 2, device.availableOutputs());
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        sends.setTitle(locale::tr(locale::Id::umbilSend));
+        returns.setTitle(locale::tr(locale::Id::umbilReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.sendPort().first >= 0 && device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+    }
+    static juce::String named(locale::Id id, ExternalLink::Port p) {
+        return locale::tr(id) + (p.first < 0 ? juce::String() : " " + externalmenu::label(p));
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto to = device.sendPort(), from = device.returnPort();
+        umbilical::paintLoop(g, named(locale::Id::umbilSend, to), named(locale::Id::umbilReturn, from), to.first >= 0, from.first >= 0, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::umbilLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(externalmenu::id(device.sendPort())),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalEffect& device;
+    juce::ComboBox sends, returns;
+    std::pair<int, int> sendKey{-1, -1}, returnKey{-1, -1};
+    juce::String shown;
+};
+
+// Remote Craft for the External Instrument.
+class RemoteCraftEditor final : public DrawnEditor {
+public:
+    explicit RemoteCraftEditor(ExternalInstrument& e)
+        : DrawnEditor(e, [] { return umbilical::violet(); }, "Remote Craft", locale::Id::remoteBack, locale::Id::remoteTiming, locale::Id::remoteLatency), device(e) {
+        addFaceKnob(external::returnGain, locale::Id::remoteReturnGain, {78.0f, 160.0f, 150.0f, 168.0f});
+        addFaceKnob(external::offset, locale::Id::remoteOffset, {972.0f, 160.0f, 150.0f, 168.0f});
+        addAction(locale::Id::remotePing, [this] { device.startPing(); });
+        addAndMakeVisible(returns);
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        refresh();
+        open();
+    }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::ToggleButton& pingButton() noexcept { return switchButton(0); }
+    const juce::String& statusLine() const noexcept { return shown; }
+    const juce::String& midiLine() const noexcept { return midi; }
+    void resized() override {
+        DrawnEditor::resized();
+        returns.setBounds(board.place(420.0f, 576.0f, 220.0f, 34.0f));
+        pingButton().setBounds(board.place(660.0f, 574.0f, 120.0f, 38.0f));
+    }
+    void tick() override { refresh(); DrawnEditor::tick(); }
+private:
+    void refresh() {
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        returns.setTitle(locale::tr(locale::Id::remoteReturn));
+        const auto state = device.pingState();
+        pingButton().setEnabled(device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        shown = device.status();
+        midi = device.midiOutLine();
+    }
+    void paintArt(juce::Graphics& g) override {
+        const auto from = device.returnPort();
+        const auto back = locale::tr(locale::Id::remoteAudioBack) + (from.first < 0 ? juce::String() : " " + externalmenu::label(from));
+        umbilical::paintRemote(g, locale::tr(locale::Id::remoteMidiOut), back, from.first >= 0, midi, shown);
+    }
+    locale::Id readoutName() const override { return locale::Id::remoteLatency; }
+    juce::String readoutValue() const override { return juce::String(device.getLatencySamples()) + " smp"; }
+    std::vector<double> settingsKey() const override {
+        auto key = DrawnEditor::settingsKey();
+        for (const double v : {static_cast<double>(shown.hashCode64()), static_cast<double>(midi.hashCode64()),
+                               static_cast<double>(externalmenu::id(device.returnPort())), static_cast<double>(device.getLatencySamples())})
+            key.push_back(v);
+        return key;
+    }
+    ExternalInstrument& device;
+    juce::ComboBox returns;
+    std::pair<int, int> returnKey{-1, -1};
+    juce::String shown, midi;
+};
+
 // ---- Looper ----------------------------------------------------------------------
 
 class LooperEditor final : public EffectEditor {
@@ -2213,6 +3537,12 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> snapAttachment;
 };
 
+} // namespace alien::stock
+
+#include "devices/DeviceEditor.h"
+
+namespace alien::stock {
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) {
@@ -2227,57 +3557,139 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new HollowMoonEditor(static_cast<ReverbEffect&>(effect));
         return new ReverbEditor(static_cast<ReverbEffect&>(effect));
     }
-    if (id == catalog[3].id) return new DelayEditor(static_cast<DelayEffect&>(effect));
-    if (id == catalog[4].id) return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    if (id == catalog[3].id) {
+        if (ui::stationFaces) return new SignalReturnEditor(static_cast<DelayEffect&>(effect));
+        return new DelayEditor(static_cast<DelayEffect&>(effect));
+    }
+    if (id == catalog[4].id) {
+        if (ui::stationFaces) return new RoswellLimiterEditor(static_cast<LimiterEffect&>(effect));
+        return new LimiterEditor(static_cast<LimiterEffect&>(effect));
+    }
     if (id == catalog[5].id) {
         if (ui::stationFaces) return new SaucerBayEditor(static_cast<FilterEffect&>(effect));
         return new FilterEditor(static_cast<FilterEffect&>(effect));
     }
-    if (id == catalog[6].id) return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
-    if (id == catalog[7].id) return new GateEditor(static_cast<GateEffect&>(effect));
-    if (id == catalog[8].id) return new ChorusEditor(static_cast<ChorusEffect&>(effect));
-    if (id == catalog[9].id) return new PhaserEditor(static_cast<PhaserEffect&>(effect));
-    if (id == catalog[10].id) return new TransientEditor(static_cast<TransientEffect&>(effect));
+    if (id == catalog[6].id) {
+        if (ui::stationFaces) return new TimberlineEditor(static_cast<SaturatorEffect&>(effect));
+        return new SaturatorEditor(static_cast<SaturatorEffect&>(effect));
+    }
+    if (id == catalog[7].id) {
+        if (ui::stationFaces) return new NightWatchGateEditor(static_cast<GateEffect&>(effect));
+        return new GateEditor(static_cast<GateEffect&>(effect));
+    }
+    if (id == catalog[8].id) {
+        if (ui::stationFaces) return new SaucerBayChorusEditor(static_cast<ChorusEffect&>(effect));
+        return new ChorusEditor(static_cast<ChorusEffect&>(effect));
+    }
+    if (id == catalog[9].id) {
+        if (ui::stationFaces) return new PhaseRingsEditor(static_cast<PhaserEffect&>(effect));
+        return new PhaserEditor(static_cast<PhaserEffect&>(effect));
+    }
+    if (id == catalog[10].id) {
+        if (ui::stationFaces) return new ImpactEditor(static_cast<TransientEffect&>(effect));
+        return new TransientEditor(static_cast<TransientEffect&>(effect));
+    }
     if (id == catalog[11].id) {
         if (ui::stationFaces) return new BlurryEvidenceEditor(static_cast<BitCrusherEffect&>(effect));
         return new BitCrusherEditor(static_cast<BitCrusherEffect&>(effect));
     }
-    if (id == catalog[12].id) return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
-    if (id == catalog[13].id) return new FlangerEditor(static_cast<FlangerEffect&>(effect));
-    if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
-    if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
-    if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
-    if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
-    if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
-    if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    if (id == catalog[12].id) {
+        if (ui::stationFaces) return new WideArrayEditor(static_cast<StereoImagerEffect&>(effect));
+        return new StereoImagerEditor(static_cast<StereoImagerEffect&>(effect));
+    }
+    if (id == catalog[13].id) {
+        if (ui::stationFaces) return new JetWakeEditor(static_cast<FlangerEffect&>(effect));
+        return new FlangerEditor(static_cast<FlangerEffect&>(effect));
+    }
+    if (id == catalog[14].id) {
+        if (ui::stationFaces) return new WhisperTrapEditor(static_cast<DeEsserEffect&>(effect));
+        return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
+    }
+    if (id == catalog[15].id) {
+        if (ui::stationFaces) return new ThreeMoonsEditor(static_cast<MultibandEffect&>(effect));
+        return new MultibandEditor(static_cast<MultibandEffect&>(effect));
+    }
+    if (id == catalog[16].id) {
+        if (ui::stationFaces) return new ChamberEditor(static_cast<ConvolutionEffect&>(effect));
+        return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
+    }
+    if (id == catalog[17].id) {
+        if (ui::stationFaces) return new LandingLockEditor(static_cast<PitchCorrectEffect&>(effect));
+        return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
+    }
+    if (id == catalog[18].id) {
+        if (ui::stationFaces) return new UmbilicalEditor(static_cast<ExternalEffect&>(effect));
+        return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    }
+    if (id == catalog[19].id) {
+        if (ui::stationFaces) return new RoswellUtilityEditor(static_cast<UtilityEffect&>(effect));
+        return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    }
     if (id == catalog[20].id) {
         if (ui::stationFaces) return new ErraticFlightEditor(static_cast<AutoPanEffect&>(effect));
         return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
     }
-    if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
-    if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
-    if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    if (id == catalog[21].id) {
+        if (ui::stationFaces) return new ReactorCoreEditor(static_cast<OverdriveEffect&>(effect));
+        return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
+    }
+    if (id == catalog[22].id) {
+        if (ui::stationFaces) return new NightWatchRingEditor(static_cast<RingModEffect&>(effect));
+        return new RingModEditor(static_cast<RingModEffect&>(effect));
+    }
+    if (id == catalog[23].id) {
+        if (ui::stationFaces) return new TreeLineEditor(static_cast<SoftClipEffect&>(effect));
+        return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    }
     if (id == catalog[24].id) {
         if (ui::stationFaces) return new GoldenRecordEditor(static_cast<VinylEffect&>(effect));
         return new VinylEditor(static_cast<VinylEffect&>(effect));
     }
-    if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
-    if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
-    if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
-    if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
-    if (id == catalog[29].id) return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
+    if (id == catalog[25].id) {
+        if (ui::stationFaces) return new TractorSweepEditor(static_cast<AutoFilterEffect&>(effect));
+        return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
+    }
+    if (id == catalog[26].id) {
+        if (ui::stationFaces) return new MothershipPaEditor(static_cast<CabinetAmpEffect&>(effect));
+        return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
+    }
+    if (id == catalog[27].id) {
+        if (ui::stationFaces) return new CryptidCamEditor(static_cast<BeatRepeatEffect&>(effect));
+        return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
+    }
+    if (id == catalog[28].id) {
+        if (ui::stationFaces) return new MeteorShowerEditor(static_cast<GrainDelayEffect&>(effect));
+        return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
+    }
+    if (id == catalog[29].id) {
+        if (ui::stationFaces) return new CraterForgeEditor(static_cast<DrumBusEffect&>(effect));
+        return new DrumBusEditor(static_cast<DrumBusEffect&>(effect));
+    }
     if (id == catalog[30].id) {
         if (ui::stationFaces) return new MissingTimeEditor(static_cast<EchoEffect&>(effect));
         return new EchoEditor(static_cast<EchoEffect&>(effect));
     }
-    if (id == catalog[31].id) return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
-    if (id == catalog[32].id) return new LooperEditor(static_cast<LooperEffect&>(effect));
+    if (id == catalog[31].id) {
+        if (ui::stationFaces) return new DopplerEditor(static_cast<FrequencyShifterEffect&>(effect));
+        return new FrequencyShifterEditor(static_cast<FrequencyShifterEffect&>(effect));
+    }
+    if (id == catalog[32].id) {
+        if (ui::stationFaces) return new OrbitDeckEditor(static_cast<LooperEffect&>(effect));
+        return new LooperEditor(static_cast<LooperEffect&>(effect));
+    }
     if (id == catalog[33].id) {
         if (ui::stationFaces) return new FirstContactEditor(static_cast<VocoderEffect&>(effect));
         return new VocoderEditor(static_cast<VocoderEffect&>(effect));
     }
-    if (id == catalog[34].id) return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
-    if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    if (id == catalog[34].id) {
+        if (ui::stationFaces) return new RadioSweepEditor(static_cast<DenoiseEffect&>(effect));
+        return new DenoiseEditor(static_cast<DenoiseEffect&>(effect));
+    }
+    if (id == instrumentCatalog[0].id) {
+        if (ui::stationFaces) return new RemoteCraftEditor(static_cast<ExternalInstrument&>(effect));
+        return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
+    }
+    if (effect.deviceText() != nullptr) return new DeviceEditor(effect);
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.

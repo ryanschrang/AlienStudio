@@ -1,4 +1,5 @@
 #pragma once
+#include "StreamedCopy.h"
 #include "ChordDetectAudio.h"
 // Audio to MIDI, melody (CONV-01 part 1): a monophonic recording's pitch becomes MIDI notes; the command writes them
 // as a MIDI clip in the next empty cell of the track, as one Undo step.
@@ -122,6 +123,25 @@ static void audioToMidiChecks() {
         require(found.size() == 2 && found[0].root == 0 && found[0].quality == alien::ChordType::major && found[0].start == 0 && found[0].end == 2 * alien::timeline::ticksPerBar
                 && found[1].root == 9 && found[1].quality == alien::ChordType::minor && found[1].end == 4 * alien::timeline::ticksPerBar,
                 "C major for two bars, then A minor");
+        // From disk: the same notes, for a region that starts late in the clip and for one that goes round it.
+        const auto same = [&](const alien::timeline::Region& r, bool good = true) {
+            const auto disk = alien::chord_detect::audioRegionNotes(r, *alien::test::streamedCopy(chords, good), song);
+            const auto memory = alien::chord_detect::audioRegionNotes(r, *chords, song);
+            if (!disk || !memory || disk->size() != memory->size()) return false;
+            for (std::size_t i = 0; i < disk->size(); ++i)
+                if ((*disk)[i].start != (*memory)[i].start || (*disk)[i].pitch != (*memory)[i].pitch || (*disk)[i].velocity != (*memory)[i].velocity) return false;
+            return true;
+        };
+        auto late = region; late.length = 2 * alien::timeline::ticksPerBar; late.audioOffset = 3.3;
+        auto round = region; round.length = 8 * alien::timeline::ticksPerBar; round.loopSource = true;
+        require(same(region) && same(late) && same(round), "a streamed clip gives the notes the decoded one gives");
+        require(!same(region, false), "a file that cannot be read gives nothing");
+        {
+            alien::timeline::Timeline longSong;
+            require(longSong.setLengthBars(400), "a long song");
+            auto whole = round; whole.length = 400 * alien::timeline::ticksPerBar;   // 800 s at 120 BPM
+            require(!alien::chord_detect::audioRegionNotes(whole, *alien::test::streamedCopy(chords), longSong), "more than ten minutes of a streamed clip is refused");
+        }
         auto reversed = region; reversed.reversed = true;
         require(!alien::chord_detect::audioRegionNotes(reversed, *chords, song), "a reversed region is not read");
         require(!alien::chord_detect::audioRegionNotes(region, *melodyClip(48000.0, {{0.0, 0.0, 8.0}}), song), "silence names nothing");
@@ -186,6 +206,9 @@ static void audioToMidiChecks() {
                 "a four-bar clip of six notes in the next empty cell, as one Undo step");
         require(first == std::vector<int>{48, 52, 55} && second == std::vector<int>{57, 60, 64}, "C major for two bars, then A minor, from the octave of C3");
         require(c.undo() && !d.cellClip(1, 1), "one Undo removes it");
+        require(cmd::installDecodedAudio(c, chordPath.getSiblingFile("chords-to-midi-streamed.wav"), 1, 0, alien::test::streamedCopy(progression)).ok, "the progression, streamed");
+        const auto streamed = cmd::chordsToMidi(c, 1, 0);
+        require(streamed.result.ok && streamed.notes == 6 && c.undo(), "a streamed clip gives the same six notes");
     }
     std::cout << "PASS: audio to MIDI (melody)" << std::endl;
 }

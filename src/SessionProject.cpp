@@ -87,7 +87,7 @@ bool SessionProjectData::validTrackRegistry() const {
 bool SessionProjectData::valid() const noexcept {
     if (!trackRegistry.entries().empty() && !validTrackRegistry()) return false;
     if (!trackFolders.valid()) return false;
-    {   // PARITY-32 (format 134): at least two playlists per track, exactly one active, parked columns one clip per scene and MIDI only
+    {   // PARITY-32 (format 134): at least two playlists per track, exactly one active, parked columns one clip per scene, MIDI or audio (audio: format 163)
         std::map<int, std::pair<int, int>> perTrack;   // total, active
         for (const auto& playlist : sessionPlaylists) {
             if (playlist.track < 0 || playlist.track >= trackCount() || playlist.name.isEmpty() || playlist.name.length() > static_cast<int>(maxSessionPlaylistNameChars)) return false;
@@ -96,7 +96,7 @@ bool SessionProjectData::valid() const noexcept {
             if (playlist.active) { if (!playlist.column.empty()) return false; continue; }
             if (static_cast<int>(playlist.column.size()) != sceneCount()) return false;
             for (const auto& clip : playlist.column)
-                if (clip.rackClip != 0 || clip.audioFilePath.isNotEmpty() || clip.audioLoop || clip.audioPitch.active()) return false;
+                if (clip.rackClip != 0 || !clip.audioPitch.valid() || (clip.audioFilePath.isEmpty() && (clip.audioLoop || clip.audioPitch.active()))) return false;
         }
         for (const auto& [track, counts] : perTrack)
             if (counts.first < 2 || counts.first > static_cast<int>(maxSessionPlaylistsPerTrack) || counts.second != 1) return false;
@@ -561,6 +561,48 @@ juce::var trackReferencesToVar(const SessionProjectData& p) {
 }
 
 // MIDI-05: a track's saved groove. Out of line so the large parser keeps a small stack frame.
+// REQ-43: only non-default shape values are written. Also the chords a following track was written against (REQ-41).
+static juce::var songChordsToVar(const std::vector<timeline::SongChord>& list) {
+    juce::Array<juce::var> chords;
+    for (const auto& c : list) {
+        auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
+        o->setProperty("start", static_cast<int>(c.start)); o->setProperty("end", static_cast<int>(c.end));
+        o->setProperty("root", c.root); o->setProperty("quality", static_cast<int>(c.quality));
+        if (c.shape.inversion != 0) o->setProperty("inversion", c.shape.inversion);
+        if (c.shape.voicing != ChordVoicing::close) o->setProperty("voicing", static_cast<int>(c.shape.voicing));
+        if (c.shape.bass >= 0) o->setProperty("bass", c.shape.bass);
+        chords.add(value);
+    }
+    return chords;
+}
+
+static bool readSongChords(const juce::var& value, std::vector<timeline::SongChord>& out, juce::String& error) {
+    const auto* chords = value.getArray();
+    if (!chords || chords->size() > static_cast<int>(timeline::maxChords)) { error = "Invalid Song chord track."; return false; }
+    for (const auto& item : *chords) {
+        const auto* c = item.getDynamicObject();
+        if (!c || !c->getProperty("start").isInt() || !c->getProperty("end").isInt()
+            || !c->getProperty("root").isInt() || !c->getProperty("quality").isInt()) {
+            error = "Invalid Song chord fields."; return false;
+        }
+        ChordShape shape;
+        bool badField = false;   // our own flag: the caller's `error` may still hold an earlier refusal
+        const auto optional = [&](const char* name, int fallback) {
+            const auto field = c->getProperty(name);
+            if (field.isVoid()) return fallback;
+            if (!field.isInt()) { badField = true; return fallback; }
+            return static_cast<int>(field);
+        };
+        shape.inversion = optional("inversion", 0);
+        shape.voicing = static_cast<ChordVoicing>(optional("voicing", 0));
+        shape.bass = optional("bass", -1);
+        if (badField) { error = "Invalid Song chord fields."; return false; }
+        out.push_back({timeline::newId(), static_cast<int>(c->getProperty("start")), static_cast<int>(c->getProperty("end")),
+            static_cast<int>(c->getProperty("root")), static_cast<ChordType>(static_cast<int>(c->getProperty("quality"))), shape});
+    }
+    return true;
+}
+
 static bool readTrackGroove(const juce::var& value, TrackSettings& track) {
     ClipGroove groove;
     if (!clipGrooveFromVar(value, groove)) return false;
@@ -786,6 +828,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("preset", track.preset);
         if (track.usesCustomPatch) object->setProperty("userPatch", user_synth::toVar(track.preset, track.customPatch));   // format 125
         if (track.groove) object->setProperty("groove", clipGrooveToVar(*track.groove));   // MIDI-05 (format 131)
+        if (track.follow) object->setProperty("followChords", songChordsToVar(*track.follow));   // REQ-41 (format 165)
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
@@ -982,6 +1025,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 else if (r.warpMode == timeline::WarpMode::stretch) object->setProperty("warpMode", "stretch");   // format 128
                 else if (r.warpMode == timeline::WarpMode::beats) object->setProperty("warpMode", "beats");   // format 151
                 else if (r.warpMode == timeline::WarpMode::texture) object->setProperty("warpMode", "texture");
+                else if (r.warpMode == timeline::WarpMode::complex) object->setProperty("warpMode", "complex");   // format 166
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -1136,13 +1180,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             sections.add(value);
         }
         timelineObject->setProperty("sections", sections);
-        juce::Array<juce::var> chords;
-        for (const auto& c : project.timeline.chords) {
-            auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
-            o->setProperty("start", static_cast<int>(c.start)); o->setProperty("end", static_cast<int>(c.end));
-            o->setProperty("root", c.root); o->setProperty("quality", static_cast<int>(c.quality)); chords.add(value);
-        }
-        timelineObject->setProperty("chords", chords);
+        timelineObject->setProperty("chords", songChordsToVar(project.timeline.chords));
 
         juce::Array<juce::var> tempoChanges;
         for (const auto& c : project.timeline.tempoChanges) {
@@ -1414,12 +1452,12 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture") || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture" && mode.toString() != "complex") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
             region.warpMode = mode.toString() == "stretch" ? timeline::WarpMode::stretch : mode.toString() == "beats" ? timeline::WarpMode::beats
-                : mode.toString() == "texture" ? timeline::WarpMode::texture : timeline::WarpMode::repitch;
+                : mode.toString() == "texture" ? timeline::WarpMode::texture : mode.toString() == "complex" ? timeline::WarpMode::complex : timeline::WarpMode::repitch;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
@@ -1548,16 +1586,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
     }
     if (requireChords) {
         const auto chordValue = object->getProperty("chords"); const auto* chords = chordValue.getArray();
-        if (!chords || chords->size() > static_cast<int>(timeline::maxChords)) { error = "Invalid Song chord track."; return false; }
-        for (const auto& item : *chords) {
-            const auto* c = item.getDynamicObject();
-            if (!c || !c->getProperty("start").isInt() || !c->getProperty("end").isInt()
-                || !c->getProperty("root").isInt() || !c->getProperty("quality").isInt()) {
-                error = "Invalid Song chord fields."; return false;
-            }
-            parsed.chords.push_back({timeline::newId(), static_cast<int>(c->getProperty("start")), static_cast<int>(c->getProperty("end")),
-                static_cast<int>(c->getProperty("root")), static_cast<ChordType>(static_cast<int>(c->getProperty("quality")))});
-        }
+        if (!readSongChords(chordValue, parsed.chords, error)) return false;
     }
     // Absent before version 20: 4/4 throughout. Validated with the rest of the timeline.
     const auto meterValue = object->getProperty("meterChanges");
@@ -2119,6 +2148,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (object->hasProperty("groove")) {   // MIDI-05: a groove every MIDI clip on the track plays
                 if (formatVersion < 131) { error = "A track groove requires format 131."; return false; }
                 if (!readTrackGroove(object->getProperty("groove"), track)) { error = "A project track has an invalid groove."; return false; }
+            }
+            if (object->hasProperty("followChords")) {   // REQ-41: the track follows the chord track from these chords
+                if (formatVersion < 165) { error = "A track that follows the chord track requires format 165."; return false; }
+                std::vector<timeline::SongChord> written;
+                if (!readSongChords(object->getProperty("followChords"), written, error)) return false;
+                track.follow = std::make_shared<const std::vector<timeline::SongChord>>(std::move(written));
             }
             if (object->hasProperty("userPatch")) {   // PARITY-15: a saved user patch on the track's synth
                 if (formatVersion < 125) { error = "A track's user synth patch requires format 125."; return false; }
@@ -2888,6 +2923,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 for (const auto& cell : *column) {
                     SessionProjectClip clip;
                     if (!parseProjectClip(cell.getDynamicObject(), clip, error)) return false;
+                    if (formatVersion < 163 && clip.audioFilePath.isNotEmpty()) { error = "Audio clips in Session playlists require format 163."; return false; }
                     playlist.column.push_back(std::move(clip));
                 }
             }

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../CommandEngine.h"
+#include "../DeviceAuditionBuild.h"
 #include "../PlugStudioView.h"
 #include "../PluginPanel.h"
 #include "../ProjectController.h"
@@ -32,6 +33,8 @@ public:
         std::function<void(bool all)> applyMacros;                     // send the project's macro values to the running plug-ins
         std::function<void()> refreshPlugins;                          // the Plugins page and the FX dock rebuild
         juce::Component* dialogParent{};                               // Plug Studio opens centred on it
+        DeviceAudition* audition{};                                    // the engine's end of Plug Studio's Audition
+        std::function<double()> deviceRate;                            // the rate the engine runs at
     };
 
     RackPresetCoordinator(ProjectController& projectController, PluginPanel& panel) : controller(projectController), pluginPanel(panel) {}
@@ -81,6 +84,10 @@ public:
             if (safe == nullptr) return {};
             return safe->insertUserDevice(device);
         });
+        view->setAudition({[safe](const alien::user_device::Device& device, bool starting) {
+                               return safe != nullptr ? safe->auditionDevice(device, starting) : juce::String("The project is closing.");
+                           },
+                           [safe] { if (safe != nullptr) safe->stopAudition(); }});
         if (start) view->startFrom(std::move(*start));
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(view);
@@ -91,6 +98,35 @@ public:
         options.resizable = true;
         options.escapeKeyTriggersCloseButton = false;
         plugStudioWindow = alien::ui::launchThemedDialog(options);
+    }
+    // REQ-21: plays the shown track through the device being built, without touching the project. Asked again after every
+    // edit and a few times a second. Answers why it cannot play.
+    juce::String auditionDevice(const user_device::Device& device, bool starting) {
+        if (host.audition == nullptr || !host.deviceRate) return "Audition is not available.";
+        if (projectBusy()) return "Wait for the save, import or export to finish.";
+        const auto& d = controller.document();
+        if (starting) {
+            const auto [stage, rack] = host.pluginRackAddress();
+            if (stage != RackStage::track || rack < 0 || rack >= d.trackCount()) return "Show a track in the Plugins workspace to audition on it.";
+            auditionTrack = d.trackId(TrackRole::session, rack);
+            auditionChain.reset();
+        }
+        const int slot = d.trackSlot(auditionTrack, TrackRole::session);
+        if (slot < 0) return "The track you were auditioning on is gone.";
+        const double rate = host.deviceRate();
+        if (auditionChain && auditionChain->track() == slot && auditionChain->rate() == rate
+            && (device.rack == auditioned || auditionChain->follow(device.rack))) { auditioned = device.rack; return {}; }
+        juce::String error;
+        auto chain = DeviceAuditionChain::build(device.rack, slot, rate, error);
+        if (!chain) return error;
+        auditionChain = std::move(chain);
+        auditioned = device.rack;
+        host.audition->play(auditionChain);
+        return {};
+    }
+    void stopAudition() {
+        if (auditionChain) auditionChain->stop();   // it fades out where it is; the engine lets go of it with the next one
+        auditionChain.reset();
     }
     void openPlugStudioFromRack() {
         host.capturePluginsForSave();
@@ -198,6 +234,9 @@ private:
     ProjectController& controller;
     PluginPanel& pluginPanel;
     std::unique_ptr<juce::FileChooser> rackPresetChooser;
+    std::shared_ptr<DeviceAuditionChain> auditionChain;
+    PluginRackState auditioned;
+    TrackId auditionTrack{};
     juce::Component::SafePointer<juce::DialogWindow> plugStudioWindow;
     JUCE_DECLARE_WEAK_REFERENCEABLE(RackPresetCoordinator)
 };

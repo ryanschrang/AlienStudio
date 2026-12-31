@@ -69,6 +69,22 @@ inline std::vector<Case> cases(int full) {
     return all;
 }
 
+// Audit item D: the performance baseline's rows. Only AlienDeviceTiming lists them, after cases(), so the
+// offline report and the row numbers above stay as they were. 16-18 are row 7 (16 MIDI tracks through the
+// stock EQ and compressor) with macro LFOs on those effects: `occurrences` is how many tracks play, and
+// kind 16 is eight 5 Hz LFOs, 17 one 200 Hz audio-rate LFO and 18 eight of them. 19 and 20 play 32 Channel
+// Rack channels, each on every sixteenth: 19 built-in synth channels, 20 sample channels.
+inline constexpr int baselineRackChannels = 32;
+inline std::vector<Case> baselineCases() {
+    return {{"16 MIDI tracks, EQ + compressor, 8 slow (5 Hz) LFOs", 16, 16, 16, true},
+            {"16 MIDI tracks, EQ + compressor, 1 audio-rate (200 Hz) LFO", 17, 16, 16, true},
+            {"16 MIDI tracks, EQ + compressor, 8 audio-rate (200 Hz) LFOs", 18, 16, 16, true},
+            {"Channel Rack, 32 synth channels on every 16th", 19, 1, 0, true},
+            {"Channel Rack, 32 sample channels on every 16th", 20, 1, 0, true}};
+}
+inline bool modulates(const Case& c) { return c.kind >= 16 && c.kind <= 18; }
+inline bool playsBusyRack(const Case& c) { return c.kind == 19 || c.kind == 20; }
+
 // The media every workload shares. It must outlive the engines that play it.
 struct Media {
     SessionAudioClip audio, hit;
@@ -115,6 +131,9 @@ struct Rig {
     ToneEngine engine;
     rack::Project project = rack::Project::createDefault();
     std::vector<std::shared_ptr<const SessionAudioClip>> keepAlive;
+
+    // Each parameter a baseline row's LFOs move, with the value it had before.
+    std::vector<std::pair<juce::AudioProcessorParameter*, float>> modulated;
 
     const double sampleRate;   // what the engine is prepared at (the device tool prepares it at the device's rate)
 
@@ -163,7 +182,7 @@ struct Rig {
     }
 };
 
-inline bool playsMidi(const Case& c) { return c.kind == 4 || c.kind == 5 || c.kind == 7 || c.kind == 8 || c.kind == 13 || c.kind == 14 || c.kind == 15; }
+inline bool playsMidi(const Case& c) { return c.kind == 4 || c.kind == 5 || c.kind == 7 || c.kind == 8 || c.kind == 13 || c.kind == 14 || c.kind == 15 || modulates(c); }
 inline bool playsAudio(const Case& c) { return c.kind == 6 || c.kind == 9; }
 // The row needs input audio: the report hands the callback a test signal, the device tool opens an input.
 // A recording track is armed, so it monitors too (monitor "automatic").
@@ -178,6 +197,17 @@ inline const char* configure(Rig& rig, const Case& c, const Media& media) {
     rig.project.setInstrumentPreset(0, 9);
     if (!rig.project.setChannelNotes(0, 0, media.chord)) return "capacity source notes";
     rig.publish(); engine.patternMode.store(sessionMode);
+    if (playsBusyRack(c)) {
+        rig.project = rack::Project::createDefault();
+        while (rig.project.channelCount < baselineRackChannels)
+            if (!rig.project.addChannel("Busy " + std::to_string(rig.project.channelCount + 1), "builtin:hat")) return "capacity rack channel";
+        for (int channel = 0; channel < baselineRackChannels; ++channel) {
+            if (c.kind == 19) { if (!rig.project.setInstrumentPreset(channel, 9)) return "capacity rack synth channel"; }
+            for (int step = 0; step < 16; ++step)
+                if (!rig.project.setStepOn(0, channel, step, true)) return "capacity rack step";
+        }
+        rig.publish(); engine.patternMode.store(3);
+    }
     const int instances = c.kind == 1 ? c.occurrences : 0;
     for (int t = 0; t < instances; ++t) engine.requestedTrackRackClip[static_cast<std::size_t>(t)].store(101);
     if (c.kind == 3) {
@@ -246,7 +276,7 @@ inline const char* configure(Rig& rig, const Case& c, const Media& media) {
     }
     if (c.kind == 5) for (int t = 0; t < c.occurrences; ++t)
         for (int r = 0; r < 4; ++r) engine.tracks[static_cast<std::size_t>(t)].send[static_cast<std::size_t>(r)].store(0.5f);
-    if (c.kind == 7) {
+    if (c.kind == 7 || modulates(c)) {
         auto& plugins = *engine.plugins;
         for (int t = 0; t < c.occurrences; ++t) {
             auto& rack = plugins.racks[static_cast<std::size_t>(t)];
@@ -260,6 +290,36 @@ inline const char* configure(Rig& rig, const Case& c, const Media& media) {
             rack.effectCount = 2;
         }
         plugins.reserveAlignment();
+    }
+    if (modulates(c)) {
+        auto& plugins = *engine.plugins;
+        auto song = std::make_shared<ArrangementPlayback>();
+        const int lfos = c.kind == 17 ? 1 : 8;
+        for (int k = 0; k < lfos; ++k) {
+            automation::MacroLfoPlayback playback;
+            playback.track = static_cast<std::uint64_t>(k + 1); playback.macro = 0; playback.base = 0.5f;
+            playback.lfo.on = true; playback.lfo.sync = false; playback.lfo.depth = 0.4f;
+            playback.lfo.fast = c.kind != 16; playback.lfo.rate = c.kind == 16 ? 5.0f : 200.0f;
+            // The first float parameter of the EQ and of the compressor, on tracks k and k + 8.
+            for (const int t : {k, k + 8})
+                for (int i = 0; i < 2; ++i) {
+                    auto& slot = plugins.racks[static_cast<std::size_t>(t)].effects[static_cast<std::size_t>(i)];
+                    slot.instanceId = static_cast<std::uint64_t>(1000 + t * 2 + i);
+                    const auto& parameters = slot.processor->getParameters();
+                    int found = -1;
+                    for (int p = 0; p < parameters.size() && found < 0; ++p)
+                        if (dynamic_cast<juce::AudioParameterFloat*>(parameters[p]) != nullptr) found = p;
+                    if (found < 0) return "capacity effect parameter";
+                    auto* parameter = static_cast<juce::AudioParameterFloat*>(parameters[found]);
+                    const auto id = parameter->getParameterID().toStdString();
+                    plugins.parameterBindings.push_back({slot.instanceId, id, t, i, found});
+                    playback.targets.push_back({{slot.instanceId, id}, 0.0f, 1.0f});
+                    rig.modulated.emplace_back(parameter, static_cast<juce::AudioProcessorParameter*>(parameter)->getValue());
+                }
+            song->lfos.push_back(std::move(playback));
+        }
+        automation::sortBindings(plugins.parameterBindings);
+        if (!engine.arrangementMailbox.publish(song)) return "capacity Song publication";
     }
     // D36: as kind 7, but one instance of an outside plugin in each playing track's first FX slot.
     if (c.kind == 13) {
@@ -320,6 +380,14 @@ inline bool started(const Rig& rig, const Case& c) {
     return true;
 }
 
+// Whether the row's LFOs have moved every parameter they are mapped to (true for a row without LFOs).
+inline bool lfosMoveParameters(const Rig& rig, const Case& c) {
+    if (modulates(c) && rig.modulated.empty()) return false;
+    for (const auto& [parameter, before] : rig.modulated)
+        if (parameter->getValue() == before) return false;
+    return true;
+}
+
 // After the measured blocks: everything the row names is still playing and no plugin failed (D22).
 // Returns what failed, or nullptr.
 inline const char* stillPlaying(const Rig& rig, const Case& c) {
@@ -358,6 +426,7 @@ inline const char* stillPlaying(const Rig& rig, const Case& c) {
     if (monitorsInput(c))
         for (int t = 0; t < c.occurrences; ++t)
             if (!(engine.tracks[static_cast<std::size_t>(t)].inputPeak.load() > 0.0f)) return "capacity input reaches every monitoring track";
+    if (playsBusyRack(c) && engine.rackStep.load() < 0) return "capacity Channel Rack is still playing";
     if (engine.plugins->faultCount.load() != 0) return "capacity plugins run without faults";
     return nullptr;
 }

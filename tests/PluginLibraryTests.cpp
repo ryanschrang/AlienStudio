@@ -158,6 +158,18 @@ static void merging(const juce::File& temp) {
     require(missing.size() == 3 && missing[0].name == "Deleted" && missing[1].name == "Never Installed" && missing[2].name == "Moved Reverb",
             "the project's missing plugins: a deleted file, one never installed (once), one by another path with no namesake; stock devices are not files");
     require(pl::missingFromLibrary({{"Reverb One", "VST3", "D:\\Old PC\\Reverb One.vst3"}}, rows).empty(), "a plugin of the same name in another folder is found");
+
+    // CLAP plugins are files too: their folder and state show, and a project's missing one is reported.
+    const auto clapFile = placeholder(root, "Clapper.clap"), clapGone = root.getChildFile("Gone.clap");
+    auto here = describe(clapFile, "Clapper", "Acme", true, 11), away = describe(clapGone, "Gone Clap", "Acme", false, 12);
+    here.pluginFormatName = away.pluginFormatName = "CLAP";
+    juce::KnownPluginList claps; claps.addType(here); claps.addType(away);
+    const auto clapRows = pl::build(claps, {}, {}, {root});
+    require(clapRows.size() == 2 && clapRows[0].name == "Clapper" && clapRows[0].folder == root.getFullPathName() && clapRows[0].state == pl::State::ok
+            && clapRows[1].state == pl::State::missing, "a CLAP plugin shows its folder, and MISSING when its file is gone");
+    const auto missingClaps = pl::missingFromLibrary({{"Clapper", "CLAP", clapFile.getFullPathName()}, {"Gone Clap", "CLAP", clapGone.getFullPathName()},
+        {"Reverb One", "CLAP", "C:\\Somewhere\\Reverb One.clap"}}, clapRows);
+    require(missingClaps.size() == 2 && missingClaps[0].name == "Gone Clap" && missingClaps[1].name == "Reverb One", "a project's missing CLAP plugins are reported");
 }
 
 // REQ-31: the version a saved plugin records, reading and writing it, and how two versions compare.

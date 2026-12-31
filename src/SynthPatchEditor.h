@@ -1,5 +1,11 @@
 #pragma once
+#include "BeaconSkin.h"
+#include "BinaryPulsarSkin.h"
 #include "CropCircleSkin.h"
+#include "SaucerDrumSkin.h"
+#include "CropLineSkin.h"
+#include "MonolithSkin.h"
+#include "FormationSkin.h"
 #include "DebrisFieldSkin.h"
 #include "MothershipSkin.h"
 #include "StudioWidgets.h"
@@ -299,6 +305,12 @@ private:
             case Waveform::operators: return std::make_unique<cropcircle::Page>();
             case Waveform::modal: return std::make_unique<debrisfield::Page>();
             case Waveform::wavetable: return std::make_unique<tractorbeam::Page>();
+            case Waveform::pulse: return std::make_unique<beacon::Page>();
+            case Waveform::unison: return std::make_unique<formation::Page>();
+            case Waveform::fm: return std::make_unique<binarypulsar::Page>();
+            case Waveform::additive: return std::make_unique<monolith::Page>();
+            case Waveform::string: return std::make_unique<cropline::Page>(patch.stringBow != 0);
+            case Waveform::drum: return std::make_unique<saucerdrum::Page>();
             default: return nullptr;
         }
     }
@@ -308,6 +320,12 @@ private:
             case Waveform::operators: return std::make_unique<mothership::Page>("OPERATOR FM");
             case Waveform::modal: return std::make_unique<mothership::Page>("STRUCK");
             case Waveform::wavetable: return std::make_unique<mothership::Page>("WAVETABLE");
+            case Waveform::pulse: return std::make_unique<mothership::Page>("PULSE");
+            case Waveform::unison: return std::make_unique<mothership::Page>("UNISON");
+            case Waveform::fm: return std::make_unique<mothership::Page>("TWO-OPERATOR FM");
+            case Waveform::additive: return std::make_unique<mothership::Page>("ADDITIVE");
+            case Waveform::string: return std::make_unique<mothership::Page>("STRING");
+            case Waveform::drum: return std::make_unique<mothership::Page>("DRUM");
             default: return nullptr;
         }
     }
@@ -330,6 +348,14 @@ private:
             face->add("cow", *cow); face->add("tableBars", bars); face->add("tableFrame", frameSlider);
             face->add("tableImport", importButton); face->add("tableBuiltIn", builtInButton); face->add("tableAdd", addFrameButton); face->add("tableRemove", removeFrameButton);
             tableLabel.setVisible(false);
+        }
+        if (user_synth::usesLevels(preset.patch)) {
+            for (std::size_t k = 0; k < levelSliders.size(); ++k) {
+                face->add("level" + juce::String(k), levelSliders[k]);
+                levelSliders[k].textFromValueFunction = [](double value) { return synthstation::valueText(synthstation::Unit::percent, value); };
+                levelSliders[k].valueFromTextFunction = [](const juce::String& text) { return juce::jlimit(0.0, 1.0, text.getDoubleValue() / 100.0); };
+                levelLabels[k].setVisible(false);
+            }
         }
         const auto hide = [](auto& all) { for (auto& label : all) label.setVisible(false); };
         hide(labels); hide(choiceLabels); hide(matrixLabels);

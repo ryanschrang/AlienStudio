@@ -1,6 +1,6 @@
 # User manual source
 
-Edition: December 2026, describing main commit 9947a6f7 (December 25, 2026).
+Edition: December 2026, describing main commit d045401b (December 31, 2026).
 
 - [User Manual PDF](../Alien_Studio_User_Manual.pdf)
 - [What's New PDF](../Alien_Studio_README.pdf), with the full merged-change register as its appendix
@@ -14,7 +14,7 @@ Edition: December 2026, describing main commit 9947a6f7 (December 25, 2026).
 | `01-welcome.md` – `04-interface.md` | Introduction, installation and setup, quick-start tutorial, interface overview |
 | `05-channel-rack.md` – `15-dj.md` | Reference chapters, one per workspace or task |
 | `A-shortcuts.md` – `D-glossary.md` | Appendices: keyboard shortcuts, troubleshooting, specifications and feature status, glossary |
-| `screenshots/` | Workspace captures from a Windows Release build of December 23, 2026, plus current-source renders of the Pad Bank and FX dock. The on-screen keyboard is hidden except where a figure is about playing notes |
+| `screenshots/` | Workspace captures from a Windows Release build of December 23, 2026, plus current-source renders of the Pad Bank and FX dock. The chord, session player, step grid and DJ pictures were drawn from the source of December 31, 2026. The on-screen keyboard is hidden except where a figure is about playing notes |
 
 The manual is organised by function, like the reference manual of a commercial DAW. New features go into the chapter for the workspace they belong to, not into a "recent changes" chapter. Release-by-release changes belong in `docs/RELEASE_HIGHLIGHTS.md` and the change register.
 

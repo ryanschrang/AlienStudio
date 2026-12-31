@@ -26,6 +26,12 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#include <avrt.h>
+#pragma comment(lib, "avrt.lib")
+#endif
 
 // Allocations made on the audio thread while a workload is being recorded (AGENTS.md: none).
 static thread_local bool inAudioCallback = false;
@@ -72,7 +78,7 @@ private:
 };
 
 struct Options {
-    bool list{}, audible{}, inputs{};
+    bool list{}, audible{}, inputs{}, offline{}, noteCost{};
     juce::String type, device, plugin, instrument;
     double rate{};
     std::vector<int> buffers;
@@ -97,6 +103,8 @@ std::optional<Options> parse(int argc, char* argv[]) {
         if (arg == "--list") o.list = true;
         else if (arg == "--audible") o.audible = true;
         else if (arg == "--inputs") o.inputs = true;
+        else if (arg == "--offline") o.offline = true;
+        else if (arg == "--note-cost") o.noteCost = true;
         else if (arg == "--plugin") { const auto v = value(); if (!v) return std::nullopt; o.plugin = *v; }
         else if (arg == "--instrument") { const auto v = value(); if (!v) return std::nullopt; o.instrument = *v; }
         else if (arg == "--type") { const auto v = value(); if (!v) return std::nullopt; o.type = *v; }
@@ -115,7 +123,10 @@ std::optional<Options> parse(int argc, char* argv[]) {
 void usage(const std::vector<alien::capacity::Case>& cases) {
     std::cerr << "usage: AlienDeviceTiming [--list] [--type NAME] [--device NAME] [--rate HZ] [--buffers 64,128,...]\n"
                  "                         [--seconds S] [--warmup S] [--workloads 0,1,...] [--audible] [--inputs]\n"
-                 "                         [--plugin FILE.vst3] [--instrument FILE.vst3]\n"
+                 "                         [--plugin FILE.vst3] [--instrument FILE.vst3] [--offline] [--note-cost]\n"
+                 "  --offline    open no device: call the callback on this thread, one period apart, at --rate and\n"
+                 "               --buffers (both required); rows that need a device are skipped\n"
+                 "  --note-cost  time what a Channel Rack synth note-on does (reset, setPatch, noteOn), then exit\n"
                  "  --list       list the device types and output devices, then exit\n"
                  "  --type       device type, e.g. \"Windows Audio\" or \"ASIO\" (default: the system default)\n"
                  "  --device     output device name (default: the type's default)\n"
@@ -177,6 +188,92 @@ std::shared_ptr<const alien::SessionAudioClip> writeStreamedClip(const juce::Fil
     return clip;
 }
 
+// Audit item D: what RackPlayer::start does to a voice's own synth for each note, timed one call at a time.
+// Item E swapped prepare() for allSoundOff(), so each is timed on a synth the note before has left dirty.
+void noteOnCost(double rate) {
+    constexpr int calls = 20000;
+    auto synth = std::make_unique<alien::SynthEngine>();
+    const alien::rack::Project project = [] { auto p = alien::rack::Project::createDefault(); p.setInstrumentPreset(0, 9); return p; }();
+    const auto patch = project.channels[0].synthPatch();
+    float heard = 0;
+    std::cout << std::fixed << std::setprecision(3) << "sizeof(SynthEngine) " << sizeof(alien::SynthEngine) << " bytes, "
+              << calls << " calls at " << rate << " Hz (mean, including one clock read)\n"
+              << "| Call | us |\n| --- | ---: |\n";
+    synth->prepare(rate);
+    for (const bool prepares : {true, false}) {
+        std::array<double, 3> total{};
+        for (int n = 0; n < calls; ++n) {
+            const double a = nowUs();
+            if (prepares) synth->prepare(rate); else synth->allSoundOff();
+            const double b = nowUs(); synth->setPatch(patch);
+            const double c = nowUs(); synth->noteOn(60, 1.0f);
+            const double d = nowUs();
+            total[0] += b - a; total[1] += c - b; total[2] += d - c;
+            for (int i = 0; i < 16; ++i) heard += synth->nextSample();   // used, so nothing above is optimised away
+        }
+        std::cout << "| " << (prepares ? "prepare" : "allSoundOff (what a note-on does)") << " | " << total[0] / calls << " |\n";
+        if (!prepares) std::cout << "| setPatch | " << total[1] / calls << " |\n| noteOn | " << total[2] / calls << " |\n";
+    }
+    std::cerr << "(sum " << heard << ")\n";
+}
+
+// Audit item D: the same rows with no device, for buffer sizes a device will not open. Each callback is
+// called on this thread one period after the one before (spinning in between, so the CPU stays awake).
+int runOffline(const Options& o, const std::vector<alien::capacity::Case>& cases, const std::vector<int>& chosen,
+               const alien::capacity::Media& media) {
+    std::cout << "# Shared playback callback, offline (no device)\n\n" << o.rate << " Hz, " << o.seconds << " s per row, after "
+              << o.warmup << " s of warm-up; " << juce::SystemStats::getCpuModel() << "; " << alien::maxSessionTracks
+              << " tracks compiled. Callbacks are paced one period apart on a normal thread.\n\n"
+              << "| Workload | Tracks in use | Buffer frames | Callbacks | p50 us | p95 us | p99 us | max us | p95 / budget % | Over budget | Callback allocations |\n"
+              << "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n" << std::fixed << std::setprecision(1);
+    // The scheduling class a device's own callback thread asks for, so Windows preempts this one as rarely.
+#if defined(_WIN32)
+    DWORD mmcssTask = 0;
+    if (const HANDLE task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTask); task == nullptr)
+        std::cerr << "offline: no Pro Audio scheduling; long callbacks may be Windows', not the engine's\n";
+    else AvSetMmThreadPriority(task, AVRT_PRIORITY_CRITICAL);
+#endif
+    int failures = 0;
+    for (const int frames : o.buffers) {
+        const double periodUs = frames * 1.0e6 / o.rate;
+        std::vector<float> left(static_cast<std::size_t>(frames)), right(left.size());
+        float* outputs[]{left.data(), right.data()};
+        alien::CallbackTimingRecorder recorder(static_cast<std::size_t>(o.seconds * 1.0e6 / periodUs) + 256);
+        for (const int index : chosen) {
+            const auto& c = cases[static_cast<std::size_t>(index)];
+            const bool vst = c.kind == 13 || c.kind == 14;
+            if (c.kind == 9 || c.kind == 12 || vst || alien::capacity::monitorsInput(c)) { std::cerr << c.name << ": skipped (needs a device)\n"; continue; }
+            auto rig = std::make_unique<alien::capacity::Rig>(o.rate);
+            if (const char* failed = alien::capacity::configure(*rig, c, media)) { std::cerr << c.name << ": " << failed << '\n'; ++failures; continue; }
+            alien::capacity::begin(*rig, c);
+            double due = nowUs();
+            const auto play = [&](double seconds) {
+                for (auto blocks = static_cast<long long>(seconds * 1.0e6 / periodUs); blocks > 0; --blocks) {
+                    while (nowUs() < due) {}
+                    const double start = nowUs();
+                    due = std::max(due + periodUs, start);
+                    inAudioCallback = true;
+                    rig->engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, frames, {});
+                    recorder.record(start, nowUs() - start);
+                    inAudioCallback = false;
+                }
+            };
+            play(o.warmup);
+            callbackAllocations.store(0); countingAllocations.store(true);
+            recorder.arm();
+            play(o.seconds);
+            recorder.disarm();
+            countingAllocations.store(false);
+            const auto s = recorder.summarise(periodUs);
+            std::cout << "| " << c.name << " | " << c.tracks << " | " << frames << " | " << s.callbacks << " | " << s.p50 << " | " << s.p95
+                << " | " << s.p99 << " | " << s.max << " | " << s.p95BudgetPercent() << " | " << s.overBudget << " | "
+                << callbackAllocations.load() << " |" << std::endl;
+            if (const char* stopped = alien::capacity::stillPlaying(*rig, c)) { std::cerr << c.name << ": " << stopped << '\n'; ++failures; }
+        }
+    }
+    return failures == 0 ? 0 : 1;
+}
+
 void listDevices(juce::AudioDeviceManager& manager) {
     for (auto* type : manager.getAvailableDeviceTypes()) {
         type->scanForDevices();
@@ -189,10 +286,20 @@ void listDevices(juce::AudioDeviceManager& manager) {
 
 int main(int argc, char* argv[]) {
     juce::ScopedJuceInitialiser_GUI juceInit;
-    const auto cases = alien::capacity::cases(static_cast<int>(alien::maxSessionTracks));
+    auto cases = alien::capacity::cases(static_cast<int>(alien::maxSessionTracks));
+    for (const auto& c : alien::capacity::baselineCases()) cases.push_back(c);
     const auto options = parse(argc, argv);
     if (!options) { usage(cases); return 2; }
     for (const int w : options->workloads) if (w < 0 || w >= static_cast<int>(cases.size())) { usage(cases); return 2; }
+
+    if (options->noteCost) { noteOnCost(options->rate > 0 ? options->rate : 48000.0); return 0; }
+    if (options->offline) {
+        if (options->rate <= 0 || options->buffers.empty()) { usage(cases); return 2; }
+        const alien::capacity::Media media;
+        std::vector<int> chosen = options->workloads;
+        if (chosen.empty()) for (std::size_t i = 0; i < cases.size(); ++i) chosen.push_back(static_cast<int>(i));
+        return runOffline(*options, cases, chosen, media);
+    }
 
     juce::AudioDeviceManager manager;
     if (options->list) { listDevices(manager); return 0; }

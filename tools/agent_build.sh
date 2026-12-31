@@ -21,7 +21,9 @@
 #               the test links are already built from the current sources
 #   ALIEN_DEPS  folder with juce-src, clap-src, vst3sdk-src, arasdk-src and
 #               abletonlink-src (default: build-deps beside the main checkout;
-#               without it CMake downloads them into the build folder)
+#               without it CMake downloads them into the build folder). A folder that
+#               is not a git checkout of the GIT_TAG in CMakeLists.txt is reported
+#               and not used; CMake downloads that one.
 #   ALIEN_BUILD_QUEUE   queue folder (default: agent-build-queue in the shared
 #               .git folder, so every worktree of this repository uses the same one)
 #   ALIEN_BUILD_QUEUE_IDLE_COMPILER   seconds a compiler that the turn did not
@@ -224,6 +226,27 @@ build_one() {   # $1 = target, $2 = extra MSBuild switch or empty; leaves the ex
   return $code
 }
 
+pinned_tag() {   # $1 = FetchContent name in capitals; prints its GIT_TAG in CMakeLists.txt
+  tr -d '\r' < CMakeLists.txt | awk -v want="$1" '
+    /FetchContent_Declare\(/ { n = $0; sub(/.*FetchContent_Declare\([ \t]*/, "", n); sub(/[ \t)].*/, "", n); on = (toupper(n) == want) }
+    on { for (i = 1; i < NF; i++) if ($i == "GIT_TAG") { v = $(i + 1); sub(/\).*/, "", v); print v; exit } }'
+}
+
+# A shared folder overrides the pin in CMakeLists.txt, so one left behind by an upgrade would build the old
+# version without a word. True when $deps/$2 is a checkout of what is pinned for $1; otherwise says why not.
+at_pinned_version() {
+  local dir="$deps/$2" pin head="" have="an unknown version (not a git checkout)"
+  pin=$(pinned_tag "$1")
+  # Without the .git test, git would answer for the repository the folder lies in.
+  if [ -e "$dir/.git" ] && head=$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null); then
+    [ -n "$pin" ] && [ "$head" = "$(git -C "$dir" rev-parse -q --verify "$pin^{commit}" 2>/dev/null)" ] && return 0
+    have=$(git -C "$dir" tag --points-at HEAD 2>/dev/null | head -1)
+    have=${have:-commit ${head:0:12}}
+  fi
+  echo "skipped $2: has $have, CMakeLists.txt pins ${pin:-no GIT_TAG for it}; CMake will download the pinned version"
+  return 1
+}
+
 need_build_dir() {
   [ -f "$BUILD_DIR/CMakeCache.txt" ] || { echo "agent_build: $BUILD_DIR is not configured; run: tools/agent_build.sh setup"; exit 2; }
 }
@@ -235,15 +258,16 @@ case "$cmd" in
     main_checkout=$(dirname "$common")
     deps="${ALIEN_DEPS:-$main_checkout/build-deps}"
     flags=()
-    if [ -d "$deps/juce-src" ]; then
-      d=$(cd "$deps" && pwd -W 2>/dev/null || pwd)
-      for pair in JUCE:juce-src CLAP:clap-src VST3SDK:vst3sdk-src ARASDK:arasdk-src ABLETONLINK:abletonlink-src; do
-        [ -d "$deps/${pair#*:}" ] && flags+=("-DFETCHCONTENT_SOURCE_DIR_${pair%%:*}=$d/${pair#*:}")
-      done
-      echo "dependencies: $d"
-    else
-      echo "dependencies: none at $deps, CMake will download them"
-    fi
+    d=$(cd "$deps" 2>/dev/null && { pwd -W 2>/dev/null || pwd; })
+    [ -n "$d" ] && echo "dependencies: $d" || echo "dependencies: none at $deps, CMake will download them"
+    for pair in JUCE:juce-src CLAP:clap-src VST3SDK:vst3sdk-src ARASDK:arasdk-src ABLETONLINK:abletonlink-src; do
+      name=${pair%%:*} folder=${pair#*:}
+      if [ -d "$deps/$folder" ] && at_pinned_version "$name" "$folder"; then
+        flags+=("-DFETCHCONTENT_SOURCE_DIR_$name=$d/$folder")
+      else
+        flags+=("-UFETCHCONTENT_SOURCE_DIR_$name")   # an earlier setup may have left it in the CMake cache
+      fi
+    done
     mkdir -p "$BUILD_DIR/logs"
     take_turn "configure"
     cmake -S . -B "$BUILD_DIR" -G "${ALIEN_GENERATOR:-Visual Studio 18 2026}" -A x64 -DBUILD_TESTING=ON -DALIEN_BUILD_TEST_PLUGIN=ON \

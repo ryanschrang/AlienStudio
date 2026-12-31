@@ -153,6 +153,20 @@ struct Rig {
     }
 };
 
+// PLUG-01: sandboxed plugins share one deadline for the whole device callback, however many blocks it is cut into.
+static void callbackDeadlineCoversTheWholeCallback() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000.0);
+    require(!engine->plugins->callbackDeadline.running(), "no deadline before the first callback");
+    std::vector<float> left(1024), right(1024);
+    float* outputs[]{left.data(), right.data()};
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 1024, {});
+    require(engine->plugins->callbackDeadline.running() && engine->plugins->callbackDeadline.period() == 21333,
+            "the callback starts one deadline for all 1024 frames");
+    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(engine->plugins->callbackDeadline.period() == 1333, "and a new one each time, from its own size");
+}
+
 static void silentInEveryOtherMode() {
     for (const int mode : {0, 1, 2}) {
         Rig rig;
@@ -1069,6 +1083,32 @@ static void fullSizeCapacityRows() {
     require(std::string(big.back().name) == small.back().name, "and the closing row stays last");
 }
 
+// Audit item D: the rows that time fast macro LFOs and a busy Channel Rack. Each plays, is heard and keeps
+// playing, and allocates nothing in its callbacks. A fast-LFO row moves its mapped parameters inside one
+// device block; a slow one holds one value for the block.
+static void baselineCapacityRows() {
+    const auto rows = alien::capacity::baselineCases();
+    require(rows.size() == 5, "five baseline rows: slow, one fast and eight fast LFOs, a synth rack and a sample rack");
+    const alien::capacity::Media media;
+    for (const auto& c : rows) {
+        auto rig = std::make_unique<alien::capacity::Rig>();
+        require(alien::capacity::configure(*rig, c, media) == nullptr, "the baseline row is set up");
+        alien::capacity::begin(*rig, c);
+        std::array<float, 512> left{}, right{}; float* outputs[]{left.data(), right.data()};
+        const auto callback = [&] { rig->engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {}); };
+        for (int n = 0; n < 32; ++n) callback();
+        const auto before = allocationCount;
+        double energy = 0;
+        for (int block = 0; block < 64; ++block) {
+            callback();
+            for (int n = 0; n < 512; ++n) energy += left[n] * left[n] + right[n] * right[n];
+        }
+        require(allocationCount == before, "a baseline callback allocates nothing");
+        require(energy > 0 && alien::capacity::stillPlaying(*rig, c) == nullptr, "the baseline row is heard and keeps playing");
+        require(alien::capacity::lfosMoveParameters(*rig, c), "every LFO row moves what its LFOs are mapped to");
+    }
+}
+
 static void capacityReport(int rounds) {
     const int full = alien::maxSessionTracks;
     {
@@ -1220,12 +1260,14 @@ int main(int argc, char** argv) {
     pluginEffectCapacityWorkload(16);
     pluginInstrumentCapacityWorkload(16);
     fullSizeCapacityRows();
+    baselineCapacityRows();
     // D38: the plugin rows at the compiled maximum, in a larger build (CI's 32/64 build).
     if (alien::maxSessionTracks > 16) {
         pluginEffectCapacityWorkload(alien::maxSessionTracks);
         pluginInstrumentCapacityWorkload(alien::maxSessionTracks);
     }
 
+    callbackDeadlineCoversTheWholeCallback();
     performLaunches();
     overlappingPerformCallback();
     timelineOverlapLifecycle();

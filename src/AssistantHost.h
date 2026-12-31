@@ -5,6 +5,7 @@
 #include "AssistantPanel.h"
 #include "ChordDetect.h"
 #include "CommandEngine.h"
+#include "SessionPlayersPanel.h"
 #include "ToneEngine.h"
 
 namespace alien::assistant {
@@ -63,6 +64,26 @@ inline Panel::Host projectHost(ProjectController& controller, ToneEngine& engine
         return summary(d.musicalScale, d.timeline, startBar, ask, melodyByBar(d, startBar, bars));
     };
     host.plan = [&controller](const std::vector<ProposedChord>& chords, int startBar) { return planChords(controller.timeline(), startBar, chords); };
+    // REQ-42: a drum track's sounds are read off the message thread, then everything goes in as one Undo step.
+    host.backing = [&controller, changed, blocked](const Plan& plan, int startBar, int bars, std::function<void(juce::String)> done) {
+        const auto project = controller.document().identityScope;
+        auto finish = [&controller, changed, blocked, plan, startBar, bars, done, project](const session_player::KitSounds& kit) {
+            if (controller.document().identityScope != project) { done({}); return; }
+            if (blocked && blocked()) { done("Wait for the save, import or export to finish first."); return; }
+            auto song = controller.timeline();
+            const auto from = song.tickOfBar(startBar), to = song.tickOfBar(startBar + bars);
+            std::erase_if(song.chords, [&](const auto& c) { return std::find(plan.removed.begin(), plan.removed.end(), c.id) != plan.removed.end(); });
+            song.chords.insert(song.chords.end(), plan.added.begin(), plan.added.end());
+            std::sort(song.chords.begin(), song.chords.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+            std::vector<command::Command> commands;
+            for (const auto id : plan.removed) commands.push_back(command::RemoveSongChord{id});
+            for (const auto& c : plan.added) commands.push_back(command::AddSongChord{c.start, c.end, c.root, c.quality});
+            const auto error = session_player::addBacking(controller, std::move(commands), song, from, to, kit);
+            if (error.isEmpty() && changed) changed();
+            done(error);
+        };
+        session_player::withKit(controller, starterPack::folder(), session_player::Style::pop, finish);
+    };
     host.apply = [&controller, changed = std::move(changed), blocked](const Plan& plan) -> juce::String {
         if (controller.isBusy() || (blocked && blocked())) return "Wait for the save, import or export to finish first.";
         std::vector<command::Command> commands;

@@ -12,6 +12,46 @@ using namespace alien;
 namespace fp = alien::foreign;
 namespace dp = alien::dawproject;
 
+// The published schema (Project.xsd, DAWproject 1.0), for the elements this app writes: which attributes each must
+// have, and the order its children come in. Written out by hand; the schema file itself is not in this repository.
+struct Rule { const char* tag; const char* required; const char* ordered; };   // ordered: "" = any order
+static const Rule rules[] = {
+    {"Project", "version", "Application Transport Structure Arrangement Scenes"},
+    {"Application", "name version", ""}, {"Transport", "", "Tempo TimeSignature"},
+    {"Tempo", "unit", ""}, {"Volume", "unit", ""}, {"Pan", "unit", ""}, {"TimeSignature", "numerator denominator", ""},
+    {"Track", "", "Channel Track"}, {"Channel", "", "Devices Mute Pan Sends Volume"},
+    {"Vst3Plugin", "deviceName deviceRole", "Parameters Enabled State"}, {"ClapPlugin", "deviceName deviceRole", "Parameters Enabled State"},
+    {"State", "path", ""}, {"File", "path", ""}, {"Send", "", "Enable Pan Volume"},
+    {"Arrangement", "", "Lanes Markers TempoAutomation TimeSignatureAutomation"},
+    {"Marker", "time", ""}, {"Clip", "time", ""}, {"Note", "time duration channel key", ""},
+    {"Audio", "channels sampleRate duration", ""}, {"Warps", "contentTimeUnit", ""}, {"Warp", "time contentTime", ""},
+    {"RealPoint", "time value", ""}, {"IntegerPoint", "time value", ""}, {"TimeSignaturePoint", "time numerator denominator", ""},
+};
+
+static void conforms(const juce::XmlElement& e) {
+    const auto say = [&](const juce::String& problem) { std::cerr << "<" << e.getTagName() << "> " << problem << '\n'; std::exit(1); };
+    for (const auto& rule : rules) {
+        if (!e.hasTagName(rule.tag)) continue;
+        for (const auto& name : juce::StringArray::fromTokens(rule.required, false))
+            if (!e.hasAttribute(name)) say("lacks " + name);
+        const auto order = juce::StringArray::fromTokens(rule.ordered, false);
+        int last = 0;
+        for (const auto* child : e.getChildIterator()) {
+            if (order.isEmpty()) break;
+            const int at = order.indexOf(child->getTagName());
+            if (at < last) say("has <" + child->getTagName() + "> out of place");
+            last = at;
+        }
+    }
+    const int children = e.getNumChildElements();
+    if (e.hasTagName("Clip") && children > 1) say("holds more than one content element");
+    if (e.hasTagName("Scene") && children != 1) say("must hold exactly one timeline");
+    if (e.hasTagName("Markers") && children == 0) say("must hold a marker");
+    if (e.hasTagName("Warps") && (children < 2 || e.getChildElement(0)->hasTagName("Warp"))) say("needs content and then warps");
+    if (e.hasTagName("Points") && (children == 0 || !e.getChildElement(0)->hasTagName("Target"))) say("must start with its target");
+    for (const auto* child : e.getChildIterator()) conforms(*child);
+}
+
 int main(int argc, char** argv) {   // argv[1]: also keep a copy of the exported file there
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienDawExport", "", false);
     require(root.createDirectory().wasOk(), "temp folder");
@@ -67,6 +107,14 @@ int main(int argc, char** argv) {   // argv[1]: also keep a copy of the exported
     require(dp::write(built.project, file, context, notes, error), "export");
     if (argc > 1) file.copyFileTo(juce::File(juce::String::fromUTF8(argv[1])));
 
+    {
+        juce::ZipFile zip(file);
+        const std::unique_ptr<juce::InputStream> entry(zip.createStreamForEntry(zip.getIndexOfFileName("project.xml")));
+        require(entry != nullptr, "the archive holds project.xml");
+        const auto written = juce::parseXML(entry->readEntireStreamAsString());
+        require(written != nullptr, "and it is XML");
+        conforms(*written);
+    }
     fp::Project again;
     bool pluginRead = false;
     const auto load = [&](const dp::PluginRef& ref, PluginState& state) {

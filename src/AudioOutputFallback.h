@@ -13,10 +13,12 @@ struct Candidate { std::string type, device; };
 struct TypeDevices { std::string type; std::vector<std::string> devices; };
 
 // Every device once, the current driver type first and the rest in their given order, the device that already
-// failed (and empty names) left out.
+// failed (and empty names) left out. ASIO drivers are never tried: each takes its hardware over, so the
+// replacement for a failed one is a Windows audio device.
 inline std::vector<Candidate> candidates(const std::string& currentType, const std::string& failedDevice, const std::vector<TypeDevices>& types) {
     std::vector<Candidate> result;
     auto add = [&](const TypeDevices& group) {
+        if (group.type == "ASIO") return;
         for (const auto& name : group.devices) {
             if (name.empty() || (group.type == currentType && name == failedDevice)) continue;
             bool seen = false;

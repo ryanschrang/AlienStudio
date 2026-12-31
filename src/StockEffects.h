@@ -10,6 +10,7 @@
 #include "LiveDenoise.h"
 #include "LooperState.h"
 #include "HardwareIO.h"
+#include "devices/DeviceText.h"
 #include "PluginRuntime.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -23,10 +24,11 @@ inline constexpr const char* formatName = "AlienStock";
 
 struct Info { const char* id; const char* name; const char* summary; };
 // Stock instruments: devices for the instrument slot. Kept apart from the effects, which many lists loop over.
-inline constexpr std::array<Info, 1> instrumentCatalog{{
+inline constexpr std::array<Info, 2> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
+    {"whistler", "Alien Whistler", "A gliding one-voice lead with a breath of static"},
 }};
-inline constexpr std::array<Info, 35> catalog{{
+inline constexpr std::array<Info, 40> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -73,6 +75,12 @@ inline constexpr std::array<Info, 35> catalog{{
     {"vocoder", "Alien Vocoder", "Filter-bank vocoder with sidechain modulator and formant shift"},
     // REQ-20: live denoiser (append-only).
     {"denoise", "Alien Denoise", "Learns a steady noise such as hiss or hum and takes it out while you play"},
+    // FX-02: the new stock devices (docs/NEW_DEVICES_PLAN.md, append-only).
+    {"leylines", "Alien Ley Lines", "Strings tuned to your song's scale ring along with whatever you play into them"},
+    {"vortex", "Alien Vortex", "A sweep that seems to rise or fall forever"},
+    {"premonition", "Alien Premonition", "Reversed swells of what you just played, arriving on the beat"},
+    {"doppelganger", "Alien Doppelganger", "A ghost choir singing harmony with your voice or lead, in key"},
+    {"afterglow", "Alien Afterglow", "Catches a moment of sound and holds it as a slowly melting pad"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -107,6 +115,8 @@ inline constexpr const char *key = "key", *scale = "scale", *speed = "speed", *m
 // INTEL-01: the project scale's pitch classes (bit 0 is C), set by the app when the scale changes, for effects that can
 // follow it (Pitch Correct's Project source). 0 while the project has no scale.
 inline std::atomic<std::uint16_t> projectScaleClasses{0};
+// The project scale's root as a pitch class (0 is C), for devices that build from it; 0 while there is no scale.
+inline std::atomic<std::uint8_t> projectScaleRoot{0};
 namespace crusher {
 inline constexpr const char *bits = "bits", *reduction = "reduction", *mix = "mix";
 }
@@ -281,6 +291,8 @@ public:
 
     const juce::String getName() const override { return info.name; }
     const Info& effectInfo() const noexcept { return info; }
+    // The new devices (src/devices/) describe their controls, and then get the standard panel.
+    virtual const DeviceText* deviceText() const noexcept { return nullptr; }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override {
         // An effect with a sidechain input takes it in stereo, or not at all.
         for (int bus = 1; bus < layouts.inputBuses.size(); ++bus)
@@ -321,7 +333,9 @@ public:
 protected:
     // `sidechainInput`: a second, stereo input the host can switch on to key the effect from another track.
     Effect(const Info& effectInformation, Layout layout, bool sidechainInput = false)
-        : juce::AudioProcessor(buses(sidechainInput)),
+        : Effect(effectInformation, std::move(layout), buses(sidechainInput)) {}
+    Effect(const Info& effectInformation, Layout layout, const BusesProperties& busLayout)
+        : juce::AudioProcessor(busLayout),
           parameters(*this, nullptr, juce::String("ALIEN_") + juce::String(effectInformation.id).toUpperCase(), std::move(layout)),
           info(effectInformation) {}
     static float blockPeak(const float* left, const float* right, int count) noexcept {
@@ -490,8 +504,11 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
         const auto key = sidechainKey(buffer);   // another track's, bus's or return's signal, when the host keys it
+        raise(inputPeak, blockPeak(left, right, buffer.getNumSamples()));
         engine.process(left, right, buffer.getNumSamples(), settings(), key.first, key.second);
+        raise(outputPeak, blockPeak(left, right, buffer.getNumSamples()));
         attenuation.store(static_cast<float>(engine.lastBlockAttenuationDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0.0; }
     dsp::Gate::Settings settings() const noexcept {
@@ -499,6 +516,13 @@ public:
     }
     // How far the gate turned the sound down in the most recent block, for the editor's meter.
     float attenuationDb() const noexcept { return attenuation.load(std::memory_order_relaxed); }
+    // The highest peaks (linear, louder side) coming in and leaving since the last call, and how far the latest
+    // block was turned down, for the Field Station window. Not fresh: no block has run since then.
+    struct Activity { float input{}, output{}, attenuationDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), outputPeak.exchange(0.0f, std::memory_order_relaxed), attenuationDb(), fresh};
+    }
 
 private:
     static Layout layout() {
@@ -511,7 +535,8 @@ private:
         return l;
     }
     Source threshold, range, attack, hold, release;
-    std::atomic<float> attenuation{0.0f};
+    std::atomic<float> attenuation{0.0f}, inputPeak{0.0f}, outputPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Gate engine;
 };
 
@@ -535,9 +560,18 @@ public:
         float* left = buffer.getWritePointer(0);
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
+        raise(inputPeak, blockPeak(left, right, buffer.getNumSamples()));
         engine.process(left, right, buffer.getNumSamples(), settings());
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0.01; }
+    // The highest peak (linear, louder side) coming in since the last call, for the Field Station window.
+    // Not fresh: no block has run since then.
+    struct Activity { float input{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {inputPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
+    }
     dsp::Saturator::Settings settings() const noexcept {
         dsp::Saturator::Settings s;
         s.curve = static_cast<dsp::SaturationCurve>(std::clamp(static_cast<int>(value(character) + 0.5), 0, 2));
@@ -558,6 +592,8 @@ private:
         return l;
     }
     Source drive, character, tone, mix, output;
+    std::atomic<float> inputPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Saturator engine;
 };
 
@@ -714,11 +750,22 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, buffer.getNumSamples());
         engine.process(left, right, buffer.getNumSamples(), settings());
-        reduction.store(static_cast<float>(engine.lastBlockReductionDb()), std::memory_order_relaxed);
+        const float held = static_cast<float>(engine.lastBlockReductionDb());
+        reduction.store(held, std::memory_order_relaxed);
+        raise(outputPeak, blockPeak(left, right, buffer.getNumSamples()));
+        raise(heldPeak, held);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return dsp::Limiter::lookaheadMs * 0.001; }
     dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release), truePeak->getValue() >= 0.5f}; }
     float gainReductionDb() const noexcept { return reduction.load(std::memory_order_relaxed); }
+    // The highest output peak (linear, louder side) and the most held back (dB) since the last call, for the
+    // Field Station window. Not fresh: no block has run since then.
+    struct Activity { float output{}, heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {outputPeak.exchange(0.0f, std::memory_order_relaxed), heldPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
+    }
 
 private:
     static Layout layout() {
@@ -732,7 +779,8 @@ private:
     }
     Source gain, ceiling, release;
     juce::RangedAudioParameter* truePeak{};
-    std::atomic<float> reduction{0.0f};
+    std::atomic<float> reduction{0.0f}, outputPeak{0.0f}, heldPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Limiter engine;
 };
 
@@ -786,12 +834,16 @@ class ChorusEffect final : public Effect {
 public:
     ChorusEffect() : Effect(catalog[8], layout()) { speed = source(chorus::rate); depth = source(chorus::depth); mix = source(chorus::mix); }
     void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
-    void reset() override { engine.reset(); }
+    void reset() override { engine.reset(); swept.store(0.0, std::memory_order_relaxed); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (!prepared || buffer.getNumChannels() < 2) return;
-        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {value(speed), value(depth), value(mix)});
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        swept.store(engine.position(), std::memory_order_relaxed);
     }
+    // For the window: how far through its sweep the effect is, 0 to 1. It stays put while no sound runs.
+    double sweepPosition() const noexcept { return swept.load(std::memory_order_relaxed); }
+    dsp::StereoChorus::Settings settings() const noexcept { return {value(speed), value(depth), value(mix)}; }
     double getTailLengthSeconds() const override { return dsp::StereoChorus::tailSeconds; }
 private:
     static Layout layout() {
@@ -803,6 +855,7 @@ private:
     }
     Source speed, depth, mix;
     dsp::StereoChorus engine;
+    std::atomic<double> swept{0.0};
 };
 
 // ---- Phaser -------------------------------------------------------------------
@@ -950,6 +1003,16 @@ public:
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (prepared && buffer.getNumChannels() >= 2) engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {frequency->get(), threshold->get(), reduction->get(), mix->get()});
+        heldBack[0].store(static_cast<float>(engine.reductionDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
+    }
+    // The gain held back after the last block, for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { std::array<float, 1> heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        Activity now;
+        now.fresh = heard.exchange(false, std::memory_order_acquire);
+        for (std::size_t i = 0; i < heldBack.size(); ++i) now.heldDb[i] = heldBack[i].load(std::memory_order_relaxed);
+        return now;
     }
     double getTailLengthSeconds() const override { return dsp::DeEsser::tailSeconds; }
 private:
@@ -963,6 +1026,8 @@ private:
         return l;
     }
     juce::AudioParameterFloat *frequency{}, *threshold{}, *reduction{}, *mix{};
+    std::array<std::atomic<float>, 1> heldBack{};
+    std::atomic<bool> heard{false};
     dsp::DeEsser engine;
 };
 
@@ -978,6 +1043,18 @@ public:
         juce::ScopedNoDenormals noDenormals;
         if (prepared && buffer.getNumChannels() >= 2) engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
             {{controls[0]->get(), controls[1]->get(), controls[2]->get()}, controls[3]->get(), controls[4]->get(), controls[5]->get(), controls[6]->get(), controls[7]->get()});
+        heldBack[0].store(static_cast<float>(engine.reductionDb(0)), std::memory_order_relaxed);
+        heldBack[1].store(static_cast<float>(engine.reductionDb(1)), std::memory_order_relaxed);
+        heldBack[2].store(static_cast<float>(engine.reductionDb(2)), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
+    }
+    // The gain held back after the last block, for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { std::array<float, 3> heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        Activity now;
+        now.fresh = heard.exchange(false, std::memory_order_acquire);
+        for (std::size_t i = 0; i < heldBack.size(); ++i) now.heldDb[i] = heldBack[i].load(std::memory_order_relaxed);
+        return now;
     }
     double getTailLengthSeconds() const override { return dsp::MultibandCompressor::tailSeconds; }
 private:
@@ -994,6 +1071,8 @@ private:
         return l;
     }
     std::array<juce::AudioParameterFloat*, 8> controls{};
+    std::array<std::atomic<float>, 3> heldBack{};
+    std::atomic<bool> heard{false};
     dsp::MultibandCompressor engine;
 };
 
@@ -1053,6 +1132,8 @@ public:
         if (prepared && buffer.getNumChannels() >= 2) engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), {tone->get(), output->get(), mix->get()});
     }
     double getTailLengthSeconds() const override { return engine.tailSeconds(); }
+    // The impulse response loaded in place of the chamber (empty for the chamber). Control thread only.
+    const std::vector<float>& customResponse() const noexcept { return responseLeft; }
 private:
     static constexpr auto responseTag = "ConvolutionResponseV1";
     void restoreResponse(const juce::String& encoded) {
@@ -1100,8 +1181,20 @@ public:
     void reset() override { engine.reset(); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
-        if (prepared && buffer.getNumChannels() >= 2)
-            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        const float* left = buffer.getReadPointer(0);
+        const float* right = buffer.getReadPointer(1);
+        raise(leftPeak, blockPeak(left, left, buffer.getNumSamples()));
+        raise(rightPeak, blockPeak(right, right, buffer.getNumSamples()));
+        heard.store(true, std::memory_order_release);
+    }
+    // The highest peak (linear) leaving on each side since the last call, for the Field Station window.
+    // Not fresh: no block has run since then.
+    struct Activity { float left{}, right{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {leftPeak.exchange(0.0f, std::memory_order_relaxed), rightPeak.exchange(0.0f, std::memory_order_relaxed), fresh};
     }
     dsp::Utility::Settings settings() const noexcept {
         return {gain->get(), balance->get(), width->get(), mono->getValue() >= 0.5f, invertLeft->getValue() >= 0.5f,
@@ -1122,6 +1215,8 @@ private:
     }
     juce::AudioParameterFloat *gain{}, *balance{}, *width{};
     juce::RangedAudioParameter *mono{}, *invertLeft{}, *invertRight{};
+    std::atomic<float> leftPeak{0.0f}, rightPeak{0.0f};
+    std::atomic<bool> heard{false};
     dsp::Utility engine;
 };
 
@@ -1220,8 +1315,17 @@ public:
         const dsp::PitchCorrector::Settings settings{juce::roundToInt(key->get()), static_cast<ScaleType>(juce::jlimit(0, 9, juce::roundToInt(scale->get()))),
                                                      speed->get(), mix->get(), project};
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings);
+        heardNote.store(static_cast<float>(engine.heardNote()), std::memory_order_relaxed);
+        landingNote.store(static_cast<float>(engine.landingNote()), std::memory_order_relaxed);
+        heardSound.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return dsp::PitchCorrector::windowSeconds; }
+    // The note heard and where it lands (MIDI, 0 for none), for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { float heard{}, landing{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heardSound.exchange(false, std::memory_order_acquire);
+        return {heardNote.load(std::memory_order_relaxed), landingNote.load(std::memory_order_relaxed), fresh};
+    }
     const dsp::PitchCorrector& corrector() const noexcept { return engine; }
 private:
     juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
@@ -1243,6 +1347,8 @@ private:
     }
     static constexpr std::array<const char*, 2> sourceNames{"Key and scale", "Project scale"};
     juce::AudioParameterFloat *key{}, *scale{}, *speed{}, *mix{}, *source{};
+    std::atomic<float> heardNote{0.0f}, landingNote{0.0f};
+    std::atomic<bool> heardSound{false};
     dsp::PitchCorrector engine;
 };
 
@@ -1256,12 +1362,43 @@ public:
     void reset() override { engine.reset(); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
-        if (prepared && buffer.getNumChannels() >= 2)
-            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
-                           {frequency->get(), fine->get(), width->get(), mix->get()});
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                       {frequency->get(), fine->get(), width->get(), mix->get()});
+        const float* left = buffer.getReadPointer(0);
+        const int count = buffer.getNumSamples();
+        raise(peak, blockPeak(left, buffer.getReadPointer(1), count));
+        for (int i = 0; i < count; ++i) {
+            if (++skipped < scopeStep) continue;
+            skipped = 0;
+            scope[static_cast<std::size_t>(written % scopeSamples)].store(left[i], std::memory_order_relaxed);
+            written = (written + 1) % scopeSamples;
+        }
+        next.store(written % scopeSamples, std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0; }
+    // The carrier now, for the Field Station window.
+    double carrierHz() const noexcept { return std::max(0.0f, frequency->get() + fine->get()); }
+    // Every fourth of the last samples leaving on the left, oldest first (about 20 ms at 48 kHz), and the highest peak (linear, louder side) since the last
+    // call, for the Field Station window. Not fresh: no block has run since then.
+    static constexpr int scopeSamples = 256, scopeStep = 4;
+    struct Activity { std::array<float, scopeSamples> wave{}; float peak{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        Activity a;
+        a.fresh = heard.exchange(false, std::memory_order_acquire);
+        a.peak = peak.exchange(0.0f, std::memory_order_relaxed);
+        const int from = next.load(std::memory_order_relaxed);
+        for (int i = 0; i < scopeSamples; ++i)
+            a.wave[static_cast<std::size_t>(i)] = scope[static_cast<std::size_t>((from + i) % scopeSamples)].load(std::memory_order_relaxed);
+        return a;
+    }
 private:
+    std::array<std::atomic<float>, scopeSamples> scope{};
+    std::atomic<float> peak{0.0f};
+    std::atomic<int> next{0};
+    std::atomic<bool> heard{false};
+    int written{}, skipped{};   // the audio thread's own place in the scope
     juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
     static Layout layout() {
         Layout l;
@@ -1436,8 +1573,17 @@ public:
         if (!prepared || buffer.getNumChannels() < 2) return;
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings(hostTempo()));
+        progress.store(static_cast<float>(engine.intervalProgress()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
     }
     double getTailLengthSeconds() const override { return 0; }
+    // How far through the interval the sound has got (0..1), for the Field Station window.
+    // Not fresh: no block has run since the last call.
+    struct Activity { float progress{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {progress.load(std::memory_order_relaxed), fresh};
+    }
     dsp::BeatRepeat::Settings settings(double bpm) const noexcept {
         dsp::BeatRepeat::Settings s;
         s.interval = std::clamp(static_cast<int>(value(interval) + 0.5), 0, static_cast<int>(dsp::beatRepeatBeats.size()) - 1);
@@ -1461,6 +1607,8 @@ private:
         return l;
     }
     Source interval, gate, variation, mix;
+    std::atomic<float> progress{0.0f};
+    std::atomic<bool> heard{false};
     dsp::BeatRepeat engine;
 };
 
@@ -1514,6 +1662,14 @@ public:
         if (!prepared || buffer.getNumChannels() < 2) return;
         sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+        heldBack.store(static_cast<float>(engine.heldBackDb()), std::memory_order_relaxed);
+        heard.store(true, std::memory_order_release);
+    }
+    // The gain held back after the last block, for the Field Station window. Not fresh: no block since the last call.
+    struct Activity { float heldDb{}; bool fresh{}; };
+    Activity takeActivity() noexcept {
+        const bool fresh = heard.exchange(false, std::memory_order_acquire);
+        return {heldBack.load(std::memory_order_relaxed), fresh};
     }
     dsp::DrumBus::Settings settings() const noexcept {
         return {drive->get(), crunch->get(), threshold->get(), ratio->get(),
@@ -1542,6 +1698,8 @@ private:
     }
     juce::AudioParameterFloat *drive{}, *crunch{}, *threshold{}, *ratio{}, *attack{}, *release{},
         *transients{}, *boomHz{}, *boomDb{}, *mix{}, *output{};
+    std::atomic<float> heldBack{0.0f};
+    std::atomic<bool> heard{false};
     dsp::DrumBus engine;
 };
 
@@ -1954,6 +2112,8 @@ private:
 #include "ExternalEffect.h"
 #include "ExternalInstrument.h"
 
+#include "devices/Devices.h"
+
 namespace alien::stock {
 
 // ---- Catalogue and project-file identity -----------------------------------------
@@ -1994,7 +2154,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[32].id) return std::make_unique<LooperEffect>();
     if (id == catalog[33].id) return std::make_unique<VocoderEffect>();
     if (id == catalog[34].id) return std::make_unique<DenoiseEffect>();
-    return {};
+    return createDevice(id);
 }
 
 // How a stock effect is recorded in a project's rack, in the same shape as a hosted plugin.
@@ -2012,7 +2172,7 @@ inline juce::PluginDescription describeInstrument(const Info& info) {
 inline bool isStockInstrument(const juce::PluginDescription& d) { return isStock(d) && d.isInstrument; }
 inline std::unique_ptr<Effect> createInstrument(const juce::String& id) {
     if (id == instrumentCatalog[0].id) return std::make_unique<ExternalInstrument>();
-    return {};
+    return createDeviceInstrument(id);
 }
 
 } // namespace alien::stock

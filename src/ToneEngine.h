@@ -12,6 +12,7 @@
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
+#include "LiveChords.h"
 #include "MusicalContext.h"
 #include "SessionAudioLoop.h"
 #include "SpectrumAnalyser.h"
@@ -37,8 +38,10 @@
 #include "SessionProject.h"
 #include "DrumSampler.h"
 #include "Arrangement.h"
+#include "StreamedClipView.h"
 #include "AudioCapture.h"
 #include "PluginRuntime.h"
+#include "DeviceAudition.h"
 #include "StemCapture.h"
 #include "MidiRecording.h"
 #include "MidiCapture.h"
@@ -48,6 +51,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ableton/Link.hpp>
@@ -180,11 +184,25 @@ public:
     // and an armed track while recording, take precedence.
     std::atomic<int> liveRackChannel{-1};
     alien::ArrangementMailbox arrangementMailbox;
+    alien::DeviceAudition deviceAudition;   // REQ-21: the device open in Plug Studio, heard on one track
     // The arrangement timeline. The GUI asks for a position with timelineSeek (the
     // song starts there when playback starts, or jumps there if it is playing) and
     // reads where the song is from timelinePosition. Both count ticks (960 to a
     // quarter note); -1 means "no request" and "not playing".
-    std::atomic<std::int64_t> timelineSeek{-1}, timelinePosition{-1};
+    // A store from the message thread first loads that place of the streamed live-warped clips (PARITY-16).
+    struct SeekRequest {
+        std::function<void(std::int64_t)> prepare;
+        std::atomic<std::int64_t> tick{-1};
+        void store(std::int64_t to, std::memory_order order = std::memory_order_seq_cst) {
+            if (to >= 0 && prepare) prepare(to);
+            tick.store(to, order);
+        }
+        void storeFromAudio(std::int64_t to) noexcept { tick.store(to, std::memory_order_relaxed); }
+        std::int64_t load(std::memory_order order = std::memory_order_seq_cst) const noexcept { return tick.load(order); }
+        std::int64_t exchange(std::int64_t to, std::memory_order order = std::memory_order_seq_cst) noexcept { return tick.exchange(to, order); }
+    };
+    SeekRequest timelineSeek;
+    std::atomic<std::int64_t> timelinePosition{-1};
     std::atomic<std::int64_t> timecodePosition{-1};   // MTC can locate the playhead while stopped
     // Export only: a tick before the end of the song where playback stops (-1: the song's end).
     std::atomic<std::int64_t> timelineEnd{-1};
@@ -258,7 +276,7 @@ public:
             if (slot.instance.load(std::memory_order_acquire) == target.instance && slot.id.load(std::memory_order_acquire) == id) return true;
         return false;
     }
-    NoteQueue notes;
+    TimedNoteQueue notes;
     alien::SamplePreview samplePreview;
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety
     // limiter), measured in the callback with fixed storage; paused while the reference is heard, so it is the mix's. The interface reads it and may ask for a reset.
@@ -350,6 +368,17 @@ public:
     // classes, set by the message thread when the scale changes.
     std::atomic<int> liveKeyMode{static_cast<int>(alien::music::KeyLock::off)};
     std::atomic<std::uint16_t> liveScaleMask{alien::music::allClasses};
+    // REQ-33 and REQ-40 (LiveChords.h): with chordKeys on, one note from MIDI or the typing keyboard plays the chord of
+    // the key on it; chordPads takes the chord pads' presses, which play chords either way. chordKey is the scale the
+    // chords come from (chordKeyValue). Message thread sets all of them; nothing here is saved in a project.
+    std::atomic<bool> chordKeys{false}, chordSevenths{false}, chordSmooth{true};
+    std::atomic<int> chordStrumMs{0}, chordHumanize{0};
+    std::atomic<int> chordKey{0};
+    static int chordKeyValue(const alien::ProjectMusicalScale& scale) noexcept {
+        const auto used = alien::music::chordScale(scale);
+        return used.rootPitchClass * 16 + static_cast<int>(used.type);
+    }
+    TimedNoteQueue chordPads;
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};
@@ -417,7 +446,7 @@ public:
     }
     // For a render's own engine, before it plays anything: disk-streamed clips are then read on the
     // rendering thread, so the same project always renders to the same samples.
-    void renderStreamsDeterministically() noexcept { diskStreams.setDeterministic(); }
+    void renderStreamsDeterministically() noexcept { diskStreams.setDeterministic(); streamWindows.setDeterministic(); }
     std::uint64_t sessionStreamUnderruns(std::size_t track) const noexcept {
         return track < sessionTracks ? audioPlayers[track].underrunCount() + tailPlayers[track].underrunCount() : 0;
     }
@@ -606,7 +635,7 @@ private:
     const alien::timeline::Region* crossfadePartner(std::size_t track, const alien::timeline::Region& region) const noexcept;
     // Starts a crossfade's outgoing clip part-way through (the song started or jumped inside the crossfade).
     void startTail(std::size_t track, const alien::timeline::Region& region) noexcept;
-    double tailFrame(const CrossfadeTail& tail, bool reversed) const noexcept;
+    double tailFrame(const CrossfadeTail& tail, bool reversed, bool looped) const noexcept;
     // Whether the clip on `lane` crosses into `next`, which starts where it ends.
     bool crossesInto(const TimelineLane& lane, const alien::timeline::Region& next) const noexcept;
     // The voice just handed to the tail player plays on as the outgoing side of `next`'s crossfade.
@@ -756,20 +785,30 @@ private:
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
         float scaled(float velocity, bool on) const noexcept { return engine->clipVelocityScale(track, velocity, on); }
-        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, scaled(v, on), on); }
+        void operator()(int n, float v, bool on) const noexcept { engine->sendFollowedPattern(track, n, scaled(v, on), on); }
         void operator()(alien::ClipControl control) const noexcept { engine->sendPatternControl(track, control); }
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
-            engine->sendGroupedPattern(track, note, scaled(velocity, on), on);
+            engine->sendFollowedGroup(track, note, scaled(velocity, on), on);
         }
         void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
-            engine->slidePattern(track, note, scaled(velocity, true), samples);
+            auto moved = note;
+            moved.pitch = engine->followedPitch(track, note.pitch);
+            engine->slidePattern(track, moved, scaled(velocity, true), samples);
         }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
-            engine->sendExpressivePattern(track, n, scaled(v, on), on, voice, x);
+            const int pitch = on ? engine->followPress(track, 0, n) : engine->followRelease(track, 0, n).pitch;
+            engine->sendExpressivePattern(track, pitch, scaled(v, on), on, voice, x);
         }
     };
     float clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept;
+    // REQ-41: a following track's clip notes move with the chord track (ChordFollow.h). Audio thread.
+    int followedPitch(std::size_t track, int pitch) const noexcept;
+    int followPress(std::size_t track, int channel, int written) noexcept;
+    alien::chord_follow::Sounding::Release followRelease(std::size_t track, int channel, int written) noexcept;
+    void sendFollowedPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    void sendFollowedGroup(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    std::vector<alien::chord_follow::Sounding> followSounding = std::vector<alien::chord_follow::Sounding>(alien::maxSessionTracks);
     void applyMidiClipCc(std::size_t track, double contentTick) noexcept;
     // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
     // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
@@ -798,11 +837,6 @@ private:
     void allSoundOff(bool stopRack = true) noexcept;
     void discardPendingNotes() noexcept;
     void resetTransport() noexcept;
-    // REQ-29: while an LFO runs at audio rate the device block is cut into short chunks, so the parameter steps often.
-    bool fastModulation() const noexcept {
-        return song != nullptr && std::any_of(song->lfos.begin(), song->lfos.end(),
-            [](const alien::automation::MacroLfoPlayback& m) { return m.lfo.on && m.lfo.fast && !m.lfo.sync; });
-    }
     // Immutable snapshot owned by arrangementMailbox; only the audio thread moves it.
     const alien::ArrangementPlayback* song = arrangementMailbox.current();
     static constexpr double tickEpsilon = 1.0e-7;   // slack for comparing the playhead with whole-tick boundaries
@@ -816,12 +850,18 @@ private:
     // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
     // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
     // uses it; a row without one plays silence for its stretch regions.
-    // PARITY-16: one per flavour (Tones, Beats, Texture), since a row's regions may use different ones.
-    static constexpr std::size_t stretchFlavours = 3;
+    // PARITY-16: one per flavour (Tones, Beats, Texture, Complex), since a row's regions may use different ones.
+    static constexpr std::size_t stretchFlavours = 4;
     std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
-    alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed Live Stretch regions filled
+    alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed live-warped regions filled
+    // Message thread: the windows of the last published song, so an edit goes on with the one a region already has.
+    struct OpenWindow { std::uint32_t region{}; std::weak_ptr<const alien::DiskAudioFile> file; std::weak_ptr<alien::StreamWindow> window;
+                        alien::timeline::Region placed{}; alien::SessionAudioClip clip{}; };
+    std::vector<OpenWindow> openWindows;
+    std::int64_t askedForTick{};   // message thread: where the Song was last asked to go, so where Play starts
+    static void holdAt(alien::StreamWindow& window, const OpenWindow& open, alien::StreamWindow::Held which, std::int64_t tick);
     static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
-        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
+        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : mode == alien::timeline::WarpMode::complex ? 3 : 0;
     }
     std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
     void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);
@@ -897,6 +937,13 @@ private:
     std::unique_ptr<alien::music::LiveKeyLock> liveKeyLock = std::make_unique<alien::music::LiveKeyLock>();   // heap: 2 KB
     // MIDI-07 Note repeat: the held live notes, and the beat clock their repeats follow.
     static constexpr int keyboardRepeatSource = 100;
+    std::unique_ptr<alien::music::LiveChords> liveChords = std::make_unique<alien::music::LiveChords>();
+    // True when the chord player took this note-on or note-off, so it is not to be played as it is.
+    bool takeChordNote(int note, float velocity, int route, int source, bool pad) noexcept;
+    void emitChordNote(int note, float velocity, int route, int source) noexcept;
+    alien::music::LiveChordSettings chordSettings() const noexcept;
+    void playKeyboardInput(int note, float velocity) noexcept;
+    void routeMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept;
     alien::NoteRepeat noteRepeat;
     alien::Arpeggiator arpeggiator;   // INTEL-01
     double repeatBlockBeat{}, repeatFreeBeat{};
@@ -941,12 +988,21 @@ private:
     std::array<float, alien::maxMacroEnvelopes> envelopeLevels{};
     std::array<float, alien::maxSessionTracks + alien::maxReturns + 1> lastTrackPeaks{};   // each Session track's, then each return's, then the master's peak in the block before (follower sources)
     double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
+public:
+    // The millisecond clock for live arrival times and MIDI output timestamps. Tests replace it.
+    double (*clockMs)() noexcept = [] () noexcept { return juce::Time::getMillisecondCounterHiRes(); };
+private:
+    // Live timing, audio thread only. callbackStartMs is the clock when the device callback began. liveAgeSamples is
+    // how long before the current slice's start the live event being handled arrived; 0 for everything else.
+    double callbackStartMs{}, liveAgeSamples{};
+    int callbackSamples{};
+    void setLiveArrival(double arrivalMs, int sliceOffset) noexcept;
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};
     double linkSeekTick{-1.0};   // PARITY-19: audio thread only; a Link phase correction for this block
     int wasMode{};
     bool synchronizedScenePending{};
-    std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot
+    alien::TrackMask synchronizedSceneTracksQueued;   // a bit per track slot
     std::size_t tracksInUse{}, blockTracks{};   // audio thread: renderBlock (no slot is in use before the first block)
     std::atomic<std::size_t> reservedSlots{};   // control thread: slots whose voices and note state exist (setActiveTracks)
     std::size_t boundSlots{};                   // audio thread: slots adopted (players bound, note state readable)

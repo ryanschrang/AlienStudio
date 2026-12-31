@@ -37,6 +37,18 @@ A follow action automatically launches something else after a clip or scene has 
 
 A scene can also set the project tempo when it launches. The scene tempo accepts fractional values, for example 92.5 BPM.
 
+## Playlists on a track
+
+A playlist is an alternative set of clips, MIDI or audio, for one track. Use playlists to try another idea without losing the first one.
+
+1. Right-click the track name and choose **Playlists**, then **New playlist...**. The clips that were showing are kept in **Playlist 1**, and the new playlist starts empty.
+2. To switch, open **Playlists** again and choose a name. The showing playlist has a tick.
+3. **Rename this playlist...** renames the showing playlist. **Delete playlist** removes one of the others.
+
+Each of these is one Undo step. A track can have up to 16 playlists. A playlist cannot keep a Channel Rack clip, so a track that has one cannot add or switch playlists until you clear it. A track whose Session clips are used in the Song cannot add or switch playlists.
+
+To make a synth track change its notes with the chords of the Song, use **Follow the chord track** in the same menu (see Section 9.13).
+
 ## MIDI clip envelopes and audio note pitch
 
 - **Edit velocity envelope...** and **Edit CC envelope...** in a MIDI clip's menu add envelope points that shape velocity or a MIDI controller while the clip plays. The CC envelope drives CC1 (modulation) unless you enter another controller number (0 to 119) in its dialog; on a Song clip, pick it from **Edit CC envelope** in the clip's menu. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC envelope on that placement takes precedence over the clip's own.

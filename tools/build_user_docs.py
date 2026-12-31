@@ -46,8 +46,8 @@ DOCS = ROOT / "docs"
 MANUAL = DOCS / "manual"
 FONTS = Path(__file__).resolve().parent / "fonts"
 BASE = "5ee033b2"
-CURRENT = "9947a6f7"
-DATE = "December 25, 2026"
+CURRENT = "d045401b"
+DATE = "December 31, 2026"
 EDITION = "December 2026 edition"
 REPO = "https://github.com/ryanschrang/AlienStudio"
 
@@ -263,6 +263,8 @@ class Figure(Flowable):
             image.save(stream, format="PNG")
             stream.seek(0)
             sw, sh = image.size
+        if path.name.startswith("ASIO-compatible"):  # A logo, not a screenshot.
+            max_height = 110
         scale = min(WIDTH / sw, max_height / sh)
         self.img = Image(stream, width=sw * scale, height=sh * scale)
         self.width, self.height = WIDTH, sh * scale
@@ -535,7 +537,7 @@ def front_matter(title):
     notice = [
         f"<b>Alien Studio {title}</b>",
         f"{EDITION}. This edition describes Alien Studio for Windows 11 as of {DATE} (main branch commit {CURRENT}).",
-        "Alien Studio is free software released under the GNU General Public License, version 3. The application "
+        "This version of Alien Studio is open-source software released under the GNU General Public License, version 3. The application "
         f"source code, this manual's Markdown source and the script that builds it are available at "
         f'<link href="{REPO}" color="#06705D"><u>{REPO.replace("https://", "")}</u></link>.',
         "The information in this manual is provided for guidance and can change as the software develops. "

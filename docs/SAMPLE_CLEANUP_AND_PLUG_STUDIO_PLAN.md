@@ -1,7 +1,6 @@
 # Sample cleanup and Plug Studio (REQ-20, REQ-21)
 
-Status: **planned, not scheduled.** Nothing in this document is implemented.
-Tier 1 stays first. These rows do not pull effort away from the foundation.
+Status: **mostly built.** Clean sample, denoise and Plug Studio exist. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
 
 Two owner requests from 2026-12-18:
 

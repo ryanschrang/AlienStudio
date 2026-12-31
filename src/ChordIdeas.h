@@ -16,7 +16,10 @@ namespace alien::music {
 
 enum class IdeaKind { safe, colour, bold };
 enum class IdeaPart { any, intro, verse, chorus, bridge };
-enum class IdeaMood { any, happy, sad, dreamy, tense, hopeful };
+enum class IdeaMood { any, happy, sad, dreamy, tense, hopeful, dark, uplifting };
+enum class IdeaStyle { any, pop, rock, house, hipHop, jazz };
+// REQ-43: the row's second half moves to a key this many semitones higher.
+enum class IdeaLift { none, halfStep, wholeStep };
 inline constexpr int maxIdeaBars = 64;
 
 inline const char* ideaKindName(IdeaKind kind) noexcept {
@@ -36,17 +39,24 @@ struct IdeaRequest {
     IdeaMood mood{IdeaMood::any};
     int bars{8};
     std::uint32_t take{1};
+    IdeaStyle style{IdeaStyle::any};
+    bool passing{};                    // REQ-43: two chords in a bar where a passing chord leads into the next
+    IdeaLift lift{IdeaLift::none};
 };
 struct IdeaChord {
     int bar{1}, bars{1}, root{};               // bar 1 is the first bar of the row
     ChordType quality{ChordType::major};
     bool locked{};
     std::string reason;
+    // REQ-43: a passing chord taking the second half of this chord's last bar; -1 for none.
+    int passRoot{-1};
+    ChordType passQuality{ChordType::major};
 };
 
 // "Am", "Fmaj7": the short names musicians write.
 inline std::string chordSymbol(int root, ChordType quality) {
-    static constexpr const char* suffix[timeline::chordQualityCount]{"", "m", "dim", "aug", "sus2", "sus4", "7", "maj7", "m7", "6", "m6", "dim7", "m7b5", "m(maj7)", "7sus4"};
+    static constexpr const char* suffix[timeline::chordQualityCount]{"", "m", "dim", "aug", "sus2", "sus4", "7", "maj7", "m7", "6", "m6", "dim7", "m7b5", "m(maj7)", "7sus4",
+        "9", "maj9", "m9", "add9", "6/9", "11", "m11", "13", "maj13", "7b9", "7#9", "7b5", "7#5", "maj7#11"};
     return std::string(timeline::chordRootName(root)) + (timeline::validChordQuality(quality) ? suffix[static_cast<int>(quality)] : "?");
 }
 
@@ -102,6 +112,13 @@ inline std::vector<IdeaOption> ideaOptions(const SuggestKey& key, IdeaKind kind)
         if (d != 4 && inKey(root, sixth)) add(root, sixth, d, degreeWhy(d, key.minor) + " Its extra note makes it warmer.");
     }
     if (inKey(key.tonic + 7, ChordType::dominant7sus4)) add(key.tonic + 7, ChordType::dominant7sus4, 4, "Holds back before the return home.");
+    // REQ-43: ninths where the key holds them.
+    for (const int d : {0, 1, 3, 4, 5}) {
+        const int root = degreeRoot(key, d);
+        const auto triad = diatonic(key, d, false);
+        if (triad == ChordType::major && inKey(root, ChordType::addNine)) add(root, ChordType::addNine, d, degreeWhy(d, key.minor) + " An added ninth lets it shine.");
+        if (triad == ChordType::minor && inKey(root, ChordType::minor9)) add(root, ChordType::minor9, d, degreeWhy(d, key.minor) + " Its ninth gives it depth.");
+    }
     if (kind == IdeaKind::colour) return list;
 
     if (key.minor) {
@@ -168,6 +185,20 @@ inline double ideaFit(const IdeaRequest& r, const IdeaOption& o, int index, cons
     case IdeaMood::dreamy: score += (open ? 9.0 : 0.0) + (o.degree == 3 || o.degree == 5 ? 5.0 : 0.0); break;
     case IdeaMood::tense: score += (minor || o.quality == ChordType::dominant7 || o.quality == ChordType::halfDiminished7 ? 8.0 : 0.0) + (o.degree == 0 ? -6.0 : 0.0); break;
     case IdeaMood::hopeful: score += (major ? 5.0 : 0.0) + (o.degree == 3 || o.degree == 4 ? 5.0 : 0.0); break;
+    case IdeaMood::dark: score += (minor || o.quality == ChordType::halfDiminished7 || o.quality == ChordType::diminished ? 10.0 : major ? -6.0 : 0.0)
+                                  + (o.degree == 5 || o.degree == 3 ? 3.0 : 0.0); break;
+    case IdeaMood::uplifting: score += (major ? 8.0 : minor ? -3.0 : 0.0) + (o.degree == 3 || o.degree == 4 ? 7.0 : 0.0); break;
+    }
+    // REQ-34: what a style of music usually leans on.
+    const bool seventh = o.quality == ChordType::major7 || o.quality == ChordType::minor7 || o.quality == ChordType::dominant7;
+    const bool main = o.degree == 0 || o.degree == 3 || o.degree == 4 || o.degree == 5;
+    switch (r.style) {
+    case IdeaStyle::any: break;
+    case IdeaStyle::pop: score += (o.plain() ? 5.0 : -3.0) + (main ? 6.0 : 0.0); break;
+    case IdeaStyle::rock: score += (seventh ? -8.0 : 0.0) + (major ? 4.0 : 0.0) + (o.degree == 3 || o.degree == 4 || o.degree == 6 ? 6.0 : 0.0); break;
+    case IdeaStyle::house: score += o.quality == ChordType::minor7 || o.quality == ChordType::major7 ? 9.0 : minor ? 6.0 : 0.0; break;
+    case IdeaStyle::hipHop: score += (minor ? 7.0 : 0.0) + (seventh ? 6.0 : 0.0); break;
+    case IdeaStyle::jazz: score += (seventh || o.quality == ChordType::halfDiminished7 ? 10.0 : -4.0) + (o.degree == 1 || o.degree == 4 ? 8.0 : 0.0); break;
     }
 
     const bool first = index == 0, last = index == r.bars - 1;
@@ -242,14 +273,57 @@ inline std::string ideaKeyText(const IdeaContext& song) {
     return key.name() + (!key.assumed ? "" : !song.chords.empty() ? " (read from your chords)" : melody ? " (read from your melody)" : " (no key set)");
 }
 
+// REQ-43: the key change of a finished row: its second half moves up. Locked chords keep their pitch.
+inline bool liftsAt(const IdeaRequest& request, std::size_t rowSize, std::size_t index) noexcept {
+    return request.lift != IdeaLift::none && rowSize >= 4 && index >= rowSize / 2;
+}
+
 // Why the chord at `index` is there, in plain words.
 inline std::string ideaReason(const IdeaRequest& request, const std::vector<IdeaChord>& row, std::size_t index) {
     if (index >= row.size()) return {};
     const auto& c = row[index];
-    auto o = detail::ideaOptionFor(ideaKey(request.song), c.root, c.quality);
+    const bool lifted = liftsAt(request, row.size(), index) && !c.locked;
+    const int back = lifted ? 12 - static_cast<int>(request.lift) : 0;
+    auto o = detail::ideaOptionFor(ideaKey(request.song), (c.root + back) % 12, c.quality);
     // A pull into a chord that is not there would be a false reason.
-    if (o.target >= 0 && (index + 1 >= row.size() || row[index + 1].root != o.target)) o.why = "Has a note from outside the key, for surprise.";
-    return o.why + detail::melodyWhy(request, c.bar - 1, c.root, c.quality);
+    if (o.target >= 0 && (index + 1 >= row.size() || (row[index + 1].root + back) % 12 != o.target)) o.why = "Has a note from outside the key, for surprise.";
+    std::string extra = lifted ? " Here the row has moved to a higher key." : "";
+    if (c.passRoot >= 0) extra += " Then " + chordSymbol(c.passRoot, c.passQuality) + " leads into the next chord.";
+    return o.why + (lifted ? std::string() : detail::melodyWhy(request, c.bar - 1, c.root, c.quality)) + extra;
+}
+
+namespace detail {
+// REQ-43: the chord that leads from `from` into `to`, by the row's flavour. Nothing when the two are the same chord.
+inline bool passingChord(IdeaKind kind, const IdeaChord& from, const IdeaChord& to, int& root, ChordType& quality) noexcept {
+    if (from.root == to.root && from.quality == to.quality) return false;
+    if (kind == IdeaKind::safe) { root = (to.root + 7) % 12; quality = ChordType::dominant7; }          // its own V7
+    else if (kind == IdeaKind::colour) { root = (to.root + 11) % 12; quality = ChordType::diminished7; }   // a half step below
+    else { root = (to.root + 1) % 12; quality = ChordType::dominant7; }                                 // the tritone substitute
+    return root != from.root || quality != from.quality;
+}
+} // namespace detail
+
+// REQ-43: the key change of a finished row: its second half moves up. Locked chords keep their pitch.
+inline void liftIdea(const IdeaRequest& request, std::vector<IdeaChord>& row) {
+    for (std::size_t i = 0; i < row.size(); ++i)
+        if (liftsAt(request, row.size(), i) && !row[i].locked) row[i].root = (row[i].root + static_cast<int>(request.lift)) % 12;
+}
+// REQ-43: the passing chords of a row. The bar before a key change always gets the new key's dominant, so the change is
+// prepared; `passing` adds one wherever the chord changes.
+inline void passingChords(const IdeaRequest& request, IdeaKind kind, std::vector<IdeaChord>& row) {
+    for (auto& c : row) c.passRoot = -1;
+    for (std::size_t i = 0; i + 1 < row.size(); ++i) {
+        auto& c = row[i];
+        int root = 0;
+        ChordType quality{};
+        if (!liftsAt(request, row.size(), i) && liftsAt(request, row.size(), i + 1)) {
+            c.passRoot = (ideaKey(request.song).tonic + static_cast<int>(request.lift) + 7) % 12;
+            c.passQuality = ChordType::dominant7;
+        } else if (request.passing && detail::passingChord(kind, c, row[i + 1], root, quality)) {
+            c.passRoot = root;
+            c.passQuality = quality;
+        }
+    }
 }
 
 // One row. The chords of `keep` that are locked stay in their bars.
@@ -329,6 +403,8 @@ inline std::vector<IdeaChord> chordIdea(const IdeaRequest& asked, IdeaKind kind,
         }
         if (different.size() >= std::min<std::size_t>(3, bars)) break;
     }
+    liftIdea(request, row);
+    passingChords(request, kind, row);
     for (std::size_t i = 0; i < row.size(); ++i) row[i].reason = ideaReason(request, row, i);
     return row;
 }

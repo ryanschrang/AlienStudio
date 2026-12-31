@@ -44,6 +44,7 @@
 #include "SongPlacementEdit.h"
 #include "DrumPadEdit.h"
 #include "ArrangementWarp.h"
+#include "StreamedClipView.h"
 #include "AudioRelink.h"
 #include "PortableProject.h"
 #include "DocumentHistory.h"
@@ -218,6 +219,16 @@ public:
 
     // Replace the song with an empty default project.
     void newProject();
+    // A project built by commands on top of newProject(): make it the new session's starting point and redraw it.
+    void adoptAsNewProject() {
+        history.reset(doc);
+        savedId = history.currentId();
+        discardRecovery();
+        publishChanges(ChangeSet::everything());
+        if (onDocumentReplaced) onDocumentReplaced();
+        historyChanged();
+        status("New session", {});
+    }
     // Replace the song with the default template if set, otherwise an empty default project.
     void newProjectFromDefault();
     // Start a fresh unsaved session initialized from `templateFile`.
@@ -429,6 +440,7 @@ public:
     bool setTrackUserPatch(int track, int base, const Patch& patch);
     // MIDI-05: every MIDI clip on the track plays this groove (notes untouched); a clip's own live groove wins.
     bool setTrackGroove(int track, const ClipGroove& groove);
+    bool setTrackChordFollow(int track, bool follow);   // REQ-41
     // Live side of SetTrackDrum and SetTrackStrings: the track's drum and string settings, heard from the next block.
     bool setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings);
     bool setTrackSolo(int track, bool soloed);
@@ -781,6 +793,7 @@ public:
         std::vector<automation::MacroPlayback> macros;   // a macro mapping change republishes the Song
         std::vector<automation::ChannelPlayback> channelLanes;   // and a channel moving row
         std::vector<automation::MacroLfoPlayback> lfos;   // so does a macro LFO change
+        std::vector<chord_follow::Written> follow;   // REQ-41: by track; chord edits republish while a track follows
     };
     bool songDiffersFromPublished() const;
     void rememberPublishedSong();
@@ -827,6 +840,7 @@ public:
     bool applyDrumPadCommand(const drum_pad::Edit& e);
     // Set by the app (command::routeDrumPadEdits) so the edits below run as commands. Returns why not, or nothing.
     std::function<juce::String(const drum_pad::Edit&, const juce::String&)> drumPadCommands;
+    std::function<juce::String(const std::vector<drum_pad::Edit>&, const juce::String&)> drumKitCommands;   // the same, one batch
     // Prepared edits must use the command engine for validation, publication and history.
     juce::String commitDrumPad(const drum_pad::Edit& e, const juce::String& label);
     // The track a deferred drum pad action was aimed at, if the project, the track and the pad's sample are still
@@ -845,6 +859,8 @@ private:
     static bool canSliceDrumSource(const std::shared_ptr<const SessionAudioClip>& audio, const juce::String& path);
 public:
     void loadDrum(const juce::File& file, int track, int pad);
+    // Pads 1 to 16 of the track take factory kit `kit` (drum_kits::kits) from the Starter Pack at `root`, as one Undo step.
+    void loadDrumKit(int kit, int track, const juce::File& root);
     // Channel Rack ------------------------------------------------------------
     const rack::Project& channelRack() const noexcept { return doc.channelRack; }
     // Sample assets for a render on another thread (null for synth channels, silent channels or missing files).
@@ -1020,7 +1036,7 @@ public:
         ProjectDocument after;
         juce::String error;
         juce::StringArray stillOffline;
-        std::vector<std::shared_ptr<const SessionAudioClip>> sources, drumViews;
+        std::vector<std::shared_ptr<const SessionAudioClip>> sources, drumViews, parkedRenders;
         std::map<std::string, std::shared_ptr<const SessionAudioClip>> rackAssets;
         std::vector<std::pair<int, int>> cells;
         int relinked{};
@@ -1042,6 +1058,11 @@ private:
         std::map<std::size_t, std::shared_ptr<const SessionPitchRender>> pitchRenders;
         std::vector<std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount>> drums;
         std::vector<std::pair<std::string, std::shared_ptr<SessionAudioClip>>> rackClips; // by resolved path
+        // Audio of clips in parked Session playlists, by {playlist, scene}. A file the grid also plays is shared with
+        // it; `parkedSources` holds the ones decoded only for a parked clip.
+        struct ParkedAudio { std::shared_ptr<SessionAudioClip> audio; std::shared_ptr<const SessionPitchRender> render; };
+        std::map<std::pair<std::size_t, std::size_t>, ParkedAudio> parkedAudio;
+        std::vector<std::shared_ptr<SessionAudioClip>> parkedSources;
         std::size_t decodedBytes{};
         std::vector<MissingMedia> missing; // referenced audio that could not be loaded; the project still opens
         juce::String error;
@@ -1214,6 +1235,7 @@ private:
     PublishedSong published;
     std::atomic<bool> warpCancelled{};
     bool warpWorkActive{}; // message thread only
+    StreamedClipViews streamedClipViews;   // reversed and looped disk clips, as the last published song plays them
     // Decoded Channel Rack samples by path, kept (with `retained`) while the open project uses them, so the
     // engine can hold raw pointers to them. An open or New lets go of the rest (forgetUnusedRackAudio, D14).
     std::map<std::string, std::shared_ptr<const SessionAudioClip>> rackAudio;

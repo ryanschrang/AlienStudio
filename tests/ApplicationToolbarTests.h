@@ -37,9 +37,9 @@ static void applicationToolbarChecks() {
     commands.clear();
     state.view=alien::views::song;state.metronome=true;state.songMode=true;
     require(entry(2,Menu::commandForView(alien::views::song)).isTicked&&!entry(2,Menu::commandForView(alien::views::session)).isTicked,"View reflects active Song tab");
-    require(Menu::commandForView(alien::views::song)==Menu::viewBase+5&&Menu::viewForCommand(Menu::viewBase+8)==alien::views::rack
-            &&Menu::viewForCommand(Menu::viewBase+9).empty()&&Menu::viewForCommand(Menu::devices).empty()&&Menu::commandForView("nowhere")==0,
-            "View menu commands map to view ids and back, in the order the menu always had");
+    require(Menu::commandForView(alien::views::song)==Menu::viewBase+4&&Menu::viewForCommand(Menu::viewBase+7)==alien::views::rack
+            &&Menu::viewForCommand(Menu::viewBase+8).empty()&&Menu::viewForCommand(Menu::devices).empty()&&Menu::commandForView("nowhere")==0,
+            "View menu commands map to view ids and back, in menu order");
     require(entry(3,Menu::metronome).isTicked&&entry(3,Menu::songMode).isTicked,"transport toggles reflect live state");
     state.deviceView=true;state.keyboardVisible=false;
     require(!entry(2,Menu::detachView).isEnabled,"Devices page is not a detachable editor tab");
@@ -140,7 +140,7 @@ static void applicationToolbarChecks() {
 
         // New from template when idle, without and with custom/default templates
         const auto [tmplEmptyEnabled,tmplEmptyItems]=subMenu("New from template");
-        require(tmplEmptyEnabled&&tmplEmptyItems.size()==4
+        require(tmplEmptyEnabled&&tmplEmptyItems.size()==8
                 &&findItem(tmplEmptyItems,Menu::newEmptyProject).isEnabled
                 &&findItem(tmplEmptyItems,Menu::saveTemplate).isEnabled
                 &&findItem(tmplEmptyItems,Menu::saveDefaultTemplate).isEnabled
@@ -150,7 +150,7 @@ static void applicationToolbarChecks() {
         templates.hasDefault=true;
         templates.labels={"Ambient","Club 134"};
         const auto [tmplEnabled,tmplItems]=subMenu("New from template");
-        require(tmplEnabled&&tmplItems.size()==6
+        require(tmplEnabled&&tmplItems.size()==10
                 &&findItem(tmplItems,Menu::templateBase).text=="Ambient"&&findItem(tmplItems,Menu::templateBase).isEnabled
                 &&findItem(tmplItems,Menu::templateBase+1).text=="Club 134"&&findItem(tmplItems,Menu::templateBase+1).isEnabled
                 &&findItem(tmplItems,Menu::clearDefaultTemplate).isEnabled,
@@ -163,6 +163,13 @@ static void applicationToolbarChecks() {
         toolbar.menuItemSelected(Menu::clearDefaultTemplate,0);
         require((commands==std::vector<int>{Menu::newEmptyProject,Menu::templateBase+1,Menu::saveTemplate,Menu::saveDefaultTemplate,Menu::clearDefaultTemplate}),
                 "every template command dispatches its own ID");
+
+        // REQ-37: the four genre templates are offered and dispatch
+        for(int genre:{Menu::genreEdm,Menu::genrePop,Menu::genreRock,Menu::genrePunk}){
+            require(findItem(tmplItems,genre).isEnabled,"genre template is offered");
+            commands.clear();toolbar.menuItemSelected(genre,0);
+            require((commands==std::vector<int>{genre}),"genre template dispatches its own ID");
+        }
 
         // Busy and recording reject submenu selections and disable submenus
         for(bool rec:{false,true}){
@@ -270,7 +277,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==59&&ids.count(Menu::sessionPlayers)==1,"all application commands and nine views are reachable");
+    require(ids.size()==59&&ids.count(Menu::sessionPlayers)==1,"all application commands and eight views are reachable");
     for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

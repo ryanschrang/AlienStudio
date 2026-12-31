@@ -3,6 +3,7 @@
 #include "NoteRepeat.h"
 #include "Arpeggiator.h"
 #include "StudioWidgets.h"
+#include "UiLocale.h"
 #include "Branding.h"
 #include "MidiRecording.h"
 #include "ViewModes.h"
@@ -50,8 +51,8 @@ public:
         brandSubtitle.setJustificationType(juce::Justification::topLeft);
         brandSubtitle.setInterceptsMouseClicks(false, false);
 
-        const std::array<const char*, viewCount> viewNames{"Steps", "Piano Roll", "Session", "Song", "Mixer", "Rack"};
-        constexpr std::array viewGlyphs{ui::Glyph::steps, ui::Glyph::pianoRoll, ui::Glyph::session,
+        const std::array<const char*, viewCount> viewNames{"Piano Roll", "Session", "Song", "Mixer", "Rack"};
+        constexpr std::array viewGlyphs{ui::Glyph::pianoRoll, ui::Glyph::session,
                                        ui::Glyph::song, ui::Glyph::mixer, ui::Glyph::rack};
         for (int i = 0; i < viewCount; ++i) {
             auto& b = viewButtons[static_cast<std::size_t>(i)];
@@ -85,6 +86,13 @@ public:
                             "Off: Play plays the pattern or clips of the view you are in.");
         songMode.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.35f));
         songMode.onClick = [this] { if (onSongModeToggled) onSongModeToggled(songMode.getToggleState()); };
+        // REQ-39: the Simple / Pro switch. It only changes which controls are shown.
+        addAndMakeVisible(simpleButton);
+        simpleButton.getProperties().set("style", "tab");
+        simpleButton.setClickingTogglesState(true);
+        simpleButton.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.45f));
+        simpleButton.onClick = [this] { if (onSimpleToggled) onSimpleToggled(simpleButton.getToggleState()); };
+        applyLanguage();
         addAndMakeVisible(tapTempoButton);
         tapTempoButton.setButtonText("Tap");
         tapTempoButton.setName("Tap tempo");
@@ -254,7 +262,22 @@ public:
             viewButtons[i].setToggleState(switchViews[i] == view, juce::dontSendNotification);
     }
     void setSongMode(bool on) { songMode.setToggleState(on, juce::dontSendNotification); }
-    void setSyncSource(int source) { syncSource.setSelectedId(source + 1, juce::dontSendNotification); }
+    void setSyncSource(int source) {
+        syncSource.setSelectedId(source + 1, juce::dontSendNotification);
+        showAdvanced();
+    }
+    // REQ-39: Simple hides the clock source and the tempo nudges. A clock source other than Internal stays in view.
+    void setSimple(bool on) {
+        simple = on;
+        simpleButton.setToggleState(on, juce::dontSendNotification);
+        showAdvanced();
+    }
+    void applyLanguage() {
+        simpleButton.setButtonText(locale::tr(locale::Id::simpleMode));
+        simpleButton.setName("Simple mode");
+        simpleButton.setTooltip(locale::tr(locale::Id::simpleModeTip));
+    }
+    std::function<void(bool)> onSimpleToggled;
     bool isSongMode() const { return songMode.getToggleState(); }
 
     void setPlaying(bool playing) {
@@ -327,12 +350,14 @@ public:
     void resized() override {
         extraViews.setBounds(12, 62, 155, 24);
         songMode.setBounds(175, 62, 104, 24);
-        syncSource.setBounds(288, 62, 150, 24);
-        tapTempoButton.setBounds(446, 62, 52, 24);
-        nudgeDownButton.setBounds(504, 62, 30, 24);
-        nudgeUpButton.setBounds(538, 62, 30, 24);
+        simpleButton.setBounds(288, 62, 72, 24);
+        int x = 366;   // REQ-39: a hidden control leaves no gap
+        if (syncSource.isVisible()) { syncSource.setBounds(x, 62, 150, 24); x += 158; }
+        tapTempoButton.setBounds(x, 62, 52, 24);
+        nudgeDownButton.setBounds(x + 58, 62, 30, 24);
+        nudgeUpButton.setBounds(x + 92, 62, 30, 24);
         auto top = getLocalBounds().withHeight(58).reduced(12, 0);
-        // Six view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
+        // Five view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
         const bool compact = getWidth() < ui::breakpoint::topBarCompactWidth;
         brandMark.setBounds(top.removeFromLeft(36).withSizeKeepingCentre(36, 36));
         top.removeFromLeft(8);
@@ -345,12 +370,12 @@ public:
         brandSubtitle.setVisible(!compact);
         top.removeFromLeft(compact ? 4 : 10);
 
-        // Six view buttons need room. On a narrow window they are a little tighter, so the transport display keeps
-        // about the width it had with five buttons.
-        auto widths = compact ? std::array<int, viewCount>{52, 74, 62, 50, 54, 50}
-                              : std::array<int, viewCount>{62, 88, 74, 56, 62, 56};
+        // The view buttons need room. On a narrow window they are a little tighter, so the transport display keeps
+        // about its full width.
+        auto widths = compact ? std::array<int, viewCount>{74, 62, 50, 54, 50}
+                              : std::array<int, viewCount>{88, 74, 56, 62, 56};
         // Keep the tempo display usable when the window is close to its minimum width.
-        if (getWidth() < ui::breakpoint::topBarTightWidth) widths = {52, 70, 58, 50, 50, 50};
+        if (getWidth() < ui::breakpoint::topBarTightWidth) widths = {70, 58, 50, 50, 50};
         int total = 20;
         for (const int w : widths) total += w;
         auto views = top.removeFromLeft(total).withSizeKeepingCentre(total, 38);
@@ -400,6 +425,13 @@ public:
     }
 
 private:
+    void showAdvanced() {
+        syncSource.setVisible(!simple || syncSource.getSelectedId() > 1);
+        nudgeDownButton.setVisible(!simple);
+        nudgeUpButton.setVisible(!simple);
+        resized();
+    }
+    bool simple{};
     void askForTempo() {
         auto* window = new juce::AlertWindow("Tempo", "Beats per minute, 20 to 999.", juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("bpm", alien::tempo_edit::bpmText(tempo.getValue()));
@@ -576,11 +608,11 @@ private:
     // The tab each view button shows. The Channel Rack was added after the other
     // tabs, so it keeps the last index and the numbers of the rest do not change.
     // The Song is the arrangement tab (index 5); it sits after Session and before Mixer in the view switch.
-    static constexpr int viewCount = 6;
-    static constexpr std::array<views::Id, viewCount> switchViews{views::steps, views::pianoRoll, views::session, views::song, views::mixer, views::rack};
+    static constexpr int viewCount = 5;
+    static constexpr std::array<views::Id, viewCount> switchViews{views::pianoRoll, views::session, views::song, views::mixer, views::rack};
     static constexpr std::array<views::Id, 3> moreViews{views::drums, views::audioLab, views::plugins};
     std::array<ui::GlyphButton, viewCount> viewButtons;
-    ui::GlyphButton songMode;
+    ui::GlyphButton songMode, simpleButton;
     juce::ComboBox syncSource;
     ui::GlyphButton tapTempoButton, nudgeDownButton, nudgeUpButton;
     alien::tap_tempo::Tracker tapTracker;

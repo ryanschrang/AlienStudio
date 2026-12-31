@@ -1,10 +1,13 @@
 #pragma once
 #include "SessionPlayerTests.h"
 #include "SessionPlayersPanel.h"
+#include "LoopParts.h"
 
 // PLAYER-01: a Session Player's part in a real project, and the window that asks for it.
 namespace sessionplayertests {
 
+static void drumsOnAChosenTrack();
+static void partsOnAKitTrack();
 static void project() {
     ToneEngine engine;
     ProjectController c(engine);
@@ -35,11 +38,15 @@ static void project() {
     require(sp::place(c, 3 * bar, 4 * bar, s, track, {}, false, placed).contains("already has clips"), "clips that are there are never written over");
     require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).contains("no chords"), "a bassist needs chords");
     s.player = sp::Player::drums;
-    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).isEmpty() && d.trackCount() == tracks + 1, "a part can go on a chosen track");
-    c.undo(); c.undo();
+    const auto steps = d.timeline.regions.size();
+    require(sp::place(c, 4 * bar, 8 * bar, s, track, {}, false, placed).contains("synth sound") && d.timeline.regions.size() == steps
+                && d.tracks.back().settings.instrument == 0, "drums are not written as notes of a synth track that has other clips");
+    c.undo();
     require(d.trackCount() == tracks && d.timeline.regions.empty(), "each part is one Undo step");
     for (int style = 0; style < 6; ++style)
         for (const auto player : {sp::Player::bass, sp::Player::keys}) require(sp::soundPreset(player, static_cast<sp::Style>(style)) >= 0, "every sound exists");
+    drumsOnAChosenTrack();
+    partsOnAKitTrack();
 }
 
 static void window() {
@@ -94,11 +101,85 @@ static void window() {
     click(add);
     require(changes == 2 && status->getText().contains("no chords"), "the window says why nothing happened");
 
+    // An empty track chosen for the drummer gets the kit and its sounds.
+    player->setSelectedId(1, juce::sendNotificationSync);
+    range->setSelectedId(1, juce::sendNotificationSync);
+    track->setSelectedId(2, juce::sendNotificationSync);
+    changes = 0;
+    click(add);
+    for (int i = 0; i < 200 && changes == 0; ++i) pump(20);
+    require(changes == 1 && d.trackCount() == tracks && d.tracks[0].settings.instrument == 1 && d.tracks[0].drumAssets[0] && d.tracks[0].drumAssets[6],
+            "the chosen empty track plays the drum kit");
+    c.undo();
+    changes = 2;
+    player->setSelectedId(3, juce::sendNotificationSync);
+    track->setSelectedId(1, juce::sendNotificationSync);
+    panel.refresh();
+
     // No Starter Pack: the part is still written, and the window says the pads are empty.
     sp::Panel bare(c, {}, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such starter pack"));
     for (auto* component : bare.getChildren()) if (component->getName() == "Add part") click(dynamic_cast<juce::Button*>(component));
     require(d.trackCount() == tracks + 1 && !d.tracks.back().drumAssets[0], "no Starter Pack, no sounds");
     for (auto* component : bare.getChildren()) if (component->getName() == "Session player status") require(dynamic_cast<juce::Label*>(component)->getText().contains("pads are empty"), "...and it says so");
+}
+
+// A drummer on a track the user picks plays a drum kit there, never the track's synth sound.
+static void drumsOnAChosenTrack() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    const auto& d = c.document();
+    const auto first = d.trackId(TrackRole::session, 0);
+    require(d.tracks[0].settings.instrument == 0, "a new project's first track is a synth track");
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, false, placed).isEmpty() && d.tracks[0].settings.instrument == 1, "an empty synth track becomes a drum kit");
+    sp::Settings next;
+    next.take = 2;
+    require(sp::place(c, 0, 4 * bar, next, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 1, "another take stays on the kit");
+    c.undo(); c.undo();
+    require(d.tracks[0].settings.instrument == 0 && d.timeline.regions.empty(), "one Undo step gives the track its sound back");
+    require(commands.execute(command::AddSongChord{0, 4 * bar, 9, ChordType::minor}).ok, "a chord");
+    sp::Settings keys;
+    keys.player = sp::Player::keys;
+    require(sp::place(c, 0, 4 * bar, keys, first, {}, false, placed).isEmpty(), "keys on the first track");
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 1,
+            "a drum take in place of the only clips of a synth track turns it into a kit");
+}
+
+// A bassist or keys player on a drum kit track would hit its pads, so an empty one takes the part's synth sound and one
+// with other clips is left alone.
+static void partsOnAKitTrack() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    command::CommandEngine commands(c);
+    const auto& d = c.document();
+    const auto first = d.trackId(TrackRole::session, 0);
+    require(commands.batch({command::SetTrackSound{0, 0, true}, command::AddSongChord{0, 8 * bar, 9, ChordType::minor}}, "Kit and chords").ok, "an empty kit track");
+    for (const auto player : {sp::Player::bass, sp::Player::keys}) {
+        sp::Settings s;
+        s.player = player;
+        sp::Placed placed;
+        require(sp::place(c, 0, 4 * bar, s, first, {}, false, placed).isEmpty() && d.tracks[0].settings.instrument == 0
+                    && d.tracks[0].settings.preset == sp::soundPreset(player, s.style), "an empty kit track takes the part's synth sound");
+        c.undo();
+        require(d.tracks[0].settings.instrument == 1 && d.timeline.regions.empty(), "one Undo step gives the track its kit back");
+    }
+    sp::Placed placed;
+    require(sp::place(c, 0, 4 * bar, {}, first, {}, false, placed).isEmpty(), "a drum take on the kit");
+    sp::Settings bass;
+    bass.player = sp::Player::bass;
+    sp::Placed other;
+    require(sp::place(c, 4 * bar, 8 * bar, bass, first, {}, false, other).contains("drum kit") && d.tracks[0].settings.instrument == 1
+                && d.timeline.regions.size() == 1, "a bass part is not written on the pads of a kit track with other clips");
+    require(sp::place(c, 0, 4 * bar, bass, first, {}, true, placed).isEmpty() && d.tracks[0].settings.instrument == 0,
+            "a bass take in place of the only clips of a kit track turns it into a synth track");
+    c.undo();
+    c.undo();
+    alien::Patch patch = alien::presets[3];
+    patch.cutoff = 2345;
+    require(commands.batch({command::SetTrackUserPatch{0, 3, patch}, command::SetTrackSound{0, 0, true}}, "Own patch under a kit").ok, "a kit over the person's own patch");
+    require(sp::place(c, 0, 4 * bar, bass, first, {}, false, placed).contains("own synth patch") && d.tracks[0].settings.instrument == 1
+                && d.tracks[0].settings.usesCustomPatch && d.timeline.regions.empty(), "the person's own patch is not thrown away");
 }
 
 // Following a track in a real project.
@@ -164,7 +245,55 @@ static void followingChords() {
     require(commands.execute(command::DeleteSongClips{placed.clips}).ok && change(2).ok, "a chord edit still works once the part is gone");
 }
 
+// REQ-36: an audio loop on the Song gives the project its key and chords, and a backing under it with a pad that
+// follows the chord track, as one Undo step.
+static void loopBacking() {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioLoopParts", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    // Two bars of C major over a low C, then two of A minor over a low A, at 120 BPM.
+    auto source = std::make_shared<SessionAudioClip>();
+    source->sampleRate = 48000; source->channels = 1; source->frames = 8 * 48000;
+    for (std::size_t i = 0; i < source->frames; ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        float v = 0.0f;
+        for (const int note : i < source->frames / 2 ? std::array<int, 4>{48, 60, 64, 67} : std::array<int, 4>{45, 57, 60, 64})
+            v += 0.15f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 440.0 * std::exp2((note - 69) / 12.0) * t));
+        source->left.push_back(v);
+    }
+    source->buildWaveform();
+    std::atomic<bool> cancel{false};
+    juce::String error;
+    const auto wav = root.getChildFile("loop.wav");
+    require(writeClipWav(wav, *source, cancel, error), "write the loop");
+
+    ToneEngine engine;
+    engine.prepare(48000);
+    ProjectController c(engine);
+    c.pushDocumentToEngine();
+    bool imported = false;
+    command::importSampleToSong(c, wav, 0, 0, false, [&] { imported = true; });
+    for (int i = 0; i < 400 && (c.isBusy() || !imported); ++i) pump(10);
+    const auto& d = c.document();
+    require(imported && d.timeline.regions.size() == 1, "the loop is on the Song, and the drop is told so");
+
+    loop_parts::Plan plan;
+    require(loop_parts::plan(d, d.timeline.regions[0].id, plan).isEmpty() && plan.chords == 2, "two chords are read");
+    require(plan.key.has_value(), "and a key");
+    require(plan.song.chords.size() == 2 && d.timeline.chords.empty(), "planning changes nothing");
+    const int tracks = d.trackCount();
+    require(sp::addBacking(c, plan.commands, plan.song, plan.from, plan.to, {}, sp::Style::pop, true, "Make backing from loop").isEmpty(), "the backing goes in");
+    require(d.timeline.chords.size() == 2 && d.timeline.chords[0].root == 0 && d.timeline.chords[1].root == 9, "C, then A minor, on the chord track");
+    require(d.trackCount() == tracks + 4 && d.tracks.back().name == "Pad" && d.tracks.back().settings.followsChords()
+                && d.timeline.regions.size() == 5 && c.undoLabel() == "Make backing from loop", "drums, bass, keys and a pad that follows the chords");
+    loop_parts::Plan refused;
+    require(loop_parts::plan(d, d.timeline.regions.back().id, refused).isNotEmpty(), "a MIDI clip is not a loop");
+    c.undo();
+    require(d.trackCount() == tracks && d.timeline.chords.empty() && d.timeline.regions.size() == 1, "one Undo step");
+    root.deleteRecursively();
+}
+
 static void all() {
+    loopBacking();
     playing(); project(); window(); followingTrack(); followingChords();
     std::cout << "PASS: session players" << std::endl;
 }

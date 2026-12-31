@@ -31,6 +31,8 @@ public:
     static constexpr int perLine = 8;
     static int linesFor(std::size_t chords) { return juce::jmax(1, (static_cast<int>(chords) + perLine - 1) / perLine); }
 
+    void setHeading(const juce::String& text) { title.setText(text, juce::dontSendNotification); }
+    void setHelp(const juce::String& text) { title.setTooltip(text); }
     void setColour(juce::Colour c) { colour = c; title.setColour(juce::Label::textColourId, c); repaint(); }
     void setChords(const std::vector<music::IdeaChord>& chords, int startBar) {
         while (cells.size() > static_cast<int>(chords.size())) cells.removeLast();
@@ -82,10 +84,12 @@ private:
         explicit Cell(const IdeaRow& r) : juce::Button({}), row(r) {}
         void show(const music::IdeaChord& chord, int startBar) {
             symbol = music::chordSymbol(chord.root, chord.quality);
+            if (chord.passRoot >= 0) symbol << " > " << juce::String(music::chordSymbol(chord.passRoot, chord.passQuality));
             const int first = startBar + chord.bar - 1;
             bars = juce::String(first) + (chord.bars > 1 ? "-" + juce::String(first + chord.bars - 1) : juce::String());
             locked = chord.locked;
             setTitle(juce::String(timeline::chordRootName(chord.root)) + " " + timeline::chordQualityName(chord.quality) + ", bar " + bars
+                     + (chord.passRoot >= 0 ? juce::String(", then ") + timeline::chordRootName(chord.passRoot) + " " + timeline::chordQualityName(chord.passQuality) : juce::String())
                      + (locked ? ", locked" : ""));
             repaint();
         }

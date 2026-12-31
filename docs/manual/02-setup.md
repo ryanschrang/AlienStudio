@@ -6,7 +6,12 @@ This chapter explains how to install Alien Studio, configure your audio device a
 
 Alien Studio is distributed as a per-user Windows installer named `AlienStudio-Setup-<version>.exe`. You do not need administrator rights to install it.
 
-1. Open the Releases page of the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio/releases) and download the newest **AlienStudio-Setup** file.
+There are two kinds of download on the [Releases page](https://github.com/ryanschrang/AlienStudio/releases):
+
+- A **stable version** is a tested release, marked **Latest**. None has been released yet.
+- The **[nightly build](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly)** holds the newest changes and is not a tested release.
+
+1. Open the release you want and, under **Assets**, download the **AlienStudio-Setup** file.
 2. Run the installer. Alien Studio installs to `%LOCALAPPDATA%\Programs\Alien Studio` and adds a Start menu entry. A desktop shortcut is optional.
 3. Start **Alien Studio** from the Start menu.
 
@@ -44,6 +49,16 @@ The buffer size sets how much audio Alien Studio processes at one time.
 > **Caution:** Turn down your speakers or headphones before you change audio devices. Some devices produce a loud click or full-volume noise when they reconnect.
 
 If the device stops working, reconnect it and select it again in **Audio settings**.
+
+### ASIO drivers
+
+![ASIO Compatible logo](../../assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png)
+
+On Windows, you can use an audio interface through its ASIO® driver. Install the driver from the maker of the interface, then choose the driver type **ASIO** in **Audio settings**. Some drivers set the buffer size only in their own control panel, and some let only one program use the device at a time.
+
+If an ASIO device cannot be opened when Alien Studio starts, the app tries the Windows audio devices. Its own search for a replacement never picks another ASIO driver.
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## Connecting a MIDI controller
 

@@ -1096,6 +1096,95 @@ static void missingAudioTests() {
     std::cout << "PASS: missing audio opens offline, keeps references, and relinks by name\n";
 }
 
+// PARITY-32 (format 163): audio in a parked Session playlist through saving, moving, losing and relinking its file.
+static void parkedPlaylistAudioTests() {
+    namespace cmd = alien::command;
+    using K = alien::session_playlist::Kind;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioParkedAudio", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    alien::ProjectController::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    std::atomic<bool> cancel{false}; juce::String error;
+    const auto makeClip = [](float level) {
+        auto clip = std::make_shared<alien::SessionAudioClip>();
+        clip->sampleRate = 8000; clip->channels = 1; clip->frames = 800; clip->left.assign(800, level); clip->buildWaveform();
+        return clip;
+    };
+    const auto waitIdle = [](alien::ProjectController& c) { for (int i = 0; i < 800 && c.isBusy(); ++i) pump(10); require(!c.isBusy(), "controller finishes"); };
+    const auto save = [&](alien::ProjectController& c, const juce::File& file, bool portable) {
+        bool done = false, ok = false;
+        c.writeProject(file, portable, [&](bool r) { ok = r; done = true; });
+        for (int i = 0; i < 800 && !done; ++i) pump(10);
+        require(done, "the save finishes");
+        return ok;
+    };
+    // Track 2's first playlist is the parked one: take.wav in scene 1 (its own file) and loop.wav in scene 2 (also in track 1's grid).
+    const auto parked = [](const alien::ProjectController& c, int scene) {
+        const auto& d = c.document();
+        return d.contentOf(d.playlistsOf(d.tracks[1].id)[0]->column[static_cast<std::size_t>(scene)]);
+    };
+    const auto samples = root.getChildFile("samples");
+    const auto take = samples.getChildFile("take.wav"), loop = samples.getChildFile("loop.wav");
+    require(samples.createDirectory().wasOk() && alien::writeClipWav(take, *makeClip(0.2f), cancel, error)
+        && alien::writeClipWav(loop, *makeClip(0.3f), cancel, error), "write samples");
+    const auto song = root.getChildFile("Song.alienstudio"), portable = root.getChildFile("portable/Song.alienstudio");
+    require(portable.getParentDirectory().createDirectory().wasOk(), "portable folder");
+    {
+        ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c);
+        require(cmd::installDecodedAudio(c, loop, 0, 0, makeClip(0.3f)).ok && cmd::installDecodedAudio(c, take, 1, 0, makeClip(0.2f)).ok
+            && cmd::installDecodedAudio(c, loop, 1, 1, makeClip(0.3f)).ok, "install clips");
+        require(commands.execute(cmd::EditSessionPlaylist{K::create, 1, -1, "Alt"}).changed, "park the audio column");
+        require(save(c, song, false), "save with parked audio");
+        require(save(c, portable, true), "collect the parked audio too");
+        require(parked(c, 0).audioFilePath.contains("_media_") && juce::File(parked(c, 0).audioFilePath).existsAsFile(), "the open project follows the collected file");
+        require(c.document().clip(0, 0).audioFilePath == parked(c, 1).audioFilePath, "a file two clips use is collected once");
+    }
+    // The file asks for a loop and a new pitch on the parked take.
+    {
+        alien::SessionProjectData data;
+        require(alien::parseSessionProject(song.loadFileAsString(), data, error), "read the project");
+        data.sessionPlaylists[0].column[0].audioLoop = true;
+        data.sessionPlaylists[0].column[0].audioPitch = {5, 0};
+        require(song.replaceWithText(alien::serializeSessionProject(data)), "write it back");
+    }
+    {
+        ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c);
+        c.openProject(song); waitIdle(c);
+        require(c.currentFile() == song && c.missingMedia().empty() && parked(c, 0).hasAudio() && parked(c, 0).audioLoop
+            && parked(c, 0).audioPitchRender != nullptr && parked(c, 0).playbackAudio() != parked(c, 0).audio, "parked audio opens decoded, looped and pitched");
+        require(parked(c, 1).audio == c.document().clip(0, 0).audio, "a file the grid also plays is decoded once");
+        require(!c.isDirty(), "opening is not an edit");
+        const auto audio = parked(c, 0).audio;
+        require(commands.execute(cmd::EditSessionPlaylist{K::switchTo, 1, 0, {}}).changed && c.document().clip(1, 0).audio == audio && c.document().clip(1, 0).audioLoop, "switching to it shows the clip");
+    }
+    require(samples.moveFileTo(root.getChildFile("moved")), "move the samples away");
+    {
+        ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c);
+        c.openProject(portable); waitIdle(c);
+        require(c.missingMedia().empty() && parked(c, 0).hasAudio() && parked(c, 1).hasAudio(), "the portable copy still has all of its audio");
+
+        juce::String lastTip;
+        c.onProjectStatus = [&](const juce::String&, const juce::String& tip) { lastTip = tip; };
+        c.openProject(song); waitIdle(c);
+        const auto missing = c.missingMedia();
+        require(missing.size() == 3 && missing[0].playlist.isEmpty() && missing[1].playlist == "Playlist 1" && missing[1].track == 1 && missing[1].slot == 0
+            && missing[1].fileName() == "take.wav" && missing[2].slot == 1, "parked clips are listed as missing after the grid's");
+        require(lastTip.contains("in playlist \"Playlist 1\"") && parked(c, 0).audioOffline(), "the message says which playlist");
+        require(save(c, root.getChildFile("Resaved.alienstudio"), false), "it saves with the audio offline");
+        alien::SessionProjectData reread;
+        require(alien::parseSessionProject(root.getChildFile("Resaved.alienstudio").loadFileAsString(), reread, error)
+            && reread.sessionPlaylists[0].column[0].audioFilePath.endsWith("take.wav") && reread.sessionPlaylists[0].column[0].audioPitch.active(), "and keeps the reference");
+        cmd::relinkMissingAudio(c, root.getChildFile("moved")); waitIdle(c);
+        require(c.missingMedia().empty() && parked(c, 0).hasAudio() && parked(c, 0).audioPitchRender != nullptr
+            && parked(c, 0).audioFilePath == root.getChildFile("moved/take.wav").getFullPathName(), "relinking finds parked files too");
+        require(c.undo() && c.missingMedia().size() == 3 && c.redo() && c.missingMedia().empty(), "in one Undo step");
+        require(commands.execute(cmd::EditSessionPlaylist{K::switchTo, 1, 0, {}}).changed && c.document().clip(1, 0).hasAudio(), "and the relinked clip can be shown");
+        c.discardRecovery();
+    }
+    alien::ProjectController::recoveryDirectoryOverride() = juce::File{};
+    root.deleteRecursively();
+    std::cout << "PASS: audio in parked Session playlists saves, opens, collects and relinks\n";
+}
+
 // The timeline inside the controller: refused while busy, checked against the real project, lengths
 // that follow the tempo, and clips that stay attached to the right track, scene and pattern.
 static void stereoSplitTests() {
@@ -2056,12 +2145,14 @@ static void transientHistoryTests() {
 #include "HistoryChecks.h"
 #include "FileNamingChecks.h"
 #include "DrumTransientControllerTests.h"
+#include "DrumKitTests.h"
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
 #include "BassLineEditorTests.h"
 #include "PatternSuggestEditorTests.h"
 #include "AssistantPanelTests.h"
 #include "SessionPlayersPanelTests.h"
+#include "GenreTemplatesTests.h"
 #include "LegatoEditorTests.h"
 #include "FlamEditorTests.h"
 #include "RecombineEditorTests.h"
@@ -2083,7 +2174,7 @@ int main() {
     fileNamingChecks();
     euclideanEditorTests();
     seedMelodyEditorTests();
-    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests(); sessionplayertests::all();
+    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests(); sessionplayertests::all(); genretemplatetests::all();
     legatoEditorTests();
     flamEditorTests();
     recombineEditorTests();
@@ -2099,6 +2190,7 @@ int main() {
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();
+    drumKitTests();
     projectScaleTests();
     audioImportPlanChecks();
     transientHistoryTests();
@@ -2116,7 +2208,7 @@ int main() {
     parameterAutomationUndoTests();
     masterVolumeTests();
     mediaIndexTests();
-    missingAudioTests();
+    missingAudioTests(); parkedPlaylistAudioTests();
     versionHistoryTests();
     pluginVersionTests();
     backupTests();

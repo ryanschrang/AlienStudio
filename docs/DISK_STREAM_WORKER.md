@@ -1,5 +1,7 @@
 # Disk-stream worker increment
 
+Historical note. Large imports now stream, and each track has its own endpoints.
+
 Stacked on PR #40. This increment implements the decoder/voice service behind
 STREAM-02; it does not yet enable large Session imports or replace the current
 player. STREAM-03 and launch integration remain required before users can play
@@ -79,6 +81,12 @@ The engine requests the next region's audio a quarter of a second before it is d
 when the playhead arrives. If a stream is still not ready when its region begins, the track keeps
 trying and then starts where the song has got to by then, so what it plays stays in time with the
 rest of the song instead of starting late.
+
+The stream reads forwards only. A region that plays a disk clip reversed or with its source looped gets a
+stand-in clip in the playback snapshot (`StreamedClipView.h`): a file whose reader hands out the same audio in
+the order the region plays it. The engine then streams it like any other clip. Stand-ins last from publish to
+publish, so an edit elsewhere does not restart a playing clip. Live Stretch regions read their own window and
+need no stand-in.
 
 Export does not use the worker. `DiskAudioStreamService::setDeterministic()` makes every voice read on the
 thread that plays it, and the voice is fully buffered when `request()` returns; the render engine then

@@ -252,8 +252,62 @@ static void warpedExportChecks() {
     check(!alien::exportArrangementWav(failed,*song.project,*song.playback,drums,cancel,error) && !failed.exists(),"cancelled warp publishes no export");
 }
 
+// WARP-04: a reversed and/or looped clip exports the same from disk as from memory, whatever the block size.
+static void directionExportChecks() {
+    auto material = makeMaterial(48000, 2, 1.5, 9);
+    for (const bool reversed : {false, true}) for (const bool looped : {false, true}) {
+        if (!reversed && !looped) continue;
+        Song song; song.project->bpm = 120; song.playback->timeline.setLengthBars(3);
+        auto r = region(0, 0, 0, 2 * ticksPerBar, 0.25);
+        r.reversed = reversed; r.loopSource = looped;
+        check(song.playback->timeline.place(r), "place a reversed or looped clip");
+        put(song, 0, 0, *material, 0); finish(song);
+        const auto original = song.playback->timeline;
+        const auto decoded = render(song);
+        put(song, 0, 0, *material, 1);
+        alien::WavExportOptions odd; odd.blockFrames = 113;
+        const auto streamed = render(song, odd);
+        check(maxDifference(decoded, streamed) < 3e-7, "a reversed or looped clip exports the same from disk as from memory");
+        check((energy(streamed, 100000, 180000) > 100) == looped, "only a looped clip goes on past its end");
+        check(song.playback->timeline == original && song.playback->warped.empty(), "the export leaves the song's flags alone");
+    }
+}
+
+// Live-warped clips (PARITY-16, WARP-04) read the disk through a window. An export runs faster than the live engine's
+// loading thread, so it loads the window itself and must match the decoded clip.
+static void liveWarpExportChecks() {
+    auto material = makeMaterial(44100, 2, 11, 5);
+    alien::DrumSamplePointers noDrums{}; std::atomic<bool> cancelled{false};
+    for (const auto mode : {WarpMode::repitch, WarpMode::stretch}) for (const bool reversed : {false, true}) {
+        Song song; song.project->bpm = 120; song.playback->timeline.setLengthBars(6);
+        auto r = region(0, 0, 0, 5 * ticksPerBar);
+        r.warp = {{0, 0.25}, {2 * ticksPerBar, 5}, {5 * ticksPerBar, 10.5}}; r.warpMode = mode; r.reversed = reversed;
+        check(song.playback->timeline.place(r), "place a live-warped clip");
+        put(song, 0, 0, *material, 0); finish(song);
+        const auto decoded = render(song);
+        put(song, 0, 0, *material, 1);
+        alien::WavExportOptions odd; odd.blockFrames = 113;
+        // The song is playing in the app, whose engine has a window of its own on it.
+        auto playing = std::make_shared<alien::ArrangementPlayback>(*song.playback);
+        auto live = std::make_unique<ToneEngine>(); live->prepare(48000);
+        check(live->arrangementMailbox.publish(playing) && playing->streamWindows.size() == 1, "the live engine opens a window");
+        song.playback->streamWindows = playing->streamWindows;
+        const auto* before = playing->streamWindows[0].second.get();
+        const auto streamed = render(song, odd);
+        check(energy(decoded, 0, 480000) > 100 && maxDifference(decoded, streamed) < 3e-6, "a live-warped clip exports the same from disk as from memory");
+        check(song.playback->streamWindows[0].second.get() == before, "and leaves the live engine's window alone");
+        juce::String error; const auto target = tempWav("alien-live-warp-failure");
+        material->file->readsBeforeFailure = 1;
+        check(!alien::exportArrangementWav(target, *song.project, *song.playback, noDrums, cancelled, error)
+              && error.contains("Reading streamed source failed for track 1") && !target.exists(), "a file that fails part-way stops the export");
+        material->file->readsBeforeFailure = -1;
+    }
+}
+
 int main() {
+    liveWarpExportChecks();
     warpedExportChecks();
+    directionExportChecks();
     freezeBuiltinRelease();
     stemTests();
     std::atomic<bool> cancelled{false};
@@ -440,7 +494,7 @@ int main() {
         check(energy(both, 0, 48000) > 1.5 * energy(one, 0, 48000), "two tracks playing the same clip are both heard");
     }
 
-    // --- Sample-rate conversion is plain interpolation ----------------------------------------------------------
+    // --- Sample-rate conversion is band-limited --------------------------------------------------------------------
     {
         Song song;
         auto source = std::make_shared<MemoryFile>(24000.0, std::vector<float>{0.0f, 1.0f, 0.0f});
@@ -453,10 +507,12 @@ int main() {
         const auto wav = render(song);
         check(wav.frames == 96000, "streamed WAV has the exact arrangement duration");
         const float peak = wav.samples.getSample(0, 2), halfway = wav.samples.getSample(0, 1);
-        check(peak > 0.05f && std::abs(halfway / peak - 0.5f) < 1.0e-4f && std::abs(wav.samples.getSample(0, 3) / peak - 0.5f) < 1.0e-4f
-              && wav.samples.getSample(0, 0) == 0.0f && std::abs(wav.samples.getSample(0, 4)) < 1.0e-6f,
-              "a 24 kHz clip played at 48 kHz is interpolated between its frames");
-        check(energy(wav, 5, 96000) < 1.0e-9, "and then it is silent");
+        // One source frame, so what comes out is the filter itself: centred on the frame, above the straight line halfway to
+        // the next one, and gone beyond its reach. SampleRateConversionTests measure how good it is.
+        check(peak > 0.05f && halfway / peak > 0.55f && halfway / peak < 0.7f
+              && std::abs(wav.samples.getSample(0, 3) - halfway) < 1.0e-4f * peak && std::abs(wav.samples.getSample(0, 200)) < 1.0e-6f,
+              "a 24 kHz clip played at 48 kHz is filtered between its frames");
+        check(energy(wav, 60, 96000) < 1.0e-9, "and then it is silent");   // past the filter's reach, a few dozen samples
     }
 
     // --- Failures stop the export with a message and leave the destination alone --------------------------------

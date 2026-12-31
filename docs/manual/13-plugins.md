@@ -49,9 +49,19 @@ You can automate the filter and effect settings of a Session track's synth in th
 
 In the preset browser, **Favourite** stars the selected sound (the button then reads **Unstar**), and **Favourites** shows only starred sounds. Starred sounds are listed first and are found by searching *fav*. **Use on track** plays a saved sound of yours on the selected Session track, and **Use on rack** plays it on the selected Channel Rack channel. Choosing a factory sound, sample or plugin in its place clears the saved sound.
 
+To rename, tag or delete a saved sound, select it and click **Manage...**. Tags are your own search words, separated by spaces. Deleting a saved sound can't be undone.
+
 Assign instruments to Session tracks in the **Mixer**. Each Channel Rack channel can have its own synth, sample or plugin.
 
 > **Tip:** If a third-party instrument does not make a sound, first confirm that a built-in sound plays on the same track. This tells you whether the problem is in the plugin or in the routing.
+
+## Stock instruments
+
+Choose these in a track's instrument slot; they are not available in Channel Rack channels yet. Each has four factory presets and follows velocity, sustain, pitch bend (MPE included), the mod wheel and pressure.
+
+### Alien Whistler
+
+A one-voice eerie lead. Notes that overlap slide into each other (**Glide**); a note played on its own can start above its pitch and drop into it (**Fall**). **Static** adds a whistle of noise that follows the note, **Colour** folds the tone to brighten it, and **Space** adds a short echo.
 
 ## Installing and scanning plugins
 
@@ -105,12 +115,13 @@ Click **Presets...** beside the slot selector in the **Plugins** workspace to se
 **Plug Studio** combines stock effects into one device with its own name, colour and macros.
 
 1. In the **Plugins** workspace, open the rack preset menu and choose **Plug Studio...**.
-2. Add tools from the **Stock tools** list to the canvas. The signal passes through them in order. Use the arrow buttons to change the order.
+2. Add tools from the **Stock tools** list to the canvas. The signal passes through them in order. You can also drag a tool onto the canvas to choose where it goes. To change the order, drag a tool by its name or use the arrow buttons. To remove a tool, click its name and press **Delete**.
 3. Click **Edit** on a tool to change its settings, and set its dry/wet mix.
 4. Name a macro and click **Map...** to choose the settings that it controls. A device has up to eight macros.
-5. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
+5. Click **Audition** and play the project to hear the device on the track that the **Plugins** workspace shows. You hear each change as you make it, and the project doesn't change. Click **Stop** to end the audition.
+6. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
 
-Devices are saved in `Documents/Alien Studio/User Devices`. To turn an existing rack into a device, choose **Save rack as user device...**.
+Devices are saved in `Documents/Alien Studio/User Devices`. To rename or delete one, click **Manage...** and choose the device. A deleted device goes to the Recycle Bin. Racks that already use the device keep their effects. To turn an existing rack into a device, choose **Save rack as user device...**.
 
 ### ARA plugins
 
@@ -131,7 +142,7 @@ To turn the notes that the plugin has detected into MIDI, right-click the clip i
 
 Plugins can use a lot of processing power. To reduce the load:
 
-- **Freeze track** renders a track to audio and temporarily switches off its plugins. Unfreeze the track to edit it again.
+- **Freeze track** renders a track to audio and temporarily switches off its plugins. The audio has the sample rate last used in **Export song** (48 kHz if you have not chosen one). Unfreeze the track to edit it again.
 - Increase the buffer size in **Audio settings**.
 - Watch the CPU and latency readouts on the Mixer strips (see Section 12.9).
 
@@ -155,7 +166,7 @@ To build the suite on Windows, open a Visual Studio x64 developer shell in the A
     cmake -S tools/mda-plugins -B build/mda-plugins
     cmake --build build/mda-plugins --config Release --target AlienMdaPlugins
 
-Then scan the folder `build/mda-plugins/VST3/Release` (see Section 13.2). The MDA plugins use a generic parameter editor. Each bundle contains the MDA and JUCE licence notices.
+Then scan the folder `build/mda-plugins/VST3/Release` (see Section 13.3). The MDA plugins use a generic parameter editor. Each bundle contains the MDA and JUCE licence notices.
 
 > **Caution:** TestTone is a signal generator. Turn down your monitors before you insert it.
 

@@ -1,13 +1,8 @@
-name: Windows nightly installer
-# Builds the Release app from main, wraps it in a Setup.exe with Inno Setup and publishes it to the rolling
-# "nightly" pre-release. Each push to main replaces the previous nightly, so the link
-# https://github.com/<owner>/<repo>/releases/tag/nightly is always the newest main.
-#
-# It does not run the test suite: "Windows C++ CI" already gates every pull request before it merges.
-# A pull request that changes the installer or this workflow builds the Setup (no publish) to prove it works.
+name: Alien Studio installers
 on:
   push:
     branches: [main]
+    tags: ['v*']
     # Docs-only pushes are skipped, except the two PDFs the installer ships (Help > User manual / What's New),
     # so a new manual reaches the nightly. Later patterns override earlier ones.
     paths:
@@ -21,6 +16,12 @@ on:
   pull_request:
     paths:
       - 'packaging/**'
+      - 'tests/test_installer_release.py'
+      - 'tests/test_version.py'
+      - 'cmake/AlienVersion.cmake'
+      - 'tests/EditorNumberTests.cpp'
+      - 'src/EditorNumber.h'
+      - 'src/FaultGuard.h'
       - 'tools/build_installer.ps1'
       - 'tools/build_dj_installer.ps1'
       - 'src/dj/**'
@@ -29,10 +30,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# A newer push replaces a build still running: only the newest main matters for a nightly.
+# Let a running release finish uploading before starting the next one.
 concurrency:
   group: windows-nightly-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   installer:
     name: Build installer
@@ -41,18 +42,22 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      # The build number is the commit count (cmake/AlienVersion.cmake), so the whole history is needed.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source
-      # 0.1.0 comes from project() in CMakeLists.txt; the run number makes every nightly a higher version,
-      # which is what lets a newer Setup upgrade an older install.
+      # 1.0.<commit count>: every new commit on main is a higher version, which is what lets a newer Setup
+      # upgrade an older install.
       - name: Version
         id: version
         shell: pwsh
         run: |
-          $base = (Select-String -Path CMakeLists.txt -Pattern '^project\(AlienStudio VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
-          "version=$base.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+          $version = cmake "-DSOURCE_DIR=$($PWD.Path)" -DPRINT=ON -P cmake/AlienVersion.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Configure
         timeout-minutes: 20
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
@@ -91,42 +96,95 @@ jobs:
           path: build/installer/AlienStudio-DJ-Setup-*.exe
           if-no-files-found: error
 
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Test release rules with a mock GitHub CLI
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/test_installer_release.py
+          python3 tests/test_version.py
+      - name: Linux build and packaging dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        # A stalled package mirror once held this step, and so the nightly, for hours. Each try is stopped
+        # after a few minutes and started again.
+        run: |
+          packages=(libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev
+            libxrender-dev libxi-dev libegl-dev libglu1-mesa-dev mesa-common-dev rpm desktop-file-utils)
+          limited() { sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 "$@"; }
+          apt=(apt-get -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+            -o DPkg::Lock::Timeout=60)
+          for try in 1 2 3; do
+            if limited 120 "${apt[@]}" update && limited 300 "${apt[@]}" install "${packages[@]}"; then exit 0; fi
+            echo "::warning::Try $try to install the Linux dependencies failed or stalled"
+            limited 60 dpkg --configure -a || true
+          done
+          exit 1
+      - name: Check editor numbers and fault guard headers with the native compiler
+        run: |
+          c++ -std=c++20 -Isrc tests/EditorNumberTests.cpp -o "$RUNNER_TEMP/editor-numbers"
+          "$RUNNER_TEMP/editor-numbers"
+      - name: Test universal DMG packaging on a small bundle
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/smoke-test.sh
+      - name: Configure Release
+        run: |
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            args+=("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "${args[@]}"
+      - run: cmake --build build --config Release --target AlienStudio --parallel 1
+      - name: Package and inspect
+        run: |
+          version=$(cmake "-DSOURCE_DIR=$PWD" -DPRINT=ON -P cmake/AlienVersion.cmake)
+          platform=linux
+          if [[ "$RUNNER_OS" == macOS ]]; then platform=macos; fi
+          bash "packaging/$platform/package.sh" "$version"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: AlienStudio-${{ runner.os }}
+          path: |
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
   publish:
-    name: Publish nightly
-    needs: installer
-    if: github.event_name != 'pull_request'
+    name: Publish nightly or prepare stable draft
+    needs: [installer, native]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
-    # Never cancelled halfway: a half-updated release would leave the nightly without its installer.
-    concurrency:
-      group: windows-nightly-publish
-      cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          pattern: AlienStudio-*Setup
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: AlienStudio-*
           merge-multiple: true
           path: dist
-      - name: Publish to the nightly pre-release
+      - name: Check the complete set and publish
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.installer.outputs.version }}
-        run: |
-          set -euo pipefail
-          notes="Automatic build of main at ${SHA} (version ${VERSION}). Not a tested release: it is whatever was last merged. Projects saved by a newer build may not open in an older one, so back up important projects before installing."
-          # Keep the rolling tag on the newest main: move it, then replace the installer on the release.
-          gh api -X PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 \
-            || gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/nightly" -f sha="${SHA}" >/dev/null
-          if gh release view nightly --repo "${REPO}" >/dev/null 2>&1; then
-            for old in $(gh release view nightly --repo "${REPO}" --json assets -q '.assets[].name'); do
-              gh release delete-asset nightly "${old}" --repo "${REPO}" -y
-            done
-            gh release edit nightly --repo "${REPO}" --prerelease --title "Alien Studio nightly ${VERSION}" --notes "${notes}"
-          else
-            gh release create nightly --repo "${REPO}" --prerelease --title "Alien Studio nightly ${VERSION}" --notes "${notes}" --verify-tag
-          fi
-          gh release upload nightly dist/AlienStudio-*Setup-*.exe --repo "${REPO}" --clobber
+        run: bash ../packaging/publish.sh

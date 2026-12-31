@@ -5,7 +5,7 @@ description: Build, test, and change the Alien Studio C++20/JUCE DAW safely. Use
 
 # Alien Studio
 
-Free, open-source Windows 11 DAW. C++20, JUCE 8.0.10 (FetchContent), CMake 3.24+,
+Open-source Windows 11 DAW. C++20, JUCE 9.0.7 (FetchContent), CMake 3.24+,
 GPL-3.0. The differentiator is one shared project and audio engine across Create,
 Perform and Arrange.
 
