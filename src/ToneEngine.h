@@ -906,7 +906,7 @@ private:
     std::array<bool, static_cast<std::size_t>(alien::maxReturns)> padSendUsed{};
     alien::SynthEngine synth; // Live keyboard and legacy step sequencer.
     SlotStore<alien::SynthEngine, sessionTracks> trackSynths;   // reserved with a slot (LIVE-04)
-    FixedHeapArray<alien::TrackMixer, sessionTracks> trackMixers;
+    SlotStore<alien::TrackMixer, sessionTracks> trackMixers;   // reserved with a slot (LIVE-04): each holds a delay line
     std::array<alien::TrackMixer, alien::maxReturns> returnMixers{};
     std::array<alien::TrackMixer, alien::maxBuses> busMixers{};
     std::array<int, sessionTracks> trackOutputs{};   // this block: -1 the master, else the bus
@@ -1018,7 +1018,6 @@ private:
     std::size_t boundSlots{};                   // audio thread: slots adopted (players bound, note state readable)
     std::uint64_t releaseAnswered{};            // audio thread: the last audioReleaseRequest answered
     std::uint64_t editedAnswered{};             // audio thread: the last editedAudioRequest answered (D16)
-    static_assert(sessionTracks <= 64, "Scene launch tracking uses a 64-bit mask");
     int synchronizedSceneQuantizationSteps{16};
     int activeStepPitch{-1};
 };

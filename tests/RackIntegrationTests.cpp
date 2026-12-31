@@ -12,6 +12,7 @@
 #include <chrono>
 #include <iomanip>
 #include <string_view>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -22,8 +23,10 @@
 #include <vector>
 
 static thread_local std::size_t allocationCount = 0, allocatedBytes = 0;
+static thread_local bool reportLargeAllocations = false;   // the capacity report's heap-only mode
 void* operator new(std::size_t size) {
     ++allocationCount; allocatedBytes += size;
+    if (reportLargeAllocations && size >= (1u << 16)) std::fprintf(stderr, "allocation of %zu bytes\n", size);
     if (auto* pointer = std::malloc(size == 0 ? 1 : size)) return pointer;
     throw std::bad_alloc();
 }
@@ -326,7 +329,7 @@ static void leftAndRightStayApart() {
     for (const int output : {1, alien::rack::masterOutput}) {
         for (const float pan : {-1.0f, 1.0f}) {
             Rig rig;
-            auto channel = rig.project.channels[0]; channel.output = static_cast<std::int8_t>(output); channel.pan = pan;
+            auto channel = rig.project.channels[0]; channel.output = static_cast<std::int16_t>(output); channel.pan = pan;
             rig.project.setChannel(0, channel);
             rig.project.setStepOn(0, 0, 0, true);
             rig.publish();
@@ -1111,6 +1114,20 @@ static void baselineCapacityRows() {
 
 static void capacityReport(int rounds) {
     const int full = alien::maxSessionTracks;
+    // LIVE-04: ALIEN_CAPACITY_HEAP_ONLY prints the engine's heap at 4, 32, 128 and every track in use, and stops.
+    if (std::getenv("ALIEN_CAPACITY_HEAP_ONLY") != nullptr) {
+        for (const int count : {4, 32, 128, full}) {
+            if (count > full) continue;
+            const auto before = allocatedBytes;
+            reportLargeAllocations = count == 4;   // names the fixed allocations once
+            auto engine = std::make_unique<ToneEngine>();
+            engine->prepare(48000.0);
+            engine->setActiveTracks(count);
+            reportLargeAllocations = false;
+            std::cout << "Engine heap with " << count << " tracks in use: " << (allocatedBytes - before) / 1048576.0 << " MiB" << std::endl;
+        }
+        return;
+    }
     {
         const auto before = allocatedBytes;
         auto engine = std::make_unique<ToneEngine>();

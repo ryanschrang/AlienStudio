@@ -315,7 +315,7 @@ struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
     bool mute{false}, solo{false};
-    std::int8_t output{masterOutput};    // masterOutput or a Session track index
+    std::int16_t output{masterOutput};   // masterOutput or a Session track index (16-bit since LIVE-04: more than 127 tracks)
     std::uint8_t chokeGroup{0};          // 0: none. Hits in a group cut off every other sound of the group.
     int instrumentPreset{-1}; // -1: sample, otherwise an index in alien::presets
     CustomSynthPatch customPatch; // immutable user settings for instrumentPreset, when present

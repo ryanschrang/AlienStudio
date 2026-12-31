@@ -445,7 +445,8 @@ bool trackRegistryFromVar(const juce::var& value, TrackRegistry& registry) {
         const auto idValue = o->getProperty("id"), role = o->getProperty("role"), slot = o->getProperty("slot");
         if (!idValue.isString() || !role.isInt() || !slot.isInt() || static_cast<int>(role) < 0
             || static_cast<int>(role) > static_cast<int>(TrackRole::bus) || static_cast<int>(slot) < 0
-            || static_cast<int>(slot) >= rack::maxChannels) return false;
+            // a Session track's slot goes to the track limit (LIVE-04); returns, buses, rack and master are far fewer
+            || static_cast<int>(slot) >= (static_cast<TrackRole>(static_cast<int>(role)) == TrackRole::session ? maxSessionTracks : rack::maxChannels)) return false;
         const auto id = library::parseId<TrackKind>(idValue.toString().toStdString());
         if (!id) return false;
         entries.push_back({TrackId{id->value}, {static_cast<TrackRole>(static_cast<int>(role)), static_cast<std::uint64_t>(static_cast<int>(slot) + 1)}});

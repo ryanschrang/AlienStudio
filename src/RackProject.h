@@ -339,7 +339,7 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                 return fail("A Channel Rack plugin instrument is invalid.");
         }
         settings.mute = static_cast<bool>(mute); settings.solo = static_cast<bool>(solo);
-        settings.output = static_cast<std::int8_t>(output); settings.chokeGroup = static_cast<std::uint8_t>(choke);
+        settings.output = static_cast<std::int16_t>(output); settings.chokeGroup = static_cast<std::uint8_t>(choke);
         const auto sampleText = sample.toString().toStdString();
         if (sampleText.size() > maxSampleBytes) return fail("A Channel Rack sample path is too long.");
         if (!parsed.addChannel(Project::clean(name.toString().toStdString()), sampleText)) return fail("The Channel Rack has too many channels.");

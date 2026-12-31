@@ -2206,8 +2206,8 @@ public:
     static constexpr int synthTargetId(int track, int control) noexcept { return synthTargetBase + track * synthTargetStride + control; }
 private:
     static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7,
-        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000,
-        synthTargetBase = 20000, synthTargetStride = 100;
+        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 100000,   // room for 1024 tracks (LIVE-04)
+        synthTargetBase = 500000, synthTargetStride = 100;
     static_assert(trackTargetBase + maxSessionTracks * trackTargetStride <= clipTargetBase, "clip items must not overlap track items");
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     static_assert(clipTargetBase + maxSessionTracks * maxSessionScenes <= synthTargetBase, "synth items must not overlap clip items");
