@@ -10,7 +10,11 @@
 namespace alien::starterPack {
 
 inline juce::File folder() {
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("../Resources/Starter Pack");
+   #else
     return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("Starter Pack");
+   #endif
 }
 
 // One sample: its category (its folder under Drums or Sounds, such as "Kicks" or "Loops") and its file.

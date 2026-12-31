@@ -38,7 +38,9 @@
  #include <csignal>
  #include <mutex>
  #include <dlfcn.h>
- #include <ucontext.h>
+ #if defined(__linux__)
+  #include <ucontext.h>
+ #endif
  #define ALIEN_FAULT_GUARD_POSIX 1
 #endif
 
