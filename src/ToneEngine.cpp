@@ -351,7 +351,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     if (synchronizedSceneLaunch.exchange(false)) {
         synchronizedScenePending = true;
-        synchronizedSceneTracksQueued = 0;
+        synchronizedSceneTracksQueued.reset();
         synchronizedSceneQuantizationSteps = launchQuantizationSteps.load();
         synchronizedRackSource = sceneRackClip.exchange(alien::rack::RackPlayer::noLaunchRequest);
         for (std::size_t t = 0; t < sessionTracks; ++t)
@@ -393,7 +393,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
     const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
         && outputs[cueChannel] != nullptr && outputs[cueChannel + 1] != nullptr;
-    const auto pflTracks = cueAvailable && !stemCapture ? cueOutput.pflTracks.load(std::memory_order_relaxed) : 0;
+    const auto pflTracks = cueAvailable && !stemCapture ? cueOutput.pflTracks.load(std::memory_order_relaxed) : alien::TrackMask{};
     constexpr int noDirectOutput = -1, unavailableDirectOutput = -2;
     std::array<int, sessionTracks> directOutputs{};
     std::uint64_t directChannels{};
@@ -579,7 +579,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         stopClipPlayers();
         audioClipMode.fill(false);
         synchronizedScenePending = false;
-        synchronizedSceneTracksQueued = 0;
+        synchronizedSceneTracksQueued.reset();
         synchronizedSceneLaunch.store(false);
         activeStepPitch = -1;
         allSoundOff(); cancelRackRequests(); midi.requestReset();
@@ -730,7 +730,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             audioLoopPending[track] = launch->audio != nullptr && launch->loop;
             recordedLoopScene[track] = -1;
             if (synchronizedScenePending)
-                synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
+                synchronizedSceneTracksQueued.set(track);
         }
         rolls[track].barSteps = sessionBarSteps.load(std::memory_order_relaxed);
         if (modeNow == 2)
@@ -848,14 +848,13 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
         if (playNow && modeNow == 1) {
             if (loopTake != nullptr) recordSessionLoop(i, outputOffset);
-            const std::uint64_t allSessionTracks = inUse >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << inUse) - 1u;
             bool synchronizedAudioReady = true;
             if (synchronizedScenePending)
                 for (std::size_t track = 0; track < blockTracks; ++track)
                     synchronizedAudioReady = synchronizedAudioReady && (!audioPlayers[track].pendingIsAudio()
                         || audioPlayers[track].pendingReady() || audioPlayers[track].pendingFailed());
             if (synchronizedScenePending && synchronizedAudioReady
-                && (synchronizedSceneTracksQueued & allSessionTracks) == allSessionTracks
+                && alien::allSetBelow(synchronizedSceneTracksQueued, inUse)
                 && rolls[0].launchBoundaryDue(synchronizedSceneQuantizationSteps)) {
                 rackSceneDue = synchronizedRackSource; rackSceneSample = i;
                 rackTrackSceneDue = synchronizedTrackRackSources; rackTrackSceneDue[0] = rackSceneDue;
@@ -870,7 +869,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                         audioClipMode[track] = isAudioClip;
                 }
                 synchronizedScenePending = false;
-                synchronizedSceneTracksQueued = 0;
+                synchronizedSceneTracksQueued.reset();
                 sceneStartBeat.store(transportBeat + i * bpm.load() / (sampleRate * 60.0), std::memory_order_relaxed);
                 sceneStarts.fetch_add(1, std::memory_order_release);
             }
@@ -1083,20 +1082,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (modeNow == 2) captureSongTake(samples, outputOffset);
     applyChannelAutomation(modeNow == 2 && playNow && samples > 0 ? automationTicks[0] : -1.0);
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
-    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
+    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTap(static_cast<int>(t)), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
     for (std::size_t t = 0; t < blockTracks; ++t) tracks[t].load.store(plugins->trackLoad[t].load(std::memory_order_relaxed), std::memory_order_relaxed);
-    for (auto cued = pflTracks; cued != 0; cued &= cued - 1) {
-        const auto track = static_cast<std::size_t>(std::countr_zero(cued));
-        if (track >= inUse) break;
+    alien::forEachSet(pflTracks, [&](std::size_t track) {
+        if (track >= inUse) return;
         for (int c = 0; c < 2; ++c) {
             auto* destination = outputs[cueChannel + c] + outputOffset;
             const auto* source = plugins->tracks[track].getReadPointer(c);
             for (int i = 0; i < samples; ++i)
                 if (std::isfinite(source[i])) destination[i] += source[i];
         }
-    }
-    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTapBase + static_cast<int>(t), plugins->tracks[t], samples);
+    });
+    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTap(static_cast<int>(t)), plugins->tracks[t], samples);
     deviceAudition.process(plugins->tracks, blockTracks, samples, sampleRate);   // after the taps: a recording never takes it
     mixAutomationTick = modeNow == 2 && samples > 0 ? automationTicks[0] : -1.0;
     mixAutomationLanes = &song->timeline.mixLanes;
@@ -3131,7 +3129,7 @@ void ToneEngine::resetTransport() noexcept {
     clock.reset(); wasPlaying = false; currentStep.store(-1); pianoRollPosition.store(-1000);
     activeStepPitch = -1;
     synchronizedScenePending = false;
-    synchronizedSceneTracksQueued = 0;
+    synchronizedSceneTracksQueued.reset();
     synchronizedRackSource = alien::rack::RackPlayer::noLaunchRequest; sessionRackGrid = 0;
     synchronizedTrackRackSources = alien::rack::RackPlayer::noRequests();
     rackLaneReset.fill(true);

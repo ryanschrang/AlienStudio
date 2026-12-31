@@ -3751,8 +3751,8 @@ private:
         internal.addSeparator();
         for (int t = 0; t < d.trackCount(); ++t) {
             const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
-            internal.addItem(cmdInternalBase + trackPreTapBase + t, name + " (pre-FX)", true, s.input == internalInput(InternalKind::trackPreFx, t));
-            internal.addItem(cmdInternalBase + trackPostTapBase + t, name + " (post-FX)", true, s.input == internalInput(InternalKind::trackPostFx, t));
+            internal.addItem(cmdInternalBase + trackPreTap(t), name + " (pre-FX)", true, s.input == internalInput(InternalKind::trackPreFx, t));
+            internal.addItem(cmdInternalBase + trackPostTap(t), name + " (post-FX)", true, s.input == internalInput(InternalKind::trackPostFx, t));
         }
         bool anyBus = false;
         for (int b = 0; b < maxBuses; ++b) {
