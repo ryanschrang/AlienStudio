@@ -56,7 +56,7 @@ File includes Save as, portable copies and song/loop WAV export. Edit shows
 the current project undo/redo operation. View opens every workspace and can
 show the on-screen keyboard for playing notes. It starts hidden to leave more
 editing space. Click the **piano icon** beside Audio settings to open or close
-the bottom piano panel from Steps, Piano Roll, Session, Song, Mixer, Rack or
+the bottom piano panel from Piano Roll, Session, Song, Mixer, Rack or
 any other view; the icon lights while it is open. Switching views keeps the
 same piano visibility, and hiding it does not disable external MIDI or the
 typing piano. That display choice lasts for the current window.
@@ -69,7 +69,7 @@ The existing transport controls and editor shortcuts remain available.
 
 ### Detachable workspaces
 
-Select **Steps, Piano Roll, Session, Song, Mixer or Rack**, then click the
+Select **Piano Roll, Session, Song, Mixer or Rack**, then click the
 **detach icon** beside the piano icon (or **View > Detach current view**).
 The editor opens in its own resizable native window, which can be dragged to
 another monitor. Drums, Audio lab and Plugins can be detached in the same way.
@@ -379,7 +379,7 @@ Copy remains available after deleting the original notes or clearing the clip.
 This is an internal note clipboard for the current editor session; it does not
 overwrite the Windows text clipboard or exchange MIDI with other applications.
 Text fields keep their normal Copy/Paste shortcuts. If the whole phrase will not
-fit inside the four-bar loop or the 128-note capacity, nothing is pasted and the
+fit inside the four-bar loop or the 4,096-note capacity, nothing is pasted and the
 editor explains why. Move the marker earlier, select fewer notes, or free space.
 
 Clipboard regression tests check relative timing, velocities, unique IDs,
@@ -526,7 +526,7 @@ suspended fourth, dominant seventh, major seventh and minor seventh voicings.
 It does not require selected notes. Click the ruler to set its start, choose an
 inversion, and use Preview to audition every tone. Apply releases the preview,
 adds the complete chord, and selects its notes. Invalid pitches, loop overflow,
-or the 128-note limit reject the complete chord without partial insertion.
+or the 4,096-note limit reject the complete chord without partial insertion.
 
 Scale guides include major, natural/harmonic/melodic minor, Dorian,
 Mixolydian, major/minor pentatonic, blues and chromatic scales in every root.
@@ -550,7 +550,7 @@ for this session. Selection is restored with each edit. A new edit discards the
 redo branch. No-op tools do not add history. Settings fields retain their normal
 text editing and Tab/Shift+Tab navigation.
 
-The clip has a 128-note limit. If Chop or Chord stamp would exceed it, the whole operation is
+A clip has a 4,096-note limit. If Chop or Chord stamp would exceed it, the whole operation is
 rejected with an explanation; no notes are lost. Processing affects selected
 notes only. Edits and undo/redo publish through the same audio snapshot path as
 ordinary editing, releasing removed/moved notes during playback. Same-pitch
@@ -576,8 +576,8 @@ listening remains a manual check:
    Snap, draw on C#, then move the note upward and downward. Confirm pitches land
    on scale tones; disable Snap and confirm chromatic drawing returns.
 
-Ghost notes from other tracks, additional instrument types, per-note slides/expression
-and riff generation are separate future additions. These processing
+Ghost notes from other tracks and per-note expression are also available; riff
+generation is not. These processing
 tools edit MIDI clips; the separate Plugins view assigns VST3 instruments and effects.
 
 
@@ -699,7 +699,7 @@ Either way a muted track, or one silenced by another track's solo, sends
 nothing. A return's own strip has pan, mute, a volume fader (0-200 %, like a
 track) and a meter; track solo never silences a return, so a soloed track is
 still heard through its reverb. Put effects on a return in **Plugins** by
-choosing **Return A FX** (to **D**) as the destination: any stock effect or VST3
+choosing **Return A FX** (and so on for each return, up to eight) as the destination: any stock effect or VST3
 effect works there, with up to eight per return and no instrument slot. Sends,
 return strips and return FX are saved with the project (format v15; older
 projects open with every send off and the returns at 0 dB with no effects),
@@ -819,8 +819,8 @@ key still held when the take ends is closed at that moment, and a note that
 runs past the end of the loop is cut there. There is no quantize-on-record yet.
 
 **Limits.** A clip holds at most 4,096 notes; if a take fills it, the extra notes
-are left out and the status bar says so. Only notes and their velocity are recorded:
-pitch bend, mod wheel, sustain and other controllers are not stored. The take is
+are left out and the status bar says so. Notes, their velocity and, with an MPE
+controller, per-note expression are recorded; mod wheel, sustain and other controllers are not stored. The take is
 kept in memory until it ends and is written to the project (and autosave) only then,
 so a crash in the middle of a take loses that take.
 
@@ -865,11 +865,10 @@ touch modes.
 
 ### Channel Rack: FL-style step sequencer and pattern bank
 
-Press **Rack** in the top bar (it is the fifth view button; the older tabs keep their
-positions). The old **Steps** tab, with its single 16-step pattern for the live synth,
-is unchanged. The rack is a separate, richer sequencer for drums and samples.
+Press **Rack** in the top bar (it is the fifth view button; the other views keep their
+places). Step editing of a single clip is in the Piano Roll (**Notes / Steps**). The rack is a separate, richer sequencer for drums and samples.
 
-**Channels.** One row per sound, up to 16. A new project starts with Kick, Clap, Hat and
+**Channels.** One row per sound, up to 64. A new project starts with Kick, Clap, Hat and
 Snare, all built in (synthesized by Alien Studio, no sample files). Each row is laid out
 like FL Studio's channel rack, left to right:
 
@@ -969,10 +968,10 @@ red-labelled channel that **Relink audio** can repair, like a missing clip.
 
 ### Song mode: hear everything together
 
-By default each view plays only its own thing: Steps plays the step sequencer, Piano Roll and
+By default each view plays only its own thing: Piano Roll and
 Session play clips, Rack plays the selected pattern, and the **Song** view plays the arrangement.
 Press **Song mode** (the button next to **More...** in the top bar) and **Play** plays the whole Song
-from Steps, Piano Roll, Session, Song and Rack, so the drums, synths and vocals you have placed
+from Piano Roll, Session, Song and Rack, so the drums, synths and vocals you have placed
 can be heard together while you work on any of them. Mixer, Drums, Audio lab and Plugins play
 nothing of their own, so they do not change what is playing.
 
@@ -1099,12 +1098,12 @@ unless you change them), including the Channel Rack patterns.
   outgoing clip is silent in it if its file ends at the join.
 - At most 1,024 clips, 128 markers, 16,384 bars (18 h 12 min at 60 BPM) and four pattern lanes. A Session clip lives on its
   own track's lane; to move music to another track, copy it there from the Session grid.
-- Automation covers track volume and pan only; there is one loop range and no per-clip pitch.
+- There is one loop range.
 - The timeline is controlled with the mouse and keyboard only: no MIDI-controller mapping.
 
 ### Integrated workspaces and VST3 hosting
 
-Use **More...** in the top bar for **Drums**, **Audio lab** and **Plugins**. The Steps, Piano Roll,
+Use **More...** in the top bar for **Drums**, **Audio lab** and **Plugins**. The Piano Roll,
 Session, Song, Mixer and Rack views have buttons of their own.
 
 - Drums: load WAV/MP3 samples into eight pads per track, audition and sequence MIDI
@@ -1162,7 +1161,7 @@ Plugin crash containment, from the point of view of a user:
   later, a crash on a thread the plugin started itself, a plugin that never returns while being
   played or while its editor is open, and anything that happens in an editor window after it has
   opened still take the application down; autosave is the backstop. Running plugins in a separate
-  process permanently is not part of this release.
+  process is available as an experimental option that is off at every start.
 - **Checking a plugin on your own machine.** `AlienPluginCheck` (a console program built with
   Alien Studio) scans for plugins and runs the full battery on each, one process per plugin, and
   writes a report. See [docs/PLUGIN_COMPATIBILITY.md](docs/PLUGIN_COMPATIBILITY.md) for how to run it,
@@ -1260,7 +1259,7 @@ In Piano Roll, choose **Chord progression** in the processing tools list and cli
 In **Song > Export WAV**, choose **Track and return stems** for the whole song
 or loop range, then choose a parent folder. Export creates a new numbered folder
 with 24-bit stereo WAV files at the sample rate last chosen in **Export song** (48 kHz
-if you have not chosen one): one per Session track, Return A–D, and Channel
+if you have not chosen one): one per Session track, one per return, and Channel
 Rack channels routed directly to master. Track stems include track FX, faders,
 pan and volume/pan automation. Returns are separate, so shared effects are not
 duplicated into each track. Project mute/solo states apply. Each group bus is
@@ -1342,8 +1341,8 @@ Older projects acquire IDs on load and preserve them on subsequent saves.
 Missing/removed plugins retain orphan lanes so they cannot control a replacement.
 The host can enumerate stable parameter-ID bindings for loaded plugins on the
 message thread with audio detached. Parameters without persistent IDs are omitted.
-This increment provides persistence and bindings; the parameter lane editor,
-and playback application remain to be implemented. Send automation is on main through #95.
+That increment provided persistence and bindings; the parameter lane editor
+and playback have since been added. Send automation is on main through #95.
 
 Formats 1–16 remain supported, including frozen caches and original regions
 from format 16. Older readers refuse format 17 rather than discarding targets.

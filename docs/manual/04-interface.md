@@ -48,7 +48,7 @@ The **Tools** menu opens windows that help you write, perform and edit. Each ope
 ## Transport and tempo
 
 - **Play** starts and stops playback. When **Song mode** is off, Play uses the pattern or clip of the current workspace. When **Song mode** is on, Play always plays the full arrangement.
-- **Record** starts recording in the current workspace. **Recording options** sets the count-in, overdub or replace behaviour and latency compensation.
+- **Record** starts recording in the current workspace. **Recording options** sets the count-in, overdub or replace behaviour and latency compensation. It also holds the live arpeggiator: under **Arpeggiator**, choose a note rate, an order (Up, Down, Up and down, As played or Random) and one to four octaves. The keys you hold on a MIDI or typing keyboard then play one at a time on the beat. Choose **Off (play chords as chords)** to stop.
 - **BPM** sets the project tempo. Drag or scroll the value, click minus or plus, or click **Tap** repeatedly in time with the music.
 - The position display shows the current bar, beat and time signature.
 - **Undo** and **Redo** show the name of the edit that they will reverse or repeat. Press `Ctrl+Z` to undo and `Ctrl+Shift+Z` or `Ctrl+Y` to redo.
@@ -126,7 +126,7 @@ All windows share the same project and transport. To return an editor to the mai
 
 ## Appearance and preferences
 
-The **Appearance** settings change how Alien Studio looks and responds. The settings apply to this computer and are not saved in the project.
+Choose **Options > Theme, shortcuts and scaling** to change how Alien Studio looks and responds (this manual calls these the appearance settings). The settings apply to this computer and are not saved in the project.
 
 - **Theme** sets the colours of the interface. **Graphite (dark)** is the standard theme. The others include **Midnight (dark)**, which is almost black with neon green and magenta, **Light** and **High contrast**.
 - **Shortcuts** lists the keyboard shortcuts for the main commands. Select a command and press a new key combination to change it. `Esc` and `Enter` are reserved for dialogs.
