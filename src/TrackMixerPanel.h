@@ -603,6 +603,14 @@ private:
         sendModes[i].setTooltip(mixer_text::say(pre ? locale::Id::mixSendPreTip : locale::Id::mixSendPostTip, letter));
     }
 
+    // REQ-39: delay, phase, VCA, output. A delay being dragged stays until it is let go.
+    std::array<bool, 4> advancedShown() const {
+        if (!simple) return {true, true, true, true};
+        return {delay.getValue() != 0.0 || delay.isMouseButtonDown(), polarity.getToggleState(),
+                vcaBox.getSelectedId() > 1, output.getSelectedId() > 1};
+    }
+    bool simple{};
+    std::array<bool, 4> laidOut{true, true, true, true};
     TrackControls& controls;
     juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel, loadLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
@@ -649,14 +657,6 @@ public:
     }
 
 private:
-    // REQ-39: delay, phase, VCA, output. A delay being dragged stays until it is let go.
-    std::array<bool, 4> advancedShown() const {
-        if (!simple) return {true, true, true, true};
-        return {delay.getValue() != 0.0 || delay.isMouseButtonDown(), polarity.getToggleState(),
-                vcaBox.getSelectedId() > 1, output.getSelectedId() > 1};
-    }
-    bool simple{};
-    std::array<bool, 4> laidOut{true, true, true, true};
     ProjectController& controller;
     TrackRole role;
     int slot;
