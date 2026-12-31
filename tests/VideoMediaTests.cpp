@@ -119,6 +119,8 @@ bool shows(const Frame& frame, int y, Colour c) {
 bool picture(const std::shared_ptr<Frame>& frame, Colour top, Colour bottom) {
     if (!frame || frame->bgra.size() != static_cast<std::size_t>(frame->width) * static_cast<std::size_t>(frame->height) * 4) return false;
     const int h = frame->height;
+    // The video is 320x180, or half that for the preview: more rows are the decoder's padding.
+    if (frame->width * 9 != h * 16) { std::cerr << "frame is " << frame->width << 'x' << h << '\n'; return false; }
     return shows(*frame, 2, top) && shows(*frame, h / 2 - 4, top) && shows(*frame, h / 2 + 4, bottom) && shows(*frame, h - 3, bottom);
 }
 
