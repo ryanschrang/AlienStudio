@@ -597,6 +597,15 @@ def git(args):
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8", errors="replace")
 
 
+# Early pull requests whose title or branch compares Alien Studio with another DAW. The documents name other
+# music software only where Alien Studio works with it, so these are listed in our own words.
+REGISTER_WORDING = {
+    "709": "docs: Add prioritized workflow parity audit",
+    "58": "Make Session track-menu regression independent of native popup timing",
+    "57": "Channel Rack: new look",
+}
+
+
 def refresh_register():
     raw = git(["log", "--first-parent", "--format=%h%x1f%as%x1f%s%x1f%P", f"{BASE}..{CURRENT}"])
     # Merge commits, plus pull requests merged by squashing: one parent, and a subject ending in "(#1234)".
@@ -627,7 +636,7 @@ def refresh_register():
             summary = branch
         else:
             summary = f"{tip} • {branch}"
-        summary = summary.replace("|", "/").replace("\n", " ")
+        summary = REGISTER_WORDING.get(match[1] if match else "", summary).replace("|", "/").replace("\n", " ")
         rows.append(f"| {date} | {ident} / {short} | {summary} |")
     (MANUAL / "CHANGE_REGISTER.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print("Register entries:", len(merges))

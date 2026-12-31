@@ -542,7 +542,7 @@ All 1046 first-parent merge records are listed, including documentation, CI, mai
 | 2026-12-08 | [#711](https://github.com/ryanschrang/AlienStudio/pull/711) / 78eca4e9 | PARITY-22: Add Standard MIDI File (.mid) export for clips, patterns and songs • feat/midi-export |
 | 2026-12-08 | [#708](https://github.com/ryanschrang/AlienStudio/pull/708) / 197d897e | Fix dangling CharPointer lifetime in sanitizeTemplateName • feat/recent-projects-templates |
 | 2026-12-08 | [#710](https://github.com/ryanschrang/AlienStudio/pull/710) / 0983ed31 | AUDIO-01: Support FLAC, AIFF, AIF and OGG audio import • feat/audio-import-formats |
-| 2026-12-08 | [#709](https://github.com/ryanschrang/AlienStudio/pull/709) / d2786e02 | docs: Add prioritized FL Studio & Ableton Live parity audit • docs/fl-ableton-parity-audit |
+| 2026-12-08 | [#709](https://github.com/ryanschrang/AlienStudio/pull/709) / d2786e02 | docs: Add prioritized workflow parity audit |
 | 2026-12-08 | [#707](https://github.com/ryanschrang/AlienStudio/pull/707) / 6ac9665c | P0-03: Map MIDI controls to plugin parameters • p0-03/plugin-parameter-targets |
 | 2026-12-08 | [#706](https://github.com/ryanschrang/AlienStudio/pull/706) / 4db2fdde | P0-03: Map MIDI controls to rack macros • p0-03/plugin-macro-targets |
 | 2026-12-08 | [#705](https://github.com/ryanschrang/AlienStudio/pull/705) / fce768b9 | P0-05: Record plugin parameter automation (write, latch, touch) • p0-05/plugin-parameter-recording |
@@ -1034,8 +1034,8 @@ All 1046 first-parent merge records are listed, including documentation, CI, mai
 | 2026-10-23 | [#62](https://github.com/ryanschrang/AlienStudio/pull/62) / df2788d8 | Song view: overlapping equal-power crossfades and fade handles (EDIT-01) • feat/edit-01-fades-crossfades |
 | 2026-10-23 | [#60](https://github.com/ryanschrang/AlienStudio/pull/60) / e62877f9 | Song view: clip list, drag-to-place, new clip from an empty lane • feat/song-clips |
 | 2026-10-23 | [#59](https://github.com/ryanschrang/AlienStudio/pull/59) / 828a0de9 | Song view in the top bar and a Song mode switch • feat/song-flow |
-| 2026-10-23 | [#58](https://github.com/ryanschrang/AlienStudio/pull/58) / c5f59c79 | Make Session track-menu regression independent of native popup timing • feature/fl-session-view |
-| 2026-10-22 | [#57](https://github.com/ryanschrang/AlienStudio/pull/57) / 80254870 | Channel Rack: FL Studio-style look • feat/fl-channel-rack-look |
+| 2026-10-23 | [#58](https://github.com/ryanschrang/AlienStudio/pull/58) / c5f59c79 | Make Session track-menu regression independent of native popup timing |
+| 2026-10-22 | [#57](https://github.com/ryanschrang/AlienStudio/pull/57) / 80254870 | Channel Rack: new look |
 | 2026-10-22 | [#56](https://github.com/ryanschrang/AlienStudio/pull/56) / 037913ee | Make streamed timeline launch regression independent of worker refill timing • feature/channel-rack-expansion |
 | 2026-10-22 | [#55](https://github.com/ryanschrang/AlienStudio/pull/55) / d4652829 | Commit track deletion in automation undo regression test • feature/sample-accurate-track-automation |
 | 2026-10-21 | [#53](https://github.com/ryanschrang/AlienStudio/pull/53) / 77015a65 | Cover CRT abort and argument-error exit code overlap • feat/plugin-reliability |

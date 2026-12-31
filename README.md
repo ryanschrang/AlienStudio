@@ -2,9 +2,9 @@
 
 # Alien Studio
 
-**Alien Studio** is an ambitious, open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
+**Alien Studio** is an ambitious, open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of pattern-based production, the flexibility of launching and arranging clips, and professional recording, editing and MIDI depth in one application.
 
-Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
+Alien Studio is an **independent, original application**, not affiliated with or endorsed by the makers of any other music software. It does not copy proprietary code, artwork, branding, or protected assets.
 
 > **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
 
@@ -132,7 +132,7 @@ This browser lists synth presets only: the factory sounds and your own saved one
 - [x] Project-wide undo/redo, unsaved-changes prompts, one-minute autosave and crash recovery.
 - [x] MIDI recording into Session clips (computer keyboard or USB MIDI keyboard) with count-in, metronome, overdub/replace and latency compensation.
 - [x] Stock effects: EQ, compressor, reverb, tempo-synced delay and look-ahead limiter in every track and master FX rack, with custom panels.
-- [x] Channel Rack: FL-style drum step sequencer (64 channels, 16/32/64/128 steps, pattern bank, per-step velocity/pan/pitch/chance/gate/nudge/ratchet, swing) routed to the master or a Session track.
+- [x] Channel Rack: drum step sequencer (64 channels, 16/32/64/128 steps, pattern bank, per-step velocity/pan/pitch/chance/gate/nudge/ratchet, swing) routed to the master or a Session track.
 - [x] Arrangement timeline: place MIDI clips, audio clips and Channel Rack patterns on a zoomable, scrollable timeline with snap, marquee selection, copy/paste/duplicate/group/split, loop range, named markers, playback from any position and WAV export of the whole song or the loop.
 - [x] Song view in the main top bar, and a **Song mode** switch that plays the whole song (drums, synths, audio) from Steps, Piano Roll, Session, Song or Rack.
 - [x] GPL-3.0 license file. Dependency attribution/distribution review remains required before releases.
@@ -432,8 +432,7 @@ focus is inside the piano roll:
 | Alt+A | Arpeggiate | Sequences each selected simultaneous chord by pitch with rate, gate and direction controls. |
 | Shift+Tab | Editor / devices | Switches the central workspace between the pattern editor and compact Synth & MIDI device rack. |
 
-The **Session** tab is a grid of independent MIDI or audio clips laid out like FL Studio's
-Performance mode, with a few touches from Ableton Live: tracks are rows down the left and
+The **Session** tab is a grid of independent MIDI or audio clips: tracks are rows down the left and
 scenes are columns across the top. It starts with four tracks and four scenes; use **+ Track**
 and **+ Scene** to add more (up to 32 tracks and 128 scenes), and right-click a track header or
 scene button to rename, move, duplicate or delete it. The grid scrolls when it is larger than
@@ -863,14 +862,14 @@ audio path never allocates, locks or blocks. The effects are stereo in and stere
 The compressor and gate can be keyed from a sidechain, and automation has write, latch and
 touch modes.
 
-### Channel Rack: FL-style step sequencer and pattern bank
+### Channel Rack: step sequencer and pattern bank
 
 Press **Rack** in the top bar (it is the fifth view button; the other views keep their
 places). Step editing of a single clip is in the Piano Roll (**Notes / Steps**). The rack is a separate, richer sequencer for drums and samples.
 
 **Channels.** One row per sound, up to 64. A new project starts with Kick, Clap, Hat and
-Snare, all built in (synthesized by Alien Studio, no sample files). Each row is laid out
-like FL Studio's channel rack, left to right:
+Snare, all built in (synthesized by Alien Studio, no sample files). Each row reads
+left to right:
 
 - a **light** that is lit when the channel will sound (ringed when muted): click to mute,
   right-click to solo;
@@ -887,7 +886,7 @@ like FL Studio's channel rack, left to right:
 - a small **selection lamp**, lit for the selected channels. Clicking it selects the channel
   without playing its sound.
 
-**Selecting several channels.** As in FL Studio, **Ctrl-click** a name or lamp to add a channel
+**Selecting several channels.** **Ctrl-click** a name or lamp to add a channel
 to the selection or take it out, **Shift-click** to select every channel between it and the last
 one clicked, and **Ctrl+A** to select them all; a plain click selects just that one. The graph
 editor shows the last one clicked (its row is marked in its colour). With several selected, the
@@ -904,8 +903,8 @@ graph editor move to make room. The width is saved with the project but is not a
 choosing a pattern; older projects open at the usual width.
 
 **A channel in the piano roll.** Choose **Open in piano roll** in a channel's menu (or press
-**Ctrl+P** with the rack focused) to edit that channel's steps in the selected pattern as notes,
-like FL Studio's channel piano roll. Each lit step is a one-step note: its height is the step's
+**Ctrl+P** with the rack focused) to edit that channel's steps in the selected pattern as notes.
+Each lit step is a one-step note: its height is the step's
 pitch (middle C is no change, two octaves either way), and its velocity and chance are the step's.
 Drawing, moving and deleting notes rewrites the steps, one undo step per gesture, while the
 rack's pattern plays. A note snaps to the nearest whole step and lasts one step (its length does
@@ -915,7 +914,7 @@ says when a note was adjusted. Gate, nudge and ratchet are kept as they are. Pic
 **Steps.** Click or drag to paint steps; a drag across several channels paints each cell it
 crosses without gaps. A press on a lit step erases along the drag instead; right-drag always
 erases. Painting plays the sound. A whole stroke is one undo step. Ruler numbers mark each
-beat, and every group of four steps alternates in shade, as in FL Studio. Steps are raised
+beat, and every group of four steps alternates in shade. Steps are raised
 buttons; a lit step takes the channel's colour and glows, and one in a channel that will not
 sound (muted, or silenced by another channel's solo) is greyed. In a very wide window the
 buttons stop growing. A **choke group** cuts the other channels of the same group when one hits
@@ -928,7 +927,7 @@ Only lit steps can be edited. Pan runs -63 to +63 (the middle snaps to centre), 
 semitones, chance is the probability (0 to 100%) that the step plays.
 - **Gate** is how long a hit sounds: a full bar (the default) plays the whole sample, a lower bar
   cuts it off after that percent of the step, with a short fade.
-- **Nudge** plays the step later, up to one whole step after the grid (FL Studio's shift), for a
+- **Nudge** plays the step later, up to one whole step after the grid, for a
   laid-back hit or a flam. It never plays early.
 - **Ratchet** plays the step 1 to 4 times, evenly spaced inside it, for hat rolls and stutters.
   The gate then applies to each hit's share of the step, and the nudge moves every hit. One chance

@@ -48,7 +48,7 @@ separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 | 5 | Preview of closed projects | Medium: cached preview file beside the project | REQ-25 |
 | 6 | Branching undo | Medium: `DocumentHistory` becomes a tree with bookmarks | REQ-26 |
 | 7 | Post-fader inserts, Control Room | Medium (inserts), larger (Control Room) | REQ-27 |
-| 8 | FL piano roll entry | Medium; slides need a note-model change | REQ-28 |
+| 8 | Fast piano roll entry | Medium; slides need a note-model change | REQ-28 |
 | 9 | Modulators on any parameter | Medium to high; builds on PARITY-34 | REQ-29 |
 | 10 | Project interchange | High; DAWproject, not AAF/OMF | REQ-30 |
 | 11 | Plugin version recall | Hard; record and warn only | REQ-31 |

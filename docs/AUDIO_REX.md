@@ -19,8 +19,8 @@ Corrupt or truncated containers return a non-empty error and no clip.
 ## Codec and license constraints
 
 - **REX Shared Library** (Reason Studios / Propellerhead) is the supported way hosts decode proprietary REX2 audio. Playback integration was opened to third parties for a free developer download historically; the library remains a separate binary with its own terms and is not shipped in this repository.
-- Alien Studio therefore **does not** decode proprietary locked REX2 variants in this slice. Export WAV, AIFF, or REX1 from ReCycle/Reason, or use another DAW that embeds the shared library.
-- Propellerhead ecosystem sync (ReFill, Reason song round-trip) is out of scope.
+- Alien Studio therefore **does not** decode proprietary locked REX2 variants in this slice. Export WAV, AIFF, or REX1 from ReCycle.
+- Only loop files are read; other Reason Studios formats are out of scope.
 - REX1 is ordinary AIFF PCM plus markers; no proprietary decoder is required.
 - The uncompressed RX2 subset exists so CI can exercise container and slice parsing without redistributing Reason Studios binaries or encrypted sample libraries.
 
@@ -32,4 +32,4 @@ Corrupt or truncated containers return a non-empty error and no clip.
 
 - Bundling or dynamically loading the REX Shared Library
 - Tempo-synced REX clip playback / MIDI groove export from slice tables
-- Full Propellerhead ReFill or Reason project interchange
+- Any other Reason Studios format
