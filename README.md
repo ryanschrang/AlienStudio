@@ -294,10 +294,10 @@ physical controller/driver and audible Windows output remain manual checks.
 
 ### Four-bar piano roll
 
-Choose the **Piano roll** tab to edit a separate four-bar synth clip. The original
-**16-step sequencer** remains available. Both share Play / Stop and tempo. The step sequencer uses the Device rack preset;
-Session MIDI clips use their track preset in Mixer. Switching between step mode
-and Session mode resets playback; switching between Piano roll, Session and Mixer
+Choose the **Piano roll** tab to edit a clip. Its **Notes / Steps** switch enters the same clip's notes on a
+sixteen-step grid, one bar at a time. A project that holds a one-bar step loop from the old Steps page offers it
+there as **Step loop**: it plays on its own through the built-in synth, using the Device rack preset, while Session
+MIDI clips use their track preset in Mixer. Switching between the step loop and a clip resets playback; switching between Piano roll, Session and Mixer
 keeps Session playback running. The window resizes to fit
 smaller displays.
 
@@ -601,7 +601,7 @@ Manual test plan (Windows Release artifact from the PR's Windows C++ CI run):
 4. Type in the tempo field and use modified shortcuts; no piano notes should play.
 5. Test mouse press/drag/release, then hold a mouse note and the matching typing
    note: releasing either source must leave the other held until its release.
-6. Check all three presets and the 16-step sequencer still play correctly.
+6. Check all three presets and the Piano Roll's Steps entry still play correctly.
 
 Automated mapping/lifecycle/polyphony tests run with `ctest --test-dir build
 -C Debug --output-on-failure` (or `-C Release`). GUI and audio-device behavior
@@ -636,7 +636,7 @@ and the next A uses the new octave. Type in the tempo field and preset selector:
 no notes should play there. Tab back to a button and play a chord. While holding
 it, Tab or Alt-Tab away; notes/highlights must clear. Release the keys, return and
 play again. Repeat after closing/reopening the app, and check mouse notes,
-presets, transport and the 16-step sequencer.
+presets, transport and step entry.
 
 ### Windows branding
 
