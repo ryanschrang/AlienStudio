@@ -2,7 +2,7 @@ id: FX-02
 title: Erratic Flight, the Field Station skin for Alien Auto Pan
 agent: claude
 branch: claude/fx-erratic-flight-skin-1bcf57
-status: in-progress
+status: released
 pr: 
 cloud-agent: 
 files: src/ErraticFlightSkin.h, src/StockEffectEditors.h, src/StockEffects.h (AutoPanEffect only), src/StockDsp.h (AutoPan only), tests/StockEffectsTests.cpp, docs/manual/04-interface.md, docs/changes/FX-erratic-flight-skin.md

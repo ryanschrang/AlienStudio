@@ -2,7 +2,7 @@ id: FX-02
 title: Mothership fixes: window position and dragging from the number
 agent: claude
 branch: claude/fx-mothership-fixes
-status: in-progress
+status: released
 pr: 1124
 cloud-agent: 
 files: src/PresetBrowser.h (showPatchEditor), src/WindowChrome.h, src/FieldStationSynth.h (one line in CoreLook), tests/SynthSkinTests.h

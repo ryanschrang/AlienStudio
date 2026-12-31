@@ -2,7 +2,7 @@ id: FX-02
 title: Mothership, a Field Station look for the synth editor
 agent: claude
 branch: claude/fx-mothership-skin-74edbb
-status: review
+status: released
 pr: 1123
 cloud-agent: 
 files: src/FieldStationSynth.h, src/MothershipSkin.h, src/SynthPatchEditor.h, src/PresetBrowser.h, src/FieldStation.h (small), src/StudioTheme.h (one word), src/UiLocale.h (one text), tests/SynthSkinTests.h, tests/SongFlowTests.cpp, docs/manual/04-interface.md, docs/manual/13-plugins.md
