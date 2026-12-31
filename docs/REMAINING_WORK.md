@@ -25,7 +25,7 @@ What the other documents are for:
 
 - **General AI assistant**: the assistant suggests chords only. Melody and bass lines, synth sound suggestions and arrangement help are not in it (`AI-01`, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)).
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
-- **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built. The new devices also have no skins of their own.
+- **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Saving your own preset for one effect**, and a script command that loads a factory preset ([FACTORY_PRESETS_PLAN.md](FACTORY_PRESETS_PLAN.md)).
 - **Score / notation view.** MusicXML export of a clip exists.
 - **DDP export** for disc mastering.

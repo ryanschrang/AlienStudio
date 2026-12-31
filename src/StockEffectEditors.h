@@ -35,6 +35,7 @@
 #include "JetWakeSkin.h"
 #include "PhaseRingsSkin.h"
 #include "SaucerBaySkin.h"
+#include "ListeningPostSkin.h"
 #include "SilencersSkin.h"
 #include "SixEquj5Skin.h"
 #include "StudioTheme.h"
@@ -3448,6 +3449,89 @@ private:
     juce::String shown, midi;
 };
 
+// Alien Whistler's Field Station face (ListeningPostSkin.h): its nine knobs round a screen that traces the pitch of a
+// sample phrase over a radio dial. The needle on the dial is the pitch that is sounding.
+class ListeningPostEditor final : public StationEditor {
+public:
+    explicit ListeningPostEditor(Whistler& e) : StationEditor(e, listeningpost::lamp), device(e) {
+        for (std::size_t k = 0; k < std::size(whistler::controls); ++k) {
+            auto& knob = addKnob(whistler::controls[k].parameter, locale::tr(whistler::controls[k].label));
+            knob.wear(look);
+            const auto place = listeningpost::knobPlace(k);
+            knob.slider.getProperties().set("caption", " ");   // the look writes the name itself
+            knob.slider.getProperties().set("nameShare", place.name / (place.dial + place.name));
+        }
+        speak();
+        follow();
+        finishSetup();
+    }
+    ~ListeningPostEditor() override { stopTimer(); knobs.clear(); }   // they wear `look`, which goes before the base class does
+    // What the face shows, for tests.
+    const listeningpost::Settings& settings() const noexcept { return shown; }
+    const listeningpost::Tuned& tuned() const noexcept { return now; }
+    std::vector<listeningpost::Words> lettering() const { return listeningpost::words(effect.getName(), shown, now); }
+    void paint(juce::Graphics& g) override {
+        namespace skin = listeningpost;
+        picture.draw(g, getLocalBounds(), board, [](juce::Graphics& still) { skin::paintStill(still); });
+        const auto asked = g.getClipBounds().toFloat() / board.scale;   // on the board
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(board.transform());
+            if (asked.intersects(skin::plot.expanded(2.0f))) skin::paintTrace(g, shown);
+            if (asked.intersects(skin::waveArea)) skin::paintWave(g, shown.colour);
+            if (asked.intersects(skin::dialScreen)) skin::paintNeedle(g, now);
+            if (asked.intersects(skin::echoScreen)) skin::paintEcho(g, shown.space);
+        }
+        skin::paintWords(g, lettering(), board.scale);
+    }
+    void resized() override {
+        board = station::Board::fit(getLocalBounds());
+        look.scale = board.scale;
+        for (std::size_t k = 0; k < knobs.size(); ++k) {
+            const auto place = listeningpost::knobPlace(k);
+            placeKnob(k, place.area.getX(), place.area.getY(), place.area.getWidth(), place.area.getHeight(), place.value);
+        }
+    }
+    void tick() override {
+        if (locale::language() != spoken) speak();
+        follow();
+        followTheme();
+    }
+private:
+    // The names, in the language in use; it can change while the window is open.
+    void speak() {
+        spoken = locale::language();
+        for (std::size_t k = 0; k < knobs.size(); ++k) {
+            const auto name = locale::tr(whistler::controls[k].label);
+            knobs[k]->slider.setName(name);
+            knobs[k]->slider.setTitle(name);
+            knobs[k]->slider.setTooltip(locale::tr(locale::Id::devResetTip).replace("%1", name));
+        }
+        repaint();
+    }
+    // Catches the picture up with the knobs, and the needle and the read-out with the sound.
+    void follow() {
+        namespace skin = listeningpost;
+        if (const auto next = skin::settingsOf(effect); !drawn || !(next == shown)) {
+            shown = next;
+            redraw(skin::glass);
+            redraw(skin::echoScreen);
+        }
+        const auto heard = device.heard();
+        const skin::Tuned next{heard.pitch, heard.vibrato, heard.sounding};
+        if (!drawn || skin::tunedNote(next) != skin::tunedNote(now) || skin::tunedHz(next) != skin::tunedHz(now)) redraw(skin::readout);
+        if (!drawn || next.sounding != now.sounding || std::abs(skin::needleX(next) - skin::needleX(now)) * board.scale >= 0.25f) redraw(skin::dialScreen);
+        now = next;
+        drawn = true;
+    }
+    Whistler& device;
+    listeningpost::KnobLook look;
+    listeningpost::Settings shown;
+    listeningpost::Tuned now;
+    locale::Language spoken{locale::language()};
+    bool drawn{};
+};
+
 // ---- Looper ----------------------------------------------------------------------
 
 class LooperEditor final : public EffectEditor {
@@ -3689,6 +3773,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         if (ui::stationFaces) return new RemoteCraftEditor(static_cast<ExternalInstrument&>(effect));
         return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     }
+    if (id == instrumentCatalog[1].id && ui::stationFaces) return new ListeningPostEditor(static_cast<Whistler&>(effect));
     if (effect.deviceText() != nullptr) return new DeviceEditor(effect);
     return nullptr;
 }

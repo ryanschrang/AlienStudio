@@ -17,6 +17,25 @@ inline constexpr Control controls[] = {
     {attack, locale::Id::whistlerAttack},   {release, locale::Id::whistlerRelease}, {space, locale::Id::whistlerSpace},
 };
 inline constexpr DeviceText text{locale::Id::whistlerTip, controls};
+
+// The sums of the sound, also used by the window that draws them (ListeningPostSkin.h).
+inline constexpr float echoFeedback = 0.45f;     // how much of a repeat goes round again, at full Space
+inline constexpr double fallSeconds = 0.08;      // a falling note takes at least this long, however short Glide is
+// How long a slide takes to cover all but a twentieth of its way; `milliseconds` is the Glide setting.
+inline double glideSeconds(double milliseconds, bool falling) noexcept {
+    return falling ? std::max(fallSeconds, milliseconds * 0.001) : milliseconds * 0.001;
+}
+// The share of the way to the note that the pitch covers in one sample.
+inline double glideStep(double seconds, double sampleRate) noexcept {
+    return seconds > 0.0 ? 1.0 - std::exp(-3.0 / (seconds * sampleRate)) : 1.0;
+}
+// The share of the way still to go after `elapsed` seconds of such steps.
+inline double glideLeft(double seconds, double elapsed) noexcept { return seconds > 0.0 ? std::exp(-3.0 * elapsed / seconds) : 0.0; }
+// One sample of the tone: a sine, folded over itself as Colour (0 to 1) rises.
+inline float tone(float sine, float fold) noexcept {
+    const float folded = std::sin(juce::MathConstants<float>::halfPi * (1.0f + 3.0f * fold) * sine);
+    return sine + (folded - sine) * fold;
+}
 } // namespace whistler
 
 class Whistler final : public Instrument {
@@ -34,6 +53,15 @@ public:
     }
     // The pitch being played, in MIDI notes, without vibrato. For tests.
     double soundingPitch() const noexcept { return pitch; }
+    // What the window shows, as it was at the end of the last block. Safe to read from any thread.
+    struct Heard {
+        float pitch{69.0f};     // MIDI notes, without vibrato
+        float vibrato{};        // semitones above or below it at that moment
+        bool sounding{};
+    };
+    Heard heard() const noexcept {
+        return {heardPitch.load(std::memory_order_relaxed), heardVibrato.load(std::memory_order_relaxed), heardSounding.load(std::memory_order_relaxed)};
+    }
 
 private:
     void prepareVoices(double sampleRate, int) override {
@@ -51,6 +79,8 @@ private:
         envelope = 0.0f;
         phase = vibratoPhase = 0.0;
         low = band = 0.0f;
+        wobbleNow = 0.0;
+        publish();
     }
     void silenceTails() override {
         for (auto& line : echo) std::fill(line.begin(), line.end(), 0.0f);
@@ -88,8 +118,7 @@ private:
 
     void play(const Note& note, bool gate, float* left, float* right, int count) noexcept {
         const double sampleRate = currentSampleRate();
-        const double glideSeconds = falling ? std::max(0.08, value(glide) * 0.001) : value(glide) * 0.001;
-        const double glideStep = glideSeconds > 0.0 ? 1.0 - std::exp(-3.0 / (glideSeconds * sampleRate)) : 1.0;
+        const double glideStep = whistler::glideStep(whistler::glideSeconds(value(glide), falling), sampleRate);
         const float up = static_cast<float>(1.0 / std::max(1.0, value(attack) * 0.001 * sampleRate));
         const float down = static_cast<float>(1.0 / std::max(1.0, value(release) * 0.001 * sampleRate));
         const double wobble = value(vibratoRate) / sampleRate;
@@ -98,19 +127,19 @@ private:
         const float hiss = static_cast<float>(value(noise));
         const float loud = 0.35f * (0.4f + 0.6f * velocity) * (1.0f + 0.3f * note.pressure);
         const double twoPi = juce::MathConstants<double>::twoPi;
+        double vibrato = wobbleNow;
 
         for (int i = 0; i < count; ++i) {
             pitch += (note.pitch() - pitch) * glideStep;
             envelope = gate ? std::min(1.0f, envelope + up) : std::max(0.0f, envelope - down);
-            const double vibrato = std::sin(vibratoPhase * twoPi) * wobbleDepth;
+            vibrato = std::sin(vibratoPhase * twoPi) * wobbleDepth;
             vibratoPhase += wobble;
             vibratoPhase -= std::floor(vibratoPhase);
             const double hz = std::min(0.45 * sampleRate, 440.0 * std::exp2((pitch + vibrato - 69.0) / 12.0));
             phase += hz / sampleRate;
             phase -= std::floor(phase);
             const float sine = static_cast<float>(std::sin(phase * twoPi));
-            const float folded = std::sin(juce::MathConstants<float>::halfPi * (1.0f + 3.0f * fold) * sine);
-            float out = sine + (folded - sine) * fold;
+            float out = whistler::tone(sine, fold);
             if (hiss > 0.0f) {
                 // A very narrow band-pass that tracks the note (topology-preserving state-variable filter).
                 constexpr float damping = 1.0f / 40.0f;
@@ -129,6 +158,7 @@ private:
             right[i] += out;
         }
         if (std::abs(note.pitch() - pitch) < 0.01) falling = false;
+        wobbleNow = vibrato;
     }
 
     void finishBlock(float* left, float* right, int count) override {
@@ -140,13 +170,19 @@ private:
             for (int i = 0; i < count; ++i) {
                 const float back = line[at];
                 const float dry = sides[c][i];
-                line[at] = dry + back * 0.45f * amount;
+                line[at] = dry + back * whistler::echoFeedback * amount;
                 if (std::abs(line[at]) < 1.0e-15f) line[at] = 0.0f;
                 sides[c][i] = juce::jlimit(-1.5f, 1.5f, dry + back * amount);
                 if (++at == line.size()) at = 0;
             }
             echoAt[c] = at;
         }
+        publish();
+    }
+    void publish() noexcept {
+        heardPitch.store(static_cast<float>(pitch), std::memory_order_relaxed);
+        heardVibrato.store(static_cast<float>(wobbleNow), std::memory_order_relaxed);
+        heardSounding.store(envelope > 0.0f, std::memory_order_relaxed);
     }
 
     int position(int v) const noexcept {
@@ -181,7 +217,9 @@ private:
     devices::Random noiseSource;
     std::array<int, whistler::keys> held{};
     int depthHeld{}, last{};
-    double pitch{69.0}, phase{}, vibratoPhase{};
+    double pitch{69.0}, phase{}, vibratoPhase{}, wobbleNow{};
+    std::atomic<float> heardPitch{69.0f}, heardVibrato{};
+    std::atomic<bool> heardSounding{};
     float envelope{}, velocity{}, low{}, band{};
     bool falling{};
     std::array<std::vector<float>, 2> echo;

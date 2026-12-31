@@ -61,7 +61,7 @@ Choose these in a track's instrument slot; they are not available in Channel Rac
 
 ### Alien Whistler
 
-A one-voice eerie lead. Notes that overlap slide into each other (**Glide**); a note played on its own can start above its pitch and drop into it (**Fall**). **Static** adds a whistle of noise that follows the note, **Colour** folds the tone to brighten it, and **Space** adds a short echo.
+A one-voice eerie lead. Notes that overlap slide into each other (**Glide**); a note played on its own can start above its pitch and drop into it (**Fall**). **Static** adds a whistle of noise that follows the note, **Colour** folds the tone to brighten it, and **Space** adds a short echo. With the Field Station look on (see Section 4.9), it opens as **Listening Post**, which draws how a phrase will bend with the settings as they stand and shows the pitch that is sounding.
 
 ## Installing and scanning plugins
 
