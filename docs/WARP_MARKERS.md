@@ -72,9 +72,10 @@ save/reopen a portable project after moving it. Check long mono/stereo sources,
 
 ## Live Stretch modes and streamed audio (PARITY-16)
 
-Right-click a warped clip > Warp mode > Live Stretch offers three flavours of the same real-time stretcher:
+Right-click a warped clip > Warp mode > Live Stretch offers four flavours of the same real-time stretcher:
 **Tones** (the default, for vocals and instruments), **Beats** (short analysis windows, so attacks stay sharp on
-drums and percussion) and **Texture** (long windows that blend material into a smooth wash, for pads and ambience).
+drums and percussion) and **Texture** (long windows that blend material into a smooth wash, for pads and ambience) and **Complex** (twice as many overlapping
+windows, for full mixes; a transposed clip also keeps its formants, so a voice keeps its character. About twice the CPU).
 They share every limit: forward play only, no reverse or transpose, local ratios between 1/8 and 8x.
 Live Stretch also plays streamed (long, read-from-disk) clips: the engine keeps about four seconds of the file
 loaded around the playhead on a background thread, and a stretch that outruns the disk plays silence for the

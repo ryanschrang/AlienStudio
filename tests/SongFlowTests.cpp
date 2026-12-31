@@ -65,11 +65,11 @@ static void viewSwitch() {
     alien::views::Id chosen;
     bar.onViewSelected = [&](alien::views::Id view) { chosen = view; };
     const auto buttons = viewButtons(bar);
-    require(buttons.size() == 6, "the top bar has six view buttons");
-    const std::array<std::pair<const char*, alien::views::Id>, 6> expected{{{"Steps", alien::views::steps}, {"Piano Roll", alien::views::pianoRoll},
+    require(buttons.size() == 5, "the top bar has five view buttons");
+    const std::array<std::pair<const char*, alien::views::Id>, 5> expected{{{"Piano Roll", alien::views::pianoRoll},
         {"Session", alien::views::session}, {"Song", alien::views::song}, {"Mixer", alien::views::mixer}, {"Rack", alien::views::rack}}};
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        require(buttons[i]->getButtonText() == expected[i].first, "the buttons read Steps, Piano Roll, Session, Song, Mixer, Rack from left to right");
+        require(buttons[i]->getButtonText() == expected[i].first, "the buttons read Piano Roll, Session, Song, Mixer, Rack from left to right");
         chosen = {};
         clickButton(*buttons[i]);
         require(chosen == expected[i].second, "each button opens its own view, by id");
@@ -80,7 +80,7 @@ static void viewSwitch() {
     for (auto* b : buttons) require(b->getToggleState() == (b->getButtonText() == "Rack"), "and the Rack button for the rack");
     bar.setActiveView({});
     for (auto* b : buttons) require(!b->getToggleState(), "no button is lit while the devices are shown");
-    std::cout << "PASS: six view buttons in order, with the Song after Session\n";
+    std::cout << "PASS: five view buttons in order, with the Song after Session\n";
 }
 
 // ---- tempo range, Tap and nudge (PARITY-24) --------------------------------------------------
@@ -152,8 +152,8 @@ static void moreListContents() {
     require(more->getText() == "Plugins", "and Plugins while the Plugins view is open");
     bar.setActiveView(alien::views::song);
     require(more->getSelectedId() == 0, "opening the Song clears the More... list");
-    bar.setActiveView(alien::views::steps);
-    require(more->getSelectedId() == 0, "and so does opening Steps");
+    bar.setActiveView(alien::views::pianoRoll);
+    require(more->getSelectedId() == 0, "and so does opening the Piano Roll");
     bar.setActiveView(alien::views::drums); bar.setActiveView({});
     require(more->getSelectedId() == 0, "and so does showing the devices");
     std::cout << "PASS: More... holds Drums, Audio lab and Plugins\n";
@@ -196,7 +196,7 @@ static void layout() {
             }
         }
         const auto views = viewButtons(bar);
-        require(views.size() == 6, "six view buttons at every width");
+        require(views.size() == 5, "five view buttons at every width");
         for (auto* b : views) require(b->getWidth() >= 50 && b->getHeight() >= 24, "each one stays big enough to click");
         auto* button = named(bar, "Song mode");
         auto* more = ::moreList(bar);

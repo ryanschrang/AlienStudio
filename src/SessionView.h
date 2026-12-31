@@ -1,5 +1,5 @@
 #pragma once
-#include <charconv>
+#include "EditorNumber.h"
 #include <array>
 #include "FlLook.h"
 #include "UserSynthPatchControls.h"
@@ -832,9 +832,7 @@ public:
         for (const auto& point : existing.points) {
             if (text.isNotEmpty()) text += ", ";
             // Round-trip a float through the text field without changing it on Apply.
-            std::array<char, 32> number{};
-            const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
-            text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
+            text += juce::String(point.tick) + ":" + juce::String(editorNumber::formatPoint(point.value));
         }
         const auto title = velocity ? "Velocity envelope" : "CC envelope";
         juce::Component::SafePointer<SessionView> safe(this);
@@ -1678,6 +1676,10 @@ private:
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
         menu.addSeparator();
+        {
+            const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;   // REQ-41
+            menu.addItem(9, "Follow the chord track", controller.canEditMidiClips() && !s.frozen() && s.instrument == 0 && (s.followsChords() || !d.timeline.chords.empty()), s.followsChords());
+        }
         menu.addItem(8, "Notes...", controller.canEditMidiClips(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
         const auto playlists = playlistNames(track);
         menu.addSubMenu("Playlists", playlistMenu(track), controller.canEditMidiClips(), nullptr, !playlists.empty());
@@ -1709,6 +1711,7 @@ private:
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
             else if (result == 6) safe->colourTracksByName();
             else if (result == 8) safe->editTrackNotes(track);
+            else if (result == 9) safe->executeTrackCommand(command::SetTrackGroove{track, {}, !safe->controller.document().tracks[static_cast<std::size_t>(track)].settings.followsChords()});
             else if (result == 7) {
                 safe->colourOnRename = !safe->colourOnRename;
                 colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
@@ -2326,8 +2329,7 @@ private:
                 const auto percent = [window](const char* field) -> std::optional<double> {
                     const auto text = window->getTextEditorContents(field).trim().toStdString();
                     double number = 0.0;
-                    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-                    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) return std::nullopt;
+                    if (!editorNumber::parse(text, number)) return std::nullopt;
                     return number / 100.0;
                 };
                 const auto minimum = percent("minimum"), maximum = percent("maximum");

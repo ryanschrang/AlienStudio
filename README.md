@@ -1,3 +1,5 @@
+![Alien Studio mascot playing a keyboard in a recording studio](assets/branding/midnight-producer.png)
+
 # Alien Studio
 
 **Alien Studio** is an ambitious, free and open-source digital audio workstation (DAW) for Windows 11. Its vision combines the immediacy of FL Studio-inspired pattern production, the flexible clip-based creativity of Ableton Live-inspired workflows, and the recording, editing, and MIDI depth associated with professional DAWs such as Pro Tools and Cubase.
@@ -5,6 +7,20 @@
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
 > **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+
+## Download Alien Studio
+
+[GitHub Releases](https://github.com/ryanschrang/AlienStudio/releases) · [Nightly builds for testers](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) · [Installation guide](docs/INSTALLER.md)
+
+Open **Assets** on the release and choose the file for your system. Availability varies by release.
+
+| System | File |
+| --- | --- |
+| Windows 11 x64 | `AlienStudio-Setup-*.exe` (the DJ module is optional) |
+| macOS 12+ on Apple Silicon or Intel, experimental | `*-macos-universal.dmg` |
+| Linux x86-64, experimental | `*.deb`, `*.rpm` or `*.AppImage` |
+
+Back up projects before using a nightly. Windows builds are unsigned and macOS nightlies are ad-hoc signed. Your system may block them.
 
 ## User documentation — December 18, 2026
 
@@ -284,10 +300,10 @@ physical controller/driver and audible Windows output remain manual checks.
 
 ### Four-bar piano roll
 
-Choose the **Piano roll** tab to edit a separate four-bar synth clip. The original
-**16-step sequencer** remains available. Both share Play / Stop and tempo. The step sequencer uses the Device rack preset;
-Session MIDI clips use their track preset in Mixer. Switching between step mode
-and Session mode resets playback; switching between Piano roll, Session and Mixer
+Choose the **Piano roll** tab to edit a clip. Its **Notes / Steps** switch enters the same clip's notes on a
+sixteen-step grid, one bar at a time. A project that holds a one-bar step loop from the old Steps page offers it
+there as **Step loop**: it plays on its own through the built-in synth, using the Device rack preset, while Session
+MIDI clips use their track preset in Mixer. Switching between the step loop and a clip resets playback; switching between Piano roll, Session and Mixer
 keeps Session playback running. The window resizes to fit
 smaller displays.
 
@@ -591,7 +607,7 @@ Manual test plan (Windows Release artifact from the PR's Windows C++ CI run):
 4. Type in the tempo field and use modified shortcuts; no piano notes should play.
 5. Test mouse press/drag/release, then hold a mouse note and the matching typing
    note: releasing either source must leave the other held until its release.
-6. Check all three presets and the 16-step sequencer still play correctly.
+6. Check all three presets and the Piano Roll's Steps entry still play correctly.
 
 Automated mapping/lifecycle/polyphony tests run with `ctest --test-dir build
 -C Debug --output-on-failure` (or `-C Release`). GUI and audio-device behavior
@@ -626,7 +642,7 @@ and the next A uses the new octave. Type in the tempo field and preset selector:
 no notes should play there. Tab back to a button and play a chord. While holding
 it, Tab or Alt-Tab away; notes/highlights must clear. Release the keys, return and
 play again. Repeat after closing/reopening the app, and check mouse notes,
-presets, transport and the 16-step sequencer.
+presets, transport and step entry.
 
 ### Windows branding
 

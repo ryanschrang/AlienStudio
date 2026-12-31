@@ -1214,6 +1214,16 @@ bool ProjectController::setTrackGroove(int track, const ClipGroove& groove) {
     return true;
 }
 
+bool ProjectController::setTrackChordFollow(int track, bool follow) {
+    if (busy || track < 0 || track >= doc.trackCount() || isTrackFrozen(track)) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.followsChords() == follow || (follow && doc.timeline.chords.empty())) return false;
+    if (follow) settings.follow = std::make_shared<const std::vector<timeline::SongChord>>(doc.timeline.chords);
+    else settings.follow.reset();
+    publishArrangement();
+    return true;
+}
+
 bool ProjectController::setTrackUserPatch(int track, int base, const Patch& patch) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || isTrackFrozen(track)
         || !user_synth::validLive(base, patch)) return false;
@@ -2881,12 +2891,24 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     song->macros = automation_edit::macroPlayback(doc);
     song->channelLanes = automation_edit::channelPlayback(doc);
     song->lfos = automation_edit::macroLfoPlayback(doc);
+    for (int t = 0; t < doc.trackCount(); ++t) {
+        const auto& settings = doc.tracks[static_cast<std::size_t>(t)].settings;
+        if (settings.instrument == 0) song->follow[static_cast<std::size_t>(t)] = settings.follow;   // drum kits are not moved
+    }
     return song;
 }
 
 bool ProjectController::songDiffersFromPublished() const {
     if (!published.known || (published.bpm != doc.bpm && std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();})) || published.tracks != doc.trackCount() || published.scenes != doc.sceneCount()
         || !published.timeline.playbackEquals(doc.timeline)) return true;
+    bool following = false;
+    for (int t = 0; t < doc.trackCount(); ++t) {
+        const auto& settings = doc.tracks[static_cast<std::size_t>(t)].settings;
+        const auto follow = settings.instrument == 0 ? settings.follow : nullptr;
+        if (published.follow.size() != static_cast<std::size_t>(doc.trackCount()) || published.follow[static_cast<std::size_t>(t)] != follow) return true;
+        following |= follow != nullptr;
+    }
+    if (following && published.timeline.chords != doc.timeline.chords) return true;
     std::size_t index = 0;
     for (int s = 0; s < doc.sceneCount(); ++s)
         for (int t = 0; t < doc.trackCount(); ++t, ++index) {
@@ -2920,6 +2942,11 @@ void ProjectController::rememberPublishedSong() {
     published.macros = automation_edit::macroPlayback(doc);
     published.channelLanes = automation_edit::channelPlayback(doc);
     published.lfos = automation_edit::macroLfoPlayback(doc);
+    published.follow.clear();
+    for (int t = 0; t < doc.trackCount(); ++t) {
+        const auto& settings = doc.tracks[static_cast<std::size_t>(t)].settings;
+        published.follow.push_back(settings.instrument == 0 ? settings.follow : nullptr);
+    }
 }
 
 void ProjectController::publishArrangement() {

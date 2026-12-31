@@ -695,6 +695,8 @@ enum class Id {
     moodDark, moodUplifting, styleAny, styleLabel, circleButton, circleTip, dragMidi, dragMidiTip,
     chordReadoutLabel, chordReadoutTip,
     progressionMine, progressionMenu, progressionMenuTip, progressionSave, progressionFolderOpen, progressionSaved, progressionNotSaved, progressionUnreadable,
+    // REQ-43 richer chord ideas (src/AssistantPanel.h)
+    ideaPassing, ideaPassingTip, ideaLiftNone, ideaLiftHalf, ideaLiftWhole,
     rollHarmonize, rollHarmonized, rollHarmonizeNothing,
     // Alien Whistler
     whistlerTip, whistlerGlide, whistlerFall, whistlerVibratoRate, whistlerVibratoDepth, whistlerStatic, whistlerColour,
@@ -750,6 +752,8 @@ enum class Id {
     mfxNameKeepInCMinor, mfxNameStaccato, mfxNameLooseAndHuman,
     drumKitButton, drumKitButtonTip, drumKitAcoustic, drumKitEdm, drumKitTrap, drumKitPopHouse, drumKitPercussion,
     drumKitMissing, drumKitFailed, drumKitLoaded,
+    clipEditorNotes, clipEditorNotesTip, clipEditorSteps, clipEditorStepsTip, stepsThisClip, stepsLoop, stepsLoopHint,
+    stepsBar, stepsPreviousBar, stepsNextBar,
     count
 };
 
@@ -1398,6 +1402,11 @@ inline constexpr Wording wordings[] = {
     {Id::progressionSaved, "Saved:", "Guardada:"},
     {Id::progressionNotSaved, "The progression could not be saved.", "No se pudo guardar la progresión."},
     {Id::progressionUnreadable, "That file is not a progression this version can read.", "Ese archivo no es una progresión que esta versión pueda leer."},
+    {Id::ideaPassing, "Passing chords", "Acordes de paso"},
+    {Id::ideaPassingTip, "Two chords in a bar: a short chord leads into the next one.", "Dos acordes por compás: un acorde breve lleva al siguiente."},
+    {Id::ideaLiftNone, "Same key", "Misma tonalidad"},
+    {Id::ideaLiftHalf, "Key up a half step", "Subir medio tono"},
+    {Id::ideaLiftWhole, "Key up a whole step", "Subir un tono"},
     {Id::rollHarmonize, "Add chords under the selected notes", "Añadir acordes bajo las notas seleccionadas"},
     {Id::rollHarmonized, "Added one chord for each bar of the melody.", "Se añadió un acorde por cada compás de la melodía."},
     {Id::rollHarmonizeNothing, "No changes: the chords do not fit in this clip.", "Sin cambios: los acordes no caben en este clip."},
@@ -1679,6 +1688,16 @@ inline constexpr Wording wordings[] = {
     {Id::drumKitMissing, "Starter Pack not found next to Alien Studio. The pads are unchanged.", "No se encontró el Starter Pack junto a Alien Studio. Los pads no cambian."},
     {Id::drumKitFailed, "Could not load the drum kit. The pads are unchanged.", "No se pudo cargar el kit de batería. Los pads no cambian."},
     {Id::drumKitLoaded, "Drum kit loaded on pads 1 to 16. Undo restores the pads.", "Kit de batería cargado en los pads 1 a 16. Deshacer restaura los pads."},
+    {Id::clipEditorNotes, "Notes", "Notas"},
+    {Id::clipEditorNotesTip, "Edit this clip's notes on the piano roll", "Editar las notas de este clip en el piano roll"},
+    {Id::clipEditorSteps, "Steps", "Pasos"},
+    {Id::clipEditorStepsTip, "Enter this clip's notes on a sixteen-step grid", "Introducir las notas de este clip en una cuadrícula de dieciséis pasos"},
+    {Id::stepsThisClip, "This clip", "Este clip"},
+    {Id::stepsLoop, "Step loop", "Bucle de pasos"},
+    {Id::stepsLoopHint, "One-bar step loop for the built-in synth. It plays on its own, not with any clip.", "Bucle de un compás para el sinte integrado. Suena por sí solo, no con ningún clip."},
+    {Id::stepsBar, "Bar", "Compás"},
+    {Id::stepsPreviousBar, "Previous bar", "Compás anterior"},
+    {Id::stepsNextBar, "Next bar", "Compás siguiente"},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

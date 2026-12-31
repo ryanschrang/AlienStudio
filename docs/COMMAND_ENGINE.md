@@ -645,7 +645,8 @@ edits.
 `RemoveSongChord {chord}` edit the Song's section and chord strips. They share the marker and loop reducer in
 `SongMarkerCommands.h`. A section or chord is named by its id, like a marker, and an add carries its new id, so Preview and
 execute agree; a script-read add gets a fresh one. A range runs from `start` to `end` in ticks (end exclusive). `root` is 0
-(C) to 11 (B) and `quality` is a chord type from 0 to 8. An edit sets the whole section or chord, so an unchanged one
+(C) to 11 (B) and `quality` is a chord type from 0 to 28 (`ChordType`, `PianoRollChordStamp.h`). Both chord commands also
+take, optionally, `inversion` (0-6), `voicing` (0 close, 1 open, 2 drop 2, 3 drop 3) and `bass` (0-11, a slash bass). An edit sets the whole section or chord, so an unchanged one
 changes nothing and keeps Redo.
 
 Refused: a range outside the song or shorter than one step, a range that overlaps another section (or chord), a section
@@ -920,8 +921,8 @@ edit.
 
 ## 16-step sequencer commands
 
-`SetStepOn {step, on}`, `SetStepPitch {step, pitch}` and `SetStepVelocity {step, velocity}` edit the 16-step
-sequencer's row for the live synth. `step` counts from 0 to 15, `pitch` is a MIDI note from 0 to 127 and `velocity` is
+`SetStepOn {step, on}`, `SetStepPitch {step, pitch}` and `SetStepVelocity {step, velocity}` edit the project's
+one-bar step loop for the live synth (Piano Roll > Steps > Step loop). `step` counts from 0 to 15, `pitch` is a MIDI note from 0 to 127 and `velocity` is
 from 1 to 127; anything else is refused. The pads run `SetStepOn` under the Undo names "Turn on step" and "Turn off
 step", and the selected step's Pitch and Velocity sliders run the other two: a drag is one Undo step, and rapid
 keyboard, wheel or typed changes to one step merge.

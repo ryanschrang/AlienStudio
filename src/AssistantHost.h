@@ -82,18 +82,7 @@ inline Panel::Host projectHost(ProjectController& controller, ToneEngine& engine
             if (error.isEmpty() && changed) changed();
             done(error);
         };
-        session_player::KitSounds kit;
-        kit.pads = session_player::kitFor(session_player::Style::pop);
-        for (const auto& pad : kit.pads) kit.files.push_back(session_player::kitFile(starterPack::folder(), pad));
-        if (controller.isBusy() || !std::all_of(kit.files.begin(), kit.files.end(), [](const juce::File& f) { return f.existsAsFile(); })) {
-            finish({});
-            return;
-        }
-        const auto files = kit.files;
-        controller.decodeRackSamples(files, [finish, kit = std::move(kit)](const std::vector<AudioClipImportResult>& results) mutable {
-            for (const auto& r : results) if (r.clip) kit.clips.push_back(r.clip);
-            finish(kit);
-        });
+        session_player::withKit(controller, starterPack::folder(), session_player::Style::pop, finish);
     };
     host.apply = [&controller, changed = std::move(changed), blocked](const Plan& plan) -> juce::String {
         if (controller.isBusy() || (blocked && blocked())) return "Wait for the save, import or export to finish first.";

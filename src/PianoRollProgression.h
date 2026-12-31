@@ -16,7 +16,7 @@ struct ProgressionSettings {
 };
 
 // INTEL-01: a chord the chord track holds over part of a clip's loop (steps).
-struct ClipChord { double start{}, length{}; int root{}; ChordType quality{ChordType::major}; };
+struct ClipChord { double start{}, length{}; int root{}; ChordType quality{ChordType::major}; ChordShape shape{}; };
 
 // Writes each chord as a root-position block chord, its root in the octave of `registerBase` (the C at or below it),
 // for as long as it lasts. Built on a copy: nothing changes unless every chord fits.
@@ -27,12 +27,10 @@ inline ChordStampResult insertClipChords(PianoRollPattern& pattern, const std::v
     const int octave = registerBase - registerBase % 12;
     for (const auto& c : chords) {
         if (!(c.length >= PianoRollPattern::minLength) || c.start < 0 || c.start + c.length > pattern.loopSteps + 1e-9) { result.status = ChordStampStatus::outOfBounds; return result; }
-        ChordStampSettings voicing; voicing.root = octave + c.root; voicing.type = c.quality;
-        const auto pitches = chordPitches(voicing);
-        if (voicing.root > 127 || pitches.count == 0) { result.status = ChordStampStatus::outOfBounds; return result; }
+        const int root = octave + c.root;
+        const auto pitches = root <= 127 ? shapedChord(root, c.quality, c.shape) : ChordPitches{};
+        if (pitches.count == 0) { result.status = ChordStampStatus::outOfBounds; return result; }
         for (std::size_t i = 0; i < pitches.count; ++i) {
-            // Every note above the root and within the MIDI range (the chord helper folds notes that would not fit).
-            if (voicing.root > 127 || pitches.values[i] < voicing.root || pitches.values[i] > 127) { result.status = ChordStampStatus::outOfBounds; return result; }
             const auto id = candidate.add(pitches.values[i], c.start, c.length, std::clamp(velocity, 1.0f / 127.0f, 1.0f));
             if (id == 0) { result.status = ChordStampStatus::capacityExceeded; return result; }
             result.selection.add(id);

@@ -213,7 +213,6 @@ struct ProjectDocument {
         for (int s = 0; s < sceneCount; ++s) d.scenes.push_back({defaultSceneName(s)});
         d.cells.assign(static_cast<std::size_t>(sceneCount),
                        std::vector<library::ClipId>(static_cast<std::size_t>(trackCount)));
-        for (const int step : {0, 4, 8, 12}) d.steps.on[static_cast<std::size_t>(step)] = true;
         d.setRack(rack::Project::createDefault());
         return d;
     }
@@ -695,7 +694,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
             && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output
-            && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca && x.sameGroove(y)
+            && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca && x.sameGroove(y) && x.sameFollow(y)
             && x.usesCustomPatch == y.usesCustomPatch && (!x.usesCustomPatch || user_synth::sameEditable(x.customPatch, y.customPatch));
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;

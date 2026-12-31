@@ -785,20 +785,30 @@ private:
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
         float scaled(float velocity, bool on) const noexcept { return engine->clipVelocityScale(track, velocity, on); }
-        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, scaled(v, on), on); }
+        void operator()(int n, float v, bool on) const noexcept { engine->sendFollowedPattern(track, n, scaled(v, on), on); }
         void operator()(alien::ClipControl control) const noexcept { engine->sendPatternControl(track, control); }
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
-            engine->sendGroupedPattern(track, note, scaled(velocity, on), on);
+            engine->sendFollowedGroup(track, note, scaled(velocity, on), on);
         }
         void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
-            engine->slidePattern(track, note, scaled(velocity, true), samples);
+            auto moved = note;
+            moved.pitch = engine->followedPitch(track, note.pitch);
+            engine->slidePattern(track, moved, scaled(velocity, true), samples);
         }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
-            engine->sendExpressivePattern(track, n, scaled(v, on), on, voice, x);
+            const int pitch = on ? engine->followPress(track, 0, n) : engine->followRelease(track, 0, n).pitch;
+            engine->sendExpressivePattern(track, pitch, scaled(v, on), on, voice, x);
         }
     };
     float clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept;
+    // REQ-41: a following track's clip notes move with the chord track (ChordFollow.h). Audio thread.
+    int followedPitch(std::size_t track, int pitch) const noexcept;
+    int followPress(std::size_t track, int channel, int written) noexcept;
+    alien::chord_follow::Sounding::Release followRelease(std::size_t track, int channel, int written) noexcept;
+    void sendFollowedPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    void sendFollowedGroup(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    std::vector<alien::chord_follow::Sounding> followSounding = std::vector<alien::chord_follow::Sounding>(alien::maxSessionTracks);
     void applyMidiClipCc(std::size_t track, double contentTick) noexcept;
     // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
     // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
@@ -840,8 +850,8 @@ private:
     // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
     // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
     // uses it; a row without one plays silence for its stretch regions.
-    // PARITY-16: one per flavour (Tones, Beats, Texture), since a row's regions may use different ones.
-    static constexpr std::size_t stretchFlavours = 3;
+    // PARITY-16: one per flavour (Tones, Beats, Texture, Complex), since a row's regions may use different ones.
+    static constexpr std::size_t stretchFlavours = 4;
     std::array<std::array<std::atomic<alien::LiveStretcher*>, sessionTracks>, stretchFlavours> laneStretch{}, tailStretch{};
     alien::StreamWindowService streamWindows;   // keeps the disk windows of streamed live-warped regions filled
     // Message thread: the windows of the last published song, so an edit goes on with the one a region already has.
@@ -851,7 +861,7 @@ private:
     std::int64_t askedForTick{};   // message thread: where the Song was last asked to go, so where Play starts
     static void holdAt(alien::StreamWindow& window, const OpenWindow& open, alien::StreamWindow::Held which, std::int64_t tick);
     static std::size_t stretchFlavourOf(alien::timeline::WarpMode mode) noexcept {
-        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : 0;
+        return mode == alien::timeline::WarpMode::beats ? 1 : mode == alien::timeline::WarpMode::texture ? 2 : mode == alien::timeline::WarpMode::complex ? 3 : 0;
     }
     std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
     void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);

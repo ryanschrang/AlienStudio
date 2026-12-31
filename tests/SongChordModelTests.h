@@ -42,12 +42,13 @@ static void chordModelTests() {
         Timeline one; const auto id = one.addChord(0, bar, root, static_cast<ChordType>(q));
         check(id && one.valid() && one.chordAt(0)->root == root, "all supported roots and qualities are valid");
         alien::ChordStampSettings stamp; stamp.root = 48 + root; stamp.type = one.chordAt(0)->quality;
-        check(alien::chordPitches(stamp).count == (q < 6 ? 3u : q < 9 ? 4u : 4u), "shared chord quality matches existing Piano Roll voicing vocabulary");
+        const auto count = alien::chordPitches(stamp).count;
+        check(q < 6 ? count == 3u : q < 15 ? count == 4u : count >= 4u && count <= 6u, "shared chord quality matches existing Piano Roll voicing vocabulary");
     }
     auto edited = *t.findChord(b); edited.root = 6; edited.quality = ChordType::minor7;
     check(t.setChord(edited) && t.findChord(b)->root == 6 && !t.setChord(edited), "chord edit preserves identity and no-op behavior");
     for (int badRoot : {-1, 12}) { auto bad = edited; bad.root = badRoot; check(!t.setChord(bad), "invalid chord root refuses"); }
-    for (int badQuality : {-1, 15}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
+    for (int badQuality : {-1, alien::timeline::chordQualityCount}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
     auto bad = edited; bad.start = 0; check(!t.setChord(bad), "chord resize cannot overlap its neighbour");
     bad = edited; bad.end = std::numeric_limits<std::int64_t>::min(); check(!t.setChord(bad), "extreme chord end refuses without signed overflow");
     check(t.setLengthBars(1) && t.lengthBars == 4, "chord end prevents shortening Song below its content");
