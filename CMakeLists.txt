@@ -984,7 +984,7 @@ if(BUILD_TESTING)
     target_compile_features(ManualScreenshots PRIVATE cxx_std_20)
     target_compile_definitions(ManualScreenshots PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
-    target_link_libraries(ManualScreenshots PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
+    target_link_libraries(ManualScreenshots PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
         juce::juce_audio_devices juce::juce_audio_basics juce::juce_dsp juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
     target_link_options(ManualScreenshots PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_dependencies(ManualScreenshots AlienDJ)
@@ -1483,7 +1483,7 @@ endif()
 # they need the compiled controller and command implementations. With shared JUCE
 # they link AlienCore; otherwise each builds those sources with its own JUCE settings.
 if(BUILD_TESTING)
-    set(ALIEN_PROJECT_CONTROLLER_TESTS
+    set(ALIEN_PROJECT_CONTROLLER_TESTS ManualScreenshots
         AccessibleCanvasTests WorkspaceLayoutTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
@@ -1511,7 +1511,7 @@ endif()
 # With shared JUCE they link AlienCore; otherwise each builds what it needs.
 # A new test that fails to link with undefined ToneEngine, RackPlayer or SessionProject functions belongs in one of these lists.
 if(BUILD_TESTING)
-    set(ALIEN_TONE_ENGINE_TESTS
+    set(ALIEN_TONE_ENGINE_TESTS ManualScreenshots
         AccessibleCanvasTests WorkspaceLayoutTests
         ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests

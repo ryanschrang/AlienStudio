@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <set>
+#include <tuple>
 
 using namespace alien;
 
@@ -25,13 +27,18 @@ static void require(bool ok, const juce::String& message) {
 static void pump(int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
 
 static juce::File folder;
-static void save(juce::Component& c, const juce::String& name, float scale = 1.5f) {
+static void save(juce::Component& c, const juce::String& name, float scale = 1.5f, juce::Rectangle<int> area = {}) {
     // The windows' own background, which the dialog around a panel paints in the app.
-    const auto picture = c.createComponentSnapshot(c.getLocalBounds(), true, scale);
-    juce::Image page(juce::Image::RGB, picture.getWidth(), picture.getHeight(), true);
-    juce::Graphics g(page);
-    g.fillAll(ui::colours::surface);
-    g.drawImageAt(picture, 0, 0);
+    const auto picture = c.createComponentSnapshot(area.isEmpty() ? c.getLocalBounds() : area, true, scale);
+    juce::Image page(juce::Image::RGB, picture.getWidth(), picture.getHeight(), true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(page);   // what it draws reaches the page when it is destroyed
+        g.fillAll(ui::colours::surface);
+        g.drawImageAt(picture, 0, 0);
+    }
+    std::set<juce::uint32> colours;
+    for (int y = 0; y < page.getHeight(); y += 3) for (int x = 0; x < page.getWidth(); x += 3) colours.insert(page.getPixelAt(x, y).getARGB());
+    require(colours.size() > 12, name + " shows something");
     const auto file = folder.getChildFile(name + ".png");
     file.deleteFile();
     juce::FileOutputStream out(file);
@@ -145,7 +152,7 @@ static void stepPicture() {
     PianoRollPattern pattern;
     pattern.loopSteps = 32;
     // The manual's bass line: the root on steps 1, 4 and 7 and the fifth on step 11.
-    for (const auto& [step, pitch, velocity] : {std::tuple{0, 48, 0.93f}, {3, 48, 0.72f}, {6, 48, 0.76f}, {10, 55, 0.82f}}) {
+    for (const auto& [step, pitch, velocity] : std::initializer_list<std::tuple<int, int, float>>{{0, 48, 0.93f}, {3, 48, 0.72f}, {6, 48, 0.76f}, {10, 55, 0.82f}}) {
         PianoRollNote note;
         note.pitch = pitch;
         note.startStep = step;
@@ -257,6 +264,11 @@ static void djPicture(const char* library) {
     pump(400);
     panel.refreshNow();
     save(panel, "dj", 1.5f);
+    auto* deck = panel.findChildWithID("deck0");
+    auto* sampler = panel.findChildWithID("sampler");
+    require(deck != nullptr && sampler != nullptr, "the DJ window has a deck and a sampler");
+    save(panel, "dj-deck", 2.0f, deck->getBounds());
+    save(panel, "dj-mixer", 1.5f, panel.getLocalBounds().withTop(sampler->getY()));
     audio.audioDeviceStopped();
     tracks.deleteRecursively();
 }

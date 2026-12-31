@@ -432,7 +432,7 @@ The session players are a drummer, a bassist and a keyboard player. Each writes 
 
 To open the window, choose **Tools › Session players...**.
 
-![The session players after a drummer, a bassist and a keyboard player have been added.](screenshots/session-players.png)
+![The session players window after a keyboard part has been added. The last line says where the part went.](screenshots/session-players.png)
 
 ### Adding a player
 
