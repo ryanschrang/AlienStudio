@@ -2,8 +2,8 @@ id: DOCS-MANUAL
 title: User manual: chord assistant, chord pads, session players and DJ module in depth, plus corrections after the 2026-12-30 merges
 agent: claude
 branch: claude/suspicious-shirley-5494b9
-status: in-progress
-pr: 
+status: in-review
+pr: #1269
 cloud-agent: 
 files: docs/manual/04, 06, 08, 09, 12, 13, 14, 15, A, C and D
 format-bump: none
