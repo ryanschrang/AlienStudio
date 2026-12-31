@@ -614,6 +614,24 @@ void mixedTakeTests(const juce::File& root) {
     std::cout << "PASS: audio and notes in one take\n";
 }
 
+// REQ-01: note clips make a track record notes even with a working audio input, unless another input is chosen.
+void notesTrackTests(const juce::File& root) {
+    ControllerRig rig;
+    auto& c = rig.controller;
+    alien::PianoRollPattern notes;
+    notes.add(60, 0.0, 1.0);
+    alien::test::setNotes(c, 0, 0, notes, "Add notes");
+    rig.render(256);
+    rig.arm(0);
+    const auto folder = root.getChildFile("notes-track");
+    require(c.startSongTake(folder, rate, 2).started && c.songNoteTracks() == std::vector<int>({0}) && c.songTakeTracks().empty(),
+            "a track holding note clips records notes, not audio");
+    rig.render(4800);
+    c.stopRecording(); rig.render(512); rig.waitForFinish();
+    require(!folder.exists() || folder.findChildFiles(juce::File::findFiles, false).isEmpty(), "no audio file is written");
+    std::cout << "PASS: a track holding notes records notes\n";
+}
+
 // T1-04 E2: an audio take on the last track of a project with every track (and every scene) in use.
 void fullProjectTests(const juce::File& root) {
     const auto noCountIn = [](alien::ProjectController& c) {
@@ -730,6 +748,7 @@ int main() {
     refusalTests();
     controllerTests(root);
     mixedTakeTests(root);
+    notesTrackTests(root);
     fullProjectTests(root);
     root.deleteRecursively();
     std::cout << "Song recording tests passed\n";
