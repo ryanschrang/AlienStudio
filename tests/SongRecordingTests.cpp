@@ -641,7 +641,7 @@ void fullProjectTests(const juce::File& root) {
         notes.add(60, 0.0, 1.0);
         alien::test::setNotes(c, last, 0, notes, "Add notes");
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         require(c.startSongTake(root.getChildFile("full"), rate, 2).started && c.songTakeTracks() == std::vector<int>({last}),
                 "a take starts on the last track of a full project");
         rig.render(9600);
@@ -663,7 +663,7 @@ void fullProjectTests(const juce::File& root) {
         noCountIn(c);
         fillTrack(c, last);
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         const auto folder = root.getChildFile("no-room");
         const auto label = c.undoLabel();
         const auto start = c.startSongTake(folder, rate, 2);
@@ -691,7 +691,7 @@ void fullProjectTests(const juce::File& root) {
         const int scenes = c.document().sceneCount();
         require(scenes < alien::maxSessionScenes, "fixture: room for a scene");
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         require(c.startSongTake(root.getChildFile("add-scene"), rate, 2).started, "a full track records while a scene can be added");
         rig.render(4800);
         c.stopRecording(); rig.render(512); rig.waitForFinish();
