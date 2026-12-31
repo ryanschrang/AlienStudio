@@ -166,7 +166,7 @@ To build the suite on Windows, open a Visual Studio x64 developer shell in the A
     cmake -S tools/mda-plugins -B build/mda-plugins
     cmake --build build/mda-plugins --config Release --target AlienMdaPlugins
 
-Then scan the folder `build/mda-plugins/VST3/Release` (see Section 13.2). The MDA plugins use a generic parameter editor. Each bundle contains the MDA and JUCE licence notices.
+Then scan the folder `build/mda-plugins/VST3/Release` (see Section 13.3). The MDA plugins use a generic parameter editor. Each bundle contains the MDA and JUCE licence notices.
 
 > **Caution:** TestTone is a signal generator. Turn down your monitors before you insert it.
 
