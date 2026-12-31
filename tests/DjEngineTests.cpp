@@ -154,7 +154,8 @@ int main() {
         check(near(level(pump(e, 256).mL, 255), 0.5, 1e-4), "trim of +6 dB doubles the level");
         cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 99.0); pump(e, 1);
         check(near(e.state().deck[0].trimDb, 12.0, 1e-6), "trim limited to 12 dB");
-        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 0.0); cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5); pump(e, 256);
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 0.0); pump(e, 30000);   // the +12 dB above reached the limiter: let it release
+        cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5); pump(e, 256);
         check(near(level(pump(e, 256).mL, 255), 0.125, 1e-6), "master level");
     }
     {   // Gain changes ramp across the block instead of jumping, and a hot mix is clamped.
@@ -168,7 +169,36 @@ int main() {
         cmd(e, ALIEN_DJ_CMD_FADER, 0, 1.0); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.5); cmd(e, ALIEN_DJ_CMD_CROSSFADER_CURVE, 0, 1);
         cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); pump(e, 256);
         const auto hot = pump(e, 256);
-        check(hot.mL[255] == 1.0f && e.state().mainPeakL == 1.0f, "two hot decks are clamped to full scale");
+        check(hot.mL[255] < 1.0f && near(e.state().mainPeakL, MainLimiter::ceiling, 1e-6), "two hot decks are held below full scale");
+    }
+    {   // The main output's limiter: a hot signal stays below full scale with its shape, a quiet one is untouched.
+        const auto play = [](const Audio& a, int blocks) {
+            Engine e; e.prepare(rate, 256);
+            load(e, 0, a);
+            cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.0); cmd(e, ALIEN_DJ_CMD_MASTER, 0, 1.5); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+            std::vector<float> out;
+            for (int i = 0; i < blocks; ++i) { const auto o = pump(e, 256); out.insert(out.end(), o.mL.begin(), o.mL.end()); }
+            return out;
+        };
+        const auto hot = play(sine(220.0, 1.0, 1.0f), 100);
+        float top = 0.0f; int atTop = 0;
+        for (float v : hot) { top = std::max(top, std::abs(v)); atTop += std::abs(v) > 0.999f * MainLimiter::ceiling; }
+        check(top <= MainLimiter::ceiling + 1e-6f && top < 1.0f, "a hot main mix stays below full scale");
+        // Clipping a 1.5 sine would leave more than half its samples flat at the top; gain riding leaves only the crests.
+        check(atTop < static_cast<int>(hot.size()) / 5, "and is turned down rather than clipped");
+
+        const auto input = sine(220.0, 1.0, 0.5f);
+        const auto quiet = play(input, 20);
+        bool same = true;
+        for (std::size_t i = 0; i < quiet.size(); ++i) same = same && quiet[i] == input.l[i] * 1.5f;
+        check(same, "a quiet main mix is bit for bit unchanged");
+
+        MainLimiter limiter; limiter.prepare(rate);
+        float l = 2.0f, r = 0.5f; limiter.process(l, r);
+        check(l <= MainLimiter::ceiling + 1e-6f && near(r, 0.25 * l, 1e-6), "both channels are turned down together");
+        for (int i = 0; i < 48000; ++i) { l = r = 0.0f; limiter.process(l, r); }
+        l = r = 0.5f; limiter.process(l, r);
+        check(l == 0.5f && r == 0.5f, "the gain comes back after the peak has passed");
     }
     {   // The cue bus carries the decks that are sent to it, before their faders, and never the main mix.
         Engine e; e.prepare(rate, 256);
