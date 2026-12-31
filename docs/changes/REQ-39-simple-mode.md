@@ -1,0 +1,2 @@
+roadmap-id: REQ-39
+roadmap: built. A Simple switch in the top bar, off on a new install, hides the clock source and tempo nudges, each Mixer strip's delay, phase, VCA and output, group bus output and VCA, and the Routing view. A control that is not at its default stays in view; nothing in the sound or the project changes. Master-strip, plug-in and editor controls are not hidden. SongFlowTests, MixerRoutingTests and AppearanceTests cover it; not tried in the app
