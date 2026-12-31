@@ -44,6 +44,15 @@ has no service or no API DLL.
 Not yet: MIDI-CI, per-note controllers, and more than 7-bit (or 14-bit) resolution inside the app. A MIDI 2.0
 input does not go through controller profiles, the Pad Bank or step entry.
 
+## macOS and Linux
+
+The same code uses JUCE's Core MIDI and ALSA backends; nothing extra is downloaded, linked or licensed.
+
+- **macOS:** endpoints report MIDI 2.0 from macOS 15. On older versions JUCE reads every device as MIDI 1.0, so none
+  is listed as MIDI 2.0, and the MIDI 1.0 ports work as before. The app still targets macOS 12.
+- **Linux:** needs a kernel with UMP support (6.5 or later) and alsa-lib 1.2.10 or later.
+- CI compiles the app on both. Its tests run only on Windows, and MIDI 2.0 has not been run on either system.
+
 ## Needs a real MIDI 2.0 device
 
 Enumeration and hot-plug, input timing, output and MIDI 2.0 packets on the device side, SysEx dumps over UMP,

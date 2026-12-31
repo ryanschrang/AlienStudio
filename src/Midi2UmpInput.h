@@ -42,13 +42,22 @@ enum class Availability : std::uint8_t {
     refused
 };
 
+// The messages name Windows MIDI Services only where it is the system's MIDI 2.0 API.
+#if defined(_WIN32)
+inline constexpr bool windowsMidiServices = true;
+#else
+inline constexpr bool windowsMidiServices = false;
+#endif
+
 inline const char* availabilityMessage(Availability a) noexcept {
     switch (a) {
-    case Availability::ready: return "MIDI 2.0 input ready (Microsoft preview Windows MIDI Services API)";
-    case Availability::osNotSupported: return "UMP input requires Windows MIDI Services";
-    case Availability::serviceUnavailable: return "Windows MIDI Services not detected";
+    case Availability::ready: return windowsMidiServices ? "MIDI 2.0 input ready (Microsoft preview Windows MIDI Services API)" : "MIDI 2.0 input ready";
+    case Availability::osNotSupported: return windowsMidiServices ? "UMP input requires Windows MIDI Services" : "MIDI 2.0 input is not available here";
+    case Availability::serviceUnavailable: return windowsMidiServices ? "Windows MIDI Services not detected" : "MIDI 2.0 is not available on this system";
     case Availability::sdkRuntimeUnavailable:
-        return "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work";
+        return windowsMidiServices
+            ? "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work"
+            : "MIDI 2.0 is not available on this system; MIDI 1.0 ports still work";
     case Availability::noEndpoint: return "No UMP-capable MIDI endpoint";
     case Availability::openFailed: return "Could not open UMP MIDI endpoint";
     case Availability::refused: return "UMP input refused";

@@ -1,7 +1,9 @@
 #pragma once
-// MIDI-10: the app's bridge to Windows MIDI Services, through JUCE's UMP layer. JUCE talks to the service only when
-// the build links the Windows.Devices.Midi2 package (ALIEN_WINDOWS_MIDI_SERVICES) and the PC has the service; in
-// every other case its backend is not `wms`, the probe says so, and the MIDI 1.0 ports are used as before.
+// MIDI-10: the app's bridge to the system's MIDI 2.0 API, through JUCE's UMP layer: Windows MIDI Services, Core MIDI
+// or ALSA. On Windows, JUCE talks to the service only when the build links the Windows.Devices.Midi2 package
+// (ALIEN_WINDOWS_MIDI_SERVICES) and the PC has the service; otherwise its backend is not one of these, the probe
+// says so, and the MIDI 1.0 ports are used as before. macOS reports MIDI 2.0 endpoints from macOS 15; Linux needs a
+// kernel and alsa-lib with UMP support. On older systems every endpoint reads as MIDI 1.0 and is not listed here.
 // Message thread, except the input callback.
 #include "Midi2UmpOutput.h"
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -59,9 +61,15 @@ class JuceUmpSdk final : public WindowsMidiServicesSdk {
     };
 
 public:
+    // The JUCE backends that carry MIDI 2.0 packets. The older Windows ones (winmm, winrt) and Android are left out.
+    static constexpr bool carriesUmp(juce::ump::Backend backend) noexcept {
+        return backend == juce::ump::Backend::wms || backend == juce::ump::Backend::coremidi
+            || backend == juce::ump::Backend::alsa;
+    }
+
     Availability probe() override {
         auto* endpoints = juce::ump::Endpoints::getInstance();
-        refuse = endpoints != nullptr && endpoints->getBackend() == juce::ump::Backend::wms
+        refuse = endpoints != nullptr && endpoints->getBackend().has_value() && carriesUmp(*endpoints->getBackend())
             ? Availability::ready : Availability::sdkRuntimeUnavailable;
         return refuse;
     }

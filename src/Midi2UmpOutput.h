@@ -42,11 +42,13 @@ inline std::string_view stripUmpOutputId(std::string_view id) noexcept {
 
 inline const char* availabilityMessageOut(Availability a) noexcept {
     switch (a) {
-    case Availability::ready: return "MIDI 2.0 output ready (Microsoft preview Windows MIDI Services API)";
-    case Availability::osNotSupported: return "UMP output requires Windows MIDI Services";
-    case Availability::serviceUnavailable: return "Windows MIDI Services not detected";
+    case Availability::ready: return windowsMidiServices ? "MIDI 2.0 output ready (Microsoft preview Windows MIDI Services API)" : "MIDI 2.0 output ready";
+    case Availability::osNotSupported: return windowsMidiServices ? "UMP output requires Windows MIDI Services" : "MIDI 2.0 output is not available here";
+    case Availability::serviceUnavailable: return windowsMidiServices ? "Windows MIDI Services not detected" : "MIDI 2.0 is not available on this system";
     case Availability::sdkRuntimeUnavailable:
-        return "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work";
+        return windowsMidiServices
+            ? "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work"
+            : "MIDI 2.0 is not available on this system; MIDI 1.0 ports still work";
     case Availability::noEndpoint: return "No UMP-capable MIDI output endpoint";
     case Availability::openFailed: return "Could not open UMP MIDI output endpoint";
     case Availability::refused: return "UMP output refused";
