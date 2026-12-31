@@ -379,9 +379,14 @@ class SendRamp {
 public:
     void prepare(double sampleRate) noexcept {
         coefficient = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate * 0.005)));
-        level = target = 0.0f;   // as new: a send left from earlier playback must not skip the fade-in
+        level = target = 0.0f;   // as new: nothing is left from earlier playback
+        started = false;
     }
-    void setTarget(float value) noexcept { target = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f; }
+    // Like the fader, the first setting after prepare() is where the send starts; later ones glide.
+    void setTarget(float value) noexcept {
+        target = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+        if (!started) { level = target; started = true; }
+    }
     float next() noexcept {
         level += coefficient * (target - level);
         if (std::abs(level - target) < 1.0e-7f) level = target;
@@ -397,6 +402,7 @@ public:
     bool idle() const noexcept { return level == 0.0f && target == 0.0f; }
 private:
     float level{}, target{}, coefficient{1};
+    bool started{};
 };
 
 // Whole-mix level, applied after the master FX chain. 0..4 is silence to +12 dB;

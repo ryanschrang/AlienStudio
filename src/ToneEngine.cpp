@@ -1134,10 +1134,15 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         else mixedTracks[mixedCount++] = t;
     }
     // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
+    // Delay compensation hands the faders audio from that many samples ago, so their lanes are read there too.
+    // Without this a plugin's latency runs automation early, and a frozen track, with none, plays differently.
+    const double faderLag = plugins->alignedLatency() / sampleRate;
+    const auto tempoMap = songTempo();
     const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
                                 std::array<bool, alien::maxReturns>& automatedSends, bool& muteLane) -> const alien::TrackSettings& {
-        const double automationTick = automationTicks[static_cast<std::size_t>(i)];
-        if (modeNow != 2 || automationTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double engineTick = automationTicks[static_cast<std::size_t>(i)];
+        if (modeNow != 2 || engineTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double automationTick = faderLag > 0.0 ? std::max(0.0, tempoMap.tickAfter(engineTick, -faderLag)) : engineTick;
         automatedSettings = blockSettings[t];
         auto& settings = automatedSettings;
         const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
