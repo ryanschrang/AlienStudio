@@ -191,6 +191,8 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 
 The chord track is the row marked **CHORDS** above the track lanes. It holds the harmony of the song: one block for each chord, with its name. The blocks make no sound of their own. They tell other parts of Alien Studio which chord is meant at each moment: the chord assistant, the session players, the bass line tool in the Piano Roll (see Section 6.4) and tracks that follow the chords (see Section 9.13).
 
+![A verse and a chorus in the Song. The CHORDS row at the top names each chord, and the drums, bass and keys below follow it.](screenshots/chord-track.png)
+
 There are several ways to fill it:
 
 - Let the chord assistant write a progression (see Section 9.10).
@@ -227,6 +229,8 @@ The suggestions use the key of the project and are worked out on your computer.
 
 The same chord can be played in many ways. **Voicing and bass note...** opens a small editor with a keyboard that shows the notes.
 
+![The voicing editor with C major over E.](screenshots/chord-voicing.png)
+
 | Control | Function |
 | --- | --- |
 | **Voicing** | **Close** keeps the notes together, **Open** spreads them, and **Drop 2** and **Drop 3** move the second or third note from the top down an octave |
@@ -244,6 +248,8 @@ The commands that create MIDI from a chord use its voicing, and so do the sessio
 The chord assistant writes chord progressions for your song and lets you hear them before you use one. Use it to start a song, to find chords under a melody that you already have, or to write a section that differs from the last one. The ideas are worked out on your computer from built-in music rules, so you need no account and nothing is sent anywhere.
 
 To open it, choose **Tools › Chord assistant...**. It does not open while you record. Your song does not change until you click **Add to song** or **Add backing track**.
+
+![The chord assistant. The top rows choose what to write, each row below is one idea, and the line under the rows explains the chord that you clicked.](screenshots/chord-assistant.png)
 
 ### Your first progression
 
@@ -291,6 +297,8 @@ Click a chord to hear it. The line below the rows says why it is there and how m
 | **Swap** | Offers up to eight other chords for the bar, each with a reason. The chord you choose is locked. |
 | **More ideas** | Writes new chords everywhere except the locked ones |
 | **Circle** | Shows the circle of fifths, with major chords outside and their relative minors inside. The chords of the key are lit, and the home chord is brightest. Click one to hear it. |
+
+![The circle of fifths in C major. The home chord is brightest, and the other chords of the key are lit around it.](screenshots/circle-of-fifths.png)
 
 ### Using a row
 
@@ -363,6 +371,8 @@ To open them, choose **Tools › Chord pads...**. You can leave the window open 
 
 Each of the seven pads shows a chord symbol, its Roman numeral and its number key. The Roman numeral is the chord's place in the key: I is the home chord, and small letters mark minor and diminished chords. In C major the pads are C, Dm, Em, F, G, Am and Bdim.
 
+![The chord pads in C major. Each pad shows its chord, its Roman numeral and its number key.](screenshots/chord-pads.png)
+
 ### Playing the pads
 
 1. Select the track whose instrument you want to hear, as you do for the on-screen keyboard.
@@ -421,6 +431,8 @@ With **One key plays a chord** on, each note that you play becomes the chord of 
 The session players are a drummer, a bassist and a keyboard player. Each writes a MIDI part that follows your song: its bars and time signature, its sections and the chords on the chord track. Use them to hear an idea with a band, to practise over, or as a first version that you edit. The parts are made on your computer, and nothing is sent anywhere.
 
 To open the window, choose **Tools › Session players...**.
+
+![The session players window after a keyboard part has been added. The last line says where the part went.](screenshots/session-players.png)
 
 ### Adding a player
 

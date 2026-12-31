@@ -163,7 +163,7 @@ The **File** menu imports and exports MIDI data:
 
 The Piano Roll can show the open clip as a step grid. Use it for short, regular patterns such as bass lines and arpeggios. Click **Steps** at the top of the Piano Roll to show the grid, and **Notes** to return. Both views show the same notes, so you can switch at any time.
 
-![The step grid, with a keyboard at the left and velocity bars below. The buttons above the grid look different in this version.](screenshots/steps.png)
+![The step grid with the bass line from the example below. The keyboard is at the left and the velocity bars are at the bottom.](screenshots/step-grid.png)
 
 The grid shows one bar as sixteen sixteenth notes. Each column is a step, each row is a note, and the bars below set how hard each note plays. In a longer clip, use **<** and **>** to change bars. Steps after the end of the clip are dimmed and cannot be edited.
 

@@ -53,6 +53,19 @@ The **Tools** menu opens windows that help you write, perform and edit. Each ope
 - The position display shows the current bar, beat and time signature.
 - **Undo** and **Redo** show the name of the edit that they will reverse or repeat. Press `Ctrl+Z` to undo and `Ctrl+Shift+Z` or `Ctrl+Y` to redo.
 
+### Simple mode
+
+Click **Simple** in the top bar to hide controls that many projects never need. Click it again to bring them back. The switch is off to begin with and applies to this computer.
+
+Simple mode hides:
+
+- the clock source list and the tempo nudge buttons (**Tap** stays)
+- the delay, phase, VCA and output controls on the Mixer strips
+- the output and VCA choices on group and return strips
+- the Mixer's **Routing** button
+
+A strip control or clock source that is set to something other than its default stays in view, so nothing that affects the sound is hidden from you. The sound and the project do not change.
+
 ### The undo history
 
 **Edit › Undo history...** lists every state of the project since you opened it, newest first. If you undo a few steps and then make a different edit, the steps you undid are kept as a branch instead of being lost.
