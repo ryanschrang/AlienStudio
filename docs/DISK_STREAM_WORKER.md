@@ -1,5 +1,7 @@
 # Disk-stream worker increment
 
+Historical note. Large imports now stream, and each track has its own endpoints.
+
 Stacked on PR #40. This increment implements the decoder/voice service behind
 STREAM-02; it does not yet enable large Session imports or replace the current
 player. STREAM-03 and launch integration remain required before users can play

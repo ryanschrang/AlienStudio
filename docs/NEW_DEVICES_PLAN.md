@@ -5,7 +5,8 @@ were not answered, so their proposals are not decisions yet. This document chang
 `INST-12` (instruments, a new ID; `INST-11` is already used for the PWM and unison synth sounds).
 Surveyed at `origin/main` 42c6b671 (2026-12-28).
 
-Names, numbers and CPU figures below are proposals and targets. Nothing here has been built, measured or heard.
+Names, numbers and CPU figures below are proposals and targets. Nothing here has been measured or heard.
+**Since built:** the five effects and Whistler. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
 
 ## The ten ideas
 

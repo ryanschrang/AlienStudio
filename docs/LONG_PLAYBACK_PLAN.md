@@ -1,5 +1,7 @@
 # Milestone 1: reliable long-file playback
 
+Historical plan. Long imported files now stream from disk. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
+
 Baseline: main 8fbc9f4. Current import still rejects audio above 128 MiB decoded;
 the session retains at most 512 MiB. Recording/rendering to disk does not remove
 these playback limits. The Arrangement timeline runs to 16,384 bars (18 h 12 min at

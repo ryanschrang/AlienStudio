@@ -1,6 +1,6 @@
 # Factory presets for effects and instruments: plan
 
-Status: **plan only; the owner answered the open questions on 2026-12-28 (section 7)**. Implementation has not started. No product code has changed. Surveyed at
+Status: **plan only; the owner answered the open questions on 2026-12-28 (section 7)**. Since then factory presets and drum kits have been built. What is left: [REMAINING_WORK.md](REMAINING_WORK.md). Surveyed at
 `origin/main` 681c52bc (2026-12-28), with draft PR #1154 (JUCE 9) read but not touched.
 
 ## Summary

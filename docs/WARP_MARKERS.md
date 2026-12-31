@@ -51,7 +51,7 @@ ordinary source playback. Warp editing is refused during recording.
 
 This is background-prepared Song warping, not continuous live stretching while
 turning the tempo control. Higher-quality transient handling and that real-time
-mode remain WARP-04 work. The 40 ms grains and 6 ms alignment search can smear or shift attacks; this
+mode were WARP-04 work when written; Live Stretch, below, now provides it. The 40 ms grains and 6 ms alignment search can smear or shift attacks; this
 version does not promise sample-exact transient pinning. WSOLA may colour sustained material; physical
 listening is required before release.
 
