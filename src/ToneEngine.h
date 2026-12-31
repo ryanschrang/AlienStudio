@@ -1002,7 +1002,7 @@ private:
     double linkSeekTick{-1.0};   // PARITY-19: audio thread only; a Link phase correction for this block
     int wasMode{};
     bool synchronizedScenePending{};
-    std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot
+    alien::TrackMask synchronizedSceneTracksQueued;   // a bit per track slot
     std::size_t tracksInUse{}, blockTracks{};   // audio thread: renderBlock (no slot is in use before the first block)
     std::atomic<std::size_t> reservedSlots{};   // control thread: slots whose voices and note state exist (setActiveTracks)
     std::size_t boundSlots{};                   // audio thread: slots adopted (players bound, note state readable)

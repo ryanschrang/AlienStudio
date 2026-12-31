@@ -1,0 +1,26 @@
+// Windows file properties (Details tab). JUCE's generated .rc includes this in place of its own
+// VERSIONINFO, which is fixed at configure time; AlienVersion.h follows each build.
+#pragma code_page(65001)
+#include <windows.h>
+#include "AlienVersion.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    ALIEN_VERSION_RC
+PRODUCTVERSION ALIEN_VERSION_RC
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904E4"
+    BEGIN
+      VALUE "CompanyName",      "Alien Studio\0"
+      VALUE "FileDescription",  "@ALIEN_FILE_DESCRIPTION@\0"
+      VALUE "FileVersion",      ALIEN_VERSION_STRING "\0"
+      VALUE "ProductName",      "@ALIEN_FILE_DESCRIPTION@\0"
+      VALUE "ProductVersion",   ALIEN_VERSION_STRING "\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1252
+  END
+END

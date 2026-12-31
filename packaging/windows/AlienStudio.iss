@@ -1,7 +1,7 @@
 ; Inno Setup script for the Alien Studio Windows installer.
 ;
 ; Build it with tools/build_installer.ps1 (or the "Windows nightly" workflow), which passes:
-;   /DAppVersion=0.1.0.123         numeric version shown in Apps & Features
+;   /DAppVersion=1.0.123           numeric version shown in Apps & Features
 ;   /DSourceDir=<folder>           the Release output: "Alien Studio.exe", AlienPluginWorker.exe, "Starter Pack", "Documentation"
 ;   /DOutputDir=<folder>           where AlienStudio-Setup-<version>.exe is written
 ;

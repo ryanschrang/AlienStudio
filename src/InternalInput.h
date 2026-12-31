@@ -10,9 +10,16 @@ namespace alien {
 inline constexpr int internalInputBase = 1000;
 inline constexpr int resamplingTap = 0;                                  // the master, after its FX and fader
 inline constexpr int trackPreTapBase = 1;                                // + track: the track's audio before its FX
-inline constexpr int trackPostTapBase = trackPreTapBase + maxSessionTracks;   // + track: after its FX, before its fader
-inline constexpr int busTapBase = trackPostTapBase + maxSessionTracks;   // + bus: after the bus strip
-inline constexpr int internalTapCount = busTapBase + maxBuses;
+// These numbers are saved in projects, so they do not follow the compiled track limit (LIVE-04). The
+// first 32 tracks keep the layout every saved project uses; later tracks take two numbers each after
+// the buses: before its FX, then after.
+inline constexpr int numberedTracks = 32;
+inline constexpr int trackPostTapBase = trackPreTapBase + numberedTracks;   // + track: after its FX, before its fader
+inline constexpr int busTapBase = trackPostTapBase + numberedTracks;   // + bus: after the bus strip
+inline constexpr int laterTrackTapBase = busTapBase + maxBuses;
+inline constexpr int internalTapCount = laterTrackTapBase + 2 * (maxSessionTracks > numberedTracks ? maxSessionTracks - numberedTracks : 0);
+inline constexpr int trackPreTap(int track) noexcept { return track < numberedTracks ? trackPreTapBase + track : laterTrackTapBase + 2 * (track - numberedTracks); }
+inline constexpr int trackPostTap(int track) noexcept { return track < numberedTracks ? trackPostTapBase + track : laterTrackTapBase + 2 * (track - numberedTracks) + 1; }
 
 enum class InternalKind { master, trackPreFx, trackPostFx, bus };
 struct InternalSource { InternalKind kind{}; int index{}; };   // index: the track or bus slot
@@ -23,13 +30,16 @@ inline constexpr int internalInputForTap(int tap) noexcept { return internalInpu
 inline constexpr int internalTapOf(int input) noexcept {
     if (input < internalInputBase || (input - internalInputBase) % 2 != 0) return -1;
     const int tap = (input - internalInputBase) / 2;
-    return tap < internalTapCount ? tap : -1;
+    if (tap >= internalTapCount) return -1;
+    // A build with fewer than 32 tracks has numbers that name a track it does not have.
+    if (tap >= trackPreTapBase && tap < busTapBase && (tap - trackPreTapBase) % numberedTracks >= maxSessionTracks) return -1;
+    return tap;
 }
 inline constexpr int internalInput(InternalKind kind, int index = 0) noexcept {
     switch (kind) {
     case InternalKind::master: return internalInputForTap(resamplingTap);
-    case InternalKind::trackPreFx: return internalInputForTap(trackPreTapBase + index);
-    case InternalKind::trackPostFx: return internalInputForTap(trackPostTapBase + index);
+    case InternalKind::trackPreFx: return internalInputForTap(trackPreTap(index));
+    case InternalKind::trackPostFx: return internalInputForTap(trackPostTap(index));
     case InternalKind::bus: return internalInputForTap(busTapBase + index);
     }
     return -1;
@@ -40,7 +50,9 @@ inline std::optional<InternalSource> decodeInternalInput(int input) noexcept {
     if (tap == resamplingTap) return InternalSource{InternalKind::master, 0};
     if (tap < trackPostTapBase) return InternalSource{InternalKind::trackPreFx, tap - trackPreTapBase};
     if (tap < busTapBase) return InternalSource{InternalKind::trackPostFx, tap - trackPostTapBase};
-    return InternalSource{InternalKind::bus, tap - busTapBase};
+    if (tap < laterTrackTapBase) return InternalSource{InternalKind::bus, tap - busTapBase};
+    const int later = tap - laterTrackTapBase;
+    return InternalSource{later % 2 == 0 ? InternalKind::trackPreFx : InternalKind::trackPostFx, numberedTracks + later / 2};
 }
 // A track's input setting: a hardware channel (a stereo pair also takes the next one), or an internal tap, always stereo.
 inline constexpr bool validTrackInput(int input, bool stereo, int hardwareChannels) noexcept {

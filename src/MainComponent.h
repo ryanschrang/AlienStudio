@@ -32,6 +32,7 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "DjModuleLoader.h"
+#include "BuildInfo.h"
 #include "DjFxChain.h"
 #include "DjHostAudio.h"
 #include "DjTrackDecoder.h"
@@ -1004,7 +1005,8 @@ private:
                 case Menu::scriptConsole:openScriptConsole();break;
                 case Menu::djModule:openDjModule();break;
                 case Menu::about: {
-                    const juce::String about = juce::String("Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
+                    const juce::String about = juce::String("Alien Studio Version ") + alien::build::version() + " (" + alien::build::commit() + ")"
+                        + juce::String("\nAn original, free and open-source digital audio workstation.\n\n"
                         "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.")
                        #if JUCE_ASIO
                         + juce::String(juce::CharPointer_UTF8("\n\nASIO\xc2\xae support, used under the GNU GPL version 3.\n"

@@ -17,6 +17,8 @@ on:
     paths:
       - 'packaging/**'
       - 'tests/test_installer_release.py'
+      - 'tests/test_version.py'
+      - 'cmake/AlienVersion.cmake'
       - 'tests/EditorNumberTests.cpp'
       - 'src/EditorNumber.h'
       - 'src/FaultGuard.h'
@@ -41,18 +43,22 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      # The build number is the commit count (cmake/AlienVersion.cmake), so the whole history is needed.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source
-      # 0.1.0 comes from project() in CMakeLists.txt; the run number makes every nightly a higher version,
-      # which is what lets a newer Setup upgrade an older install.
+      # 1.0.<commit count>: every new commit on main is a higher version, which is what lets a newer Setup
+      # upgrade an older install.
       - name: Version
         id: version
         shell: pwsh
         run: |
-          $base = (Select-String -Path CMakeLists.txt -Pattern '^project\(AlienStudio VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
-          "version=$base.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+          $version = cmake "-DSOURCE_DIR=$($PWD.Path)" -DPRINT=ON -P cmake/AlienVersion.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
       # MIDI 2.0 (docs/MIDI2_WINDOWS.md): Microsoft's preview package, checked against a pinned hash.
       - name: Windows MIDI Services package
         shell: pwsh
@@ -107,9 +113,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - name: Test release rules with a mock GitHub CLI
         if: runner.os == 'Linux'
-        run: python3 tests/test_installer_release.py
+        run: |
+          python3 tests/test_installer_release.py
+          python3 tests/test_version.py
       - name: Linux build and packaging dependencies
         if: runner.os == 'Linux'
         run: |
@@ -134,10 +144,10 @@ jobs:
       - run: cmake --build build --config Release --target AlienStudio --parallel 1
       - name: Package and inspect
         run: |
-          base=$(sed -n 's/^project(AlienStudio VERSION \([^ ]*\) .*/\1/p' CMakeLists.txt)
+          version=$(cmake "-DSOURCE_DIR=$PWD" -DPRINT=ON -P cmake/AlienVersion.cmake)
           platform=linux
           if [[ "$RUNNER_OS" == macOS ]]; then platform=macos; fi
-          bash "packaging/$platform/package.sh" "$base.$GITHUB_RUN_NUMBER"
+          bash "packaging/$platform/package.sh" "$version"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: AlienStudio-${{ runner.os }}

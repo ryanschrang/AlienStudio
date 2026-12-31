@@ -69,6 +69,8 @@ jobs:
         group: [ReleaseAppChecks, ReleaseTestGroupA, ReleaseTestGroupB]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # the build number is the commit count
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source

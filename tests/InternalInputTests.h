@@ -17,6 +17,10 @@ static void internalInputNumbering() {
         const auto bus = decodeInternalInput(internalInput(InternalKind::bus, b));
         require(bus && bus->kind == InternalKind::bus && bus->index == b, "a bus tap decodes");
     }
+    // Saved numbers, frozen whatever the compiled track limit is.
+    require(internalInput(InternalKind::trackPreFx, 0) == internalInputForTap(1) && internalInput(InternalKind::trackPostFx, 0) == internalInputForTap(33)
+                && internalInput(InternalKind::bus, 0) == internalInputForTap(65), "the taps keep the numbers saved projects use");
+    static_assert(trackPreTap(32) == 73 && trackPostTap(32) == 74 && trackPreTap(33) == 75);
     require(!decodeInternalInput(internalInputForTap(internalTapCount)) && !decodeInternalInput(5), "past the last tap, or a hardware number, is nothing");
     require(validTrackInput(internalInput(InternalKind::master), true, maxTrackInputs), "internal audio is stereo");
     require(!validTrackInput(internalInput(InternalKind::master), false, maxTrackInputs), "never mono");
