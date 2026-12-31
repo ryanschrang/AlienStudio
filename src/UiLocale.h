@@ -754,6 +754,7 @@ enum class Id {
     drumKitMissing, drumKitFailed, drumKitLoaded,
     clipEditorNotes, clipEditorNotesTip, clipEditorSteps, clipEditorStepsTip, stepsThisClip, stepsLoop, stepsLoopHint,
     stepsBar, stepsPreviousBar, stepsNextBar,
+    simpleMode, simpleModeTip,
     count
 };
 
@@ -1698,6 +1699,9 @@ inline constexpr Wording wordings[] = {
     {Id::stepsBar, "Bar", "Compás"},
     {Id::stepsPreviousBar, "Previous bar", "Compás anterior"},
     {Id::stepsNextBar, "Next bar", "Compás siguiente"},
+    {Id::simpleMode, "Simple", "Simple"},
+    {Id::simpleModeTip, "Simple mode hides clock sync, tempo nudge, track delay, phase, VCA, output and routing controls. A control that is in use stays in view. The sound and the project do not change.",
+        "El modo simple oculta la sincronía de reloj, el ajuste de tempo, el retardo de pista, la fase, el VCA, la salida y el enrutamiento. Un control en uso sigue visible. El sonido y el proyecto no cambian."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

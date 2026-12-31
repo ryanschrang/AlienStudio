@@ -43,7 +43,7 @@ Numbered lists describe procedures. Complete the steps in order. Bulleted lists 
 
 ## Licence
 
-Alien Studio is free software released under the GNU General Public License, version 3 (GPLv3). The source code and build instructions are available in the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio). Third-party components, the Starter Pack content and the plugins you install have their own licences. The application installer includes the third-party notices.
+This version of Alien Studio is released under the GNU General Public License, version 3 (GPLv3). The source code and build instructions are available in the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio). Third-party components, the Starter Pack content and the plugins you install have their own licences. The application installer includes the third-party notices.
 
 ## Getting help
 
