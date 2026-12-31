@@ -8,6 +8,20 @@ Alien Studio is an **independent, original application**, not affiliated with or
 
 > **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
 
+## Download Alien Studio
+
+[GitHub Releases](https://github.com/ryanschrang/AlienStudio/releases) · [Nightly builds for testers](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) · [Installation guide](docs/INSTALLER.md)
+
+Open **Assets** on the release and choose the file for your system. Availability varies by release.
+
+| System | File |
+| --- | --- |
+| Windows 11 x64 | `AlienStudio-Setup-*.exe` (the DJ module is optional) |
+| macOS 12+ on Apple Silicon or Intel, experimental | `*-macos-universal.dmg` |
+| Linux x86-64, experimental | `*.deb`, `*.rpm` or `*.AppImage` |
+
+Back up projects before using a nightly. Windows builds are unsigned and macOS nightlies are ad-hoc signed. Your system may block them.
+
 ## User documentation — December 18, 2026
 
 - [Alien Studio User Manual (PDF)](docs/Alien_Studio_User_Manual.pdf) — installation, a quick-start tutorial, every workspace, recording, MIDI controllers, mixing and effects, plugins, keyboard shortcuts, troubleshooting, specifications, glossary and index.
