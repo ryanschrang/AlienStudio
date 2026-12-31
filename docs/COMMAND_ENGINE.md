@@ -129,6 +129,9 @@ Exact build/test results belong in the PR; listening remains a manual check.
 
 ## Future commands
 
+This table is historical: several commands listed as needing work (returns, buses, inserting a device, tempo,
+song sections and chords) now exist. `src/CommandEngine.h` is the current list.
+
 | Command | Maps onto today | Needs new work |
 | --- | --- | --- |
 | CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack | Done in this slice | - |

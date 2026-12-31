@@ -1,2 +1,0 @@
-checklist-id: CHORD-01
-checklist: REQ-44: "My progressions" in the chord assistant saves the chosen row as a small file in a Progressions folder beside the assistant preferences and loads it in another project as a Mine row, moved to the current key; the folder can be opened to share files (AssistantPanel tests; menu not tried in the app). Saving straight from the chord track and custom chord banks are not done. No project-format change.

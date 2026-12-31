@@ -5,7 +5,7 @@ Status: analysis only. No source or build files were changed for this audit.
 **Status as of 2026-12-29:** this is a historical baseline. Only the Status column, the recommendation
 marks and the notes that say 2026-12-29 are current; the summary, strengths table, counts, line
 numbers, implementation sketch and appendix describe the code of 2026-12-06. For what is open now,
-read [ROADMAP_STATUS.md](ROADMAP_STATUS.md).
+read [REMAINING_WORK.md](REMAINING_WORK.md).
 
 **Status as of 2026-12-20:** the text below is the 2026-12-06 baseline. Each gap row now has a Status column and each recommendation a mark: ✅ done, 🟡 partly done, ⬜ open. Marks cite the PARITY ID or PR and were checked against `main`; hardware and listening checks are still owner-only.
 
@@ -87,7 +87,7 @@ open-source positioning. Most competitors have none of the first three.
 | --- | --- | --- | --- | --- |
 | A1 | No MIDI output or external-instrument tracks. MIDI is input-only. | `src/MidiInputPanel.h:36` enumerates input devices only; no `juce::MidiOutput` anywhere in `src/` | Every mainstream DAW routes MIDI to hardware and virtual ports | ✅ done: MIDI out and external instruments (PARITY-27, #713, #715) |
 | A2 | No synchronisation: no Ableton Link, MIDI clock, MTC/SMPTE or OSC | no `Link`, `MidiClock`, `MTC` or `OSC` symbols in `src/` | Link and MIDI clock are standard; OSC is standard in Reaper, Bitwig, Live via tools | ✅ done: Link, MIDI clock, MTC and OSC clock (PARITY-19, #892) |
-| A3 | Control surfaces limited to one keyboard profile and five scene actions | `src/MidiControllerMappings.h:16-18` (`sceneCount = 4`, plus stop-all); `src/MidiControllerProfile.h:26-28` (MPK mini) | MCU/HUI, Mackie, generic MIDI learn for plugin parameters are expected | 🟡 partial: MCU, HUI, FLkey, Launchpad X and learn done (PARITY-21); Push open |
+| A3 | Control surfaces limited to one keyboard profile and five scene actions | `src/MidiControllerMappings.h:16-18` (`sceneCount = 4`, plus stop-all); `src/MidiControllerProfile.h:26-28` (MPK mini) | MCU/HUI, Mackie, generic MIDI learn for plugin parameters are expected | 🟡 partial: MCU, HUI, FLkey, Launchpad X, Push 2 and learn done (PARITY-21); Push 1 and 3 not supported |
 | A4 | VST3-only hosting; no CLAP, AU or ARA | `CMakeLists.txt:33`, `:75` define only `JUCE_PLUGINHOST_VST3` | CLAP is now widely supported; ARA is expected for Melodyne-style work | ✅ done in code: AU on Apple (#797), CLAP effects (#956) and instruments, ARA 2 hosting (PARITY-38); commercial CLAP and ARA plug-ins not tried |
 | A5 | Export is fixed at 48 kHz stereo, 24-bit or 32-bit float WAV | `src/WavExport.h:62-68` (writer), `:97` (`exportRate = 48000.0`) | Users expect 44.1/48/88.2/96 kHz, 16/24/32-bit, and format choice | ✅ done: rate, depth, dither, formats, lossy (PARITY-36, #764, #767, #949) |
 | A6 | Import is WAV and MP3 only | `src/AudioClipImport.h:36` | FLAC, AIFF, OGG, CAF and others are routine | ✅ done: FLAC, AIFF, OGG, M4A, REX1 (PARITY-03; compressed REX2 refused) |

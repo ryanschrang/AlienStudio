@@ -23,6 +23,8 @@ Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 wi
 - Do not edit `docs/ROADMAP.md` or `docs/FEATURE_CHECKLIST.md` in a feature pull request. Add one new note file in `docs/changes/` instead (format in `docs/changes/README.md`); a separate docs-only pull request folds the notes in with `tools/fold_change_notes.py`. This keeps parallel pull requests from conflicting over the same table rows.
 - When a pull request finishes, advances or retracts an item shown on the status page (a `PARITY-nn` backlog item, a `T1-nn`/`T2-nn` workstream or a checklist ID), add or replace one file `docs/status-updates/<ID>.md` (format in `docs/status-updates/README.md`). Do not edit `docs/ROADMAP_STATUS.md`, `docs/roadmap-code-status.html` or `docs/roadmap_status_overrides.json` in a feature pull request; they are generated or shared. `done` means the code and its automated tests exist; a listening or hardware check still waiting on a person does not stop it. Validate with `python tools/roadmap_status.py --check`.
 
+- `docs/REMAINING_WORK.md` is the one list of unfinished work. When a pull request finishes something on it, delete that line; when a gap is found, add one line. Plan documents are design records, so do not rely on their status lines.
+
 ## Implementation order
 1. Polyphonic synth engine: oscillators, velocity, voice stealing, ADSR, filter, and preset scaffolding.
 2. MIDI input: device selection, hot-plug handling, note-on/off, velocity, sustain, and safe audio-thread delivery.

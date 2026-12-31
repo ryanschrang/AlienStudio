@@ -1,5 +1,7 @@
 # Production feature delivery
 
+Historical delivery notes. Freeze and plug-in parameter playback, listed below as next, are built. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
+
 Order: effect/instrument automation, take lanes and comping, freeze and stem export.
 
 ## Automation

@@ -1,2 +1,0 @@
-checklist-id: REQ-30
-checklist: The importer was tried against hand-written files shaped by the published schema: a clip that repeats another by reference is now kept (it was dropped), audio trimmed inside a nested clip starts at the right place, and left-out per-note expression and tempo ramps are named. The export is checked for the schema’s child order and required attributes (DawProjectTests, DawProjectExportTests). Still no file exchanged with another DAW.

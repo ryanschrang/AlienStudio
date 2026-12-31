@@ -1,8 +1,8 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-30 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-31 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 30 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 2 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -104,8 +104,31 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1269 (2026-12-31) DOCS-MANUAL: chord assistant, chord pads, session players and DJ module in depth
+- #1267 (2026-12-31) REL-01: show the real version, 1.0.<build number>
+- #1266 (2026-12-31) T1-12: Windows Audio devices open in seconds, not over a minute
+- #1265 (2026-12-31) Release the progress notes for the merged chord and loop PRs
+- #1264 (2026-12-30) DOCS-WIKI: Sync user manual chapters to GitHub Wiki
+- #1263 (2026-12-30) DOCS-BANNER: Repair Midnight Producer README upload
+- #1262 (2026-12-31) CORE-01: Cross-platform installers and draft releases
+- #1261 (2026-12-30) REQ-36: make a backing from an audio loop in one step
+- #1260 (2026-12-30) MIX-02: a re-prepared engine starts its sends from zero
+- #1259 (2026-12-31) LIVE-04: track capacity without a practical limit (step 1: limit-independent masks and numbering)
+- #1257 (2026-12-30) REQ-41: parts follow the chord track
+- #1256 (2026-12-30) Docs: WARP-04 checklist row matches what is built
+- #1255 (2026-12-31) REQ-38: step entry in the clip editor
+- #1254 (2026-12-31) PLUG-01: rescan old scanner failures; say why an editor cannot open
+- #1252 (2026-12-31) REQ-30: test DAWproject against the schema and hand-written files
+- #1251 (2026-12-31) WARP-04: Live Stretch gains a Complex mode
+- #1250 (2026-12-30) REQ-43: richer chords and a voicing editor
+- #1249 (2026-12-30) P0-04: correct outdated documentation claims
+- #1248 (2026-12-30) PARITY-16: no silence after a jump or loop wrap on live-warped streamed clips
+- #1247 (2026-12-30) QA-04: regression tests for drums, rack, effects, routing, automation, tempo, warp, launching, stems, freeze and sample rates
+- #1246 (2026-12-30) PLAYER-01: bass and keys no longer land on a drum kit track's pads
+- #1245 (2026-12-30) QA-01: release the progress file
 - #1244 (2026-12-30) PLAYER-01: drums on a chosen synth track play as a drum kit
 - #1243 (2026-12-30) P0-04: allow the Windows Debug test step 75 minutes
+- #1242 (2026-12-30) T1-04 D42: ASIO support on Windows, under the GPLv3 option
 - #1241 (2026-12-30) T1-04 D41: audio-rate LFOs step only the devices they move; lighter Channel Rack note-on
 - #1240 (2026-12-30) T1-04 D40: performance baseline at 32-256 frames, fast LFOs and a busy Channel Rack
 - #1239 (2026-12-30) P0-04: filtered sample rate conversion for clip playback and export
@@ -121,37 +144,12 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1226 (2026-12-29) INST-08: translate synth and MIDI effect preset names (item H)
 - #1225 (2026-12-30) REQ-37: genre starter templates
 - #1224 (2026-12-29) INST-08: factory presets, colour and space (item D)
-- #1223 (2026-12-29) INST-08: factory presets, modulation and pitch (item C)
-- #1222 (2026-12-29) INST-08: factory presets, dynamics (item B)
-- #1221 (2026-12-29) Docs: mark REQ-24 to 27, 30 and 31 as implemented in code
-- #1217 (2026-12-29) REQ-34, REQ-44, REQ-45, REQ-46: chord discovery, saved progressions, harmonize, chord readout
-- #1216 (2026-12-29) FX-02: Alien Afterglow
-- #1215 (2026-12-29) FX-02: Alien Doppelganger
-- #1214 (2026-12-29) FX-02: Alien Premonition
-- #1213 (2026-12-29) FX-02: Alien Vortex
-- #1212 (2026-12-29) REQ-42: one button adds a backing track from the chord assistant
-- #1211 (2026-12-29) Docs: fold change notes into the roadmap and checklist
-- #1210 (2026-12-29) REQ-33: chord pads and one-key chords (with REQ-40, REQ-35)
-- #1209 (2026-12-29) FX-02: Alien Ley Lines
-- #1208 (2026-12-29) REQ-38: move Steps into the clip editor; relax the 16-step rule
-- #1207 (2026-12-29) PARITY-32: audio clips in Session playlists (format 163)
-- #1206 (2026-12-29) INST-12: shared groundwork for new stock instruments
-- #1205 (2026-12-29) PARITY-16: Live Re-Pitch, tempo and chords for streamed audio
-- #1204 (2026-12-29) REQ-21: rename and delete saved Plug Studio devices
-- #1203 (2026-12-29) REQ-37: beginner experience goals on the roadmap (REQ-37 to REQ-39)
-- #1202 (2026-12-29) PARITY-29: groove from audio that streams from disk
-- #1201 (2026-12-29) PLUGMAN-01: the Plugin Library covers CLAP files
-- #1200 (2026-12-29) MIDI-10: correct the MIDI 2.0 claim and outdated status notes
-- #1199 (2026-12-29) REQ-21: audition and drag and drop in Plug Studio
-- #1198 (2026-12-29) INST-08: rename, tag and delete saved synth patches
 
 ## Open pull requests
 
-- #1248 PARITY-16: no silence after a jump or loop wrap on live-warped streamed clips
-- #1247 QA-04: regression tests for drums, rack, effects, routing, automation, tempo, warp, launching, stems, freeze and sample rates
-- #1246 PLAYER-01: bass and keys no longer land on a drum kit track's pads
-- #1245 QA-01: release the progress file
-- #1242 T1-04 D42: ASIO support on Windows, under the GPLv3 option
+- #1270 Docs: one list of remaining work; correct outdated plan documents
+- #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
+- #1253 PARITY-43: video playback and export tests run on Windows
 - #1148 Docs: nightly build update 2026-12-27
 
 ## AI assistant (AI-01, not scheduled)
@@ -171,7 +169,7 @@ Gap ids from COMPETITIVE_AUDIT.md, listed so nothing in the audit is lost. Each 
 
 - **A1** ✅ done: MIDI out and external instruments (PARITY-27, #713, #715). Gap as found: No MIDI output or external-instrument tracks. MIDI is input-only.
 - **A2** ✅ done: Link, MIDI clock, MTC and OSC clock (PARITY-19, #892). Gap as found: No synchronisation: no Ableton Link, MIDI clock, MTC/SMPTE or OSC
-- **A3** 🟡 partial: MCU, HUI, FLkey, Launchpad X and learn done (PARITY-21); Push open. Gap as found: Control surfaces limited to one keyboard profile and five scene actions
+- **A3** 🟡 partial: MCU, HUI, FLkey, Launchpad X, Push 2 and learn done (PARITY-21); Push 1 and 3 not supported. Gap as found: Control surfaces limited to one keyboard profile and five scene actions
 - **A4** ✅ done in code: AU on Apple (#797), CLAP effects (#956) and instruments, ARA 2 hosting (PARITY-38); commercial CLAP and ARA plug-ins not tried. Gap as found: VST3-only hosting; no CLAP, AU or ARA
 - **A5** ✅ done: rate, depth, dither, formats, lossy (PARITY-36, #764, #767, #949). Gap as found: Export is fixed at 48 kHz stereo, 24-bit or 32-bit float WAV
 - **A6** ✅ done: FLAC, AIFF, OGG, M4A, REX1 (PARITY-03; compressed REX2 refused). Gap as found: Import is WAV and MP3 only

@@ -24,7 +24,7 @@ implementation gap was established in those rows by this source audit.
 | Workstream | Code / automated evidence | Result of this pass |
 | --- | --- | --- |
 | T1-01 tempo/meter | Timeline/clock/tempo reducers; TimelineTests and TempoCommandTests | Present; device/listening acceptance separate |
-| T1-02 commands | CommandEngine, pure reducers, application command adapters; CommandEngineTests | **Open code items below**; many old “remaining feature” notes are stale |
+| T1-02 commands | CommandEngine, pure reducers, application command adapters; CommandEngineTests | Code items closed since (see below); many old “remaining feature” notes are stale |
 | T1-03 shared clips | ClipLibrary, ProjectDocument, RackLibrary and immutable publications; ProjectControllerTests and RackIntegrationTests | Present; cross-view hands-on acceptance separate |
 | T1-04 track capacity | SessionCapacity, prepared engine slots and bounded storage; TrackCapacityTests, MemoryPeakTests and 32/64 CI | Candidate implementation present. Supported-limit promotion and device performance qualification are separate decisions; do not silently change defaults |
 | T1-05 routing graph | OutputRoutingView, TrackSidechainView and the mixer command paths; GroupBusTests, FlexibleReturnTests and SidechainTests | Outputs, exact sends and all implemented sidechain key stages present; stale first-slice roadmap notes are not new feature gaps |
