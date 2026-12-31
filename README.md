@@ -167,7 +167,7 @@ Testers can install the newest `main` build with the per-user Windows installer 
 
 ## Free and open-source commitment
 
-Our goal is a fully usable, no-subscription DAW with no feature paywalls. The repository includes GPL-3.0; dependency attribution and distribution review (including JUCE), and a contribution policy remain release work.
+Alien Studio Community Edition is free software under GPLv3 and will remain so. Features already released in it will not be moved behind a paywall. An optional paid edition will add new services and modules and fund development. The repository includes GPL-3.0; dependency attribution and distribution review (including JUCE), and a contribution policy remain release work.
 
 ## Development principles
 
