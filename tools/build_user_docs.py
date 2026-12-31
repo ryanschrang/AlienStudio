@@ -537,7 +537,7 @@ def front_matter(title):
     notice = [
         f"<b>Alien Studio {title}</b>",
         f"{EDITION}. This edition describes Alien Studio for Windows 11 as of {DATE} (main branch commit {CURRENT}).",
-        "Alien Studio is free software released under the GNU General Public License, version 3. The application "
+        "This version of Alien Studio is open-source software released under the GNU General Public License, version 3. The application "
         f"source code, this manual's Markdown source and the script that builds it are available at "
         f'<link href="{REPO}" color="#06705D"><u>{REPO.replace("https://", "")}</u></link>.',
         "The information in this manual is provided for guidance and can change as the software develops. "

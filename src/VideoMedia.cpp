@@ -106,14 +106,14 @@ public:
         if (FAILED(reader->SetCurrentMediaType(videoStream, nullptr, wanted.p))) return;
         if (!readFormat()) return;
         step = 1;
-        while (maxWidth > 0 && static_cast<int>(width) / step > maxWidth) ++step;
+        while (maxWidth > 0 && static_cast<int>(shownWidth) / step > maxWidth) ++step;
         length = durationOf(reader.p);
         opened = true;
     }
 
     bool ok() const noexcept { return opened; }
     Info info() const override {
-        return {static_cast<int>(width) / step, static_cast<int>(height) / step, length, rate};
+        return {static_cast<int>(shownWidth) / step, static_cast<int>(shownHeight) / step, length, rate};
     }
 
     std::shared_ptr<Frame> read(double seconds, const std::atomic<bool>& cancel) override {
@@ -153,7 +153,29 @@ private:
             rate = static_cast<double>(numerator) / denominator;
         UINT32 stored = 0;
         stride = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stored)) ? static_cast<LONG>(stored) : static_cast<LONG>(width * 4);
+        readShownArea(type.p);
         return true;
+    }
+
+    // A decoder may pad the picture to whole blocks (180 rows become 192) and say so part way
+    // through. Only the display aperture is the picture.
+    void readShownArea(IMFMediaType* type) {
+        MFVideoArea area{};
+        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof(area), nullptr))
+            && area.OffsetX.value >= 0 && area.OffsetY.value >= 0 && area.Area.cx > 0 && area.Area.cy > 0
+            && static_cast<UINT32>(area.OffsetX.value + area.Area.cx) <= width
+            && static_cast<UINT32>(area.OffsetY.value + area.Area.cy) <= height) {
+            left = static_cast<UINT32>(area.OffsetX.value);
+            top = static_cast<UINT32>(area.OffsetY.value);
+            shownWidth = static_cast<UINT32>(area.Area.cx);
+            shownHeight = static_cast<UINT32>(area.Area.cy);
+            return;
+        }
+        left = top = 0;
+        // No aperture: a size that only grew by padding keeps the picture's earlier size.
+        const bool padded = shownWidth > 0 && width >= shownWidth && width - shownWidth < 32
+                            && height >= shownHeight && height - shownHeight < 32;
+        if (!padded) { shownWidth = width; shownHeight = height; }
     }
 
     std::shared_ptr<Frame> copy(IMFSample* sample, double time, double duration) const {
@@ -166,15 +188,15 @@ private:
         const auto pitch = static_cast<std::size_t>(stride < 0 ? -stride : stride);
         if (pitch >= static_cast<std::size_t>(width) * 4 && static_cast<std::size_t>(size) >= pitch * height) {
             frame = std::make_shared<Frame>();
-            frame->width = static_cast<int>(width) / step;
-            frame->height = static_cast<int>(height) / step;
+            frame->width = static_cast<int>(shownWidth) / step;
+            frame->height = static_cast<int>(shownHeight) / step;
             frame->time = time;
             frame->duration = duration;
             frame->bgra.resize(static_cast<std::size_t>(frame->width) * static_cast<std::size_t>(frame->height) * 4);
             for (int y = 0; y < frame->height; ++y) {
                 // A negative stride means the bottom row comes first.
-                const auto row = static_cast<std::size_t>(y * step);
-                const BYTE* from = data + pitch * (stride < 0 ? height - 1 - row : row);
+                const auto row = static_cast<std::size_t>(top) + static_cast<std::size_t>(y * step);
+                const BYTE* from = data + pitch * (stride < 0 ? height - 1 - row : row) + static_cast<std::size_t>(left) * 4;
                 auto* to = frame->bgra.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(frame->width) * 4;
                 for (int x = 0; x < frame->width; ++x, to += 4) {
                     std::memcpy(to, from + static_cast<std::size_t>(x * step) * 4, 3);
@@ -188,7 +210,8 @@ private:
 
     Session session;   // first: outlives the reader
     Com<IMFSourceReader> reader;
-    UINT32 width{}, height{};
+    UINT32 width{}, height{};   // the decoder's buffer
+    UINT32 left{}, top{}, shownWidth{}, shownHeight{};   // the picture inside it
     LONG stride{};
     int step{1};
     double rate{}, length{}, position{-1.0e9};
