@@ -154,7 +154,7 @@ int main() {
         require(source != nullptr, "an H.264 MP4 opens");
         const auto info = source->info();
         require(info.width == static_cast<int>(width) && info.height == static_cast<int>(height), "the picture's size, without padding");
-        require(std::abs(info.duration - 2.0) < 0.1 && std::abs(info.frameRate - fps) < 0.1, "length and frame rate");
+        require(std::abs(info.duration - 2.0) < 0.1 && std::abs(info.framesPerSecond - fps) < 0.1, "length and frame rate");
         const auto early = source->read(0.5, cancel);
         require(picture(early, red, green), "the first second is red over green, the right way up");
         require(early->time <= 0.5 && 0.5 < early->time + early->duration, "the frame covers the time asked for");
