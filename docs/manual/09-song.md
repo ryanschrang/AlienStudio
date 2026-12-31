@@ -27,6 +27,8 @@ Enable **Song mode** to make **Play** play the arrangement from any workspace. W
 2. Drag it to a lane, or double-click a lane to place the selected item at that position.
 3. Place it again to repeat it, or drag the right edge of a placed pattern to extend it.
 
+You can also drag a MIDI file from Explorer onto a track lane. Its notes become a clip that starts where you drop it (a file longer than 16 bars becomes several clips). The drop needs free room on the lane, and the file's tempo is not used.
+
 ## Editing clips
 
 | Action | How to do it |
