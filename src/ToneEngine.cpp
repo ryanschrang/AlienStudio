@@ -176,6 +176,7 @@ void ToneEngine::prepare(double rate) {
     resetRecordingForDeviceChange();
     sampleRate = std::isfinite(rate) && rate > 0 ? rate : 44100.0;
     plugins->prepare(sampleRate);
+    std::fill(tickHistory.begin(), tickHistory.end(), -1.0);
     plugins->hardware.midi = {&ToneEngine::hardwareMidiState, &ToneEngine::hardwareMidiNote, this};
     for (auto& buffer : clipBuffers) buffer.setSize(2, alien::PluginRuntime::blockSize);
     for (auto& buffer : padRouteBuffers) { buffer.setSize(2, alien::PluginRuntime::blockSize); buffer.clear(); }
@@ -972,14 +973,22 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
         }
     }
+    for (int i = 0; i < samples; ++i)
+        tickHistory[(tickClock + static_cast<std::uint64_t>(i)) % tickHistorySize] = automationTicks[static_cast<std::size_t>(i)];
+    // Delay compensation: everything past a latent plugin works on audio from that much earlier, and reads its lanes there.
+    const auto tempoMap = songTempo();
+    const auto stages = modeNow == 2 ? plugins->stageLatency(busPlan) : alien::PluginRuntime::StageLatency{};
     plugins->beginAutomationBlock();
     // Plugin parameter and rack macro automation (Song), set from where the song is at the start of the block.
     if (modeNow == 2 && (!song->timeline.parameterLanes.empty() || !song->macros.empty()))
         for (int i = 0; i < samples; ++i)
-            if (const double tick = automationTicks[static_cast<std::size_t>(i)]; tick >= 0.0) {
-                plugins->applyParameterAutomation(song->timeline.parameterLanes, tick,
+            if (automationTicks[static_cast<std::size_t>(i)] >= 0.0) {
+                const auto tickFor = [&](const alien::automation::ParameterTarget& target) {
+                    return automationTickAt(i, plugins->inputLatency(target, busPlan, stages), tempoMap);
+                };
+                plugins->applyParameterAutomation(song->timeline.parameterLanes, tickFor,
                     [this](const alien::automation::ParameterLane& lane) { return parameterLaneWriting(lane.target); });
-                plugins->applyMacroAutomation(song->macros, tick,
+                plugins->applyMacroAutomation(song->macros, tickFor,
                     [this](const alien::automation::MacroLane& lane) { return macroLaneWriting(lane.track, lane.macro); });
                 break;
             }
@@ -1108,10 +1117,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     });
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTap(static_cast<int>(t)), plugins->tracks[t], samples);
     deviceAudition.process(plugins->tracks, blockTracks, samples, sampleRate);   // after the taps: a recording never takes it
-    mixAutomationTick = modeNow == 2 && samples > 0 ? automationTicks[0] : -1.0;
+    // Each mixer lane is read at the position of the audio its fader has in this block's first sample.
+    mixStages = stages;
     mixAutomationLanes = &song->timeline.mixLanes;
     for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
         auto strip = returns[r].snapshot().asTrack();
+        mixAutomationTick = automationTickAt(0, stages.returns + plugins->returnLatency(), tempoMap);
         strip.gain = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::volume, strip.gain);
         strip.pan = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::pan, strip.pan);
         strip.mute = mixMuted(alien::automation::MixStage::returnTrack, static_cast<int>(r), strip.mute);
@@ -1146,13 +1157,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
     // Delay compensation hands the faders audio from that many samples ago, so their lanes are read there too.
     // Without this a plugin's latency runs automation early, and a frozen track, with none, plays differently.
-    const double faderLag = plugins->alignedLatency() / sampleRate;
-    const auto tempoMap = songTempo();
     const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
                                 std::array<bool, alien::maxReturns>& automatedSends, bool& muteLane) -> const alien::TrackSettings& {
-        const double engineTick = automationTicks[static_cast<std::size_t>(i)];
-        if (modeNow != 2 || engineTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
-        const double automationTick = faderLag > 0.0 ? std::max(0.0, tempoMap.tickAfter(engineTick, -faderLag)) : engineTick;
+        if (modeNow != 2 || automationTicks[static_cast<std::size_t>(i)] < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double automationTick = automationTickAt(i, stages.faders, tempoMap);
         automatedSettings = blockSettings[t];
         auto& settings = automatedSettings;
         const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
@@ -1257,6 +1265,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
+    mixAutomationTick = automationTickAt(0, stages.master + plugins->rackLatency(plugins->racks[alien::PluginRuntime::masterIndex]), tempoMap);
     const float masterTarget = mixMuted(alien::automation::MixStage::master, 0, false) ? 0.0f
         : alien::sanitizedMasterGain(mixAutomated(alien::automation::MixStage::master, 0, alien::automation::Parameter::volume,
                                                   masterControls.gain.load(std::memory_order_relaxed)));
@@ -1412,6 +1421,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     masterControls.peak.store(masterPeak, std::memory_order_relaxed);
     lastTrackPeaks[static_cast<std::size_t>(alien::maxSessionTracks + alien::maxReturns)] = masterPeak;
+    tickClock += static_cast<std::uint64_t>(samples);
     if (playNow) transportBeat += samples * bpm.load() / (sampleRate * 60.0);
     sessionBeat.store(playNow && modeNow == 1 ? transportBeat : -1.0, std::memory_order_relaxed);
     if (countingIn) countInBeats += samples * beatsPerSample;
@@ -1438,6 +1448,18 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     tapPosition += static_cast<std::uint64_t>(samples);
 }
 
+double ToneEngine::automationTickAt(int sample, int lag, const alien::timeline::TempoMap& tempo) const noexcept {
+    const double now = tickHistory[(tickClock + static_cast<std::uint64_t>(sample)) % tickHistorySize];
+    if (now < 0.0 || lag <= 0) return now;
+    const auto at = tickClock + static_cast<std::uint64_t>(sample);
+    if (static_cast<std::size_t>(lag) < tickHistorySize - alien::PluginRuntime::blockSize && at >= static_cast<std::uint64_t>(lag)) {
+        const double then = tickHistory[(at - static_cast<std::uint64_t>(lag)) % tickHistorySize];
+        if (then >= 0.0) return then;
+    }
+    // Before playback began: the same distance back by tempo.
+    return std::max(0.0, tempo.tickAfter(now, -lag / sampleRate));
+}
+
 void ToneEngine::mixBuses(int samples) noexcept {
     plugins->alignBypassingBuses(samples, busPlan);
     // Sources first: a bus feeding another has been mixed into that one's feed before the other runs.
@@ -1446,6 +1468,8 @@ void ToneEngine::mixBuses(int samples) noexcept {
         const auto index = static_cast<std::size_t>(b);
         plugins->processBus(b, samples, busPlan);
         auto strip = buses[index].snapshot().asTrack();
+        // Its lanes are behind this bus's own FX and whatever it waits for.
+        mixAutomationTick = automationTickAt(0, mixStages.faders + busPlan.outputLatency[index] + busPlan.outputDelay[index], songTempo());
         strip.gain = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::volume, strip.gain);   // PARITY-33 part 5
         strip.pan = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::pan, strip.pan);
         strip.mute = mixMuted(alien::automation::MixStage::bus, b, strip.mute);

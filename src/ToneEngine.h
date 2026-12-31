@@ -924,8 +924,15 @@ private:
     // PARITY-33 part 5: this block's Song tick (or -1 when the Song is not playing) and the Song's mixer lanes, so the master's,
     // the returns' and the buses' volume and pan can follow a lane once per block (their own smoothing glides between blocks).
     double mixAutomationTick{-1.0};
+    alien::PluginRuntime::StageLatency mixStages{};
     const std::vector<alien::automation::MixLane>* mixAutomationLanes{nullptr};
     void applyChannelAutomation(double tick) noexcept;
+    // The song tick each recent sample was rendered at (-1 outside the playing Song), so what is heard late reads
+    // the automation of its own moment, through a loop wrap or a tempo change. Longer waits work back by tempo.
+    static constexpr std::size_t tickHistorySize = std::size_t{1} << 17;
+    std::vector<double> tickHistory = std::vector<double>(tickHistorySize, -1.0);
+    std::uint64_t tickClock{};   // the history position of this block's first sample
+    double automationTickAt(int sample, int lag, const alien::timeline::TempoMap& tempo) const noexcept;
     // A strip's mute as its mute lane has it, or `manual` with no lane playing.
     bool mixMuted(alien::automation::MixStage stage, int index, bool manual) const noexcept {
         return mixAutomated(stage, index, alien::automation::Parameter::mute, manual ? 1.0f : 0.0f) >= 0.5f;

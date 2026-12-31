@@ -25,7 +25,7 @@ What the other documents are for:
 
 - **General AI assistant**: the assistant suggests chords only. Melody and bass lines, synth sound suggestions and arrangement help are not in it (`AI-01`, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)).
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
-- **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built. The new devices also have no skins of their own.
+- **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Saving your own preset for one effect**, and a script command that loads a factory preset ([FACTORY_PRESETS_PLAN.md](FACTORY_PRESETS_PLAN.md)).
 - **Score / notation view.** MusicXML export of a clip exists.
 - **DDP export** for disc mastering.
@@ -58,6 +58,7 @@ What the other documents are for:
 
 - Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
 - A frozen track with Alien Saturator sounds slightly different from the live one.
+- **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
 ## Waiting for a person to try it
 
