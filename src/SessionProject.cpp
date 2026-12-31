@@ -1025,6 +1025,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 else if (r.warpMode == timeline::WarpMode::stretch) object->setProperty("warpMode", "stretch");   // format 128
                 else if (r.warpMode == timeline::WarpMode::beats) object->setProperty("warpMode", "beats");   // format 151
                 else if (r.warpMode == timeline::WarpMode::texture) object->setProperty("warpMode", "texture");
+                else if (r.warpMode == timeline::WarpMode::complex) object->setProperty("warpMode", "complex");   // format 166
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -1451,12 +1452,12 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture") || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture" && mode.toString() != "complex") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
             region.warpMode = mode.toString() == "stretch" ? timeline::WarpMode::stretch : mode.toString() == "beats" ? timeline::WarpMode::beats
-                : mode.toString() == "texture" ? timeline::WarpMode::texture : timeline::WarpMode::repitch;
+                : mode.toString() == "texture" ? timeline::WarpMode::texture : mode.toString() == "complex" ? timeline::WarpMode::complex : timeline::WarpMode::repitch;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
