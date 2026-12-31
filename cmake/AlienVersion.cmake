@@ -15,6 +15,7 @@ if(NOT SOURCE_DIR)
     message(FATAL_ERROR "AlienVersion.cmake needs -DSOURCE_DIR=<checkout>")
 endif()
 
+file(TO_CMAKE_PATH "${SOURCE_DIR}" SOURCE_DIR)   # PowerShell hands over backslashes
 file(STRINGS "${SOURCE_DIR}/CMakeLists.txt" project_line REGEX "^project\\(AlienStudio VERSION " LIMIT_COUNT 1)
 if(NOT project_line MATCHES "VERSION ([0-9]+)\\.([0-9]+)")
     message(FATAL_ERROR "No project(AlienStudio VERSION x.y...) line in ${SOURCE_DIR}/CMakeLists.txt")
