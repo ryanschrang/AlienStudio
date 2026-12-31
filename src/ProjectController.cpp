@@ -4105,12 +4105,16 @@ void ProjectController::loadProjectMedia(const juce::File& file, LoadResult& res
     result.audio.resize(static_cast<std::size_t>(tracks * scenes));
     std::map<juce::String, AudioClipImportResult> drumSources;
     std::set<const SessionAudioClip*> drumCounted;
+    std::map<juce::String, std::shared_ptr<SessionAudioClip>> decodedFiles;
     for (int s = 0; s < scenes; ++s)
         for (int t = 0; t < tracks; ++t) {
             const auto& clip = result.project.clips[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
             if (clip.audioFilePath.isEmpty()) continue;
             const auto location = resolveProjectAudio(file, clip.audioFilePath);
-            const auto decoded = location == juce::File{} ? AudioClipImportResult{{}, "The saved audio location is not valid."}
+            const auto key = location == juce::File{} ? clip.audioFilePath : location.getFullPathName();
+            const auto known = decodedFiles.find(key);
+            const auto decoded = known != decodedFiles.end() ? AudioClipImportResult{known->second, {}}
+                               : location == juce::File{} ? AudioClipImportResult{{}, "The saved audio location is not valid."}
                                                           : importSessionAudioClip(location);
             if (!decoded.clip) {
                 // A moved or deleted file must not make the whole project unopenable.
@@ -4118,7 +4122,7 @@ void ProjectController::loadProjectMedia(const juce::File& file, LoadResult& res
                 continue;
             }
             const auto bytes = decoded.clip->decodedBytes();
-            if (bytes > maxSessionAudioBytes - result.decodedBytes) {
+            if (known == decodedFiles.end() && bytes > maxSessionAudioBytes - result.decodedBytes) {
                 result.error = "Project audio exceeds the 512 MiB session limit.";
                 return;
             }
@@ -4132,20 +4136,17 @@ void ProjectController::loadProjectMedia(const juce::File& file, LoadResult& res
                 }
                 result.pitchRenders.emplace(cell, std::move(render));
             }
-            result.decodedBytes += bytes;
             result.audio[cell] = decoded.clip;
+            if (known != decodedFiles.end()) continue;
+            decodedFiles.emplace(key, decoded.clip);
+            result.sessionSources.push_back(decoded.clip);
+            result.decodedBytes += bytes;
             // Kits made from Session clips can reuse their decoded file.
             if (!decoded.clip->streamed()) {
                 drumSources.try_emplace(location.getFullPathName(), decoded);
                 drumCounted.insert(decoded.clip.get());
             }
         }
-    // Clips in parked playlists. A file already decoded for the grid or another parked clip is shared, so keeping
-    // alternatives of one recording costs its memory once.
-    std::map<juce::String, std::shared_ptr<SessionAudioClip>> decodedFiles;
-    for (int s = 0; s < scenes; ++s) for (int t = 0; t < tracks; ++t)
-        if (const auto& asset = result.audio[static_cast<std::size_t>(s * tracks + t)])
-            decodedFiles.try_emplace(resolveProjectAudio(file, result.project.clips[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)].audioFilePath).getFullPathName(), asset);
     for (std::size_t p = 0; p < result.project.sessionPlaylists.size(); ++p) {
         const auto& playlist = result.project.sessionPlaylists[p];
         std::set<std::uint64_t> links;   // cells that share a clip are built once, from the first
@@ -4163,7 +4164,7 @@ void ProjectController::loadProjectMedia(const juce::File& file, LoadResult& res
                 const auto bytes = decoded.clip->decodedBytes();
                 if (bytes > maxSessionAudioBytes - result.decodedBytes) { result.error = "Project audio exceeds the 512 MiB session limit."; return; }
                 result.decodedBytes += bytes;
-                result.parkedSources.push_back(decoded.clip);
+                result.sessionSources.push_back(decoded.clip);
                 if (!decoded.clip->streamed()) {
                     drumSources.try_emplace(key, decoded);
                     drumCounted.insert(decoded.clip.get());
@@ -4286,7 +4287,6 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
                 && retain(pitched->second->playback))
                 clip.audioPitchRender = pitched->second;
             loaded.setClip(t, s, clip);
-            if (asset != nullptr) { registerStream(asset); retained.push_back(asset); }
         }
     for (std::size_t p = 0; p < loaded.sessionPlaylists.size(); ++p) {   // clips in parked playlists
         std::set<std::uint64_t> built;
@@ -4308,7 +4308,7 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
             loaded.setClipContent(id, clip);
         }
     }
-    for (const auto& source : result.parkedSources) { registerStream(source); retained.push_back(source); }
+    for (const auto& source : result.sessionSources) { registerStream(source); retained.push_back(source); }
     for (int t = 0; t < loaded.trackCount(); ++t) for (int p = 0; p < drumPadCount; ++p) {
         auto& track = loaded.tracks[t];
         if (result.drums[t][p]) track.drumAssets.edit(p) = result.drums[t][p];

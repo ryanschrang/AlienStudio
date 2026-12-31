@@ -1058,11 +1058,10 @@ private:
         std::map<std::size_t, std::shared_ptr<const SessionPitchRender>> pitchRenders;
         std::vector<std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount>> drums;
         std::vector<std::pair<std::string, std::shared_ptr<SessionAudioClip>>> rackClips; // by resolved path
-        // Audio of clips in parked Session playlists, by {playlist, scene}. A file the grid also plays is shared with
-        // it; `parkedSources` holds the ones decoded only for a parked clip.
         struct ParkedAudio { std::shared_ptr<SessionAudioClip> audio; std::shared_ptr<const SessionPitchRender> render; };
         std::map<std::pair<std::size_t, std::size_t>, ParkedAudio> parkedAudio;
-        std::vector<std::shared_ptr<SessionAudioClip>> parkedSources;
+        // One owner per resolved Session source across the grid and parked playlists.
+        std::vector<std::shared_ptr<SessionAudioClip>> sessionSources;
         std::size_t decodedBytes{};
         std::vector<MissingMedia> missing; // referenced audio that could not be loaded; the project still opens
         juce::String error;
