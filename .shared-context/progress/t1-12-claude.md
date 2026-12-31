@@ -3,7 +3,7 @@ title: Windows Audio device opens in seconds, not over a minute
 agent: claude
 branch: claude/t1-12-wasapi-open
 status: in-progress
-pr:
+pr: 1266
 cloud-agent:
 files: tools/patch_juce.cmake, CMakeLists.txt
 format-bump: none
