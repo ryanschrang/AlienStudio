@@ -5,7 +5,7 @@
     python tools/roadmap_status.py --check  # exit 1 when they are out of date
 
 Reads (nothing is fetched; it works offline):
-  docs/ROADMAP.md, docs/FEATURE_CHECKLIST.md, docs/FL_ABLETON_PARITY_AUDIT.md,
+  docs/ROADMAP.md, docs/FEATURE_CHECKLIST.md, docs/WORKFLOW_PARITY_AUDIT.md,
   docs/COMPETITIVE_AUDIT.md, docs/P0_IMPLEMENTATION_SPEC.md, docs/changes/*.md,
   docs/roadmap_status_overrides.json (optional, decisions the docs cannot say).
 
@@ -310,7 +310,7 @@ def build():
         "generated": date.today().isoformat(),
         "tier1": ws["T1"], "tier2": ws["T2"],
         "checklist": list(items.values()),
-        "parity": parity_rows(read("FL_ABLETON_PARITY_AUDIT.md"), note_list, over),
+        "parity": parity_rows(read("WORKFLOW_PARITY_AUDIT.md"), note_list, over),
         "p0": p0_rows(read("P0_IMPLEMENTATION_SPEC.md"), note_list),
         "gaps": audit_gaps(read("COMPETITIVE_AUDIT.md")),
         "ai": {"status": ai["status"], "state": ai["state"],
@@ -354,7 +354,7 @@ def to_markdown(d):
     add(f"| Tier 1 workstreams ({len(t1)}) | {c1['done']} | {c1['part']} | {c1['plan']} |")
     add(f"| Tier 2 workstreams ({len(t2)}) | {c2['done']} | {c2['part']} | {c2['plan']} |")
     add(f"| Feature checklist ({len(d['checklist'])}) | {chk['done']} | {chk['part']} | {chk['plan']} |")
-    add(f"| FL / Ableton parity backlog ({len(par)}) | {cp['done']} | {cp['part']} | {cp['plan']} |")
+    add(f"| Workflow parity backlog ({len(par)}) | {cp['done']} | {cp['part']} | {cp['plan']} |")
     add("")
     for title, rows in (("Tier 1: DAW foundation", t1), ("Tier 2: what makes Alien Studio competitive", t2)):
         add(f"## {title}")
@@ -373,7 +373,7 @@ def to_markdown(d):
     for r in d["p0"]:
         add(f"| {r['title']} | {LABEL[r['state']]} | {md_cell(r['where']) if r['where'] else str(r['notes']) + ' change notes'} |")
     add("")
-    add("## FL Studio / Ableton parity backlog")
+    add("## Workflow parity backlog")
     add("")
     add("| ID | Feature | Priority | Effort | State |")
     add("| --- | --- | --- | --- | --- |")
@@ -481,16 +481,16 @@ def to_html(d):
 <p>Generated {d['generated']} from the roadmap docs and the change notes. "Finished in code" means the implementation and its automated tests exist;
 a listening or hardware check waiting on you is shown separately and never counted as unfinished code.</p>
 <div class="figs">{''.join(f'<div><b>{a}</b><span>{b}</span></div>' for a, b in figs)}</div></header>
-<nav><a href="#t1">Tier 1</a><a href="#t2">Tier 2</a><a href="#p0">P0 gaps</a><a href="#parity">FL / Ableton parity</a><a href="#merged">Merged PRs</a><a href="#ai">AI assistant</a><a href="#gaps">Audit gaps</a><a href="#checklist">Checklist</a></nav>
+<nav><a href="#t1">Tier 1</a><a href="#t2">Tier 2</a><a href="#p0">P0 gaps</a><a href="#parity">Workflow parity</a><a href="#merged">Merged PRs</a><a href="#ai">AI assistant</a><a href="#gaps">Audit gaps</a><a href="#checklist">Checklist</a></nav>
 <section id="t1"><h2>Tier 1: DAW foundation</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier1'])}</tbody></table></div></section>
 <section id="t2"><h2>Tier 2: what makes Alien Studio competitive</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier2'])}</tbody></table></div></section>
 <section id="p0"><h2>Professional-adoption gaps (P0)</h2><p class="sub">From P0_IMPLEMENTATION_SPEC.md; state is read from the status table at the top of that file.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Where it lives</th></tr></thead><tbody>{p0}</tbody></table></div></section>
-<section id="parity"><h2>FL Studio / Ableton parity backlog</h2><p class="sub">From FL_ABLETON_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
+<section id="parity"><h2>Workflow parity backlog</h2><p class="sub">From WORKFLOW_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
 <section id="merged"><h2>Recently merged</h2><p class="sub">The 40 most recent merged pull requests, so finished work shows even when a doc row has not caught up.</p><ul>{merged}</ul><h2>Open pull requests</h2><ul>{opened}</ul></section>
 <section id="ai"><h2>AI assistant (AI-01, not scheduled)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. The assistant is not built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
 <section id="gaps"><h2>Competitive audit gaps</h2><p class="sub">From COMPETITIVE_AUDIT.md (2026-12-06). Each shows the audit's Status column, then the gap as it was found on that date.</p><ul>{gaps}</ul></section>
 <section id="checklist"><h2>Feature checklist</h2><input id="q" placeholder="Filter by ID or name" oninput="for(const r of document.querySelectorAll('#cl tr'))r.hidden=!r.dataset.t.includes(this.value.toLowerCase())"><div class="scroll"><table><thead><tr><th>ID</th><th>Capability</th><th>State</th></tr></thead><tbody id="cl">{checklist}</tbody></table></div></section>
-<footer>Regenerate with <code>python tools/roadmap_status.py</code>. Reads ROADMAP.md, FEATURE_CHECKLIST.md, FL_ABLETON_PARITY_AUDIT.md, COMPETITIVE_AUDIT.md, P0_IMPLEMENTATION_SPEC.md and docs/changes.</footer>
+<footer>Regenerate with <code>python tools/roadmap_status.py</code>. Reads ROADMAP.md, FEATURE_CHECKLIST.md, WORKFLOW_PARITY_AUDIT.md, COMPETITIVE_AUDIT.md, P0_IMPLEMENTATION_SPEC.md and docs/changes.</footer>
 </body></html>
 """
 

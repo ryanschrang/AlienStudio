@@ -11,7 +11,7 @@
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
 | Feature checklist (116) | 105 | 9 | 2 |
-| FL / Ableton parity backlog (43) | 42 | 1 | 0 |
+| Workflow parity backlog (43) | 42 | 1 | 0 |
 
 ## Tier 1: DAW foundation
 
@@ -50,7 +50,7 @@
 | WS-4: Export options | Finished in code | ExportSettings.h, WavExport.h; SetExportSettings |
 | WS-5: Automation write, latch and touch | Finished in code | Automation.h (curves, WriteMode), AutomationWriter.h; SetAutomationMode, WriteAutomationLane |
 
-## FL Studio / Ableton parity backlog
+## Workflow parity backlog
 
 | ID | Feature | Priority | Effort | State |
 | --- | --- | --- | --- | --- |
@@ -71,7 +71,7 @@
 | PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | Filter resonance and envelope, two LFOs, a modulation matrix, drive, bit crush and chorus, MIDI learn and automation of synth settings (cutoff, resonance, filter envelope, drive, bit crush, chorus) are in (SynthEngineTests, PresetBrowserTests, ProjectSettingCommandTests, CommandEngineTests, SessionViewTests, AutomationWriterTests, TimelineViewTests). Not heard in the app or tried with hardware; Windows hand check pending. |
 | PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #834 drag a Song clip's edge to stretch it; #921 Live Stretch (WARP-04, format 128) plays decoded audio pitch-preserving in real time, following tempo and marker edits; this change adds the Beats (short windows) and Texture (long windows) modes beside Tones, and Live Stretch of streamed audio through a disk window the engine keeps loaded (LiveStretchTests, StreamWindowTests, SessionProjectTests, TimelinePlaybackTests, CommandEngineTests). Live Re-Pitch plays streamed audio through the same window, and an export loads the window itself, so a streamed live-warped clip exports as the decoded one does (TimelinePlaybackTests, DeterministicStreamedExportTests). How each mode sounds, and long streamed files at full load, are not yet checked by ear. |
 | PARITY-17 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | High | High | #750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open |
-| PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | reusable automation clips, Song and Session clip envelopes, linked stamps with a clip pool (#974), CC envelope controller picker (#992); CommandEngineTests, SessionProjectTests. Hand check pending. |
+| PARITY-18 | Reusable Automation Clips & Per-Clip Modulation Envelopes | High | High | reusable automation clips, Song and Session clip envelopes, linked stamps with a clip pool (#974), CC envelope controller picker (#992); CommandEngineTests, SessionProjectTests. Hand check pending. |
 | PARITY-19 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | High | High | #827 and #877 OSC in/out and settings; #892 OSC clock; #905 and #1001 custom addresses; #1014 and #1016 Ableton Link; #1019 MIDI Time Code output; #1023 clock and timecode switches and a stopped timecode locate (ExternalSyncTests, CommandEngineTests, ToneEngineTests, MidiOutputTests, OscControlTests). Not tried with a real Link peer, OSC app or MTC hardware. |
 | PARITY-20 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | High | High | #758 |
 | PARITY-21 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | High | High | #707, #720, #722, #774, #775, #1025: MCU, HUI, FLkey, Launchpad X, Push 2 (clips and scenes), learn; Windows hardware checks pending, Push 1 and 3 not supported |
@@ -83,7 +83,7 @@
 | PARITY-27 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Medium | Medium | #713, #715 |
 | PARITY-28 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Medium | Medium | #743, #744, #749 |
 | PARITY-29 | Groove Pool, Groove Extraction & Non-Destructive Humanization | Medium | Medium | groove pool from MIDI, .agr and audio, live clip groove, and groove on warped audio clips (#968) with Strength and Humanize choices in the Groove audio menu (groove::applyToWarp strength/humanize; SongWarpCommandTests). Nothing is left unbuilt in code. Not verified: the menu and the audible result in the running app (CI compiles the menu), Windows listening. |
-| PARITY-30 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | Medium | Medium | #740 |
+| PARITY-30 | Slide/Porta Notes, Note Colour Groups & Velocity Deviation | Medium | Medium | #740 |
 | PARITY-31 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Medium | Medium | #768, #769, #771 |
 | PARITY-32 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Medium | Medium | Collapsed track folders fold in the Song view and the Mixer, with heights, versions and playlists; MixerRoutingTests and TrackFoldersTests cover it. Windows hand check pending. |
 | PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | draw and transform tools, time skew (#951), Master, bus and return lanes (#964), fader recording, Channel Rack, mute and bypass lanes (format 158) and a tempo lane under the Song view (#1077; TimelineViewTests). Windows hand check pending. |

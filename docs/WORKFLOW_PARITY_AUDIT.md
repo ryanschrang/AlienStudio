@@ -1,10 +1,10 @@
-# FL Studio & Ableton Live Parity Audit (Prioritized Contributor Backlog)
+# Workflow Parity Audit (Prioritized Contributor Backlog)
 
 Status: only the Status column is maintained; the descriptions of what is missing are as first written. What is left: [REMAINING_WORK.md](REMAINING_WORK.md). Parent context: [COMPETITIVE_AUDIT.md](COMPETITIVE_AUDIT.md) (2026-12-06 snapshot), [P0_IMPLEMENTATION_SPEC.md](P0_IMPLEMENTATION_SPEC.md), [ROADMAP.md](ROADMAP.md), and [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md).
 
-Alien Studio's mission is to become a capable, open-source DAW for aspiring music producers—combining FL Studio-style pattern immediacy and Ableton Live-style clip launching/editing in an original C++20/JUCE 9 application, without copying proprietary code, artwork, branding, or protected assets. Licensing and funding are described in the [README](../README.md#licence-and-funding).
+Alien Studio's mission is to become a capable, open-source DAW for aspiring music producers—combining pattern immediacy with clip launching and editing in an original C++20/JUCE 9 application, without copying proprietary code, artwork, branding, or protected assets. Licensing and funding are described in the [README](../README.md#licence-and-funding).
 
-This audit catalogs **only** the workflows, capabilities, UX behaviors, and edge cases present in FL Studio and/or Ableton Live that are still missing or incomplete in Alien Studio as of `main` (`6ac9665`), ordered from **highest priority / highest impact per effort** down to specialized frontier work so multiple contributors can pick up parallel PRs without stepping on each other.
+This audit catalogs **only** the workflows, capabilities, UX behaviors, and edge cases producers expect of a professional DAW that are still missing or incomplete in Alien Studio as of `main` (`6ac9665`), ordered from **highest priority / highest impact per effort** down to specialized frontier work so multiple contributors can pick up parallel PRs without stepping on each other.
 
 ---
 
@@ -21,7 +21,7 @@ Do **not** re-implement or re-audit items already landed on `main` (`6ac9665`, `
 ### Confidence & Verification Policy
 
 - **`Confirmed from repo code/docs`:** Missing capability or explicit hard limit verified in `src/`, `CMakeLists.txt`, or maintained docs (`COMPETITIVE_AUDIT.md`, `FEATURE_CHECKLIST.md`, `ROADMAP.md`, `P0_IMPLEMENTATION_SPEC.md`, `WARP_MARKERS.md`).
-- **`Inferred (absence verified in src/...)`:** Absence confirmed in Alien Studio's source code; expected user workflow/behavior inferred from standard FL Studio and Ableton Live workflows.
+- **`Inferred (absence verified in src/...)`:** Absence confirmed in Alien Studio's source code; expected user workflow/behavior inferred from standard DAW workflows.
 - **No claims from compilation alone:** Passing CMake builds and automated tests never verify Windows 11 audio devices, VST3 commercial plugins, hardware controllers, or listening quality. Follow `docs/WINDOWS_AUDIO_CHECKLIST.md` and document `Verified` vs `Not verified` on every PR.
 
 ---
@@ -78,7 +78,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-15` | Tier 3 | Interactive Patch Editor for Built-In Synths & User Synth Presets | Instruments & Sound Design | High | High | Yes | Done in code |
 | `PARITY-16` | Tier 3 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | Audio Engine & Warping | High | High | Yes | Done |
 | `PARITY-17` | Tier 3 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | Instruments & Drums | High | High | Yes | Done |
-| `PARITY-18` | Tier 3 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | Automation & Modulation | High | High | Yes | Done |
+| `PARITY-18` | Tier 3 | Reusable Automation Clips & Per-Clip Modulation Envelopes | Automation & Modulation | High | High | Yes | Done |
 | `PARITY-19` | Tier 3 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | Sync & Hardware | High | High | Yes | Implemented: MTC output, OSC and Ableton Link are in (PR 1019, 1023); not tried with a real Link peer, OSC app or MTC hardware (owner check) |
 | `PARITY-20` | Tier 3 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | Plugins & Mixing | High | High | Yes | Done |
 | `PARITY-21` | Tier 3 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | Hardware & Control | High | High | Yes | Done in code |
@@ -90,7 +90,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-27` | Tier 4 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Hardware Integration | Medium | Medium | Yes | Done |
 | `PARITY-28` | Tier 4 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Channel Rack & Drums | Medium | Medium | Yes | Done |
 | `PARITY-29` | Tier 4 | Groove Pool, Groove Extraction & Non-Destructive Humanization | MIDI & Timing | Medium | Medium | Yes | Done in code |
-| `PARITY-30` | Tier 4 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | MIDI & Piano Roll | Medium | Medium | Yes | Done |
+| `PARITY-30` | Tier 4 | Slide/Porta Notes, Note Colour Groups & Velocity Deviation | MIDI & Piano Roll | Medium | Medium | Yes | Done |
 | `PARITY-31` | Tier 4 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Live Session Performance | Medium | Medium | Yes | Done |
 | `PARITY-32` | Tier 4 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Arrangement & Comping | Medium | Medium | Yes | Done in code |
 | `PARITY-33` | Tier 4 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Automation & Modulation | Medium | Medium | Yes | Done in code |
@@ -152,7 +152,7 @@ Core composition, arrangement, routing, and library workflows used in almost eve
 ### `PARITY-05` — Inline Arrangement Automation Lanes & Automation-Follows-Clips Editing
 - **Area:** Automation & Arrangement | **Priority:** High | **Effort:** Medium | **Format Bump:** None (or Optional lock-automation toggle) | **Status:** Done
 - **Confidence:** `Inferred` (absence verified in `src/TimelineView.h:3073-3090,3888`)
-- **What it does:** Lets users toggle automation lanes directly under each track row in the Song timeline (`A` / Automation toggle, Ableton-style) and keeps envelope points synchronized automatically when Song clips are moved, copied, duplicated, trimmed, or split ("Automation Follows Clips" lock toggle).
+- **What it does:** Lets users toggle automation lanes directly under each track row in the Song timeline (`A` / Automation toggle) and keeps envelope points synchronized automatically when Song clips are moved, copied, duplicated, trimmed, or split ("Automation Follows Clips" lock toggle).
 - **Trigger / Inputs / Expected Output:** User toggles Automation View in Song, selects a track/plugin parameter on that track row, edits breakpoints over audio/MIDI waveforms, and drags/duplicates/splits a region with Follow-Clips enabled. Expected output: automation aligns pixel-for-pixel under the track's clips, and clip operations move/duplicate/slice underlying automation points cleanly in one Undo step.
 - **Current Code Touchpoints:** `src/TimelineView.h:3073-3090,3888` (currently one separate `TrackAutomationEditor` pane at the bottom), `src/Automation.h`, `src/Timeline.h`, `src/CommandEngine.h`/`.cpp` (clip move/duplicate/split commands).
 - **Suggested Tests & Acceptance:** Command/Undo tests for moving, duplicating, and splitting regions with automation-follow enabled vs disabled, multi-track boundary clipping, and UI geometry/hit-testing tests for inline lane expansion.
@@ -168,7 +168,7 @@ Core composition, arrangement, routing, and library workflows used in almost eve
 ### `PARITY-07` — Consolidate Selection / Render-in-Place & Freeze-to-Flatten
 - **Area:** Arrangement & Rendering | **Priority:** High | **Effort:** Medium | **Format Bump:** None | **Status:** Done
 - **Confidence:** `Confirmed from repo code/docs` (`src/FreezeCommands.h:6-24`; `docs/COMPETITIVE_AUDIT.md` B9)
-- **What it does:** Adds FL/Ableton-style **Consolidate Selected Clips / Time Selection** (bounces selected MIDI/audio/pattern clips or loop range into a new Song audio clip and inserts it cleanly on the timeline) and **Flatten Frozen Track** (commits a frozen track's audio permanently and frees its instrument/FX slots).
+- **What it does:** Adds **Consolidate Selected Clips / Time Selection** (bounces selected MIDI/audio/pattern clips or loop range into a new Song audio clip and inserts it cleanly on the timeline) and **Flatten Frozen Track** (commits a frozen track's audio permanently and frees its instrument/FX slots).
 - **Trigger / Inputs / Expected Output:** User selects one or more Song clips (or time selection on a track) and runs `Consolidate selection` (e.g., `Ctrl+Alt+C`), or clicks `Flatten` on a frozen track. Expected output: background offline render captures exact clip/track output + tail option, creates a portable project audio asset, replaces/creates the resulting Song region in one Undo step, and (on Flatten) removes source instruments/plugins cleanly.
 - **Current Code Touchpoints:** `src/FreezeCommands.h:6-24`, `src/StemCapture.h`, `src/WavExport.h`, `src/Timeline.h`, `src/TimelineView.h`, `src/CommandEngine.h`/`.cpp`.
 - **Suggested Tests & Acceptance:** Command/Undo/Redo tests for Consolidate & Flatten, latency/tail length alignment checks, error handling on failed/cancelled render without corrupting clips, and automated verification of resulting timeline audio alignment.
@@ -254,15 +254,15 @@ Large architectural systems best tackled in staged, spec-driven PR series.
 ### `PARITY-17` — Full-Featured Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Outputs, Custom Choke & Velocity Layers)
 - **Area:** Instruments, Samplers & Drums | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Confirmed from repo code/docs` (`src/DrumSampler.h:8,38-56` hardcodes `drumPadCount = 8` and fixed choke on pads `3`–`4`; `docs/ROADMAP.md`)
-- **What it does:** Upgrades the 8-pad `DrumSampler` into an Ableton Drum Rack / FL FPC-class instrument supporting 16–128 pads, multi-velocity / round-robin sample layers per pad, user-assignable choke groups, per-pad pitch/envelope/filter/pan/gain, per-pad insert FX chains, return sends, and optional separate mixer output routing per pad.
+- **What it does:** Upgrades the 8-pad `DrumSampler` into a full drum-pad instrument supporting 16–128 pads, multi-velocity / round-robin sample layers per pad, user-assignable choke groups, per-pad pitch/envelope/filter/pan/gain, per-pad insert FX chains, return sends, and optional separate mixer output routing per pad.
 - **Trigger / Inputs / Expected Output:** User loads a 16-pad or 64-pad sliced kit, assigns multi-velocity snare layers, sets Hi-Hat Open & Pedal to Choke Group 1, adds saturation on only the Snare pad, and sends Kick/Snare to separate mixer strips. Expected output: velocity picks layers deterministically, choke stops active voices sample-accurately, and per-pad FX/sends mix cleanly.
 - **Current Code Touchpoints:** `src/DrumSampler.h:8-56`, `src/SessionProject.h`, `src/PluginState.h`, `src/ToneEngine.h`, Drum pad UI panel, `docs/DRUM_AUTO_SLICING.md`.
 - **Suggested Tests & Acceptance:** Velocity-zone/round-robin selection tests, arbitrary choke-group cut-off tests, per-pad DSP allocation/bounds tests, and backward-compatible load tests for legacy 8-pad projects.
 
-### `PARITY-18` — Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Ableton)
+### `PARITY-18` — Reusable Automation Clips & Per-Clip Modulation Envelopes
 - **Area:** Automation & Modulation | **Priority:** High | **Effort:** High | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Inferred` (absence verified in `src/SessionProject.h:61-71` and `src/Automation.h:10-30`)
-- **What it does:** Supports **Reusable Automation Clips** (shared pattern-like curve assets that can be placed multiple times on the timeline, linked or made unique, stretched, or flipped) and **Per-Clip Relative Modulation Envelopes** inside MIDI/audio clips (multiplicative/bipolar offset modulation layered on top of track automation, Ableton-style).
+- **What it does:** Supports **Reusable Automation Clips** (shared pattern-like curve assets that can be placed multiple times on the timeline, linked or made unique, stretched, or flipped) and **Per-Clip Relative Modulation Envelopes** inside MIDI/audio clips (multiplicative/bipolar offset modulation layered on top of track automation).
 - **Trigger / Inputs / Expected Output:** User converts an automation section into a reusable Automation Clip and places linked copies across choruses, OR opens an audio/MIDI clip's Envelope view to draw a 1-bar filter wobble that loops independently of clip length. Expected output: editing one linked automation clip updates every instance; clip envelopes transpose/offset cleanly relative to underlying track automation.
 - **Current Code Touchpoints:** `src/Automation.h`, `src/SessionProject.h:61-71` (`SessionProjectClip` / `SharedPianoRoll`), `src/Timeline.h`, `src/TimelineView.h`, `src/ToneEngine.h`.
 - **Suggested Tests & Acceptance:** Linked vs unique automation-clip tests, unlinked/linked clip-envelope evaluation math (additive/multiplicative composition with track automation), undo/redo & project save/load round-trips.
@@ -295,7 +295,7 @@ Large architectural systems best tackled in staged, spec-driven PR series.
 
 ## Tier 4 — Medium Priority (Workflow Depth, Mixing & Finishing — Ordered Low -> High Effort)
 
-Features that elevate Alien Studio from a capable workstation into a fluid daily driver for both FL-style and Ableton-style producers. Ordered Low -> High effort within Medium Priority.
+Features that elevate Alien Studio from a capable workstation into a fluid daily driver for both pattern-based and clip-based producers. Ordered Low -> High effort within Medium Priority.
 
 ### `PARITY-22` — Standard MIDI File Export (`.mid`)
 - **Area:** Export & Interchange | **Priority:** Medium | **Effort:** Low | **Format Bump:** None | **Status:** Done
@@ -308,7 +308,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-23` — Persistent Contextual Hint / Info Bar & Global Command Palette (`Ctrl+K`)
 - **Area:** Workspace UX & Discovery | **Priority:** Medium | **Effort:** Low | **Format Bump:** None | **Status:** Done
 - **Confidence:** `Inferred` (absence verified in `src/MainComponent.h`, `src/ApplicationToolbar.h`; `203` named/labeled commands already live in `src/CommandEngine.h:414-425`)
-- **What it does:** Adds an FL/Ableton-style bottom **Hint / Info Bar** showing hovered control names, shortcuts, and current knob values, plus a fuzzy-searchable **Global Command Palette (`Ctrl+K`)** indexing all `203+` `CommandEngine` actions, plugins, presets, and recent actions.
+- **What it does:** Adds a bottom **Hint / Info Bar** showing hovered control names, shortcuts, and current knob values, plus a fuzzy-searchable **Global Command Palette (`Ctrl+K`)** indexing all `203+` `CommandEngine` actions, plugins, presets, and recent actions.
 - **Trigger / Inputs / Expected Output:** Mouse hovers over any toolbar button, fader, or timeline icon (shows concise description + shortcut in Hint Bar), OR user presses `Ctrl+K`, types `"normalize"` or `"reverb"`, and hits `Enter`. Expected output: action executes via `CommandEngine` immediately without hunting through menus.
 - **Current Code Touchpoints:** `src/CommandEngine.h:414-425`, `src/MainComponent.h`, `src/ApplicationToolbar.h`, `src/StudioTheme.h`.
 - **Suggested Tests & Acceptance:** Fuzzy search ranking tests over command labels, keyboard navigation/focus restoration tests (making sure typing into the palette doesn't trigger the typing piano), and UI smoke checks.
@@ -325,7 +325,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-25` — Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (`>8` Slots)
 - **Area:** Mixing & Racks | **Priority:** Medium | **Effort:** Low–Medium | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Inferred` (hard limit `effects.size() > 8` verified in `src/PluginState.h:205`; no host slot mix parameter in `PluginState` at `src/PluginState.h:47-68`)
-- **What it does:** Adds an Ableton/FL Mixer-style **Host Dry/Wet Mix (%) knob** around every stock or VST3 effect slot (even plugins without an internal mix control) with latency-aligned dry path compensation, and lifts the 8-effect-per-rack ceiling (e.g., to 16–32 slots or dynamic pools).
+- **What it does:** Adds a **Host Dry/Wet Mix (%) knob** around every stock or VST3 effect slot (even plugins without an internal mix control) with latency-aligned dry path compensation, and lifts the 8-effect-per-rack ceiling (e.g., to 16–32 slots or dynamic pools).
 - **Trigger / Inputs / Expected Output:** User dials an insert compressor's slot Mix to `35%` for instant New York parallel compression or inserts a 9th+ effect on the Master/Vocal chain. Expected output: parallel dry signal delays cleanly by the plugin's reported latency before summing, with zero phase comb-filtering or audio-thread allocation.
 - **Current Code Touchpoints:** `src/PluginState.h:47-68,205`, `src/PluginHost.h`, `src/PluginPanel.h`, `src/ToneEngine.h`, `src/Automation.h` / `src/CommandEngine.h`.
 - **Suggested Tests & Acceptance:** Delay-compensated wet/dry null/summing tests with simulated plugin latency, Mix parameter automation/undo tests, and >8 slot save/load/processing stress tests.
@@ -349,7 +349,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-28` — Channel Rack Per-Channel Sampler Controls (AHDSR, Start, Reverse, Loop, Filter, Fine Tune) & "Split by Channel"
 - **Area:** Channel Rack & Sequencing | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Confirmed from repo code/docs` (`src/RackModel.h:273,600`; `docs/ROADMAP.md` lines 224–235)
-- **What it does:** Gives every Channel Rack sampler channel FL-style quick sound-shaping controls (Sample Start/Trim, Reverse audio per channel, AHDSR volume envelope, One-Pole LP/HP Filter, Boost/Clip, Fine Tune) and adds **`Split Pattern by Channel`** to explode one multi-instrument beat pattern into separate single-channel patterns in one click for Song arrangement.
+- **What it does:** Gives every Channel Rack sampler channel quick sound-shaping controls (Sample Start/Trim, Reverse audio per channel, AHDSR volume envelope, One-Pole LP/HP Filter, Boost/Clip, Fine Tune) and adds **`Split Pattern by Channel`** to explode one multi-instrument beat pattern into separate single-channel patterns in one click for Song arrangement.
 - **Trigger / Inputs / Expected Output:** Producer right-clicks `Pattern 1` -> `Split by channel`, or opens a Channel Rack hi-hat slot to trim start offset, flip `Reverse`, and tighten `Decay`/`Filter`. Expected output: each active channel spawns its own named pattern without losing groove/steps/routing, and sample playback shapes smoothly in real time.
 - **Current Code Touchpoints:** `src/RackModel.h:273-350` (`rack::Channel`), `src/RackEngine.h`, `src/ChannelRackView.h`, `src/CommandEngine.h`.
 - **Suggested Tests & Acceptance:** Reverse/AHDSR/filter real-time safety & DSP tests, `Split by channel` command undo/redo & pattern-preservation tests.
@@ -357,15 +357,15 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-29` — Groove Pool, Groove Extraction & Non-Destructive Humanization
 - **Area:** MIDI, Timing & Grooves | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Done in code
 - **Confidence:** `Confirmed from repo code/docs` (`docs/COMPETITIVE_AUDIT.md` B3; `src/ChannelRackView.h` only has one-off `Import drum groove...`, no non-destructive groove pool)
-- **What it does:** Adds an Ableton **Groove Pool** (`.agr`/timing+velocity templates assignable non-destructively to any MIDI clip or audio region with global/per-clip **Timing %**, **Velocity %**, and **Randomize %** sliders, plus **Extract Groove** from audio transients or MIDI clips) and a configurable **Humanize** dialog with live preview.
-- **Trigger / Inputs / Expected Output:** User right-clicks a swung breakbeat -> `Extract Groove`, assigns `MPC 62% Swing` to a straight synth bass clip, dials Timing `75%` and Velocity `40%`, and clicks `Commit` only if baking is desired. Expected output: swing/pocket applies non-destructively during playback without mutating the source clip notes until committed.
+- **What it does:** Adds a **Groove Pool** (`.agr`/timing+velocity templates assignable non-destructively to any MIDI clip or audio region with global/per-clip **Timing %**, **Velocity %**, and **Randomize %** sliders, plus **Extract Groove** from audio transients or MIDI clips) and a configurable **Humanize** dialog with live preview.
+- **Trigger / Inputs / Expected Output:** User right-clicks a swung breakbeat -> `Extract Groove`, assigns `62% Swing` to a straight synth bass clip, dials Timing `75%` and Velocity `40%`, and clicks `Commit` only if baking is desired. Expected output: swing/pocket applies non-destructively during playback without mutating the source clip notes until committed.
 - **Current Code Touchpoints:** `src/PianoRollEditor.h`, `src/PianoRollSequence.h`, `src/SessionProject.h`, `src/ToneEngine.h` (groove-adjusted playback scheduling), transient detector helpers.
 - **Suggested Tests & Acceptance:** Groove timing/velocity offset math tests (including wraparound boundaries), Extract Groove transient-to-16th deviation tests, Commit + Undo round-trip tests.
 
-### `PARITY-30` — FL-Style Slide/Porta Notes, Note Colour Groups & Ableton Velocity Deviation
+### `PARITY-30` — Slide/Porta Notes, Note Colour Groups & Velocity Deviation
 - **Area:** MIDI & Piano Roll | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Inferred` (`src/PianoRollSequence.h:47-54` stores `pitch`, `startStep`, `lengthSteps`, `velocity`, `probability`, `NoteExpression`; lacks slide/colour/velocityRange)
-- **What it does:** Adds FL Studio-signature **Slide / Portamento notes** (note-to-note polyphonic/monophonic pitch & volume glide across arbitrary intervals during overlap), **16 MIDI Channel / Colour Groups** inside one Piano Roll clip (driving multi-timbral instruments or independent slide targets), and Ableton-style **Per-Note Velocity Deviation / Random Range** handles.
+- **What it does:** Adds **Slide / Portamento notes** (note-to-note polyphonic/monophonic pitch & volume glide across arbitrary intervals during overlap), **16 MIDI Channel / Colour Groups** inside one Piano Roll clip (driving multi-timbral instruments or independent slide targets), and **Per-Note Velocity Deviation / Random Range** handles.
 - **Trigger / Inputs / Expected Output:** User marks an upper 808 note as `Slide`, assigns harmony notes to `Colour Group 2` (blue), or drags the +/- Velocity Range whisker around a hi-hat hit. Expected output: synth voices glide cleanly to target pitch/level over slide duration, groups route per MIDI channel cleanly, and each playback trigger samples deterministic seeded or random velocity within the range.
 - **Current Code Touchpoints:** `src/PianoRollSequence.h:47-54` (`PianoRollNote`), `src/PianoRollEditor.h`, `src/SynthEngine.h` (slide voice glide), `src/ToneEngine.h` (channel routing).
 - **Suggested Tests & Acceptance:** Slide ramp math across block boundaries and sample rates, per-group note-off isolation tests, velocity range clamping & command/undo serialization tests.
@@ -373,7 +373,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-31` — Advanced Session Clip Launch Modes, Per-Clip Quantize, Legato, Dual Follow Actions & Scene BPM/Meter
 - **Area:** Live Performance & Session View | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Done
 - **Confidence:** `Inferred` (`src/SessionView.h:141-142` offers only global Beat/Bar quantization; `src/SessionProject.h:61-71` lacks trigger/gate/toggle/repeat launch modes, legato flag, or scene tempo/meter)
-- **What it does:** Turns the Session grid into an Ableton-grade live performance instrument with per-clip **Launch Modes** (Trigger, Gate hold-to-play, Toggle, Repeat), per-clip **Launch Quantization** (`None`, `1/16`..`8 Bars`), **Legato** position-preserving clip switches, dual **Probabilistic Follow Actions** (e.g. `75% Next / 25% First`), and **Scene Tempo & Time Signature** launches (e.g. `"Chorus - 128 BPM 4/4"`).
+- **What it does:** Turns the Session grid into a full live performance instrument with per-clip **Launch Modes** (Trigger, Gate hold-to-play, Toggle, Repeat), per-clip **Launch Quantization** (`None`, `1/16`..`8 Bars`), **Legato** position-preserving clip switches, dual **Probabilistic Follow Actions** (e.g. `75% Next / 25% First`), and **Scene Tempo & Time Signature** launches (e.g. `"Chorus - 128 BPM 4/4"`).
 - **Trigger / Inputs / Expected Output:** Live performer holds a `Gate` vocal chop pad, switches between two variations with `Legato` (new clip enters mid-bar seamlessly from current phase), or fires Scene 4 to switch tempo to `140 BPM`. Expected output: seamless sample-accurate clip transitions with zero dropped beats or stuck notes.
 - **Current Code Touchpoints:** `src/SessionProject.h:61-99`, `src/SessionView.h:138-150`, `src/ToneEngine.h` (clip launch scheduler & scene transport overrides), `src/CommandEngine.h`.
 - **Suggested Tests & Acceptance:** State-machine tests for Trigger/Gate/Toggle/Repeat, phase calculation for Legato launches, seeded dual follow-action distribution tests, and Scene BPM/meter transport transitions.
@@ -397,7 +397,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-34` — Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak/Formula Controller)
 - **Area:** Sound Design & Modulation | **Priority:** Medium | **Effort:** Medium | **Format Bump:** Yes | **Status:** Implemented: LFO, envelope follower (the peak controller role), Shaper and formula remapper (project format 155); not heard in the app (owner check)
 - **Confidence:** `Inferred` (`src/StockEffects.h` has audio processors & macros without continuous modulator sources that target arbitrary parameters)
-- **What it does:** Adds Ableton Max-for-Live / FL Peak-Controller-style **Modulator Devices** (`LFO`, `Envelope Follower`, `Audio-to-CV Shaper`, `Formula / Macro Remapper`) whose real-time output drives any track/rack/VST3 parameter inside the project with depth, offset, smoothing, and phase/rate sync.
+- **What it does:** Adds **Modulator Devices** (`LFO`, `Envelope Follower`, `Audio-to-CV Shaper`, `Formula / Macro Remapper`) whose real-time output drives any track/rack/VST3 parameter inside the project with depth, offset, smoothing, and phase/rate sync.
 - **Trigger / Inputs / Expected Output:** Producer inserts `Envelope Follower` on `Kick`, maps it to `Bass Track > EQ Low-Shelf Gain` (inverted `-6 dB`), or maps a beat-synced `LFO` to a synth's filter cutoff. Expected output: audio-rate or block-rate smoothed modulation updates target parameters in real time without generating hundreds of Undo steps.
 - **Current Code Touchpoints:** `src/StockEffects.h`, `src/PluginState.h`, `src/RackEngine.h` / macro target evaluation, `src/ToneEngine.h`, `src/PluginHost.h`.
 - **Suggested Tests & Acceptance:** Real-time-safe modulation routing & cycle-prevention tests, tempo-synced LFO phase continuity across loops/seeks, envelope follower attack/release smoothness tests, and zero audio-thread allocation verification.
@@ -422,7 +422,7 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 ### `PARITY-37` — Parallel Audio Effect Racks & Modular Signal Patching (Effect Rack / Patcher)
 - **Area:** Mixing & Sound Design | **Priority:** Medium | **Effort:** High | **Format Bump:** Yes | **Status:** Done in code
 - **Confidence:** `Inferred` (`src/PluginState.h:180-210` stores a strictly serial `effects` vector; `src/PluginPanel.h`)
-- **What it does:** Adds Ableton **Audio Effect Rack / Multiband Split Chains** and/or an FL **Patcher-style Node Graph** inside any track/bus rack so producers can split signal into parallel dry/wet, Mid/Side, or Low/Mid/High crossover chains with independent levels/pan/FX per chain and 8 rack macros.
+- **What it does:** Adds **Multiband Split Chains** and/or a **Node Graph** inside any track/bus rack so producers can split signal into parallel dry/wet, Mid/Side, or Low/Mid/High crossover chains with independent levels/pan/FX per chain and 8 rack macros.
 - **Trigger / Inputs / Expected Output:** Producer groups two plugins into an `Effect Rack`, clicks `+ Chain` to add a Parallel Distortion chain alongside Clean Dry (or `Frequency Split` at 250 Hz), and maps Macros to both chains. Expected output: audio splits and sums phase-coherently with automatic intra-rack latency alignment across parallel chains.
 - **Current Code Touchpoints:** `src/PluginState.h:180-210`, `src/PluginHost.h`, `src/ToneEngine.h`, `src/PluginPanel.h`, `src/CommandEngine.h`.
 - **Suggested Tests & Acceptance:** Parallel branch PDC alignment tests (impulse test across asymmetrical branch latencies), dry/wet summing tests, cycle-free graph validation, and zero audio-callback allocation verification.
@@ -453,8 +453,8 @@ Lower urgency relative to core music-making, valuable as the ecosystem matures.
 ### `PARITY-40` — Customizable Keymaps, Themes / Skins & Interface Scaling
 - **Area:** Customization & Accessibility | **Priority:** Low | **Effort:** Medium | **Format Bump:** None | **Status:** Done
 - **Confidence:** `Confirmed from repo code/docs` (`docs/COMPETITIVE_AUDIT.md` C6; `src/StudioTheme.h:14-20` defines static palette colors; keybindings are distributed across views)
-- **What it does:** Centralizes keyboard shortcuts into an editable/searchable **Keymap Table** (supporting FL / Ableton / Custom presets + multi-key export/import), adds user-selectable **Themes / High-Contrast Skins** with JSON theme loading, and adds an explicit **UI Scale Factor (`75%..200%`)** control alongside Windows DPI awareness.
-- **Trigger / Inputs / Expected Output:** User opens `Options > Shortcuts & Theme`, rebinds `Split Clip` to `Ctrl+E` (Ableton habit), switches to `High-Contrast` or `125%` zoom. Expected output: shortcuts update immediately across all docked and detached windows with conflict detection, and colors/fonts rescale cleanly.
+- **What it does:** Centralizes keyboard shortcuts into an editable/searchable **Keymap Table** (supporting built-in and custom presets + multi-key export/import), adds user-selectable **Themes / High-Contrast Skins** with JSON theme loading, and adds an explicit **UI Scale Factor (`75%..200%`)** control alongside Windows DPI awareness.
+- **Trigger / Inputs / Expected Output:** User opens `Options > Shortcuts & Theme`, rebinds `Split Clip` to `Ctrl+E`, switches to `High-Contrast` or `125%` zoom. Expected output: shortcuts update immediately across all docked and detached windows with conflict detection, and colors/fonts rescale cleanly.
 - **Current Code Touchpoints:** `src/StudioTheme.h:14-20`, key handlers in `src/MainComponent.h`, `src/TimelineView.h`, `src/PianoRollEditor.h`, `src/ApplicationToolbar.h`.
 - **Suggested Tests & Acceptance:** Keymap conflict-detection & JSON round-trip tests, theme fallback on corrupt user JSON, UI scale layout bounds checks.
 
