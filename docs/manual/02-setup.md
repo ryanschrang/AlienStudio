@@ -6,7 +6,12 @@ This chapter explains how to install Alien Studio, configure your audio device a
 
 Alien Studio is distributed as a per-user Windows installer named `AlienStudio-Setup-<version>.exe`. You do not need administrator rights to install it.
 
-1. Open the Releases page of the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio/releases) and download the newest **AlienStudio-Setup** file.
+There are two kinds of download on the [Releases page](https://github.com/ryanschrang/AlienStudio/releases):
+
+- A **stable version** is a tested release, marked **Latest**. None has been released yet.
+- The **[nightly build](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly)** holds the newest changes and is not a tested release.
+
+1. Open the release you want and, under **Assets**, download the **AlienStudio-Setup** file.
 2. Run the installer. Alien Studio installs to `%LOCALAPPDATA%\Programs\Alien Studio` and adds a Start menu entry. A desktop shortcut is optional.
 3. Start **Alien Studio** from the Start menu.
 

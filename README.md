@@ -10,15 +10,18 @@ Alien Studio is an **independent, original application**, not affiliated with or
 
 ## Download Alien Studio
 
-[GitHub Releases](https://github.com/ryanschrang/AlienStudio/releases) · [Nightly builds for testers](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) · [Installation guide](docs/INSTALLER.md)
+- **Stable version:** none has been released yet. When one is, it will be on [GitHub Releases](https://github.com/ryanschrang/AlienStudio/releases), marked **Latest**.
+- **Nightly build, for testers:** the [newest nightly](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) is whatever was last merged, not a tested release.
 
-Open **Assets** on the release and choose the file for your system. Availability varies by release.
+See the [installation guide](docs/INSTALLER.md) for each system.
+
+Open **Assets** on the release and choose the file for your system. Each file is there twice, with and without the version number in its name; both are the same.
 
 | System | File |
 | --- | --- |
-| Windows 11 x64 | `AlienStudio-Setup-*.exe` (the DJ module is optional) |
-| macOS 12+ on Apple Silicon or Intel, experimental | `*-macos-universal.dmg` |
-| Linux x86-64, experimental | `*.deb`, `*.rpm` or `*.AppImage` |
+| Windows 11 x64 | `AlienStudio-Setup.exe` (the DJ module is optional) |
+| macOS 12+ on Apple Silicon or Intel, experimental | `AlienStudio-macos-universal.dmg` |
+| Linux x86-64, experimental | `AlienStudio-linux-x86_64` as `.deb`, `.rpm` or `.AppImage` |
 
 Back up projects before using a nightly. Windows builds are unsigned and macOS nightlies are ad-hoc signed. Your system may block them.
 
