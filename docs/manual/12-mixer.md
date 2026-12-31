@@ -214,7 +214,7 @@ When a track folder is collapsed in the Song view, the Mixer shows only the fold
 
 ## CPU and latency readouts
 
-When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Click the readout to list the load of each plugin on the track, highest first. Use these readouts to find tracks to freeze (see Section 13.7).
+When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Click the readout to list the load of each plugin on the track, highest first. Use these readouts to find tracks to freeze (see Section 13.8).
 
 ## Mastering
 
