@@ -162,9 +162,9 @@ int main() {
         require(picture(source->read(0.2, cancel), red, green), "seeking back");
         require(!source->read(5.0, cancel) && !source->read(-1.0, cancel), "no frame outside the video");
 
-        const auto small = openFile(video, 160);
-        require(small && small->info().width == 160 && small->info().height == 90, "a preview is scaled down");
-        require(picture(small->read(0.5, cancel), red, green), "and shows the same picture");
+        const auto preview = openFile(video, 160);
+        require(preview && preview->info().width == 160 && preview->info().height == 90, "a preview is scaled down");
+        require(picture(preview->read(0.5, cancel), red, green), "and shows the same picture");
     }
     require(!openFile((folder / L"missing.mp4").wstring()), "a file that is not there does not open");
     std::ofstream(folder / L"text.mp4") << "not a video";
