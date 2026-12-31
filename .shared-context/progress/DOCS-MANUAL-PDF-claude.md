@@ -5,7 +5,7 @@ branch: claude/docs-manual-pdf
 status: in-review
 pr: 
 cloud-agent: 
-files: docs/manual, docs/Alien_Studio_User_Manual.pdf, tools/build_user_docs.py
+files: docs/manual, docs/Alien_Studio_User_Manual.pdf
 format-bump: none
 depends-on: none
 blocked-by: none
