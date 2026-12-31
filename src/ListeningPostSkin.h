@@ -157,7 +157,7 @@ inline juce::Rectangle<float> fallLabelArea(const Settings& s) {
     return {timeToX(phrase::start) + 8.0f, y, 156.0f, 18.0f};
 }
 inline juce::Rectangle<float> glideLabelArea(const Settings& s) {
-    return {timeToX(phrase::slur) + 8.0f, pitchToY(scaleFor(s), phrase::second) + 6.0f, 220.0f, 18.0f};
+    return {timeToX(phrase::slur) + 8.0f, pitchToY(scaleFor(s), phrase::second + s.depth) - 28.0f, 220.0f, 18.0f};   // above the line, vibrato included
 }
 inline std::vector<Words> words(const juce::String& deviceName, const Settings& s, const Tuned& now) {
     using juce::Justification;

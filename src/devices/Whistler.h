@@ -2,6 +2,7 @@
 // I1 Alien Whistler (docs/NEW_DEVICES_PLAN.md): a one-voice gliding lead with a whistle of static that follows the
 // note and a short built-in echo. The instrument base's voices are the held keys; one oscillator plays the newest.
 #include "DeviceSupport.h"
+#include <atomic>
 
 namespace alien::stock {
 
