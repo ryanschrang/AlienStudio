@@ -107,6 +107,10 @@ static void assistantPanelTests() {
     const auto kept = music::savedProgressions(panel.progressionFolder);
     require(kept.size() == 1 && panel.loadRow(kept[0]), "and listed and loaded");
     require(!panel.row(4).empty() && child("Mine chord 1")->isVisible(), "shown as my row");
+    click(button("Mine play"));
+    require(sounding() >= 3 && button("Mine play")->getButtonText() == "Stop", "my row's button stops it while it plays");
+    click(button("Mine play"));
+    require(sounding() == 0 && button("Mine play")->getButtonText() == "Play", "and plays it again afterwards");
     const auto moved = music::loadProgression(kept[0], {true, 2, ScaleType::major});
     require(moved && moved->size() == panel.row(4).size() && (*moved)[0].root == (panel.row(4)[0].root + 2) % 12, "it moves to the project's key");
     require(kept[0].replaceWithText("{\"format\":\"alien-progression\",\"version\":1,\"chords\":[{\"bar\":0}]}")
