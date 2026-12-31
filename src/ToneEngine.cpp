@@ -1144,10 +1144,15 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         else mixedTracks[mixedCount++] = t;
     }
     // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
+    // Delay compensation hands the faders audio from that many samples ago, so their lanes are read there too.
+    // Without this a plugin's latency runs automation early, and a frozen track, with none, plays differently.
+    const double faderLag = plugins->alignedLatency() / sampleRate;
+    const auto tempoMap = songTempo();
     const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
                                 std::array<bool, alien::maxReturns>& automatedSends, bool& muteLane) -> const alien::TrackSettings& {
-        const double automationTick = automationTicks[static_cast<std::size_t>(i)];
-        if (modeNow != 2 || automationTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double engineTick = automationTicks[static_cast<std::size_t>(i)];
+        if (modeNow != 2 || engineTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double automationTick = faderLag > 0.0 ? std::max(0.0, tempoMap.tickAfter(engineTick, -faderLag)) : engineTick;
         automatedSettings = blockSettings[t];
         auto& settings = automatedSettings;
         const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
@@ -2329,7 +2334,7 @@ bool ToneEngine::validRecordingTarget(int track, int scene) const noexcept {
         && scene >= 0 && scene < alien::maxSessionScenes;
 }
 
-void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel, const alien::RecordEvent* expression) noexcept {
+void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel, const alien::RecordEvent* expression, int track) noexcept {
     const int target = recording.targetTrack.load(std::memory_order_relaxed);
     const bool validTarget = target >= 0 && target < static_cast<int>(sessionTracks);
     if (!validTarget && kind != alien::RecordEventKind::end && kind != alien::RecordEventKind::refused) return;
@@ -2344,6 +2349,7 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
     }
     alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
                              recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
+    event.track = static_cast<std::int16_t>(track);
     if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
     recording.events.push(event);
 }
@@ -2375,7 +2381,7 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     const int scene = recording.targetScene.load(std::memory_order_relaxed);
     if (!validRecordingTarget(target, scene)) return;
     if (recording.songMidi.load(std::memory_order_relaxed)) {
-        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
+        captureSongNote(target, note, velocity, channel);
         return;
     }
     const auto& roll = rolls[static_cast<std::size_t>(target)];
@@ -2388,6 +2394,13 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
 }
 
+void ToneEngine::captureSongNote(int track, int note, float velocity, int channel) noexcept {
+    if (note < 0 || note > 127 || recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::recording) return;
+    if (track < 0 || track >= static_cast<int>(recording.songMidiTracks.size())
+        || !recording.songMidiTracks[static_cast<std::size_t>(track)].load(std::memory_order_relaxed)) return;
+    pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel, nullptr, track);
+}
+
 void ToneEngine::endRecording() noexcept {
     if (recording.audioTake.load(std::memory_order_relaxed)
         && songTake->ended.load(std::memory_order_relaxed) == alien::SongTakeCapture::notEnded)
@@ -2398,6 +2411,7 @@ void ToneEngine::endRecording() noexcept {
     recording.targetTrack.store(-1, std::memory_order_relaxed);
     recording.targetScene.store(-1, std::memory_order_relaxed);
     recording.songMidi.store(false, std::memory_order_relaxed);
+    for (auto& track : recording.songMidiTracks) track.store(false, std::memory_order_relaxed);
 }
 
 void ToneEngine::resetRecordingForDeviceChange() noexcept {
@@ -2799,7 +2813,8 @@ void ToneEngine::routeMidiInputNote(int note, float velocity, int channel, std::
             continue;
         }
         const int target = recording.targetTrack.load(std::memory_order_relaxed);
-        if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
+        if (armed && recording.songMidi.load(std::memory_order_relaxed)) captureSongNote(static_cast<int>(track), note, velocity, channel);
+        else if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
         if (monitoring) {
             captureLive(note, velocity, channel);
             if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel);

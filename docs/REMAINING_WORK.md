@@ -2,7 +2,7 @@
 
 This is the one list of unfinished work in Alien Studio. Start here.
 
-Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1269 taken into account, by reading it. Nothing was built, run or listened to for this list.
+Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1283 taken into account, by reading it. Nothing was built, run or listened to for this list.
 
 ## How to keep it right
 
@@ -23,7 +23,6 @@ What the other documents are for:
 
 ## Not built
 
-- **Simple / Pro switch** that hides advanced controls (`REQ-39`).
 - **General AI assistant**: the assistant suggests chords only. Melody and bass lines, synth sound suggestions and arrangement help are not in it (`AI-01`, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)).
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built. The new devices also have no skins of their own.
@@ -38,17 +37,17 @@ What the other documents are for:
 ## Partly built
 
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
-- **Recording notes on the Song timeline** works only on a track with a plug-in instrument, one track at a time. Other armed tracks record audio (`src/ProjectController.cpp`, `startSongTake`).
+- **Recording notes on the Song timeline**: there is no per-track Notes/Audio switch (adding one needs a project format change). An armed track's setup decides (`src/ProjectController.cpp`, `recordsSongNotes`), so an empty synth track with a working audio input records audio. Song takes also hold no controllers or pitch bend, and punch does not limit them.
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.
 - **MIDI 2.0**: no device can be used in a released build. Pull request 1258 (draft, open) adds it. MIDI-CI and per-note controllers are not in it (`MIDI-10`).
 - **More tracks**: the limit is 32. The design for a practical no-limit is in [TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md) and the work has started (`LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
-- **Chords**: the saved Chord MIDI device has no diatonic mode or custom shapes; progressions cannot be saved straight from the chord track; no custom chord banks; the Song timeline takes no MIDI file drops.
+- **Chords**: the saved Chord MIDI device has no diatonic mode or custom shapes; progressions cannot be saved straight from the chord track; no custom chord banks.
 - **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
-- **Video** (`PARITY-43`): built, never run on Windows. Pull request 1253 (draft, open) adds Windows tests.
+- **Video** (`PARITY-43`): built, with automated decode and export tests on Windows (pull request 1253). The preview window, camera and phone files and picture/sound sync have not been tried.
 - **Long recordings**: recorded or tempo-rendered audio over 128 MiB is saved but not loaded into Session. Imported files that size do play.
 - **DJ module**: the main output has no limiter (it clips at full scale); no layouts for DJ controllers.
 - **REX**: compressed `.rx2` and `.rcy` files are refused.
@@ -74,8 +73,3 @@ Most finished work has never been tried by hand.
 
 - AAF and OMF interchange (see [ROADMAP.md](ROADMAP.md), `REQ-30`).
 - VST2 plug-ins.
-
-## Documents still known to be wrong
-
-- **User manual**: chapter 8 describes the Session grid sideways (in the app tracks are rows and scenes are columns); the settings called "Appearance" are named "Theme, shortcuts and scaling" on screen; the live arpeggiator and talkback are not described.
-- **README.md**: old notes give a 128-note limit (it is 4,096), 4 returns (8) and 16 rack channels (64), and call separate-process plug-ins not part of the release.

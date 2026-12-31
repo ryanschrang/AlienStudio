@@ -2,7 +2,7 @@ id: FX-02
 title: First Contact, a Field Station look for the Vocoder
 agent: claude
 branch: claude/fx-first-contact-skin-b73466
-status: review
+status: released
 pr: 1122
 cloud-agent: 
 files: src/FirstContactSkin.h, src/StockEffectEditors.h, tests/StockEffectsTests.cpp, docs/manual/04-interface.md, docs/changes/FX-first-contact-skin.md

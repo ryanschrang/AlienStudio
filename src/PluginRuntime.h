@@ -1121,6 +1121,8 @@ public:
         const int latency = sender.frozen ? 0 : slotLatency(sender.instrument);
         return std::clamp(latency + effectsLatency(rack), 0, maxDelay);
     }
+    // How late every track's audio leaves effectsAndAlign(): where the faders are working. Audio thread.
+    int alignedLatency() const noexcept { return aligned; }
     void effectsAndAlign(int samples) {
         // What each track plays before its own FX: the key any sidechain hears this block.
         samples = std::min(samples, blockSize);
@@ -1143,6 +1145,7 @@ public:
                 track_load::share(loadTicks[t], juce::Time::getHighResolutionTicksPerSecond(), samples, rate)), std::memory_order_relaxed);
             loadTicks[t] = 0;
         }
+        aligned = maximum;
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-trackLatency(t));
         align(delays[maxSessionTracks],live,samples,maximum);
     }
@@ -1673,6 +1676,7 @@ private:
     std::atomic<std::size_t> reserved{maxSessionTracks};   // track slots with a MIDI buffer and alignment lines
     bool midiSized{};                                     // message thread: prepare() has sized the reserved slots
     std::size_t inUse{maxSessionTracks};                 // audio thread: useTracks
+    int aligned{};                                       // audio thread: alignedLatency
     std::array<Delay,maxRackChannels> channelDelays;     // each rack instrument, waiting for the slowest (while loaded)
     int channelStage{};                                  // this block's rackChannelLatency (audio thread)
     std::array<bool,maxReturns> returnLive = [] { std::array<bool,maxReturns> live{}; live.fill(true); return live; }();   // audio thread: setReturnActive

@@ -1146,6 +1146,32 @@ static void parkedPlaylistAudioTests() {
         data.sessionPlaylists[0].column[0].audioPitch = {5, 0};
         require(song.replaceWithText(alien::serializeSessionProject(data)), "write it back");
     }
+    const auto linkedSong = root.getChildFile("Linked.alienstudio");
+    {
+        ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c);
+        c.openProject(song); waitIdle(c);
+        while (c.document().sceneCount() < 9) require(c.addScene(), "make room for the linked cells");
+        require(c.copyCell(0, 0), "copy the grid's decoded source");
+        for (int s = 1; s < 9; ++s)
+            require(commands.execute(cmd::PasteLinkedClip{0, s}).changed, "link the recording into another scene");
+        require(save(c, linkedSong, false), "save nine linked cells and the parked pitch render");
+    }
+    {
+        ToneEngine engine; alien::ProjectController c(engine);
+        const auto before = c.availableAudioBytes();
+        c.openProject(linkedSong); waitIdle(c);
+        require(c.currentFile() == linkedSong && c.missingMedia().empty(), "reopen the linked recording");
+        const auto source = c.document().clip(0, 0).audio;
+        require(source && c.document().linkedCells(0, 0) == 9, "all nine linked cells survive the round trip");
+        for (int s = 1; s < 9; ++s)
+            require(c.document().clip(0, s).audio == source, "linked grid cells reuse the same decoded source");
+        const auto pitched = parked(c, 0);
+        require(parked(c, 1).audio == source && pitched.audio && pitched.audioPitchRender
+            && pitched.playbackAudio()->streamed() && pitched.playbackAudio()->decodedBytes() == 0,
+            "a parked clip shares the grid source and pitch playback uses a disk cache");
+        require(c.availableAudioBytes() == before - source->decodedBytes() - pitched.audio->decodedBytes(),
+            "the budget charges exactly the two distinct decoded files");
+    }
     {
         ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c);
         c.openProject(song); waitIdle(c);

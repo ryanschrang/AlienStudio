@@ -1,5 +1,6 @@
 #pragma once
 #include "PianoRollSequence.h"
+#include "SessionCapacity.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -94,6 +95,7 @@ struct RecordEvent {
     std::uint8_t channel{};        // MIDI channel 1..16 the note or expression came on; 0 = the computer keyboard
     std::int16_t bendCents{};      // expression only: -4800..4800
     std::uint8_t pressure{}, slide{64};
+    std::int16_t track{-1};     // a Song MIDI take: the track the note was recorded on
 };
 
 // Single audio-thread producer, single GUI consumer. Never blocks or allocates
@@ -143,6 +145,9 @@ struct RecordControls {
     std::atomic<bool> audioTake{false};
     // REQ-01: a MIDI take on the Song timeline into `targetTrack` (targetScene is 0 and unused).
     std::atomic<bool> songMidi{false};
+    // With songMidi: every track that records notes. `targetTrack` is the one of them that the computer keyboard
+    // records and plays on. Set by the GUI before it asks to start, cleared by the engine when the take ends.
+    std::array<std::atomic<bool>, static_cast<std::size_t>(maxSessionTracks)> songMidiTracks{};
     // Loop recording (T2-05): set by the GUI before it asks to start. With `passes` above 0 a Session MIDI take ends by
     // itself after that many passes of the clip's loop, counted from the first pass that starts at the loop's start
     // (`firstCycle`, set by the engine; -1 until then); notes after them are not kept.

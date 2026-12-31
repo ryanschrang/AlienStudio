@@ -732,7 +732,7 @@ private:
     alien::RecordPosition recordPositionNow(std::size_t track) const noexcept;
     bool validRecordingTarget(int track, int scene) const noexcept;
     void pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel = 0,
-                         const alien::RecordEvent* expression = nullptr) noexcept;
+                         const alien::RecordEvent* expression = nullptr, int track = -1) noexcept;
     // MIDI-08 part 2: while a MIDI take records with live MPE on, each channel's bend, pressure and slide, sent to the
     // recorder at most once a block for each channel that changed (so a busy controller cannot flood the ring).
     void noteExpressionChange(int channel, int controller, int value) noexcept;
@@ -740,6 +740,8 @@ private:
     // Only notes played while the chosen clip is the one actually looping on its
     // track are captured, so they always line up with that clip.
     void captureNote(int note, float velocity, int channel = 0) noexcept;
+    // A Song MIDI take: a note on one of the tracks that record notes.
+    void captureSongNote(int track, int note, float velocity, int channel) noexcept;
     void endRecording() noexcept;
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;

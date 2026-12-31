@@ -1,9 +1,7 @@
 # LIVE-04: track capacity without a practical limit
 
-Owner decision (2026-12-30): "We should have the same capability regarding how many tracks, as
-FL Studio or Ableton Live." FL Studio's mixer has 500 insert tracks (the figure this repository
-uses); Ableton Live Standard and Suite do not limit audio or MIDI tracks. This note is the design
-that audit item I requires before any limit is raised.
+Owner decision (2026-12-30): Alien Studio should offer as many tracks as leading professional
+DAWs, which means 500 or more. This note is the design that audit item I requires before any limit is raised.
 
 ## Target
 
@@ -47,8 +45,7 @@ is changed to the slots in use.
 ## Returns, buses and the master
 
 Unchanged: eight returns (A-H), eight group buses, one master. They are not part of the track
-count. Ableton Live allows 12 returns and unlimited group tracks, so raising these two is
-separate work; this change does not claim parity for them.
+count. Raising these two is separate work.
 
 ## Project format compatibility
 
