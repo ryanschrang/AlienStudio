@@ -42,7 +42,7 @@ This appendix lists solutions to common problems. Start with the first check in 
 
 If you cannot solve a problem, report it in the [Alien Studio repository](https://github.com/ryanschrang/AlienStudio/issues). Include:
 
-- The version or build of Alien Studio.
+- The version of Alien Studio. Choose **Help › About Alien Studio...** to see it, for example 1.0.3450.
 - Your audio device, driver, sample rate and buffer size.
 - The model of your MIDI controller, if one is involved.
 - The steps that cause the problem.
