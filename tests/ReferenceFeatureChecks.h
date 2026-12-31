@@ -245,17 +245,8 @@ void mixedProject(const juce::File& examples, const juce::File& work) {
         require(audio.clip != nullptr, "the freeze render decodes: " + audio.error);
         run(s, cmd::FreezeTrack{target, file, audio.clip}, "freeze");
         const auto frozen = renderSong(s);
-        // Known defect (reported with QA-04): with Alien Saturator on the track, the frozen track differs from the
-        // unfrozen one by up to about 0.002 in the first two seconds; without the saturator the two are identical.
-        // The bound keeps it from growing. Make the first check as strict as the second when it is fixed.
-        constexpr std::size_t settled = 120000;   // 2.5 s
-        const auto frames = std::min(frozen.frames(), before.frames());
-        require(frames > settled, "the render is long enough to check after the start");
-        const auto early = difference(frozen, before);
-        const auto late = std::max(worstDifference(frozen.left, settled, before.left, settled, frames - settled),
-                                   worstDifference(frozen.right, settled, before.right, settled, frames - settled));
-        require(early < 3.0e-3, "a frozen track starts as it did, but for the known saturator difference: " + juce::String(early, 9));
-        require(late < 1.0e-5, "a frozen track sounds as it did; largest difference " + juce::String(late, 9));
+        const auto worst = difference(frozen, before);
+        require(worst < 1.0e-5, "a frozen track sounds as it did, from the first sample; largest difference " + juce::String(worst, 9));
         auto again = reopenSaved(s, work, "frozen");
         require(worstDifference(renderSong(*again), frozen) == 0.0, "the frozen project sounds the same saved and reopened");
         run(*again, cmd::UnfreezeTrack{0}, "unfreeze");
