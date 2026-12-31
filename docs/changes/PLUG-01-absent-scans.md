@@ -1,0 +1,2 @@
+checklist-id: PLUG-01
+checklist: A plug-in file that failed to scan under an older scanner (before CLAP instrument support, or another JUCE build) is now scanned once more, and Open editor on an empty or unloaded slot says why nothing opens (PluginScanTests, PluginFaultTests). Vital, Surge XT, Padshop and Retrologue scanned as instruments with the previous build on this PC; the new rescan has not been run in the app.
