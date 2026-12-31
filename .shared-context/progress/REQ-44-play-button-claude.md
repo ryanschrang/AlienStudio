@@ -2,8 +2,8 @@ id: REQ-44
 title: Saved progression row shows Stop while it plays
 agent: claude
 branch: claude/mine-row-play-button
-status: in-review
-pr: 
+status: released
+pr: #1271
 cloud-agent: 
 files: src/AssistantPanel.h, tests/AssistantPanelTests.h
 format-bump: none
