@@ -223,7 +223,7 @@ public:
             body.removeFromTop(14);
             g.setColour(colours::textDim);
             g.setFont(font(14.0f));
-            g.drawText("Free and open-source digital audio workstation", body.removeFromTop(22),
+            g.drawText("Open-source digital audio workstation", body.removeFromTop(22),
                        juce::Justification::centredLeft, true);
             g.setColour(colours::textFaint);
             g.setFont(monoFont(12.5f));

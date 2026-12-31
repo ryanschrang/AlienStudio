@@ -43,6 +43,10 @@ If your audio interface has a second pair of outputs switched on in the Audio se
 
 > **Caution:** Always clear all solo and mute buttons and listen to the full mix before you export.
 
+### Talkback
+
+Hold **TB** on the Master strip to speak to a performer: your audio input goes to the cue output (or the main output) and the mix is turned down while you hold it. Choose how far it is turned down beside the button. Right-click **TB** to assign it to a controller with MIDI Learn. Talkback needs an audio input device.
+
 ## Routing, buses and sends
 
 - **Output:** Each track sends its audio to the **Master**, to a bus or to an enabled hardware output pair.

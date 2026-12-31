@@ -26,6 +26,20 @@ The default note layout for pads 1–16 matches the standard General MIDI drum r
 
 To remove a sound, select the pad and click **Clear pad**.
 
+### Loading a whole kit
+
+Click **Load kit...** and choose a kit to fill pads 1 to 16 with sounds from the Starter Pack:
+
+| Kit | Sounds |
+| --- | --- |
+| **Acoustic** | Kick, snare, hi-hats, toms and cymbals |
+| **EDM** | Big kick, snare, hi-hats, clap, shaker and crash |
+| **Trap** | Kick, snare, hi-hat, 808 and snap |
+| **Pop and house** | Two kicks, snare, hi-hats and clap |
+| **Percussion** | Congas, bongos, agogos and shakers |
+
+The kit replaces what is on those pads and clears the pads that it does not use. One Undo brings the old sounds back. If the track is frozen, unfreeze it first.
+
 > **Tip:** When you test a new controller, load a known Starter Pack kick or snare first. If the Starter Pack sound plays, the controller and routing work.
 
 ## Playback modes: Gate and One-shot

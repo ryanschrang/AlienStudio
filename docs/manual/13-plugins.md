@@ -106,7 +106,7 @@ Click **Presets...** beside the slot selector in the **Plugins** workspace to se
 ## Managing plugin instances
 
 - **Rename...** gives a plugin instance your own label, for example *Lead Vocal EQ*. The label is saved with the project and shown in the rack and in error messages.
-- **Open plugin editors in one tabbed window** (in **Appearance**) shows plugin editors as tabs. The editor in front sets the window size. Plugins that run in the sandbox keep their own windows.
+- **Open plugin editors in one tabbed window** (in **Options > Theme, shortcuts and scaling**) shows plugin editors as tabs. The editor in front sets the window size. Plugins that run in the sandbox keep their own windows.
 - **Use as MIDI effect** (in the **Devices** panel) places one third-party MIDI effect plugin before a track's instrument, for example an arpeggiator.
 - **Save instrument rack as preset...** and **Save FX and macros as preset...** store a complete rack for reuse in other projects.
 

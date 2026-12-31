@@ -1,5 +1,5 @@
 id: PARITY-30
-title: FL-style slide notes, colour groups, and velocity deviation
+title: Slide notes, colour groups, and velocity deviation
 agent: codex
 branch: antigravity/parity-30-slide-colour-velocity
 status: in-progress

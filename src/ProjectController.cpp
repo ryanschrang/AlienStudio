@@ -760,7 +760,7 @@ void ProjectController::pushDocumentToEngine() {
     engine.recording.apply(doc.recording);
 
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
-        for (int pad = 0; pad < drumPadCount; ++pad)
+        for (int pad = 0; pad < drumPadCount && (t < doc.tracks.size() || engine.drumKits.reserved(t)); ++pad)   // a slot never used has no kit
         {
             const SessionAudioClip* sample = t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr;
             auto sound = t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad);

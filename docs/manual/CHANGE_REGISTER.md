@@ -1,10 +1,152 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 9947a6f7 (December 25, 2026).
-All 904 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to d045401b (December 31, 2026).
+All 1046 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-31 | [#1277](https://github.com/ryanschrang/AlienStudio/pull/1277) / d045401b | Docs: say open-source in the PDFs and Starter Pack • claude/docs-open-source-only |
+| 2026-12-31 | [#1276](https://github.com/ryanschrang/AlienStudio/pull/1276) / ac17c83e | REL-02: download links that survive the next nightly; stable and nightly docs • claude/rel-02-download-links |
+| 2026-12-31 | [#1275](https://github.com/ryanschrang/AlienStudio/pull/1275) / 7e0c540a | About: say open-source, matching the README • claude/about-open-source-wording |
+| 2026-12-31 | [#1253](https://github.com/ryanschrang/AlienStudio/pull/1253) / 69581af7 | PARITY-43: show only the picture, not the decoder's padding rows • claude/parity-43-windows-video |
+| 2026-12-31 | [#1274](https://github.com/ryanschrang/AlienStudio/pull/1274) / 5d34f974 | Docs: keep paid options open and state the licence accurately • claude/docs-keep-options-open |
+| 2026-12-31 | [#1272](https://github.com/ryanschrang/AlienStudio/pull/1272) / 7731a8eb | REQ-39: keep the strip's Simple state in the strip • claude/req-39-simple-mode |
+| 2026-12-31 | [#1271](https://github.com/ryanschrang/AlienStudio/pull/1271) / 5465babb | claude/mine-row-play-button |
+| 2026-12-31 | [#1270](https://github.com/ryanschrang/AlienStudio/pull/1270) / 60d86fb6 | Docs: bring the remaining-work list up to PR 1269 • claude/docs-remaining-work |
+| 2026-12-30 | [#1269](https://github.com/ryanschrang/AlienStudio/pull/1269) / 1495b048 | DOCS-MANUAL: record the pull request number • claude/suspicious-shirley-5494b9 |
+| 2026-12-30 | [#1267](https://github.com/ryanschrang/AlienStudio/pull/1267) / dae5a484 | REL-01: accept a backslash source path; claim note • claude/rel-01-build-version |
+| 2026-12-30 | [#1266](https://github.com/ryanschrang/AlienStudio/pull/1266) / 87849a22 | T1-12: record the pull request number • claude/t1-12-wasapi-open |
+| 2026-12-30 | [#1254](https://github.com/ryanschrang/AlienStudio/pull/1254) / a39b9a2f | PLUG-01: rescan old scanner failures once; say why an editor cannot open • claude/plug-01-absent-scans |
+| 2026-12-30 | [#1265](https://github.com/ryanschrang/AlienStudio/pull/1265) / 4944b896 | claude/release-req-36-43-notes |
+| 2026-12-30 | [#1259](https://github.com/ryanschrang/AlienStudio/pull/1259) / 05ecde51 | Merge remote-tracking branch 'origin/main' into claude/live-04-track-capacity • claude/live-04-track-capacity |
+| 2026-12-30 | [#1255](https://github.com/ryanschrang/AlienStudio/pull/1255) / 88b9a4d9 | REQ-38: menu count test expects eight views • claude/req-38-steps-in-clip-editor |
+| 2026-12-30 | [#1251](https://github.com/ryanschrang/AlienStudio/pull/1251) / a0a9e82b | Merge main into WARP-04: the Complex warp mode takes format 166 • claude/warp-04-live-modes |
+| 2026-12-30 | [#1252](https://github.com/ryanschrang/AlienStudio/pull/1252) / 5fa5ade3 | REQ-30: keep alias clips and nested audio trim; check export shape against the schema • claude/req-30-schema-fixtures |
+| 2026-12-30 | [#1262](https://github.com/ryanschrang/AlienStudio/pull/1262) / 5f6cde46 | Pass the Mach-O path before lipo architecture arguments and smoke-test DMG creation • codex/core-01-installers |
+| 2026-12-30 | [#1264](https://github.com/ryanschrang/AlienStudio/pull/1264) / 0c2010b0 | Publish 19 manual chapters on main changes and preserve curated wiki pages • codex/wiki-sync |
+| 2026-12-30 | [#1263](https://github.com/ryanschrang/AlienStudio/pull/1263) / 8eb9a3ff | Display Midnight Producer on the repository homepage and restore branding notes • codex/midnight-banner |
+| 2026-12-30 | [#1261](https://github.com/ryanschrang/AlienStudio/pull/1261) / 9b916f0b | Merge branch 'claude/req-41-follow-chords' into claude/req-36-loop-to-parts • claude/req-36-loop-to-parts |
+| 2026-12-30 | [#1257](https://github.com/ryanschrang/AlienStudio/pull/1257) / 651a7a23 | Merge claude/req-43-rich-chords; REQ-41: the follow setting reaches the project, and its note memory is budgeted • claude/req-41-follow-chords |
+| 2026-12-30 | [#1250](https://github.com/ryanschrang/AlienStudio/pull/1250) / 26b7934f | REQ-43: a chord read no longer fails on the caller's leftover error text • claude/req-43-rich-chords |
+| 2026-12-30 | [#1256](https://github.com/ryanschrang/AlienStudio/pull/1256) / 4791b6c1 | WARP-04: bring the checklist row up to date • claude/warp-04-row |
+| 2026-12-30 | [#1260](https://github.com/ryanschrang/AlienStudio/pull/1260) / 1b1e584b | claude/reprepare-state |
+| 2026-12-30 | [#1242](https://github.com/ryanschrang/AlienStudio/pull/1242) / 0592bf21 | T1-04 D42: show Steinberg's ASIO Compatible logo • claude/t1-04-f-asio |
+| 2026-12-30 | [#1247](https://github.com/ryanschrang/AlienStudio/pull/1247) / 4d02fed0 | Merge remote-tracking branch 'origin/main' into claude/qa-04-regression-coverage • claude/qa-04-regression-coverage |
+| 2026-12-30 | [#1245](https://github.com/ryanschrang/AlienStudio/pull/1245) / 4a18598c | claude/stoic-einstein-2snqw8 |
+| 2026-12-30 | [#1248](https://github.com/ryanschrang/AlienStudio/pull/1248) / f642fb7b | PARITY-16: keep the loop start and jump target of streamed warped clips loaded • claude/serene-snyder-733c85 |
+| 2026-12-30 | [#1249](https://github.com/ryanschrang/AlienStudio/pull/1249) / 1413d4b3 | claude/docs-outdated-claims |
+| 2026-12-30 | [#1246](https://github.com/ryanschrang/AlienStudio/pull/1246) / ac554f5d | PLAYER-01: bass and keys no longer land on a drum kit track's pads • claude/session-part-on-kit |
+| 2026-12-30 | [#1241](https://github.com/ryanschrang/AlienStudio/pull/1241) / c9146680 | T1-04 D41: before and after timings • claude/t1-04-e-fast-modulation |
+| 2026-12-30 | [#1244](https://github.com/ryanschrang/AlienStudio/pull/1244) / 9853ff52 | claude/session-drums-kit |
+| 2026-12-30 | [#1240](https://github.com/ryanschrang/AlienStudio/pull/1240) / 05a39e33 | T1-04 D40: performance baseline numbers and what item E should fix • claude/determined-curie-30eab7 |
+| 2026-12-30 | [#1243](https://github.com/ryanschrang/AlienStudio/pull/1243) / 679e2c00 | P0-04: allow the Windows Debug test step 75 minutes • claude/admiring-cannon-5fxf1f |
+| 2026-12-29 | [#1239](https://github.com/ryanschrang/AlienStudio/pull/1239) / 55d19b0d | P0-04: update drum sampler tests for band-limited conversion • claude/admiring-cannon-5fxf1f |
+| 2026-12-29 | [#1235](https://github.com/ryanschrang/AlienStudio/pull/1235) / a6641300 | INST-08: mark the drum kits ready for CI • claude/inst-08-drum-kits |
+| 2026-12-29 | [#1232](https://github.com/ryanschrang/AlienStudio/pull/1232) / 5922b407 | PLUG-01: one sandbox deadline per audio callback; bypass a late plugin • claude/youthful-lamarr-8872f6 |
+| 2026-12-29 | [#1225](https://github.com/ryanschrang/AlienStudio/pull/1225) / 1e92fe71 | REQ-37: release the claim • claude/req-37-genre-templates |
+| 2026-12-29 | [#1237](https://github.com/ryanschrang/AlienStudio/pull/1237) / ff6fddbf | QA-01: shorten the Debug run of the reference regressions • claude/stoic-einstein-2snqw8 |
+| 2026-12-29 | [#1238](https://github.com/ryanschrang/AlienStudio/pull/1238) / 9e67eee2 | claude/admiring-cannon-5fxf1f |
+| 2026-12-29 | [#1226](https://github.com/ryanschrang/AlienStudio/pull/1226) / 897ecbd9 | INST-08: stop the preset wording count before the synth and MIDI effect names • claude/inst-08-translate-names |
+| 2026-12-29 | [#1236](https://github.com/ryanschrang/AlienStudio/pull/1236) / cb1cf2b7 | P0-04: render stems at the chosen export sample rate • claude/admiring-cannon-5fxf1f |
+| 2026-12-29 | [#1231](https://github.com/ryanschrang/AlienStudio/pull/1231) / ad752655 | Merge main into claude/inst-12-whistler • claude/inst-12-whistler |
+| 2026-12-29 | [#1230](https://github.com/ryanschrang/AlienStudio/pull/1230) / c3a9b32b | Merge remote-tracking branch 'origin/main' into claude/fx-02-premonition-intervals • claude/fx-02-premonition-intervals |
+| 2026-12-29 | [#1233](https://github.com/ryanschrang/AlienStudio/pull/1233) / 295fbefe | MIDI-02: pop the drum audition queues with their own event type • claude/midi-timing |
+| 2026-12-29 | [#1234](https://github.com/ryanschrang/AlienStudio/pull/1234) / 0eddbb16 | Docs: regenerate the roadmap status page • claude/nice-curran-d7256d |
+| 2026-12-29 | [#1217](https://github.com/ryanschrang/AlienStudio/pull/1217) / 40c9983f | claude/req-45-harmonize |
+| 2026-12-29 | [#1212](https://github.com/ryanschrang/AlienStudio/pull/1212) / 57a45424 | Merge branch 'claude/req-33-chord-mode' into claude/req-42-backing-track • claude/req-42-backing-track |
+| 2026-12-29 | [#1210](https://github.com/ryanschrang/AlienStudio/pull/1210) / 987513e2 | Merge remote-tracking branch 'origin/main' into claude/req-33-chord-mode • claude/req-33-chord-mode |
+| 2026-12-29 | [#1207](https://github.com/ryanschrang/AlienStudio/pull/1207) / 7dbbc068 | PARITY-32: deleting a track checks its own playlists, not every track's • claude/parity-32-audio-playlists |
+| 2026-12-29 | [#1206](https://github.com/ryanschrang/AlienStudio/pull/1206) / 3a5d9710 | Merge main into claude/inst-12-instrument-groundwork • claude/inst-12-instrument-groundwork |
+| 2026-12-29 | [#1216](https://github.com/ryanschrang/AlienStudio/pull/1216) / 73725a29 | Merge remote-tracking branch 'origin/main' into claude/fx-02-afterglow • claude/fx-02-afterglow |
+| 2026-12-29 | [#1224](https://github.com/ryanschrang/AlienStudio/pull/1224) / 6c1b74fc | INST-08: factory presets, colour and space (item D) • claude/inst-08-presets-colour |
+| 2026-12-29 | [#1223](https://github.com/ryanschrang/AlienStudio/pull/1223) / 10a4fcf9 | INST-08: factory presets, modulation and pitch (item C) • claude/inst-08-presets-modulation |
+| 2026-12-29 | [#1222](https://github.com/ryanschrang/AlienStudio/pull/1222) / a1b5f65f | INST-08: factory presets, dynamics (item B) • claude/inst-08-presets-dynamics |
+| 2026-12-29 | [#1215](https://github.com/ryanschrang/AlienStudio/pull/1215) / e16ceba0 | FX-02: Doppelganger test: avoid the Windows 'near' macro name • claude/fx-02-doppelganger |
+| 2026-12-29 | [#1214](https://github.com/ryanschrang/AlienStudio/pull/1214) / 9a81d2f8 | Merge branch 'claude/fx-02-vortex' into claude/fx-02-premonition • claude/fx-02-premonition |
+| 2026-12-29 | [#1213](https://github.com/ryanschrang/AlienStudio/pull/1213) / 97c509d3 | FX-02: Vortex: don't reuse a namespace name for the echo buffers • claude/fx-02-vortex |
+| 2026-12-29 | [#1209](https://github.com/ryanschrang/AlienStudio/pull/1209) / f5747ac0 | FX-02: add Alien Ley Lines • claude/fx-02-leylines |
+| 2026-12-29 | [#1221](https://github.com/ryanschrang/AlienStudio/pull/1221) / c464379f | Docs: mark REQ-24 to 27, 30 and 31 as implemented in code • claude/gallant-pasteur-24lh7g |
+| 2026-12-29 | [#1211](https://github.com/ryanschrang/AlienStudio/pull/1211) / 2d81b709 | Docs: fold change notes into the roadmap and feature checklist • claude/gallant-pasteur-24lh7g |
+| 2026-12-29 | [#1208](https://github.com/ryanschrang/AlienStudio/pull/1208) / f21243dc | REQ-38: move Steps into the clip editor; relax the 16-step rule • docs/req-38-steps-in-clip-editor |
+| 2026-12-29 | [#1189](https://github.com/ryanschrang/AlienStudio/pull/1189) / 11ade9d8 | INST-08: mark the drum kits approved in the factory presets plan • claude/factory-presets-plan |
+| 2026-12-29 | [#1194](https://github.com/ryanschrang/AlienStudio/pull/1194) / 5e24e352 | claude/fx-02-device-groundwork |
+| 2026-12-29 | [#1203](https://github.com/ryanschrang/AlienStudio/pull/1203) / 5f723c79 | claude/req-37-beginner-goals |
+| 2026-12-29 | [#1205](https://github.com/ryanschrang/AlienStudio/pull/1205) / 75c62a8b | PARITY-16: Live Re-Pitch, tempo and chords for streamed audio • claude/parity-16-streamed-tools |
+| 2026-12-29 | [#1204](https://github.com/ryanschrang/AlienStudio/pull/1204) / 3777efcd | REQ-21: renaming a saved device leaves no copy when one variable holds both files • claude/req-21-manage-devices |
+| 2026-12-29 | [#1193](https://github.com/ryanschrang/AlienStudio/pull/1193) / e6a1a156 | FX-02 INST-12: record the owner's approval of the ten devices • claude/intelligent-cray-f64e77 |
+| 2026-12-29 | [#1196](https://github.com/ryanschrang/AlienStudio/pull/1196) / ffda8e81 | REQ-40 to REQ-46: chord assistant gaps and build order • docs/chord-assistant-goals |
+| 2026-12-29 | [#1202](https://github.com/ryanschrang/AlienStudio/pull/1202) / 90f32b4e | PARITY-29: build the comparison clip's waveform in the test • claude/parity-29-streamed-groove |
+| 2026-12-29 | [#1199](https://github.com/ryanschrang/AlienStudio/pull/1199) / 2a159526 | REQ-21: measure the audition from the same place in the song each time • claude/req-21-plug-studio-audition |
+| 2026-12-29 | [#1201](https://github.com/ryanschrang/AlienStudio/pull/1201) / 0f450238 | PLUGMAN-01: use the format names from alien • claude/plugman-01-clap-report |
+| 2026-12-29 | [#1198](https://github.com/ryanschrang/AlienStudio/pull/1198) / 04b15795 | INST-08: rename, tag and delete saved synth patches • claude/inst-08-manage-saved-patches |
+| 2026-12-29 | [#1197](https://github.com/ryanschrang/AlienStudio/pull/1197) / 5223adb9 | WARP-04: reversed and looped Song clips that stream from disk • claude/warp-04-streamed-loop-reverse |
+| 2026-12-29 | [#1195](https://github.com/ryanschrang/AlienStudio/pull/1195) / d0060606 | PARITY-32: playlists menu on Session tracks • claude/parity-32-session-playlist-menu |
+| 2026-12-29 | [#1200](https://github.com/ryanschrang/AlienStudio/pull/1200) / 897cc6f3 | MIDI-10: correct the MIDI 2.0 claim and outdated status notes • claude/status-notes-match-code |
+| 2026-12-29 | [#1190](https://github.com/ryanschrang/AlienStudio/pull/1190) / 2c3ae458 | T1-09: a plugin's own reports no longer leave a saved project unsaved • claude/t1-09-plugin-self-report-dirty |
+| 2026-12-28 | [#1191](https://github.com/ryanschrang/AlienStudio/pull/1191) / 42c6b671 | INST-08: preset list uses the theme's text sizes • claude/ecstatic-margulis-452c02 |
+| 2026-12-28 | [#1192](https://github.com/ryanschrang/AlienStudio/pull/1192) / c5349c55 | TOOLS: build setup skips a shared dependency folder not at the pinned version • claude/tools-build-deps-version |
+| 2026-12-28 | [#1154](https://github.com/ryanschrang/AlienStudio/pull/1154) / 8e5c8cf4 | JUCE-9: keep a recovered window's frame on screen across display scales • claude/juce-9-upgrade |
+| 2026-12-28 | [#1188](https://github.com/ryanschrang/AlienStudio/pull/1188) / 681c52bc | FX-02: Saucer Skin for drum sounds • claude/fx-02-saucerdrum-skin |
+| 2026-12-28 | [#1187](https://github.com/ryanschrang/AlienStudio/pull/1187) / 99293875 | FX-02: Crop Line for string sounds • claude/fx-02-cropline-skin |
+| 2026-12-28 | [#1186](https://github.com/ryanschrang/AlienStudio/pull/1186) / 104c254e | FX-02: Monolith Array for additive sounds • claude/fx-02-monolith-skin |
+| 2026-12-28 | [#1185](https://github.com/ryanschrang/AlienStudio/pull/1185) / 50cd267f | FX-02: Binary Pulsar for two-operator FM sounds • claude/fx-02-binarypulsar-skin |
+| 2026-12-28 | [#1184](https://github.com/ryanschrang/AlienStudio/pull/1184) / 07184f73 | FX-02: Formation for unison sounds • claude/fx-02-formation-skin |
+| 2026-12-28 | [#1183](https://github.com/ryanschrang/AlienStudio/pull/1183) / 2b940be0 | FX-02: Beacon for PWM pulse sounds • claude/fx-02-beacon-skin |
+| 2026-12-28 | [#1182](https://github.com/ryanschrang/AlienStudio/pull/1182) / 46e0719b | FX-02: Remote Craft, the External Instrument skin • claude/fx-02-remotecraft-skin |
+| 2026-12-28 | [#1179](https://github.com/ryanschrang/AlienStudio/pull/1179) / 16e8d178 | Merge branch 'claude/fx-02-doppler-skin' into claude/fx-02-reactorcore-skin • claude/fx-02-reactorcore-skin |
+| 2026-12-28 | [#1178](https://github.com/ryanschrang/AlienStudio/pull/1178) / ae9fda48 | Merge branch 'claude/fx-02-impact-skin' into claude/fx-02-doppler-skin • claude/fx-02-doppler-skin |
+| 2026-12-28 | [#1175](https://github.com/ryanschrang/AlienStudio/pull/1175) / 3d1ac779 | Merge branch 'claude/fx-02-treeline-skin' into claude/fx-02-threemoons-skin • claude/fx-02-threemoons-skin |
+| 2026-12-28 | [#1167](https://github.com/ryanschrang/AlienStudio/pull/1167) / e8ba06d5 | Merge branch 'claude/fx-02-mothershippa-skin' into claude/fx-02-meteorshower-skin • claude/fx-02-meteorshower-skin |
+| 2026-12-28 | [#1166](https://github.com/ryanschrang/AlienStudio/pull/1166) / dc3b3bce | Merge branch 'claude/fx-02-landinglock-skin' into claude/fx-02-mothershippa-skin • claude/fx-02-mothershippa-skin |
+| 2026-12-28 | [#1165](https://github.com/ryanschrang/AlienStudio/pull/1165) / b82329aa | Merge branch 'claude/fx-02-chamber-skin' into claude/fx-02-landinglock-skin • claude/fx-02-landinglock-skin |
+| 2026-12-28 | [#1164](https://github.com/ryanschrang/AlienStudio/pull/1164) / 52199d6d | Merge remote-tracking branch 'origin/claude/fx-02-delay-skin' into claude/fx-02-chamber-skin • claude/fx-02-chamber-skin |
+| 2026-12-28 | [#1163](https://github.com/ryanschrang/AlienStudio/pull/1163) / 753e2ad5 | Merge commit 'cd8856713ccfcd33a7a0a97bfa0090674244ece4' into claude/fx-02-delay-skin • claude/fx-02-delay-skin |
+| 2026-12-28 | [#1162](https://github.com/ryanschrang/AlienStudio/pull/1162) / cd885671 | FX-02: Cryptid Cam, the Beat Repeat skin • claude/fx-02-beatrepeat-skin |
+| 2026-12-28 | [#1161](https://github.com/ryanschrang/AlienStudio/pull/1161) / 70a20bce | FX-02: Timberline, the Saturator skin • claude/fx-02-saturator-skin |
+| 2026-12-28 | [#1160](https://github.com/ryanschrang/AlienStudio/pull/1160) / 46234203 | Merge remote-tracking branch 'origin/main' into claude/fx-02-ringmod-skin • claude/fx-02-ringmod-skin |
+| 2026-12-28 | [#1159](https://github.com/ryanschrang/AlienStudio/pull/1159) / 6551f6d3 | FX-02: claim the Gate skin (Night Watch) • claude/fx-02-gate-skin |
+| 2026-12-28 | [#1156](https://github.com/ryanschrang/AlienStudio/pull/1156) / 4c7d11ad | WARP-04: a reversed stretch clip no longer expects the warp cache • claude/warp-04-live-reverse |
+| 2026-12-28 | [#1158](https://github.com/ryanschrang/AlienStudio/pull/1158) / afa2ead5 | Merge remote-tracking branch 'origin/main' into claude/fx-02-utility-skin • claude/fx-02-utility-skin |
+| 2026-12-28 | [#1157](https://github.com/ryanschrang/AlienStudio/pull/1157) / 81f6d357 | T1-11: the panel test looks for the real ellipsis • claude/t1-11-plugin-panel-spanish |
+| 2026-12-28 | [#1153](https://github.com/ryanschrang/AlienStudio/pull/1153) / 2b0dd799 | Merge main into claude/fx-02-manual-craft-wording • claude/fx-02-manual-craft-wording |
+| 2026-12-28 | [#1155](https://github.com/ryanschrang/AlienStudio/pull/1155) / 43b8dcfb | Merge remote-tracking branch 'origin/main' into claude/fx-02-limiter-skin • claude/fx-02-limiter-skin |
+| 2026-12-28 | [#1147](https://github.com/ryanschrang/AlienStudio/pull/1147) / 7a4db84a | claude/export-flp |
+| 2026-12-27 | [#1152](https://github.com/ryanschrang/AlienStudio/pull/1152) / cb825cfc | WARP-04: Live Stretch applies a clip's transpose and detune • claude/warp-04-live-transpose |
+| 2026-12-27 | [#1150](https://github.com/ryanschrang/AlienStudio/pull/1150) / fb6461e7 | claude/t1-11-mixer-spanish |
+| 2026-12-27 | [#1151](https://github.com/ryanschrang/AlienStudio/pull/1151) / 42166bce | claude/fx-chorus-skin-check-10da4b |
+| 2026-12-27 | [#1146](https://github.com/ryanschrang/AlienStudio/pull/1146) / 0d6cd4f3 | UISCALE-14: shortcut scopes; a chord moves inside a scope and is shared across scopes • claude/uiscale-14-key-scopes-6b205e |
+| 2026-12-27 | [#1143](https://github.com/ryanschrang/AlienStudio/pull/1143) / c3f7c1df | FX-02: fix the two checks that failed on Windows • claude/charming-bohr-liy680 |
+| 2026-12-27 | [#1145](https://github.com/ryanschrang/AlienStudio/pull/1145) / 108588dd | claude/uiscale-13-timeline-key-rebind-74e7b5 |
+| 2026-12-27 | [#1144](https://github.com/ryanschrang/AlienStudio/pull/1144) / 41daf3c3 | UISCALE-12: give the marker menu's Lock to timecode its own number • claude/uiscale-12-marker-menu-ids-b738ad |
+| 2026-12-27 | [#1141](https://github.com/ryanschrang/AlienStudio/pull/1141) / 14d2130e | claude/export-als |
+| 2026-12-27 | [#1140](https://github.com/ryanschrang/AlienStudio/pull/1140) / 7e5317e2 | Merge remote-tracking branch 'origin/main' into claude/fx-saucer-bay-filter-skin-1f0417 • claude/fx-saucer-bay-filter-skin-1f0417 |
+| 2026-12-27 | [#1142](https://github.com/ryanschrang/AlienStudio/pull/1142) / 0e80b2b8 | claude/uiscale-09-mixer-real-window |
+| 2026-12-27 | [#1137](https://github.com/ryanschrang/AlienStudio/pull/1137) / 69f7127a | UISCALE-11: one title font for the Piano Roll title and its width • claude/uiscale-11-piano-roll-spanish-0ec51b |
+| 2026-12-27 | [#1138](https://github.com/ryanschrang/AlienStudio/pull/1138) / 9e37f40e | UISCALE-09: usable mixer, plug-in and song layouts at the minimum window • claude/uiscale-09-min-window-layout-2f21e7 |
+| 2026-12-27 | [#1139](https://github.com/ryanschrang/AlienStudio/pull/1139) / 4d4c153a | UISCALE-10: build the timeline's clip, track and lane menus from registered commands • claude/uiscale-10-timeline-commands-304f0d |
+| 2026-12-26 | [#1135](https://github.com/ryanschrang/AlienStudio/pull/1135) / 12ac1a76 | claude/tools-queue-idle-compiler-782592 |
+| 2026-12-26 | [#1136](https://github.com/ryanschrang/AlienStudio/pull/1136) / df95479b | PLUG-01: test that a closed CLAP editor is forgotten by its plug-in • claude/clap-editor-reopen |
+| 2026-12-26 | [#1129](https://github.com/ryanschrang/AlienStudio/pull/1129) / a41465b7 | Merge remote-tracking branch 'origin/main' into claude/fx-crop-circle-skin-6eae7a • claude/fx-crop-circle-skin-6eae7a |
+| 2026-12-26 | [#1131](https://github.com/ryanschrang/AlienStudio/pull/1131) / ae6e187e | Merge remote-tracking branch 'origin/main' into claude/parity-38-ara-tail-followups • claude/parity-38-ara-tail-followups |
+| 2026-12-26 | [#1130](https://github.com/ryanschrang/AlienStudio/pull/1130) / 9cbeb040 | Merge remote-tracking branch 'origin/main' into claude/fx-debris-field-skin-a12bf9 • claude/fx-debris-field-skin-a12bf9 |
+| 2026-12-26 | [#1126](https://github.com/ryanschrang/AlienStudio/pull/1126) / 8ef5b78b | Merge remote-tracking branch 'origin/main' into claude/fx-tractor-beam-skin-58cc22 • claude/fx-tractor-beam-skin-58cc22 |
+| 2026-12-26 | [#1133](https://github.com/ryanschrang/AlienStudio/pull/1133) / ad382104 | UISCALE-04: keep a chosen drop-down item chosen across a language change • claude/uiscale-04-one-locale-55d295 |
+| 2026-12-26 | [#1134](https://github.com/ryanschrang/AlienStudio/pull/1134) / 953c4c11 | claude/uiscale-06-layout-breakpoints-a19114 |
+| 2026-12-26 | [#1132](https://github.com/ryanschrang/AlienStudio/pull/1132) / 40b5086d | UISCALE-08: rename the mastering test (it clashed with the alien::mastering namespace) • claude/reverent-kirch-b6482d |
+| 2026-12-26 | [#1128](https://github.com/ryanschrang/AlienStudio/pull/1128) / 1aa93e28 | Merge remote-tracking branch 'origin/main' into claude/uiscale-07-change-notifications-885f63 • claude/uiscale-07-change-notifications-885f63 |
+| 2026-12-26 | [#1125](https://github.com/ryanschrang/AlienStudio/pull/1125) / 46765d6f | FX-02: claim Debris Field, a Field Station look for struck synth sounds • claude/fx-debris-field-skin-a12bf9 |
+| 2026-12-26 | [#1124](https://github.com/ryanschrang/AlienStudio/pull/1124) / eb696df6 | FX-02: keep Edit synth on the screen, and turn Cutoff from its number • claude/fx-mothership-fixes |
+| 2026-12-26 | [#1127](https://github.com/ryanschrang/AlienStudio/pull/1127) / 490ef5eb | UISCALE-05: command registry • claude/uiscale-05-command-registry |
+| 2026-12-25 | [#1123](https://github.com/ryanschrang/AlienStudio/pull/1123) / 018a2a98 | Merge main into claude/fx-mothership-skin-74edbb • claude/fx-mothership-skin-74edbb |
+| 2026-12-25 | [#1122](https://github.com/ryanschrang/AlienStudio/pull/1122) / 278a9955 | claude/fx-first-contact-skin-b73466 |
+| 2026-12-25 | [#1121](https://github.com/ryanschrang/AlienStudio/pull/1121) / 96002c6f | Merge main into claude/fx-erratic-flight-skin-1bcf57 (resolve conflicts) • claude/fx-erratic-flight-skin-1bcf57 |
+| 2026-12-25 | [#1118](https://github.com/ryanschrang/AlienStudio/pull/1118) / 97687c1c | Merge remote-tracking branch 'origin/main' into claude/fx-golden-record-skin-a08a74 • claude/fx-golden-record-skin-a08a74 |
+| 2026-12-25 | [#1120](https://github.com/ryanschrang/AlienStudio/pull/1120) / 6a3ad2cf | UISCALE-03: accessible canvas base for the custom-painted editors • claude/uiscale-03-accessible-canvas-40c9cb |
+| 2026-12-25 | [#1119](https://github.com/ryanschrang/AlienStudio/pull/1119) / 2e7b4026 | TOOLS: one build queue for sessions that code in parallel • claude/tools-build-queue |
+| 2026-12-25 | [#1117](https://github.com/ryanschrang/AlienStudio/pull/1117) / 876381f8 | UISCALE-02: rename a test function that clashed with the views namespace • claude/uiscale-02-view-registry-2e14b8 |
+| 2026-12-25 | [#1116](https://github.com/ryanschrang/AlienStudio/pull/1116) / 025a3b06 | FX-02: manual says how Blurry Evidence treats values between whole numbers • claude/fx-blurry-evidence-skin-6e7b47 |
+| 2026-12-25 | [#1114](https://github.com/ryanschrang/AlienStudio/pull/1114) / e6e1d4af | Docs: update the user manual and What's New to main 9947a6f7 • claude/help-docs-dec25 |
+| 2026-12-25 | [#1115](https://github.com/ryanschrang/AlienStudio/pull/1115) / d6b0cae2 | UISCALE-01: check that stops new hard-coded colours and font sizes • claude/uiscale-01-phase1 |
 | 2026-12-25 | [#1111](https://github.com/ryanschrang/AlienStudio/pull/1111) / 9947a6f7 | claude/intel-01-idea-board |
 | 2026-12-25 | [#1112](https://github.com/ryanschrang/AlienStudio/pull/1112) / e49945ac | FIX: compile the app and tests with GCC on Linux again • claude/festive-johnson-7umosb |
 | 2026-12-25 | [#1113](https://github.com/ryanschrang/AlienStudio/pull/1113) / 6b0a9aae | FX-02: Hollow Moon, a Field Station look for the Reverb • claude/fx-hollow-moon-skin-857977 |
@@ -400,7 +542,7 @@ All 904 first-parent merge records are listed, including documentation, CI, main
 | 2026-12-08 | [#711](https://github.com/ryanschrang/AlienStudio/pull/711) / 78eca4e9 | PARITY-22: Add Standard MIDI File (.mid) export for clips, patterns and songs • feat/midi-export |
 | 2026-12-08 | [#708](https://github.com/ryanschrang/AlienStudio/pull/708) / 197d897e | Fix dangling CharPointer lifetime in sanitizeTemplateName • feat/recent-projects-templates |
 | 2026-12-08 | [#710](https://github.com/ryanschrang/AlienStudio/pull/710) / 0983ed31 | AUDIO-01: Support FLAC, AIFF, AIF and OGG audio import • feat/audio-import-formats |
-| 2026-12-08 | [#709](https://github.com/ryanschrang/AlienStudio/pull/709) / d2786e02 | docs: Add prioritized FL Studio & Ableton Live parity audit • docs/fl-ableton-parity-audit |
+| 2026-12-08 | [#709](https://github.com/ryanschrang/AlienStudio/pull/709) / d2786e02 | docs: Add prioritized workflow parity audit |
 | 2026-12-08 | [#707](https://github.com/ryanschrang/AlienStudio/pull/707) / 6ac9665c | P0-03: Map MIDI controls to plugin parameters • p0-03/plugin-parameter-targets |
 | 2026-12-08 | [#706](https://github.com/ryanschrang/AlienStudio/pull/706) / 4db2fdde | P0-03: Map MIDI controls to rack macros • p0-03/plugin-macro-targets |
 | 2026-12-08 | [#705](https://github.com/ryanschrang/AlienStudio/pull/705) / fce768b9 | P0-05: Record plugin parameter automation (write, latch, touch) • p0-05/plugin-parameter-recording |
@@ -892,8 +1034,8 @@ All 904 first-parent merge records are listed, including documentation, CI, main
 | 2026-10-23 | [#62](https://github.com/ryanschrang/AlienStudio/pull/62) / df2788d8 | Song view: overlapping equal-power crossfades and fade handles (EDIT-01) • feat/edit-01-fades-crossfades |
 | 2026-10-23 | [#60](https://github.com/ryanschrang/AlienStudio/pull/60) / e62877f9 | Song view: clip list, drag-to-place, new clip from an empty lane • feat/song-clips |
 | 2026-10-23 | [#59](https://github.com/ryanschrang/AlienStudio/pull/59) / 828a0de9 | Song view in the top bar and a Song mode switch • feat/song-flow |
-| 2026-10-23 | [#58](https://github.com/ryanschrang/AlienStudio/pull/58) / c5f59c79 | Make Session track-menu regression independent of native popup timing • feature/fl-session-view |
-| 2026-10-22 | [#57](https://github.com/ryanschrang/AlienStudio/pull/57) / 80254870 | Channel Rack: FL Studio-style look • feat/fl-channel-rack-look |
+| 2026-10-23 | [#58](https://github.com/ryanschrang/AlienStudio/pull/58) / c5f59c79 | Make Session track-menu regression independent of native popup timing |
+| 2026-10-22 | [#57](https://github.com/ryanschrang/AlienStudio/pull/57) / 80254870 | Channel Rack: new look |
 | 2026-10-22 | [#56](https://github.com/ryanschrang/AlienStudio/pull/56) / 037913ee | Make streamed timeline launch regression independent of worker refill timing • feature/channel-rack-expansion |
 | 2026-10-22 | [#55](https://github.com/ryanschrang/AlienStudio/pull/55) / d4652829 | Commit track deletion in automation undo regression test • feature/sample-accurate-track-automation |
 | 2026-10-21 | [#53](https://github.com/ryanschrang/AlienStudio/pull/53) / 77015a65 | Cover CRT abort and argument-error exit code overlap • feat/plugin-reliability |

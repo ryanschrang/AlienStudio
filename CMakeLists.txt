@@ -290,6 +290,13 @@ if(BUILD_TESTING)
     target_link_libraries(VideoDecoderTests PRIVATE Threads::Threads)
     add_test(NAME VideoDecoderTests COMMAND VideoDecoderTests)
 
+    if(WIN32)
+        add_executable(VideoMediaTests tests/VideoMediaTests.cpp src/VideoMedia.cpp)
+        target_include_directories(VideoMediaTests PRIVATE src)
+        add_test(NAME VideoMediaTests COMMAND VideoMediaTests)
+        set_tests_properties(VideoMediaTests PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+
     add_executable(SynthEngineTests tests/SynthEngineTests.cpp)
     target_include_directories(SynthEngineTests PRIVATE src)
     add_test(NAME SynthEngineTests COMMAND SynthEngineTests)
@@ -978,6 +985,16 @@ if(BUILD_TESTING)
     add_dependencies(DjPanelLayoutTests AlienDJ)
     add_test(NAME DjPanelLayoutTests COMMAND DjPanelLayoutTests $<TARGET_FILE:AlienDJ>)
     set_tests_properties(DjPanelLayoutTests PROPERTIES TIMEOUT 120)
+    # Draws pictures for docs/manual from the real windows. Built only when asked for by name.
+    add_executable(ManualScreenshots EXCLUDE_FROM_ALL tests/ManualScreenshots.cpp)
+    target_include_directories(ManualScreenshots PRIVATE src)
+    target_compile_features(ManualScreenshots PRIVATE cxx_std_20)
+    target_compile_definitions(ManualScreenshots PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
+    target_link_libraries(ManualScreenshots PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
+        juce::juce_audio_devices juce::juce_audio_basics juce::juce_dsp juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_options(ManualScreenshots PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    add_dependencies(ManualScreenshots AlienDJ)
     # DJ-03: beat grid and track analysis (needs the sample tempo and key detectors, which use JUCE).
     add_executable(DjBeatGridTests tests/DjBeatGridTests.cpp)
     target_include_directories(DjBeatGridTests PRIVATE src)
@@ -1473,7 +1490,7 @@ endif()
 # they need the compiled controller and command implementations. With shared JUCE
 # they link AlienCore; otherwise each builds those sources with its own JUCE settings.
 if(BUILD_TESTING)
-    set(ALIEN_PROJECT_CONTROLLER_TESTS
+    set(ALIEN_PROJECT_CONTROLLER_TESTS ManualScreenshots
         AccessibleCanvasTests WorkspaceLayoutTests
         ChannelRackViewTests CommandEngineTests FlexibleReturnTests GroupBusTests MemoryPeakTests
         MidiRecordingTests MixerRoutingTests PianoRollMultiClipTests PluginAutomationPlaybackTests ProjectControllerTests
@@ -1501,7 +1518,7 @@ endif()
 # With shared JUCE they link AlienCore; otherwise each builds what it needs.
 # A new test that fails to link with undefined ToneEngine, RackPlayer or SessionProject functions belongs in one of these lists.
 if(BUILD_TESTING)
-    set(ALIEN_TONE_ENGINE_TESTS
+    set(ALIEN_TONE_ENGINE_TESTS ManualScreenshots
         AccessibleCanvasTests WorkspaceLayoutTests
         ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests

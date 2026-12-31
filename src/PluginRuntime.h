@@ -352,7 +352,8 @@ public:
         for (auto& b : returns) b.setSize(2, blockSize);
         for (auto& b : buses) b.setSize(2, blockSize);
         for (auto& b : busFeed) b.setSize(2, blockSize);
-        for (auto& m : midi) m.ensureSize(trackMidiBytes);
+        for (std::size_t t = 0, n = reservedTracks(); t < n; ++t) midi[t].ensureSize(trackMidiBytes);
+        midiSized = true;
         layerMidi.ensureSize(trackMidiBytes);
         layerScratch.setSize(2, blockSize);
         chainScratch.setSize(2, blockSize); chainMix.setSize(2, blockSize);
@@ -380,6 +381,26 @@ public:
         reclaimAlignment();
         channelPanic = true;
         panic.store(true);
+    }
+    // ---- Track slots (LIVE-04) ---------------------------------------------------------------------------
+    // A track slot's MIDI buffer and alignment lines exist once the slot is reserved. A runtime used on
+    // its own has every compiled slot; the engine starts with none and reserves them as tracks are added.
+    // Message thread, before prepare().
+    void reserveNoTracks() noexcept { reserved.store(0, std::memory_order_release); }
+    // Message thread. The callback leaves slots from reservedTracks() up alone, so they can be sized while it runs.
+    void reserveTracks(std::size_t n) {
+        n = std::min(n, midi.size());
+        const auto held = reservedTracks();
+        if (n <= held) return;
+        if (midiSized) for (auto t = held; t < n; ++t) midi[t].ensureSize(trackMidiBytes);
+        reserved.store(n, std::memory_order_release);
+        if (midiSized) reserveAlignment();
+    }
+    std::size_t reservedTracks() const noexcept { return reserved.load(std::memory_order_acquire); }
+    // Alignment lines are reserved 32 tracks at a time, because new storage starts empty: a stage that
+    // holds latency then loses it once in 32 new tracks, not at every one.
+    static constexpr int alignmentTracks(std::size_t n) noexcept {
+        return std::min(maxSessionTracks, (std::max(static_cast<int>(n), 1) + 31) / 32 * 32);
     }
     // ---- Alignment delay budgets (T1-04 D) --------------------------------------------------------------
     // The delay lines that line tracks, rack instruments, buses and returns up behind the slowest plugin
@@ -447,11 +468,16 @@ public:
         int replaced = 0;
         for (int s = 0; s < alignmentStageCount; ++s) {
             auto& stage = stages[static_cast<std::size_t>(s)];
-            const int target = roundedAlignment(needed[static_cast<std::size_t>(s)]);
-            if (stage.published >= 0 && (target == stage.published || (!shrink && target < stage.published))) continue;
+            const auto which = static_cast<AlignmentStage>(s);
+            int target = roundedAlignment(needed[static_cast<std::size_t>(s)]);
+            if (!shrink) target = std::max(target, stage.published);
+            const int lineTracks = perTrack(which) ? alignmentTracks(reservedTracks()) : 0;
+            if (stage.published >= 0 && target == stage.published && lineTracks == stage.publishedTracks) continue;
             auto storage = std::make_unique<AlignmentStorage>();
             storage->capacity = target;
-            storage->samples.assign(static_cast<std::size_t>(linesIn(static_cast<AlignmentStage>(s))) * 2u * static_cast<std::size_t>(target + 1), 0.0f);
+            storage->tracks = lineTracks;
+            storage->samples.assign(static_cast<std::size_t>(linesIn(which, lineTracks)) * 2u * static_cast<std::size_t>(target + 1), 0.0f);
+            stage.publishedTracks = lineTracks;
             delete stage.pending.exchange(storage.release(), std::memory_order_acq_rel);   // one the callback never took
             stage.published = target;
             ++replaced;
@@ -538,6 +564,7 @@ public:
         return latency + slowest;
     }
     void silence(std::size_t track, int onlyChannel = 0) noexcept {
+        if (track >= reservedTracks()) return;
         for (int channel=1;channel<=16;++channel) {
             if (onlyChannel != 0 && channel != onlyChannel) continue;
             midi[track].addEvent(juce::MidiMessage::allSoundOff(channel),sampleOffset);
@@ -553,7 +580,7 @@ public:
         for (auto& b : returns) b.clear();
         for (auto& b : buses) b.clear();
         for (auto& b : busFeed) b.clear();
-        for (auto& m : midi) m.clear();
+        for (std::size_t t = 0, n = reservedTracks(); t < n; ++t) midi[t].clear();
         // The mixer writes every track's and bus's key each block; a return that does not exist is skipped,
         // so its key is cleared here rather than left over from when it did.
         for (auto& key : returnKeys) for (auto& channel : key) channel.fill(0.0f);
@@ -570,8 +597,8 @@ public:
         playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature{numerator,denominator});
         playHead.info.setIsPlaying(playing);
         adoptAlignment(); shortBlock = false;
-        if (panic.exchange(false)) for (auto& m : midi)
-            for (int ch = 1; ch <= 16; ++ch) { m.addEvent(juce::MidiMessage::allSoundOff(ch),0); m.addEvent(juce::MidiMessage::allNotesOff(ch),0); }
+        if (panic.exchange(false)) for (std::size_t t = 0, n = reservedTracks(); t < n; ++t)
+            for (int ch = 1; ch <= 16; ++ch) { midi[t].addEvent(juce::MidiMessage::allSoundOff(ch),0); midi[t].addEvent(juce::MidiMessage::allNotesOff(ch),0); }
     }
     // A track with an instrument or instrument layers plays its notes through plugins; the built-in sound gives way.
     bool hasInstrument(std::size_t track) const noexcept { return racks[track].instrumentAssigned || racks[track].layerCount > 0; }
@@ -623,6 +650,7 @@ public:
     // Audio thread: whether the track's MIDI has room for one more event this block (trackEventsPerBlock). If
     // not, the event is counted as dropped and the next block ends every note, instead of reallocating.
     bool roomFor(std::size_t track) noexcept {
+        if (track >= reservedTracks()) return false;
         if (eventCounts[track] < trackEventsPerBlock) { ++eventCounts[track]; return true; }
         droppedTrack.store(droppedTrack.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         panic.store(true);
@@ -1423,32 +1451,40 @@ private:
         }
     };
     // One stage's lines, end to end: left then right for each line, each capacity + 1 samples long.
-    struct AlignmentStorage { int capacity{}; std::vector<float> samples; };
+    struct AlignmentStorage { int capacity{}; int tracks{}; std::vector<float> samples; };
+    static constexpr bool perTrack(AlignmentStage stage) noexcept {
+        return stage == trackAlignment || stage == sourceAlignment || stage == layerAlignment || stage == parallelAlignment;
+    }
     struct AlignmentStageState {
         std::unique_ptr<AlignmentStorage> active;              // audio thread (adoptAlignment)
         std::atomic<AlignmentStorage*> pending{nullptr};       // published by reserveAlignment, taken by the callback
         std::atomic<AlignmentStorage*> retired{nullptr};       // handed back by the callback, freed by reclaimAlignment
         int published{-1};                                     // message thread: the capacity last published
+        int publishedTracks{};                                 // message thread: the track slots it has lines for
     };
-    static constexpr int linesIn(AlignmentStage stage) noexcept {
+    static constexpr int linesIn(AlignmentStage stage, int lineTracks) noexcept {
         switch (stage) {
-        case trackAlignment: case sourceAlignment: return maxSessionTracks + 1;    // the tracks and `live`
-        case layerAlignment: return maxSessionTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
-        case parallelAlignment: return rackCount * maxAlignLines;                 // each rack's parallel chains or Patcher waits
+        case trackAlignment: case sourceAlignment: return lineTracks + 1;    // the tracks and `live`
+        case layerAlignment: return lineTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
+        case parallelAlignment: return (rackCount - maxSessionTracks + lineTracks) * maxAlignLines;   // each rack's parallel chains or Patcher waits
         case busAlignment: return 2 * maxBuses + maxReturns + 1;                   // bus chains, the tracks waiting for buses feeding a bus, sends, direct mix
         case returnAlignment: return maxReturns + 1;                               // return chains, dry mix
         case alignmentStageCount: break;
         }
         return 0;
     }
-    template <class Fn> void forEachLine(AlignmentStage stage, Fn&& fn) noexcept {
+    template <class Fn> void forEachLine(AlignmentStage stage, int lineTracks, Fn&& fn) noexcept {
+        const auto n = static_cast<std::size_t>(lineTracks);
         switch (stage) {
-        case trackAlignment: for (auto& d : delays) fn(d); break;
-        case sourceAlignment: for (auto& d : sourceDelays) fn(d); break;
+        case trackAlignment: for (std::size_t t = 0; t < n; ++t) fn(delays[t]); fn(delays.back()); break;
+        case sourceAlignment: for (std::size_t t = 0; t < n; ++t) fn(sourceDelays[t]); fn(sourceDelays.back()); break;
         case busAlignment: for (auto& d : busDelays) fn(d); for (auto& d : busInDelays) fn(d); for (auto& d : sendDelays) fn(d); fn(directDelay); break;
         case returnAlignment: for (auto& d : returnDelays) fn(d); fn(dryDelay); break;
-        case layerAlignment: for (auto& track : layerDelays) for (auto& d : track) fn(d); break;
-        case parallelAlignment: for (auto& rack : parallelDelays) for (auto& d : rack) fn(d); break;
+        case layerAlignment: for (std::size_t t = 0; t < n; ++t) for (auto& d : layerDelays[t]) fn(d); break;
+        case parallelAlignment:
+            for (std::size_t r = 0; r < parallelDelays.size(); ++r)
+                if (r < n || r >= static_cast<std::size_t>(maxSessionTracks)) for (auto& d : parallelDelays[r]) fn(d);
+            break;
         case alignmentStageCount: break;
         }
     }
@@ -1465,7 +1501,7 @@ private:
             stage.active.reset(next);
             const int length = next->capacity + 1;
             float* at = next->samples.data();
-            forEachLine(static_cast<AlignmentStage>(s), [&](Delay& d) { d.bind(at, at + length, length); at += 2 * length; });
+            forEachLine(static_cast<AlignmentStage>(s), next->tracks, [&](Delay& d) { d.bind(at, at + length, length); at += 2 * length; });
         }
         for (int c = 0; c < maxRackChannels; ++c) {
             auto& stage = channelStages[static_cast<std::size_t>(c)];
@@ -1683,6 +1719,8 @@ private:
     std::array<Delay,maxBuses> busInDelays;    // the tracks routed to a bus, waiting for the buses that feed it
     std::array<Delay,maxReturns> sendDelays;   // what the tracks send, waiting for the bus stage
     std::array<Delay,maxSessionTracks+1> sourceDelays;   // the tracks and `live`, waiting for the rack's instruments
+    std::atomic<std::size_t> reserved{maxSessionTracks};   // track slots with a MIDI buffer and alignment lines
+    bool midiSized{};                                     // message thread: prepare() has sized the reserved slots
     std::size_t inUse{maxSessionTracks};                 // audio thread: useTracks
     std::array<Delay,maxRackChannels> channelDelays;     // each rack instrument, waiting for the slowest (while loaded)
     int channelStage{};                                  // this block's rackChannelLatency (audio thread)

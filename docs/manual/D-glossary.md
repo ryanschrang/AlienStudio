@@ -35,7 +35,7 @@
 | Post-fader | Placed after the track's fader, so that the fader also changes what the effect receives |
 | Return | A mixer channel that holds a shared effect and receives audio from sends |
 | Roman numeral | The place of a chord in its key. I is the home chord, and small letters mean minor or diminished. |
-| Scene | A row of the Session grid. Launching a scene launches all of its clips. |
+| Scene | A column of the Session grid. Launching a scene launches all of its clips. |
 | Send | A control that feeds a copy of a track's signal to a return |
 | Slash chord | A chord with another note in the bass, written with a slash, such as C/E |
 | Slice | A part of a sample, often placed on its own pad |
