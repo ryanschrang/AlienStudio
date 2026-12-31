@@ -2,7 +2,7 @@
 
 Drum one-shots, bass and synth sounds, effects, loops and MIDI clips that come with Alien
 Studio, so there is something to play before you load your own sounds. You may use them in your
-music, free, with no royalties.
+music with no royalties.
 
 The EDM and pop material was made by the Alien Studio project (synthesized and written by
 `tools/build_starter_edm.py`, released as CC0 1.0). The rest comes from the openly licensed
