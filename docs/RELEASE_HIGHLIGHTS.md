@@ -1,15 +1,105 @@
 # What's new in Alien Studio
 ## Start here
-![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 9947a6f7 on December 25, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+![The step grid of the Piano Roll — an easy first pattern.](manual/screenshots/step-grid.png)
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit d045401b on December 31, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
-Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 128 scenes.
+Launch the app, open Audio settings (Ctrl+,), select a suitable output, then open the Piano Roll, click Steps, draw a few notes and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 128 scenes.
 
 Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
 
-The next section, Newest additions, covers what was merged after the previous edition of December 23, 2026. The section after it covers December 19 to 23. The later sections cover the rest of the comparison range.
+The next section, Newest additions, covers what was merged after the previous edition of December 25, 2026. The sections after it cover December 23 to 25 and December 19 to 23. The later sections cover the rest of the comparison range.
 
-## Newest additions (December 23 to 25, 2026)
+## Newest additions (December 26 to 31, 2026)
+### Highlights
+- Play the chords of your key from pads, number keys or single notes (#1210).
+- Add drums, bass and keys behind a chord idea with one button, or make a whole backing from an audio loop (#1212, #1261).
+- Have parts change their notes when you change a chord (#1257).
+- Use 29 chord types, and choose the voicing, inversion and bass note of a chord (#1250).
+- Export a project as an Ableton Live set or an FL Studio project (#1141, #1147).
+- Try five new stock effects and a new instrument (#1209, #1213 to #1216, #1231).
+- Start effects and instruments from factory presets, and load a complete drum kit (#1191, #1222 to #1224, #1235).
+- Start a song from an EDM, Pop, Rock or Punk template (#1225).
+- Use ASIO audio devices (#1242).
+- Hide the advanced mixer and clock controls with one Simple button (#1272).
+
+### Chords and players
+| Addition | Interaction |
+| --- | --- |
+| #1210 chord pads | Tools > Chord pads...: the seven chords of the project key, or of a key you choose, on pads and on number keys 1 to 7. One key plays a chord turns a single note from a MIDI keyboard into a chord while the window is open. What you play can be recorded into clips. |
+| #1217 finding chords | The chord assistant has Key and Style choices, two more moods (Dark and Uplifting) and a circle of fifths that you can hear. Drag a row out of the window as MIDI. My progressions saves a row for use in any project and moves it to that project's key. |
+| #1212 backing track | Add backing track in the chord assistant writes the row on the chord track and adds drums, bass and keys on new tracks. It is one Undo step. |
+| #1250 richer chords | The chord track knows 29 chord types (was 15). A chord's menu has Voicing and bass note... for the voicing, inversion and bass note. The players and the assistant play the chord as you set it. |
+| #1257 follow the chords | Follow the chord track in a track's menu: change a chord and the part plays the new one. The written notes stay as they are, so turning it off gives the part back. Drum kits and Session clips do not follow. |
+| #1261 backing from a loop | Make backing from this loop, in an audio clip's menu in the Song, reads the key and the chords and adds drums, bass, keys and a pad. |
+| #1217 chords in the Piano Roll | Edit > Add chords under the selected notes writes one chord for each bar. The status bar names the chord you play, and the Piano Roll names the chord you select. |
+| #1244, #1246 players on your own track | An empty synth track chosen for the drummer becomes a drum kit, and an empty kit track chosen for bass or keys becomes a synth. Before, drums could play as low synth notes that sounded like distortion. |
+
+### Steps, templates and the window
+| Addition | Interaction |
+| --- | --- |
+| #1255 step entry | The Steps workspace is now a Notes / Steps switch in the Piano Roll. It edits the open clip, one bar at a time. A project with an old step loop offers it there as Step loop. New projects no longer start with a four-note loop. |
+| #1225 templates | File > New from template: EDM, Pop, Rock and Punk. Each is an 8-bar loop with drums, bass, keys, an empty track for your recording and a guide melody. |
+| #1272 Simple | The Simple button in the top bar hides the clock source, the tempo nudges, the Routing view and each strip's delay, phase, VCA and output. A control that is in use stays in view. The sound and the project do not change. |
+| #1267 version number | Help > About Alien Studio... shows a real version, 1.0 followed by the build number. A newer build has a higher number. |
+
+### Effects, instruments and presets
+| Addition | Interaction |
+| --- | --- |
+| #1209 Alien Ley Lines | Up to 24 tuned strings that ring behind a track, in the scale of the project |
+| #1213 Alien Vortex | Eight filters that keep sweeping one way, in time with the song or free |
+| #1214, #1230 Alien Premonition | Plays the last slice backwards so that it ends on the grid line. It holds up to 16 seconds. |
+| #1215, #1230 Alien Doppelganger | Adds up to three harmony voices in the scale of the project. The menus name each interval. |
+| #1216 Alien Afterglow | Freezes a moment of sound, with Hold, Blur, Melt, Shimmer, Shift and Tilt. The frozen sound is saved with the project. |
+| #1231 Alien Whistler | New instrument: a one-voice lead that glides between overlapping notes |
+| #1191, #1222 to #1224 factory presets | Stock effects have presets to start from |
+| #1235 drum kits | Load kit... in the Drum Sampler fills pads 1 to 16 with an Acoustic, EDM, Trap, Pop and house, or Percussion kit |
+| #1198 your own patches | Manage... in the preset browser renames, tags and deletes saved synth patches |
+| #1199, #1204 Plug Studio | Hear a device on a track with Audition before you insert it, drag tools into place, and rename or delete saved devices with Manage... |
+
+### Field Station looks
+The optional Field Station look now covers these stock effects too: Auto Filter, Auto Pan, Beat Repeat, Bit Crusher, Cabinet/Amp, Chorus, Convolution Reverb, De-Esser, Delay, Denoise, Drum Bus, Filter, Flanger, Frequency Shifter, Gate, Grain Delay, Limiter, Looper, Multiband Compressor, Overdrive, Phaser, Pitch Correct, Ring Modulator, Saturator, Soft Clipper, Stereo Imager, Transient Shaper, Utility, Vinyl and Vocoder. The External Audio Effect and External Instrument have one as well (#1116, #1118, #1121, #1122, #1140, #1143, #1155, #1158 to #1182).
+
+The Edit synth window has its own look, with a picture that fits the kind of sound: wavetable, FM, struck, pulse, unison, additive, string and drum sounds (#1123, #1126, #1129, #1130, #1183 to #1188). The look is off by default and does not change the sound.
+
+### Audio, warping and export
+| Addition | Interaction |
+| --- | --- |
+| #1141, #1147 other DAWs | File > Export project for another DAW... offers Ableton Live (.als) and FL Studio (.flp) beside DAWproject. A report lists what did not come across. |
+| #1242 ASIO | ASIO devices appear in Audio settings. Windows Audio stays the default, and an ASIO device that cannot open falls back to it. |
+| #1266 Windows Audio | Choosing a Windows Audio device takes seconds. It could stop the app from responding for more than a minute. |
+| #1152, #1156, #1251 Live Stretch | Works on transposed, detuned and reversed clips, and has a Complex mode for full mixes |
+| #1197, #1202, #1205, #1248 long files | Clips that play from the disk can be reversed, looped, re-pitched live and read for groove, tempo and chords. They no longer go silent after a jump or a loop. |
+| #1236, #1238 sample rate | Stem export and track freeze use the sample rate that you last chose in Export song |
+| #1239 sample rate conversion | Clips recorded at another sample rate are converted with a proper filter |
+| #1195, #1207 playlists | Right-click a Session track name > Playlists: keep several versions of a track's clips and switch between them. Playlists can hold audio clips. |
+| #1233 MIDI timing | Recorded notes keep the time at which they arrived, and MIDI output is timed more exactly |
+
+### Plugins
+- The Plugin Library covers CLAP files: it shows their folder and reports a file that is missing (#1201).
+- Plugins that an older version could not scan are tried again, and Open editor says why when a window cannot open (#1254).
+- A plugin that reports a change by itself no longer marks a project as unsaved right after you save it (#1190).
+- A CLAP plugin's window opens safely a second time (#1136).
+- ARA crossfade tails follow changes to the insert's settings straight away (#1131).
+
+### Accessibility, language and small screens
+- Screen readers say what is selected in the Song timeline, Piano Roll, Channel Rack and Steps grids (#1120).
+- The Mixer strips, the plugin panel, the Piano Roll toolbar and the preset names are available in Spanish (#1137, #1150, #1157, #1226).
+- The Mixer, plugin and Song views keep all their controls in the smallest main window (#1138, #1142).
+- The Edit synth window stays on the screen on small displays, and you can turn Cutoff by dragging its number (#1124).
+- The workspace header follows the chosen theme (#1115), and older saved window layouts load more reliably (#1117).
+
+### Other fixes
+- Shortcuts that the Song timeline uses can be given to other commands again (#1145, #1146).
+- Lock to timecode in a marker's right-click menu locks the marker again, instead of opening its note (#1144).
+- In My progressions, the row that is playing shows Stop (#1271).
+
+### Before you update
+Projects that you save now cannot be opened by the December 25 version, because the project format has moved on (#1207, #1250, #1251, #1257). Keep a copy of a project that you still need in an older version.
+
+### Not yet checked by hand
+Everything in this section has passed automated tests, but most of it has not been tried by hand. The new effects, Alien Whistler, the factory presets, the drum kits, the templates' parts, the Complex stretch mode and the parts that follow chords have not been judged by ear. Exported Live and FL Studio projects have not been confirmed in those programs. ASIO has not been confirmed on a range of audio interfaces.
+
+## Additions of December 23 to 25, 2026
 ### Highlights
 - Get three chord progressions the moment the chord assistant opens, with no account and nothing sent anywhere (#1107, #1111).
 - Add a drummer, a bassist and a keyboard player that follow your sections and chords (#1094, #1100).
