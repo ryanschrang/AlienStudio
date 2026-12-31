@@ -877,12 +877,14 @@ public:
         return applyParameterAutomation(lanes, tick, [](const automation::ParameterLane&) { return false; });
     }
     // The same, leaving out the lanes `skip` names (P0 WS-5: lanes being recorded, whose parameter the person holds).
-    template <class Skip>
-    int applyParameterAutomation(const std::vector<automation::ParameterLane>& lanes, double tick, Skip&& skip) noexcept {
+    // `tick` is one position, or gives each target its own: a device behind a latent one reads its lane later.
+    template <class Tick, class Skip>
+    int applyParameterAutomation(const std::vector<automation::ParameterLane>& lanes, const Tick& tick, Skip&& skip) noexcept {
         int changed = 0;
         for (const auto& lane : lanes) {
             if (!lane.enabled || lane.points.empty() || skip(lane)) continue;
-            changed += setAutomated(lane.target, [&](float current) { return lane.valueAt(tick, current); });
+            const double at = tickFor(tick, lane.target);
+            changed += setAutomated(lane.target, [&](float current) { return lane.valueAt(at, current); });
         }
         return changed;
     }
@@ -893,16 +895,22 @@ public:
         return applyMacroAutomation(macros, tick, [](const automation::MacroLane&) { return false; });
     }
     // The same, leaving out the lanes `skip` names (P0 WS-5: lanes being recorded, which play the macro's knob).
-    template <class Skip>
-    int applyMacroAutomation(const std::vector<automation::MacroPlayback>& macros, double tick, Skip&& skip) noexcept {
+    template <class Tick, class Skip>
+    int applyMacroAutomation(const std::vector<automation::MacroPlayback>& macros, const Tick& tick, Skip&& skip) noexcept {
         int changed = 0;
         for (const auto& macro : macros) {
             if (!macro.lane.enabled || macro.lane.points.empty() || skip(macro.lane)) continue;
-            const float value = macro.lane.valueAt(tick, 0.0f);
-            for (const auto& target : macro.targets)
+            for (const auto& target : macro.targets) {
+                const float value = macro.lane.valueAt(tickFor(tick, target.parameter), 0.0f);
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
+            }
         }
         return changed;
+    }
+    template <class Tick>
+    static double tickFor(const Tick& tick, const automation::ParameterTarget& target) noexcept {
+        if constexpr (std::is_arithmetic_v<Tick>) { juce::ignoreUnused(target); return tick; }
+        else return tick(target);
     }
     // Audio thread: each macro whose LFO or envelope follower is on (PARITY-34) moves the parameters it is mapped to, to the knob's
     // value moved by the LFO `seconds` and `beats` into its run. `skip` names the macros left out (a Song lane that
@@ -1093,8 +1101,47 @@ public:
         const int latency = sender.frozen ? 0 : slotLatency(sender.instrument);
         return std::clamp(latency + effectsLatency(rack), 0, maxDelay);
     }
-    // How late every track's audio leaves effectsAndAlign(): where the faders are working. Audio thread.
-    int alignedLatency() const noexcept { return aligned; }
+    // How late the audio is against the song where the mix comes together, so automation there can wait as long.
+    // `faders`: where every track leaves effectsAndAlign(). `returns` and `master`: what enters their FX. Audio thread.
+    struct StageLatency { int faders{}, returns{}, master{}; };
+    StageLatency stageLatency(const bus_routing::Plan& plan) const noexcept {
+        int tracks = 0;
+        for (std::size_t t = 0; t < inUse; ++t) tracks = std::max(tracks, trackLatency(t));
+        const int faders = rackChannelLatency() + tracks;
+        return {faders, faders + plan.masterLatency, faders + plan.masterLatency + returnLatency()};
+    }
+    // How late the audio reaching the device `target` drives is. 0 for instruments, which hear their notes at the
+    // song's position, and for a target that is not bound. A layer's own FX are not counted. Audio thread.
+    int inputLatency(const automation::ParameterTarget& target, const bus_routing::Plan& plan, const StageLatency& stages) const noexcept {
+        const auto* binding = automation::findSorted(target, automation::isBypass(target) ? bypassBindings : parameterBindings);
+        if (binding == nullptr || binding->rack < 0 || binding->rack >= rackCount || isRackChannel(binding->rack)) return 0;
+        const int index = binding->rack;
+        const auto& rack = racks[static_cast<std::size_t>(index)];
+        int effect = 0;
+        while (effect < rack.effectCount && fxSlot(effect) != binding->slot) ++effect;
+        if (effect == rack.effectCount) return 0;
+        const bool afterFader = index < maxSessionTracks && effect >= rack.effectCount - postFaderCount(rack);
+        const int first = afterFader ? rack.effectCount - postFaderCount(rack) : 0;
+        int ahead = 0;   // what the FX before this one, on its way through the rack, add
+        if (!afterFader && rack.parallel.patch.on) {
+            int order[patcher::maxFx]{};
+            const int n = rack.parallel.patch.order(rack.effectCount, order);
+            ahead = static_cast<int>(std::clamp<std::int64_t>(patchTiming(rack, order, n,
+                [](const Slot& s) { return static_cast<std::int64_t>(slotLatency(s)); }).in[static_cast<std::size_t>(effect)], 0, maxDelay));
+        } else {
+            const bool chained = !afterFader && rack.parallel.active();
+            for (int i = first; i < effect; ++i)
+                if (!chained || rack.effectChain[static_cast<std::size_t>(i)] == rack.effectChain[static_cast<std::size_t>(effect)])
+                    ahead += slotLatency(rack.effects[static_cast<std::size_t>(i)]);
+        }
+        if (isBus(index)) return stages.faders + plan.trackDelay[static_cast<std::size_t>(index - busBase)] + ahead;
+        if (isReturn(index)) return stages.returns + ahead;
+        if (index == masterIndex) return stages.master + ahead;
+        if (afterFader) return stages.faders + ahead;
+        const int source = auxSource[static_cast<std::size_t>(index)].track;
+        const int instrument = source < 0 ? instrumentLatency(rack) : slotLatency(racks[static_cast<std::size_t>(source)].instrument);
+        return rackChannelLatency() + instrument + ahead;
+    }
     void effectsAndAlign(int samples) {
         // What each track plays before its own FX: the key any sidechain hears this block.
         samples = std::min(samples, blockSize);
@@ -1117,7 +1164,6 @@ public:
                 track_load::share(loadTicks[t], juce::Time::getHighResolutionTicksPerSecond(), samples, rate)), std::memory_order_relaxed);
             loadTicks[t] = 0;
         }
-        aligned = maximum;
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-trackLatency(t));
         align(delays[maxSessionTracks],live,samples,maximum);
     }
@@ -1638,7 +1684,6 @@ private:
     std::array<Delay,maxReturns> sendDelays;   // what the tracks send, waiting for the bus stage
     std::array<Delay,maxSessionTracks+1> sourceDelays;   // the tracks and `live`, waiting for the rack's instruments
     std::size_t inUse{maxSessionTracks};                 // audio thread: useTracks
-    int aligned{};                                       // audio thread: alignedLatency
     std::array<Delay,maxRackChannels> channelDelays;     // each rack instrument, waiting for the slowest (while loaded)
     int channelStage{};                                  // this block's rackChannelLatency (audio thread)
     std::array<bool,maxReturns> returnLive = [] { std::array<bool,maxReturns> live{}; live.fill(true); return live; }();   // audio thread: setReturnActive
