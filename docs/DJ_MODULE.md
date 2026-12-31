@@ -113,8 +113,10 @@ effects on the master bus, MIDI learn of plugin parameters, and beat-synced effe
 
 ## Not done yet
 
-Layouts for DJ controllers, and a limiter
-(the main bus is clamped at full scale for now). Keyboard and pad controller mapping is built (below).
+Layouts for DJ controllers. Keyboard and pad controller mapping is built (below).
+
+The main output has a limiter: after the master level, a peak above -0.3 dBFS turns both channels down at once,
+and the gain comes back in about a tenth of a second. A quieter mix passes unchanged. The cue output has none.
 
 ## Where the module is looked for
 
