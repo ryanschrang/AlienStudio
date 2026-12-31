@@ -10,7 +10,7 @@ namespace alien::stock::listeningpost {
 
 // ---- Places on the board -------------------------------------------------------------------------------------
 inline const juce::Rectangle<float> frame{4.0f, 4.0f, 1192.0f, 712.0f}, titleArea{98.0f, 22.0f, 560.0f, 36.0f}, faceArea{100.0f, 58.0f, 560.0f, 22.0f},
-    readout{938.0f, 24.0f, 220.0f, 54.0f}, tunedArea{950.0f, 29.0f, 104.0f, 20.0f}, noteArea{950.0f, 49.0f, 104.0f, 24.0f}, hzArea{1054.0f, 30.0f, 94.0f, 42.0f},
+    readout{938.0f, 24.0f, 220.0f, 54.0f}, tunedArea{950.0f, 27.0f, 124.0f, 18.0f}, noteArea{950.0f, 49.0f, 104.0f, 24.0f}, hzArea{1040.0f, 42.0f, 108.0f, 32.0f},
     flightPlate{18.0f, 98.0f, 304.0f, 544.0f}, signalPlate{878.0f, 98.0f, 304.0f, 544.0f}, flightHeading{30.0f, 114.0f, 280.0f, 24.0f}, signalHeading{890.0f, 114.0f, 280.0f, 24.0f},
     display{340.0f, 104.0f, 520.0f, 532.0f}, glass = display.reduced(8.0f), traceTitle{374.0f, 119.0f, 300.0f, 20.0f}, waveArea{764.0f, 119.0f, 56.0f, 20.0f},
     plot{396.0f, 150.0f, 432.0f, 300.0f}, dialScreen{364.0f, 500.0f, 472.0f, 118.0f}, echoScreen{1040.0f, 486.0f, 122.0f, 112.0f}, echoCaption{1044.0f, 491.0f, 114.0f, 20.0f},
@@ -157,7 +157,7 @@ inline juce::Rectangle<float> fallLabelArea(const Settings& s) {
     return {timeToX(phrase::start) + 8.0f, y, 156.0f, 18.0f};
 }
 inline juce::Rectangle<float> glideLabelArea(const Settings& s) {
-    return {timeToX(phrase::slur) + 8.0f, pitchToY(scaleFor(s), phrase::second + s.depth) - 28.0f, 220.0f, 18.0f};   // above the line, vibrato included
+    return {timeToX(phrase::slur) + 8.0f, pitchToY(scaleFor(s), phrase::second + s.depth) - 28.0f, 250.0f, 18.0f};   // above the line, vibrato included
 }
 inline std::vector<Words> words(const juce::String& deviceName, const Settings& s, const Tuned& now) {
     using juce::Justification;
@@ -184,7 +184,7 @@ inline std::vector<Words> words(const juce::String& deviceName, const Settings& 
         all.push_back({noteName(note), {dialX(note) - 24.0f, 522.0f, 48.0f, 20.0f}, smallSize + 1.0f, station::readable(ui::colours::text, station::screen()), Justification::centred, true, 0.02f, false});
     for (const double hz : {100.0, 200.0, 500.0, 1000.0, 2000.0})
         all.push_back({hz >= 1000.0 ? juce::String(juce::roundToInt(hz / 1000.0)) + " kHz" : juce::String(juce::roundToInt(hz)) + " Hz",
-                       {dialX(pitchOf(hz)) - 32.0f, 578.0f, 64.0f, 18.0f}, smallSize, dim(), Justification::centred, false, 0.02f, false});
+                       {dialX(pitchOf(hz)) - 40.0f, 578.0f, 80.0f, 18.0f}, smallSize, dim(), Justification::centred, false, 0.02f, false});
     all.push_back({locale::tr(Id::whistlerTip), tipArea, tipSize, station::readable(ui::colours::text, station::plate()), Justification::centredLeft, false, 0.03f, false});
     all.push_back({"FIELD STATION", packArea, smallSize, onMetal(), Justification::centredRight, true, 0.3f, false});
     return all;
@@ -205,17 +205,31 @@ inline void paintWords(juce::Graphics& g, const std::vector<Words>& all, float s
         station::write(g, w.text, w.area * s, w.size * s, w.colour, w.where, w.bold, w.spacing);
     }
 }
-// A knob's name on as many lines as it needs: each as many whole words as fit.
-inline juce::StringArray nameLines(const juce::String& name, float width, const juce::Font& font) {
+inline constexpr float nameRoom = 0.92f;   // the share of a knob's width its name may take, so that neighbours' names stay apart
+inline juce::Font knobNameFont(float s) { return station::lettering(knobNameSize * s, false, 0.06f); }
+// The font one line of a name is written in: the name's own, or, for a word wider than its knob in the smallest
+// windows, first without the extra spacing and then as much narrower as it takes.
+inline juce::Font fittedNameFont(const juce::String& line, float width, float s) {
+    width *= nameRoom;
+    auto font = knobNameFont(s);
+    if (juce::GlyphArrangement::getStringWidth(font, line) <= width) return font;
+    font = station::lettering(knobNameSize * s, false, 0.0f);
+    const float wide = juce::GlyphArrangement::getStringWidth(font, line);
+    return wide <= width ? font : font.withHorizontalScale(font.getHorizontalScale() * width / wide * 0.98f);
+}
+// A knob's name on one line or two: whole words, as many to a line as fit.
+// Fonts differ between systems, so a name never takes a third line: what is left goes on the second.
+inline juce::StringArray nameLines(const juce::String& name, float width, float s) {
+    width *= nameRoom;
+    const auto font = knobNameFont(s);
     juce::StringArray lines;
     for (const auto& word : juce::StringArray::fromTokens(name, " ", {})) {
         const auto longer = lines.isEmpty() ? word : lines[lines.size() - 1] + " " + word;
-        if (!lines.isEmpty() && juce::GlyphArrangement::getStringWidth(font, longer) <= width) lines.set(lines.size() - 1, longer);
+        if (!lines.isEmpty() && (lines.size() == 2 || juce::GlyphArrangement::getStringWidth(font, longer) <= width)) lines.set(lines.size() - 1, longer);
         else lines.add(word);
     }
     return lines;
 }
-inline juce::Font knobNameFont(float s) { return station::lettering(knobNameSize * s, false, 0.06f); }
 
 // ---- The still picture ----------------------------------------------------------------------------------------------
 // Everything that does not move, in board coordinates. No lettering: that is drawn live, in the language in use.
@@ -406,12 +420,12 @@ public:
         // The shared look keeps the foot of what it is given for a name: hand it the dial and that much more.
         station::KnobLook::drawRotarySlider(g, x, y, width, juce::roundToInt(juce::jmax(dial / 0.83f, dial + 14.0f)), position, from, to, slider);
         const auto font = knobNameFont(scale);
-        const auto lines = nameLines(station::capitals(slider.getName()), static_cast<float>(width), font);
+        const auto lines = nameLines(station::capitals(slider.getName()), static_cast<float>(width), scale);
         const float step = font.getHeight() * 1.02f;
         float top = static_cast<float>(y) + dial + name - step * static_cast<float>(lines.size());
-        g.setFont(font);
         g.setColour(slider.isEnabled() ? ui::colours::text : ui::colours::textFaint);
         for (const auto& line : lines) {
+            g.setFont(fittedNameFont(line, static_cast<float>(width), scale));
             g.drawText(line, juce::Rectangle<float>(static_cast<float>(x) - 8.0f, top, static_cast<float>(width) + 16.0f, step), juce::Justification::centred, false);
             top += step;
         }

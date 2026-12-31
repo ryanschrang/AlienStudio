@@ -203,11 +203,15 @@ inline void windowChecks(void (*require)(bool, const juce::String&)) {
                 require((k < 4 ? skin::flightPlate : skin::signalPlate).contains(skin::knobPlace(k).area), "a knob is on its own plate");
                 // Its name: whole words on one line, or on two where there is room for two.
                 const auto font = skin::knobNameFont(scale);
-                const auto lines = skin::nameLines(stock::station::capitals(panel->knob(k).slider.getName()), static_cast<float>(r.getWidth()), font);
-                require(lines.size() >= 1 && static_cast<float>(lines.size()) * font.getHeight() * 1.02f <= skin::knobNameArea(k).getHeight() * scale + 0.5f,
+                const auto lines = skin::nameLines(stock::station::capitals(panel->knob(k).slider.getName()), static_cast<float>(r.getWidth()), scale);
+                require(lines.size() >= 1 && lines.size() <= 2 && static_cast<float>(lines.size()) * font.getHeight() * 1.02f <= skin::knobNameArea(k).getHeight() * scale + 0.5f,
                         "a knob's name has room for its lines: " + panel->knob(k).slider.getName() + in);
                 for (const auto& line : lines)
-                    require(juce::GlyphArrangement::getStringWidth(font, line) <= static_cast<float>(r.getWidth()), "a line of a knob's name is as wide as its knob at most: " + line + in);
+                    {
+                    const auto used = skin::fittedNameFont(line, static_cast<float>(r.getWidth()), scale);
+                    require(juce::GlyphArrangement::getStringWidth(used, line) <= static_cast<float>(r.getWidth()) * skin::nameRoom, "a line of a knob's name is as wide as its knob at most: " + line + in);
+                    require(used.getHorizontalScale() >= 0.7f, "and is not squeezed out of shape: " + line + in);
+                }
             }
             for (const auto& s : extremes)
                 for (const auto& tuned : pitches) {
