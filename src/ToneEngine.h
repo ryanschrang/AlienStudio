@@ -511,7 +511,7 @@ private:
         if (alien::isInternalInput(index)) {
             const int relative = index - alien::internalInputBase, which = relative / 2;
             return which < alien::internalTapCount && tapWanted[static_cast<std::size_t>(which)]
-                ? &tapViews[(static_cast<std::size_t>(which) * 2 + static_cast<std::size_t>(relative % 2)) * tapViewLength] : nullptr;
+                ? taps[static_cast<std::size_t>(which)].view[static_cast<std::size_t>(relative % 2)].data() : nullptr;
         }
         return deviceInputs != nullptr && index >= 0 && index < deviceInputCount ? deviceInputs[index] + offset : nullptr;
     }
@@ -522,16 +522,22 @@ private:
     // behind the tap, when it places the take (sourceLatencySamples). Only taps a recording is using are written.
     static constexpr int tapViewLength = alien::PluginRuntime::blockSize, tapDelay = alien::PluginRuntime::blockSize, tapRing = 2 * tapDelay;
     static_assert((tapRing & (tapRing - 1)) == 0, "the tap ring wraps with a mask");
-    std::unique_ptr<float[]> tapRings = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapRing);
-    std::unique_ptr<float[]> tapViews = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapViewLength);
+    // One stereo ring and view per tap. The master's and the buses' exist from the start; a track's two
+    // are reserved with its slot (prepareTracks), and a tap without them is never wanted.
+    struct Tap {
+        std::array<std::array<float, tapRing>, 2> ring{};
+        std::array<std::array<float, tapViewLength>, 2> view{};
+    };
+    SlotStore<Tap, alien::internalTapCount> taps;
     std::array<bool, alien::internalTapCount> tapWanted{}, tapWasWanted{};   // audio thread
     std::uint64_t tapPosition{};   // audio thread: samples written to every ring so far
     void prepareTaps(int samples) noexcept;
     void tapStore(int tap, int i, float left, float right) noexcept {
         if (!tapWanted[static_cast<std::size_t>(tap)]) return;
         const auto at = static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i)) & (tapRing - 1));
-        tapRings[(static_cast<std::size_t>(tap) * 2) * tapRing + at] = left;
-        tapRings[(static_cast<std::size_t>(tap) * 2 + 1) * tapRing + at] = right;
+        auto& ring = taps[static_cast<std::size_t>(tap)].ring;
+        ring[0][at] = left;
+        ring[1][at] = right;
     }
     void tapStoreBuffer(int tap, const juce::AudioBuffer<float>& buffer, int samples) noexcept {
         if (!tapWanted[static_cast<std::size_t>(tap)]) return;
