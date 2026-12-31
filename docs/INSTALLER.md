@@ -49,16 +49,25 @@ There is no in-app "check for updates" yet: updating is running the newer Setup.
 
 The Setup contains everything the Release build puts beside the app: `Alien Studio.exe`,
 `AlienPluginWorker.exe` (the app finds it by sibling path) and the `Starter Pack` folder, plus the
-third-party notices. The version is `<CMake project version>.<workflow run number>`, so each nightly is
-higher than the last, which is what lets a newer Setup upgrade an older install.
+third-party notices.
+
+## Version numbers
+
+Every program, installer and release is `1.0.<build number>`, for example `1.0.3450`. The build number is the
+number of commits in the checkout (`git rev-list --count HEAD`), worked out by `cmake/AlienVersion.cmake` at build
+time, so local builds, CI and the nightly agree for the same commit and each new commit on `main` is higher,
+which is what lets a newer Setup upgrade an older install (including the earlier `0.1.0.x` nightlies). The
+About dialog also shows the short commit hash, with a `+` for uncommitted changes. `1.0` comes from `project()`
+in `CMakeLists.txt`. A shallow clone or a source archive without git gives build number 0; set
+`ALIEN_BUILD_NUMBER` to choose one.
 
 ## Release process
 
 **Actions → Alien Studio installers → Run workflow** builds artifacts only. Packaging pull requests also build without publishing. The Windows CI suite runs separately. After a qualifying push to main, all three platform jobs must succeed before the rolling nightly is updated. The Windows DJ installer remains separate.
 
-For a stable candidate, push a tag matching the CMake project version, e.g. `v0.1.0`. This creates a **draft** with six versioned assets and checksums. Only create the tag from a reviewed commit with passing CI. Review JUCE, bundled content, dependency notices and corresponding source availability before publishing.
+For a stable candidate, push a tag matching the version of the tagged commit, e.g. `v1.0.3450` (`cmake -DSOURCE_DIR=<checkout> -DPRINT=ON -P cmake/AlienVersion.cmake` prints it). This creates a **draft** with six versioned assets and checksums. Only create the tag from a reviewed commit with passing CI. Review JUCE, bundled content, dependency notices and corresponding source availability before publishing.
 
-For a Developer ID build on a Mac, configure the universal Release build as in the workflow. Set `MAC_SIGN_IDENTITY` to a local Developer ID Application identity and `MAC_NOTARY_PROFILE` to a notarytool keychain profile. Run `bash packaging/macos/package.sh 0.1.0.123` with the candidate version from a clean build. The host and worker allow loading third-party plug-ins. Keep credentials out of the repository. Sign Windows installers with Authenticode before distribution. Replace draft assets with signed copies and regenerate `SHA256SUMS.txt` over the final files.
+For a Developer ID build on a Mac, configure the universal Release build as in the workflow. Set `MAC_SIGN_IDENTITY` to a local Developer ID Application identity and `MAC_NOTARY_PROFILE` to a notarytool keychain profile. Run `bash packaging/macos/package.sh 1.0.3450` with the candidate version from a clean build. The host and worker allow loading third-party plug-ins. Keep credentials out of the repository. Sign Windows installers with Authenticode before distribution. Replace draft assets with signed copies and regenerate `SHA256SUMS.txt` over the final files.
 
 Before publishing, install on clean machines, check launch and uninstall, load the Starter Pack and manuals, record and play back audio and MIDI, scan and load a sandboxed plugin, then reopen a saved project on another OS. Check both Mac architectures and each Linux format. Record the results in the release notes.
 
@@ -67,7 +76,7 @@ Before publishing, install on clean machines, check launch and uninstall, load t
 ```powershell
 winget install JRSoftware.InnoSetup
 cmake --build build --config Release --target AlienStudio
-./tools/build_installer.ps1 -Version 0.1.0.1
+./tools/build_installer.ps1
 ```
 
 The Setup is written to `build/installer`.

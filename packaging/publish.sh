@@ -5,9 +5,9 @@ files=("AlienStudio-Setup-$VERSION.exe" "AlienStudio-DJ-Setup-$VERSION.exe"
 for file in "${files[@]}"; do test -s "$file"; done
 sha256sum "${files[@]}" > SHA256SUMS.txt
 if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-  [[ "$GITHUB_REF_NAME" == "v${VERSION%.*}" ]] || { echo "Tag must match CMake version"; exit 1; }
+  [[ "$GITHUB_REF_NAME" == "v$VERSION" ]] || { echo "Tag must be v$VERSION, the version of the tagged commit"; exit 1; }
   gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
-    --title "Alien Studio ${VERSION%.*}" "${files[@]}" SHA256SUMS.txt
+    --title "Alien Studio $VERSION" "${files[@]}" SHA256SUMS.txt
   exit
 fi
 notes="Experimental build $VERSION from $GITHUB_SHA. Back up projects before installing. Windows installers are unsigned. The Mac app is ad-hoc signed and unnotarized."
