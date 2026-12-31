@@ -1,13 +1,13 @@
 # Session performance
 
-The Session workspace is a grid for launching clips and scenes during a live performance or while you develop ideas. Each column is a track and each row is a scene. A clip in a cell can be a MIDI clip or an audio clip.
+The Session workspace is a grid for launching clips and scenes during a live performance or while you develop ideas. Each row is a track, with its controls at the left end, and each column is a scene, with its launch button at the top. A clip in a cell can be a MIDI clip or an audio clip.
 
 ## Session overview
 
 ![The Session grid, with scene launch, capture, clip import and edit buttons.](screenshots/session.png)
 
 - A **track** owns an instrument or audio source and its mixer routing.
-- A **scene** is a row of cells across all tracks. Launching a scene launches every clip in that row.
+- A **scene** is a column of cells across all tracks. Launching a scene launches every clip in that column.
 - A project supports up to 32 tracks and 128 scenes (see Appendix C). A new project starts with a smaller grid. Add tracks and scenes when you need them.
 
 Right-click a clip, a track name or a scene name to open its context menu.
