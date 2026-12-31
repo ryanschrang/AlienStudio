@@ -1905,10 +1905,10 @@ private:
 
     void publishTrackCue() {
         if (!outputControls) return;
-        std::uint64_t mask{};
+        TrackMask mask;
         const auto& tracks = controller.document().tracks;
-        for (std::size_t i = 0; i < tracks.size(); ++i)
-            if (cueTrackIds.contains(tracks[i].id)) mask |= std::uint64_t{1} << i;
+        for (std::size_t i = 0; i < tracks.size() && i < mask.size(); ++i)
+            if (cueTrackIds.contains(tracks[i].id)) mask.set(i);
         outputControls->pflTracks.store(mask, std::memory_order_relaxed);
     }
 

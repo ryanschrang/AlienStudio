@@ -5,6 +5,7 @@
 #include "CommandEngine.h"
 #include "PlaceSongClipFixture.h"
 #include "ProjectController.h"
+#include "TrackMask.h"
 #include "ViewModes.h"
 #include <algorithm>
 #include <array>
@@ -335,7 +336,24 @@ static void clipboardAtTheLimits() {
     require(c.undo() && d.timeline.find(placed)->source == 0 && d.clip(lastTrack, freed).audio == nullptr, "undo gives it back its shared cell");
 }
 
+// LIVE-04: the track masks work past the 64 tracks a single word held.
+static void trackMasksPastSixtyFour() {
+    std::bitset<200> mask;
+    require(!alien::allSetBelow(mask, 1) && alien::allSetBelow(mask, 0), "an empty mask covers no tracks");
+    for (std::size_t i = 0; i < 130; ++i) mask.set(i);
+    require(alien::allSetBelow(mask, 130) && !alien::allSetBelow(mask, 131) && !alien::allSetBelow(mask, 200), "the first 130 bits");
+    mask.reset();
+    mask.set(0); mask.set(64); mask.set(199);
+    std::vector<std::size_t> seen;
+    alien::forEachSet(mask, [&](std::size_t i) { seen.push_back(i); });
+    require(seen == std::vector<std::size_t>{0, 64, 199}, "set bits are visited in order");
+    alien::AtomicBits<200> shared;
+    shared.store(mask);
+    require(shared.load() == mask, "a mask crosses threads unchanged");
+}
+
 int main() {
+    trackMasksPastSixtyFour();
     structureEditsAtTheLimits();
     clipboardAtTheLimits();
     everyTrackAndSceneLaunches();
