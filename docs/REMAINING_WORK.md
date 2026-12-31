@@ -2,7 +2,7 @@
 
 This is the one list of unfinished work in Alien Studio. Start here.
 
-Checked against the code of `main` on 2026-12-30 by reading it. Nothing was built, run or listened to for this list.
+Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1269 taken into account, by reading it. Nothing was built, run or listened to for this list.
 
 ## How to keep it right
 
@@ -57,8 +57,7 @@ What the other documents are for:
 
 ## Known problems
 
-- Choosing Windows Audio can leave the app not responding for over a minute. Pull request 1266 (draft, open) has a fix that has not been run in the app.
-- Some plug-ins have been reported not to load (`PLUG-01`). Pull request 1254 (draft, open) covers two causes.
+- Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
 - A frozen track with Alien Saturator sounds slightly different from the live one.
 - A warped clip starting at the play position fades in late.
 
@@ -69,6 +68,7 @@ Most finished work has never been tried by hand.
 - [WINDOWS_AUDIO_CHECKLIST.md](WINDOWS_AUDIO_CHECKLIST.md): no physical-device results are recorded.
 - [OWNER_TESTING.md](OWNER_TESTING.md): the owner's short list.
 - [PLUGIN_COMPATIBILITY.md](PLUGIN_COMPATIBILITY.md): the in-app plug-in checks have no results.
+- Switching to Windows Audio used to hang for over a minute. The fix (pull request 1266) has not been run from the app's audio settings.
 - Hardware not tried: audio interface under 256 frames, control surfaces, pad controllers, MIDI 2.0 devices, a second computer.
 
 ## Deliberately not planned
@@ -78,5 +78,5 @@ Most finished work has never been tried by hand.
 
 ## Documents still known to be wrong
 
-- **User manual**: describes a Steps workspace that is now a switch inside the Piano Roll; describes the Session grid sideways (tracks are rows, scenes are columns); puts MIDI import and export in the File menu when only "Export MIDI..." is there; calls "Theme, shortcuts and scaling" by the name "Appearance"; leaves out Chord pads, the live arpeggiator, talkback and Complex warp mode.
+- **User manual**: chapter 8 describes the Session grid sideways (in the app tracks are rows and scenes are columns); the settings called "Appearance" are named "Theme, shortcuts and scaling" on screen; the live arpeggiator and talkback are not described.
 - **README.md**: old notes give a 128-note limit (it is 4,096), 4 returns (8) and 16 rack channels (64), and call separate-process plug-ins not part of the release.

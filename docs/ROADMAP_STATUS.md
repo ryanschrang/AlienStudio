@@ -1,8 +1,8 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-30 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-31 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 0 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 2 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -104,6 +104,7 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1269 (2026-12-31) DOCS-MANUAL: chord assistant, chord pads, session players and DJ module in depth
 - #1267 (2026-12-31) REL-01: show the real version, 1.0.<build number>
 - #1266 (2026-12-31) T1-12: Windows Audio devices open in seconds, not over a minute
 - #1265 (2026-12-31) Release the progress notes for the merged chord and loop PRs
@@ -143,11 +144,10 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1226 (2026-12-29) INST-08: translate synth and MIDI effect preset names (item H)
 - #1225 (2026-12-30) REQ-37: genre starter templates
 - #1224 (2026-12-29) INST-08: factory presets, colour and space (item D)
-- #1223 (2026-12-29) INST-08: factory presets, modulation and pitch (item C)
 
 ## Open pull requests
 
-- #1269 DOCS-MANUAL: chord assistant, chord pads, session players and DJ module in depth
+- #1270 Docs: one list of remaining work; correct outdated plan documents
 - #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
 - #1253 PARITY-43: video playback and export tests run on Windows
 - #1148 Docs: nightly build update 2026-12-27
