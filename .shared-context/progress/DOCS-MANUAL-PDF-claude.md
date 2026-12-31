@@ -1,14 +1,14 @@
 id: DOCS-MANUAL-PDF
 title: User manual: pictures of the new windows, refreshed PDF, drum kits and version number
 agent: claude
-branch: claude/docs-manual-pdf
+branch: claude/docs-manual-screenshots
 status: in-review
-pr: 
+pr: #1280 (merged), #1148 (merged)
 cloud-agent: 
-files: docs/manual, docs/Alien_Studio_User_Manual.pdf
+files: tests/ManualScreenshots.cpp, CMakeLists.txt, tools/build_user_docs.py
 format-bump: none
 depends-on: none
 blocked-by: none
-next: merge, then PR 1148 (What's New)
+next: merge once CI passes
 updated: 2026-12-31T00:23:46-05:00
-notes: PR 1148 rebuilds the What's New PDF for the same commit
+notes: the pictures and both PDFs are on main; this branch holds the program that draws the pictures
