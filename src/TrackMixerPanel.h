@@ -1414,7 +1414,7 @@ private:
 class TrackMixerPanel final : public juce::Component, public ProjectChangeListener, private juce::Timer {
 public:
     TrackMixerPanel(ProjectController& projectController,
-                    std::array<TrackControls, ToneEngine::sessionTracks>& engineControls,
+                    FixedHeapArray<TrackControls, ToneEngine::sessionTracks>& engineControls,
                     std::array<ReturnControls, maxReturns>& engineReturnControls,
                     MasterControls& masterControls,
                     std::array<BusControls, maxBuses>& engineBusControls,
@@ -2106,7 +2106,7 @@ private:
     }
 
     ProjectController& controller;
-    std::array<TrackControls, ToneEngine::sessionTracks>& controls;
+    FixedHeapArray<TrackControls, ToneEngine::sessionTracks>& controls;
     std::array<ReturnControls, maxReturns>& returnControls;
     std::array<BusControls, maxBuses>& busControls;
 

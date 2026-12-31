@@ -19,6 +19,9 @@ bool ToneEngine::prepareTracks(int tracks) noexcept {
             diskStreams.reserve(sessionTracks * 2 + t * 2); diskStreams.reserve(sessionTracks * 2 + t * 2 + 1);
             pianoRollNotes.reserve(t); pianoRollLaunches.reserve(t); rolls.reserve(t);
             midiFxChains.reserve(t); midiFx.reserve(t); trackGrooves.reserve(t);
+            drumKits[t];   // the mailbox creates it
+            auto& voices = trackSynths.reserve(t); voices.setTuning(&tuning); voices.prepare(sampleRate);
+            drumSamplers.reserve(t).prepare(sampleRate);
             reservedSlots.store(t + 1, std::memory_order_release);
         }
     } catch (const std::exception&) {
@@ -54,7 +57,6 @@ ToneEngine::ToneEngine() {
     // Like a new project: returns A-D.
     for (int r = 0; r < alien::defaultReturns; ++r) returns[static_cast<std::size_t>(r)].active.store(true, std::memory_order_relaxed);
     synth.setTuning(&tuning);
-    for (auto& voice : trackSynths) voice.setTuning(&tuning);
     rackPlayer.setTuning(&tuning);
     arrangementMailbox.beforePublish = [this](const alien::ArrangementPlayback& snapshot) { reserveLiveStretch(snapshot); };
     timelineSeek.prepare = [this](std::int64_t tick) {
@@ -187,8 +189,7 @@ void ToneEngine::prepare(double rate) {
     for (auto& stretcher : stretchStore) stretcher->prepare(sampleRate);   // WARP-04: at the device's rate
     synth.prepare(sampleRate);
     factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterCompare.prepare(sampleRate); masterStereo.prepare(sampleRate);
-    for (auto& voice : trackSynths) voice.prepare(sampleRate);
-    for (auto& sampler : drumSamplers) sampler.prepare(sampleRate);
+    for (std::size_t t = 0; t < readySlots(); ++t) { trackSynths[t].prepare(sampleRate); drumSamplers[t].prepare(sampleRate); }
     rackPlayer.prepare(sampleRate); rackStep.store(-1);
     for (auto& mixer : trackMixers) mixer.prepare(sampleRate, true);   // PARITY-26: tracks have a delay line
     for (auto& mixer : returnMixers) mixer.prepare(sampleRate);
@@ -439,7 +440,6 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     std::array<float, sessionTracks> peaks{};
     // T1-04 D23: each track's controls are read once per block, here, and the mix below uses this
     // copy instead of reading every atomic again for every sample.
-    std::array<alien::TrackSettings, sessionTracks> blockSettings;
     const float crossfade = crossfadePosition.load(std::memory_order_relaxed);
     std::array<alien::VcaSettings, alien::maxVcas> blockVcas;
     for (std::size_t v = 0; v < blockVcas.size(); ++v) blockVcas[v] = vcas[v].snapshot();
@@ -500,8 +500,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             instrumentModes[t] = settings.instrument;
         }
         for (int pad = 0; pad < alien::drumPadCount; ++pad) {
-            drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
-            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setSample(pad, drumKits.ready(t).samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits.ready(t).pads[static_cast<std::size_t>(pad)].load());
         }
     }
     const double clockStartBeat = modeNow == 2 ? timelineTick / alien::timeline::ticksPerBeat : transportBeat;
@@ -560,7 +560,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 routeToTrack(static_cast<std::size_t>(track), note, preview.velocity, auditionSource);
         }
         if (trackAuditions.panic.exchange(false))
-            for (std::size_t track = 0; track < sessionTracks; ++track) releaseAuditions(track);
+            for (std::size_t track = 0; track < readySlots(); ++track) releaseAuditions(track);
     }
     {   // Previews from the Channel Rack screen (sound whatever the transport is doing).
         NoteQueue::Event preview{};
@@ -596,7 +596,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         liveChords->reset();
         if (modeNow == 2) resetTransport();
     }
-    for (std::size_t t = 0; t < sessionTracks; ++t) {
+    for (std::size_t t = 0; t < readySlots(); ++t) {
         NoteQueue::Event hit{};
         for (int n = 0; n < 256 && drumAuditions[t].pop(hit); ++n)
             if (hit.velocity <= 0.0f) drumSamplers[t].noteOff(hit.note, 1);
@@ -607,7 +607,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     {   // MIDI-08: the built-in synths follow MPE pressure, slide and the wide bend range while it is on.
         const bool mpeNow = mpeMode.load(std::memory_order_relaxed);
         synth.setMpe(mpeNow);
-        for (std::size_t t = 0; t < sessionTracks; ++t) trackSynths[t].setMpe(mpeNow);
+        for (std::size_t t = 0; t < readySlots(); ++t) trackSynths[t].setMpe(mpeNow);
     }
     midi.processRoutedWithToken([this, outputOffset](int n, float v, int ch, std::uint8_t source) {
             setLiveArrival(midi.eventArrivalMs(), outputOffset);
@@ -627,7 +627,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (djMidi.takeControl(channel, controller, value)) return;   // DJ-06
             // Routed MIDI controls follow the same track filter as notes.
             bool routed = false, hasListeners = false;
-            for (std::size_t t = 0; t < sessionTracks; ++t) {
+            for (std::size_t t = 0; t < readySlots(); ++t) {
                 const auto& controls = tracks[t];
                 const bool listens = controls.armed.load(std::memory_order_relaxed)
                     || controls.monitor.load(std::memory_order_relaxed) == static_cast<int>(alien::InputMonitor::always);
@@ -773,7 +773,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (!timecodeWanted || !playNow) midiTimecodeOutput.stop();
     if (timecodeWanted && stoppedLocate)
         midiTimecodeOutput.locate(songTempo().secondsBetween(0.0, timelineStart),
-            [this, &blockSettings](const std::uint8_t* bytes, std::size_t size) noexcept {
+            [this](const std::uint8_t* bytes, std::size_t size) noexcept {
                 for (std::size_t t = 0; t < blockTracks; ++t)
                     if (blockSettings[t].midiOut.sendTimecode) midiOutputs[t].pushMtc(bytes, size);
             });
@@ -794,7 +794,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     ? automationTicks[static_cast<std::size_t>(i)] / alien::timeline::ticksPerBeat
                     : timelineTick / alien::timeline::ticksPerBeat)
                 : beatBase + i * beatsPerSample;
-            midiClockOutput.processBeat(beat, i, [this, &blockSettings](int offset) noexcept {
+            midiClockOutput.processBeat(beat, i, [this](int offset) noexcept {
                 for (std::size_t t = 0; t < blockTracks; ++t)
                     if (blockSettings[t].midiOut.sendClock) midiOutputs[t].pushRealtime(0xf8, offset);
             });
@@ -802,7 +802,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 const double seconds = modeNow == 2
                     ? songTempo().secondsBetween(0.0, beat * alien::timeline::ticksPerBeat)
                     : beat * 60.0 / bpm.load(std::memory_order_relaxed);
-                midiTimecodeOutput.process(seconds, [this, &blockSettings, i](const std::uint8_t* bytes, std::size_t size) noexcept {
+                midiTimecodeOutput.process(seconds, [this, i](const std::uint8_t* bytes, std::size_t size) noexcept {
                     for (std::size_t t = 0; t < blockTracks; ++t)
                         if (blockSettings[t].midiOut.sendTimecode) midiOutputs[t].pushMtc(bytes, size, i);
                 });
@@ -1699,11 +1699,11 @@ void ToneEngine::letGoOfReplacedAudio(std::uint64_t request) noexcept {
     for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, true); trackLanes[t].boundary = -1.0; }
     stopClipPlayers();
     audioClipMode.fill(false);
-    for (std::size_t t = 0; t < sessionTracks; ++t) {
+    for (std::size_t t = 0; t < readySlots(); ++t) {
         drumSamplers[t].stop();
         for (int pad = 0; pad < alien::drumPadCount; ++pad) {
-            drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
-            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setSample(pad, drumKits.ready(t).samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits.ready(t).pads[static_cast<std::size_t>(pad)].load());
         }
     }
     rackPlayer.stop();
@@ -1719,11 +1719,11 @@ void ToneEngine::letGoOfEditedAudio(std::uint64_t request) noexcept {
     }
     stopClipPlayers();
     audioClipMode.fill(false);
-    for (std::size_t t = 0; t < sessionTracks; ++t) {
+    for (std::size_t t = 0; t < readySlots(); ++t) {
         drumSamplers[t].stop();
         for (int pad = 0; pad < alien::drumPadCount; ++pad) {
-            drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
-            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setSample(pad, drumKits.ready(t).samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits.ready(t).pads[static_cast<std::size_t>(pad)].load());
         }
     }
     rackPlayer.stop();   // a Channel Rack sample re-decoded in place (no undo step) may still be ringing
@@ -2283,7 +2283,7 @@ void ToneEngine::setTimelineTick(double tick) noexcept {
 
 void ToneEngine::stopMidiDrums() noexcept {
     for (std::size_t t=0;t<sessionTracks;++t) if (plugins->hasInstrument(t)) plugins->silence(t,1);
-    for (auto& sampler : drumSamplers) sampler.stopSourcesFrom(8);
+    for (std::size_t t=0;t<readySlots();++t) drumSamplers[t].stopSourcesFrom(8);
 }
 
 alien::RecordPosition ToneEngine::recordPositionNow(std::size_t track) const noexcept {
@@ -2571,6 +2571,7 @@ void ToneEngine::updateMonitorRoute() noexcept {
 }
 
 void ToneEngine::releaseMonitor(std::size_t track) noexcept {
+    if (track >= readySlots()) return;
     flushMidiFx(track);   // PARITY-09: what the chain is sounding for live notes ends too
     liveDirect[track].fill(false);
     midiOutputs[track].reset();
@@ -2581,6 +2582,7 @@ void ToneEngine::releaseMonitor(std::size_t track) noexcept {
 }
 
 void ToneEngine::releaseAuditions(std::size_t track) noexcept {
+    if (track >= readySlots()) return;
     if (plugins->hasInstrument(track)) { plugins->silence(track, 1); return; }   // a plugin hears previews on channel 1
     for (int note = 0; note < 128; ++note) trackSynths[track].noteOff(note, auditionSource);
 }
@@ -2592,7 +2594,7 @@ void ToneEngine::routeToTrack(std::size_t track, int note, float velocity, int s
 }
 
 void ToneEngine::liveTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
-    if (track >= sessionTracks || note < 0 || note > 127 || !midiFx.reserved(track)) { dispatchTrackNote(track, note, velocity, on, source, pluginChannel); return; }
+    if (track >= readySlots() || note < 0 || note > 127 || !midiFx.reserved(track)) { dispatchTrackNote(track, note, velocity, on, source, pluginChannel); return; }
     auto& fx = midiFx[track];
     auto& direct = liveDirect[track][static_cast<std::size_t>(note)];
     if (on) direct = !fx.active();
@@ -2601,7 +2603,7 @@ void ToneEngine::liveTrackNote(std::size_t track, int note, float velocity, bool
 }
 
 void ToneEngine::dispatchTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
-    if (track >= sessionTracks) return;
+    if (track >= readySlots()) return;
     if (note < 0) { midiOutputs[track].reset(); return; }
     if (!(plugins->racks[track].frozen && on)) noteGates[track].note(note, on);
     // A track can freeze while it has external notes held. Suppress new
@@ -2743,7 +2745,7 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
 
 void ToneEngine::routeMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept {
     bool routed = false, hasListeners = false;
-    for (std::size_t track = 0; track < sessionTracks; ++track) {
+    for (std::size_t track = 0; track < readySlots(); ++track) {
         const auto& controls = tracks[track];
         const bool armed = controls.armed.load(std::memory_order_relaxed);
         const int monitor = controls.monitor.load(std::memory_order_relaxed);
@@ -2800,7 +2802,7 @@ void ToneEngine::routeLiveChannelVoice(int status, int data1, int data2, std::ui
                                plugins->sampleOffset, controls.midiOffsetMs.load(std::memory_order_relaxed));
     };
     bool hasListeners = false;
-    for (std::size_t track = 0; track < sessionTracks; ++track) {
+    for (std::size_t track = 0; track < readySlots(); ++track) {
         const auto& controls = tracks[track];
         const bool armed = controls.armed.load(std::memory_order_relaxed);
         const int monitor = controls.monitor.load(std::memory_order_relaxed);
@@ -2860,7 +2862,7 @@ void ToneEngine::resetMidiControllers() noexcept {
         synth.setPitchWheel(channel+9,8192); synth.setModulation(channel+9,0);
         synth.setPressure(channel+9,0); synth.setSlide(channel+9,64);   // MIDI-08
         synth.setVolume(channel+9,127); synth.setExpressionLevel(channel+9,127); synth.setSustain(channel+9,0);   // PARITY-06
-        for(std::size_t track=0;track<sessionTracks;++track) {
+        for(std::size_t track=0;track<readySlots();++track) {
             trackSynths[track].setPitchWheel(channel+65,8192);
             trackSynths[track].setModulation(channel+65,0);
             trackSynths[track].setPressure(channel+65,0); trackSynths[track].setSlide(channel+65,64);
@@ -3098,7 +3100,7 @@ void ToneEngine::sendPatternDirect(std::size_t track, int note, float velocity, 
 }
 
 void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl control) noexcept {
-    if (track >= sessionTracks || plugins->racks[track].frozen) return;
+    if (track >= readySlots() || plugins->racks[track].frozen) return;
     const bool instrument = plugins->hasInstrument(track);
     const int controller = control.controller, value = control.value;
     // Channel 0 is a note with no channel of its own: the track's output channel, and plug-in channel 2.
@@ -3149,9 +3151,9 @@ void ToneEngine::allSoundOff(bool stopRack) noexcept {
     for (std::size_t t=0;t<sessionTracks;++t) if (plugins->hasInstrument(t))
         plugins->silence(t);
     if (currentLiveRackChannel >= 0) plugins->silenceLiveRack(currentLiveRackChannel);   // notes played into it live
-    for (auto& voice : trackSynths) voice.allSoundOff();
+    for (std::size_t t = 0; t < readySlots(); ++t) trackSynths[t].allSoundOff();
     for (auto& gate : noteGates) gate.clear();
-    for (auto& sampler : drumSamplers) sampler.stop();
+    for (std::size_t t = 0; t < readySlots(); ++t) drumSamplers[t].stop();
     for (auto& track : tracks) track.peak.store(0.0f);
 }
 
