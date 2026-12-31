@@ -181,6 +181,27 @@ static void layoutChecks() {
     require(tall.view.clipViewport().getViewPositionY() > 0, "the wheel over the session scrolls the rows");
 }
 
+// ---- a large grid ----------------------------------------------------------------------------
+// LIVE-04: past SessionView::eagerClipCells only the cells in view have buttons, and scrolling makes the rest.
+static void largeGrid() {
+    Rig rig(1280, 600);
+    while (rig.controller.document().canAddTrack()) require(rig.controller.addTrack(), "tracks can be added");
+    while (rig.controller.document().canAddScene()) require(rig.controller.addScene(), "scenes can be added");
+    rig.view.rebuildGrid();
+    const auto& d = rig.controller.document();
+    const int tracks = d.trackCount(), scenes = d.sceneCount(), cells = tracks * scenes;
+    require(cells > SessionView::eagerClipCells, "the grid is large enough to be built on demand");
+    require(rig.view.madeClipCount() > 0 && rig.view.madeClipCount() < cells / 4, "only the cells in view have buttons");
+    require(!rig.view.clipArea(0, 0).isEmpty(), "the first cell is there");
+    require(rig.view.clipArea(tracks - 1, scenes - 1).isEmpty(), "the last cell is not yet");
+    auto& viewport = rig.view.clipViewport();
+    viewport.setViewPosition(viewport.getViewedComponent()->getWidth(), viewport.getViewedComponent()->getHeight());
+    require(!rig.view.clipArea(tracks - 1, scenes - 1).isEmpty(), "scrolling to the end makes the last cell");
+    require(rig.view.clipArea(0, 0).isEmpty() && rig.view.madeClipCount() < cells / 4, "and drops the cells scrolled away");
+    viewport.setViewPosition(0, 0);
+    require(!rig.view.clipArea(0, 0).isEmpty(), "scrolling back makes the first cell again");
+}
+
 // ---- the mouse wheel -------------------------------------------------------------------------
 // A wheel turn over any part of the page scrolls the rows when they can scroll. When they cannot, it must go on to the
 // parent once and stop there (it used to be handed back and forth between the page and its viewport without end).
@@ -2272,6 +2293,7 @@ int main() {
     sceneMenuCommands();
     midiClipMenuCommands();
     layoutChecks();
+    largeGrid();
     wheelEvents();
     launching();
     launchingIsHeard();
