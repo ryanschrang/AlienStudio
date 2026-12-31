@@ -59,7 +59,6 @@ What the other documents are for:
 
 - Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
 - A frozen track with Alien Saturator sounds slightly different from the live one.
-- A warped clip starting at the play position fades in late.
 
 ## Waiting for a person to try it
 
