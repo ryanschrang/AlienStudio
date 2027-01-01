@@ -51,7 +51,6 @@ What the other documents are for:
 ## Known problems
 
 - Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
-- **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
 ## Waiting for a person to try it
 

@@ -1171,6 +1171,23 @@ static void probeFlips(const char* name, int expected, int rack, int slot, Setup
     std::printf("%s %s: block %d, expected %d\n", flipped == expected ? "ok  " : "EARLY", name, flipped, expected);
     if (flipped != expected) ++failures;
 }
+
+// The same for a parameter of the first layer's own FX `effectIndex`.
+template <class Setup>
+static void layerProbeFlips(const char* name, int expected, int effectIndex, Setup&& setup) {
+    Rig rig;
+    setup(rig);
+    rig.load();
+    auto& slot = rig.engine->plugins->racks[0].layerEffects[0][static_cast<std::size_t>(effectIndex)];
+    auto& plugin = *dynamic_cast<TestEffect*>(slot.processor.get());
+    rig.song->timeline.parameterLanes.push_back({{slot.instanceId, "cutoff"}, true, {{0, 0.0f, automation::Curve::hold}, {stepTick, 1.0f, automation::Curve::hold}}});
+    rig.start();
+    std::array<float, block> left{};
+    int flipped = -1;
+    for (int b = 0; b < step / block + 8 && flipped < 0; ++b) { rig.render(left); if (plugin.cutoff->get() == 1.0f) flipped = b; }
+    std::printf("%s %s: block %d, expected %d\n", flipped == expected ? "ok  " : "EARLY", name, flipped, expected);
+    if (flipped != expected) ++failures;
+}
 }
 
 static void latencyTiming() {
@@ -1211,6 +1228,15 @@ static void latencyTiming() {
         rig.returns[0].effects = {effect("probe")}; rig.racks[1].effects = {saturator()}; });
     probeFlips("track FX behind a latent rack instrument", after, 0, 0, [](Rig& rig) {
         rig.racks[0].effects = {effect("probe")}; rig.channels = {instrument("lagging", 501)}; });
+    // A layer's own FX hear the layer's instrument and the layer's earlier FX, so they wait for those.
+    const auto layered = [](Rig& rig, const char* keys, std::vector<PluginState> effects) {
+        InstrumentLayer layer{instrument(keys, 502), 0, 127, 1.0f};
+        layer.effects = std::move(effects);
+        rig.racks[0].layers = {std::move(layer)};
+    };
+    layerProbeFlips("layer FX, nothing latent", now, 0, [&](Rig& rig) { layered(rig, "pad", {effect("probe")}); });
+    layerProbeFlips("layer FX after a latent FX in the layer", after, 1, [&](Rig& rig) { layered(rig, "pad", {saturator(), effect("probe")}); });
+    layerProbeFlips("layer FX behind a latent layer instrument", after, 0, [&](Rig& rig) { layered(rig, "lagging", {effect("probe")}); });
     // A macro lane reaches the same FX, so it has to wait the same time.
     {
         Rig rig;
