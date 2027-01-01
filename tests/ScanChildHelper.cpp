@@ -36,6 +36,14 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    const auto burn = [](int milliseconds) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+        volatile unsigned spin = 0; while (std::chrono::steady_clock::now() < end) spin = spin + 1;
+    };
+    // A big plug-in collection: slower than the time limit, but working the whole time.
+    if (name.startsWith("busy")) { const alien::scan::CpuHeartbeat beat(output); burn(name.startsWith("busyforever") ? 60000 : 3000); }
+    // Waiting for a dialog nobody answers: the heartbeat runs, but no work is done.
+    if (name.startsWith("idle")) { const alien::scan::CpuHeartbeat beat(output); std::this_thread::sleep_for(std::chrono::seconds(60)); }
     if (name.startsWith("none")) return alien::scan::exitNoPlugins;
     if (name.startsWith("lib")) { std::fprintf(stderr, "The plugin library could not be loaded: Windows error 126: The specified module could not be found.\n"); return alien::scan::exitLibraryFailed; }
     if (name.startsWith("exit9")) return 9;

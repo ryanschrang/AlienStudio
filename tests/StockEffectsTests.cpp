@@ -4331,8 +4331,76 @@ static void bayOrbitWindowTests() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+// REQ-21: a Plug Studio device as one effect.
+static void userDeviceTests() {
+    stock::userdevice::Spec spec;
+    spec.name = "Quiet glue";
+    spec.blocks = {{"utility", {}, false, 1.0f}, {"limiter", {}, false, 1.0f}};
+    spec.knobs[0] = {"Level", 1.0f, {{0, stock::utility::gain, 0.0f, 60.0f / 84.0f}}};   // -60 dB to 0 dB
+    const auto id = stock::userdevice::info.id;
+    auto made = make(id);
+    auto& device = static_cast<stock::UserDeviceEffect&>(*made);
+    check(device.hasEditor(), "a device slot has an editor");
+    device.load(spec, true);
+    auto limiter = make("limiter");
+    check(device.getLatencySamples() == limiter->getLatencySamples(), "the slot reports its tools' latency");
+    check(device.getParameters().size() == stock::userdevice::macros && device.parameters.getParameter("macro1")->getName(64) == "Level"
+          && device.parameters.getParameter("macro2")->getName(64) == "Macro 2", "its knobs are the device's macros, by name");
+    const auto level = [&](stock::Effect& e) {
+        auto l = sine(440.0, 0.25, 24000), r = l;
+        process(e, l, r);
+        return peak(l, 12000, 24000);
+    };
+    checkNear(level(device), 0.25, 0.01, "the knob at the top passes the tone");
+    setParam(device, "macro1", 0.0);
+    check(level(device) < 0.01, "the knob turns the tool it is mapped to");
+
+    juce::MemoryBlock saved;
+    device.getStateInformation(saved);
+    auto reopened = make(id);
+    reopened->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    check(level(*reopened) < 0.01 && reopened->getLatencySamples() == device.getLatencySamples()
+          && static_cast<stock::UserDeviceEffect&>(*reopened).deviceName() == "Quiet glue", "the saved slot reopens as it was");
+    juce::MemoryBlock again;
+    reopened->getStateInformation(again);
+    check(again == saved, "reopening and saving writes the same state");
+
+    // An Undo of a knob restores the same running tools.
+    auto* tool = device.tool(0);
+    setParam(device, "macro1", 1.0);
+    checkNear(level(device), 0.25, 0.01, "turned back up");
+    device.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    check(device.tool(0) == tool && level(device) < 0.01, "a restored setting keeps the tools running");
+
+    // Processing does not allocate.
+    auto l = sine(440.0, 0.25, 512), r = l;
+    float* pointers[]{l.data(), r.data()};
+    juce::AudioBuffer<float> view(pointers, 2, 512);
+    juce::MidiBuffer midi;
+    setParam(device, "macro1", 0.5);
+    const auto before = allocations;
+    device.processBlock(view, midi);
+    const auto allocated = allocations - before;   // read before check() builds its message
+    check(allocated == 0, "the slot processes without allocating");
+
+    // A bypassed tool passes the signal, and the latency does not move; nested and outboard tools are not made.
+    stock::userdevice::Spec off = spec;
+    off.blocks[0].bypass = true;
+    off.blocks.push_back({id, {}, false, 1.0f});
+    off.blocks.push_back({"external", {}, false, 1.0f});
+    device.load(off, true);
+    checkNear(level(device), 0.25, 0.01, "a bypassed tool passes the tone");
+    check(device.getLatencySamples() == limiter->getLatencySamples() && device.tool(2) == nullptr && device.tool(3) == nullptr,
+          "latency stays, and a device holds no device or outboard effect");
+    if (auto* editor = device.createEditorIfNeeded()) {
+        check(editor->getWidth() > 0 && editor->getHeight() > 0, "the face opens");
+        delete editor;
+    } else check(false, "the face opens");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    userDeviceTests();
     convolutionHostTests();
     convolutionResponseStateTests();
     multibandParameterTests();

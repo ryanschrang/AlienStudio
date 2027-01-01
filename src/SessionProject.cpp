@@ -2236,7 +2236,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
             if (object->hasProperty("recordMode")) {
                 const auto mode = object->getProperty("recordMode");
-                if (formatVersion < 169 || !mode.isInt() || static_cast<int>(mode) < 1 || static_cast<int>(mode) > static_cast<int>(TrackRecordMode::audio)) {
+                if (formatVersion < 170 || !mode.isInt() || static_cast<int>(mode) < 1 || static_cast<int>(mode) > static_cast<int>(TrackRecordMode::audio)) {
                     error = "Invalid track recording settings."; return false;
                 }
                 track.recordMode = static_cast<TrackRecordMode>(static_cast<int>(mode));

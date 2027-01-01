@@ -134,7 +134,9 @@ A preset of your own holds the settings that can be automated. It doesn't hold a
 5. Click **Audition** and play the project to hear the device on the track that the **Plugins** workspace shows. You hear each change as you make it, and the project doesn't change. Click **Stop** to end the audition.
 6. Enter a **Device name** and click **Save**, or click **Insert** to add the device to the selected rack.
 
-Devices are saved in `Documents/Alien Studio/User Devices`. To rename or delete one, click **Manage...** and choose the device. A deleted device goes to the Recycle Bin. Racks that already use the device keep their effects. To turn an existing rack into a device, choose **Save rack as user device...**.
+**Insert** puts the whole device in one slot, under its own name. You can bypass, move, copy and undo it like any other effect, and its window shows the macros as knobs, which you can also automate. **Insert blocks** adds each tool as an effect of its own instead, so that you can edit each one in the rack. An older version of Alien Studio cannot open a project saved by this one.
+
+Devices are saved in `Documents/Alien Studio/User Devices`. To rename or delete one, click **Manage...** and choose the device. A deleted device goes to the Recycle Bin. Racks that already use the device keep their copy of it. To turn an existing rack into a device, choose **Save rack as user device...**.
 
 ### ARA plugins
 

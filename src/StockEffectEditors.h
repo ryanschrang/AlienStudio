@@ -3627,6 +3627,41 @@ private:
 
 namespace alien::stock {
 
+// REQ-21: a Plug Studio device in one slot. Its face: the macro knobs that move something, and the tools behind them.
+class UserDeviceEditor final : public EffectEditor {
+public:
+    explicit UserDeviceEditor(UserDeviceEffect& device)
+        : EffectEditor(device, ui::colours::accent, 420, 250), title(device.deviceName()) {
+        const auto spec = device.spec();
+        if (spec.colour != 0) accent = juce::Colour(spec.colour);
+        headerNote = "Plug Studio device";
+        juce::StringArray tools;
+        for (std::size_t i = 0; i < spec.blocks.size(); ++i)
+            if (const auto* tool = device.tool(i)) tools.add(tool->getName() + (spec.blocks[i].bypass ? " (off)" : ""));
+        chain.setText((title.isNotEmpty() ? title + ": " : juce::String()) + tools.joinIntoString(", "), juce::dontSendNotification);
+        chain.setJustificationType(juce::Justification::centred);
+        chain.setMinimumHorizontalScale(0.7f);
+        chain.setColour(juce::Label::textColourId, ui::colours::textDim);
+        addAndMakeVisible(chain);
+        for (std::size_t i = 0; i < spec.knobs.size(); ++i)
+            if (!spec.knobs[i].targets.empty())
+                addKnob(userdevice::ids[i], spec.knobs[i].name.isNotEmpty() ? spec.knobs[i].name : "Macro " + juce::String(static_cast<int>(i) + 1));
+        if (knobCount() == 0) desiredHeight = 150;
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        chain.setBounds(area.removeFromBottom(40));
+        const auto perRow = std::min<std::size_t>(4, knobCount());
+        if (knobCount() > 4) layoutKnobs(area.removeFromTop(area.getHeight() / 2), 0, perRow);
+        layoutKnobs(area, knobCount() > 4 ? 4 : 0, knobCount() > 4 ? knobCount() - 4 : knobCount());
+    }
+
+private:
+    juce::String title;
+    juce::Label chain;
+};
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) {
@@ -3774,6 +3809,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
         return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     }
     if (id == instrumentCatalog[1].id && ui::stationFaces) return new ListeningPostEditor(static_cast<Whistler&>(effect));
+    if (id == userdevice::info.id) return new UserDeviceEditor(static_cast<UserDeviceEffect&>(effect));
     if (effect.deviceText() != nullptr) return new DeviceEditor(effect);
     return nullptr;
 }

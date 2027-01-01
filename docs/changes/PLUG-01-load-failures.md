@@ -1,0 +1,2 @@
+checklist-id: PLUG-01
+checklist: A scan that is still working at its time limit is given longer, up to five times the limit (a shell of several hundred plug-ins takes longer than 60 s); a plug-in that needs a library Windows cannot find now names it; Steinberg multi-output instruments keep their outputs on, which stops HALion Sonic and Groove Agent SE crashing the safety check; a refusal recorded by an earlier scanner is checked again (PluginScanTests, PluginFaultTests, PluginCheckTests).
