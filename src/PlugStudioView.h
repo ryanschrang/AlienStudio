@@ -114,7 +114,7 @@ public:
         for (auto* c : std::array<juce::Component*, 3>{&chainButton, &levelLabel, &levelSlider}) addChildComponent(c);
         refilter();
         refresh();
-        setSize(960, 560);
+        setSize(1100, 560);   // room for In, two tools deep and Out in the wiring view
     }
     ~PlugStudioView() override { stopAudition(); }
 
@@ -155,6 +155,7 @@ public:
         wiringButton.setToggleState(on, juce::dontSendNotification);
         if (wiringShown == on) return;
         wiringShown = on;
+        wiringButton.setButtonText(on ? "Blocks" : "Wiring");   // the button names the view it goes to
         blocksViewport.setViewedComponent(on ? static_cast<juce::Component*>(&patch) : &canvas, false);
         blocksViewport.setScrollBarsShown(true, on);
         refresh();

@@ -14,7 +14,7 @@ namespace alien {
 
 class PlugStudioPatch final : public juce::Component {
 public:
-    static constexpr int boxWidth = 118, boxHeight = 36, columnGap = 44, rowGap = 14, margin = 10;
+    static constexpr int boxWidth = 106, boxHeight = 36, columnGap = 30, rowGap = 14, margin = 10;
 
     std::function<void(int from, int to)> onConnect;
     std::function<void(int node, juce::Component& anchor)> onMenu;
