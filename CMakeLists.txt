@@ -524,7 +524,7 @@ if(BUILD_TESTING)
     target_compile_definitions(ToneEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(ToneEngineTests PRIVATE Ableton::Link juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
     add_test(NAME ToneEngineTests COMMAND ToneEngineTests)
-    set_tests_properties(ToneEngineTests PROPERTIES TIMEOUT 120)   # 12-30 s in a Debug build; 30 s was timing out on CI runners
+    set_tests_properties(ToneEngineTests PROPERTIES TIMEOUT 600)   # 126 s in a local Debug build at 512 tracks; CI runners take about twice as long
 
     add_executable(TimelinePlaybackTests tests/TimelinePlaybackTests.cpp)
     target_include_directories(TimelinePlaybackTests PRIVATE src)
@@ -555,7 +555,7 @@ if(BUILD_TESTING)
     target_link_libraries(TrackCapacityTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME TrackCapacityTests COMMAND TrackCapacityTests)
-    set_tests_properties(TrackCapacityTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(TrackCapacityTests PROPERTIES TIMEOUT 3600)   # 885 s in a local Debug build at 512 tracks; CI runners take about twice as long
     add_executable(ProjectControllerTests tests/ProjectControllerTests.cpp)
     target_include_directories(ProjectControllerTests PRIVATE src)
     target_compile_definitions(ProjectControllerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -567,7 +567,7 @@ if(BUILD_TESTING)
     # 64 MB since LIVE-04: the drum slice tests put several per-track tables for all 512 slots on the stack.
     target_link_options(ProjectControllerTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME ProjectControllerTests COMMAND ProjectControllerTests)
-    set_tests_properties(ProjectControllerTests PROPERTIES TIMEOUT 60)
+    set_tests_properties(ProjectControllerTests PROPERTIES TIMEOUT 600)   # 136 s in a local Debug build at 512 tracks; CI runners take about twice as long
     # T1-04 D4: peak C++ heap while a full project is saved, opened, edited and exported (--report prints it).
     add_executable(MemoryPeakTests tests/MemoryPeakTests.cpp)
     target_include_directories(MemoryPeakTests PRIVATE src)
@@ -587,7 +587,7 @@ if(BUILD_TESTING)
     # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB (16 MB since the track groove, MIDI-05, grew the command and track types; 32 MB since LIVE-04 doubled a clip's notes).
     target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:33554432>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
-    set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 180)   # a Debug run on CI took 43 s of the old 60 s before PARITY-32 added its checks
+    set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 1200)   # 275 s in a local Debug build at 512 tracks; CI runners take about twice as long
     add_executable(StockPresetTests tests/StockPresetTests.cpp)
     target_include_directories(StockPresetTests PRIVATE src)
     target_compile_definitions(StockPresetTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -651,14 +651,14 @@ if(BUILD_TESTING)
     target_link_libraries(MidiRecordingTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MidiRecordingTests COMMAND MidiRecordingTests)
-    set_tests_properties(MidiRecordingTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(MidiRecordingTests PROPERTIES TIMEOUT 900)   # 237 s in a local Debug build at 512 tracks; CI runners take about twice as long
     add_executable(SongRecordingTests tests/SongRecordingTests.cpp)
     target_include_directories(SongRecordingTests PRIVATE src)
     target_compile_definitions(SongRecordingTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(SongRecordingTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME SongRecordingTests COMMAND SongRecordingTests)
-    set_tests_properties(SongRecordingTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(SongRecordingTests PROPERTIES TIMEOUT 900)   # 200 s in a local Debug build at 512 tracks; CI runners take about twice as long
     add_executable(SessionViewTests tests/SessionViewTests.cpp)
     target_include_directories(SessionViewTests PRIVATE src)
     target_compile_definitions(SessionViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -667,7 +667,7 @@ if(BUILD_TESTING)
     # Each test keeps a whole engine, controller and view on the stack; larger capacity profiles need more than 1 MiB.
     target_link_options(SessionViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME SessionViewTests COMMAND SessionViewTests)
-    set_tests_properties(SessionViewTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(SessionViewTests PROPERTIES TIMEOUT 600)   # 90 s in a local Debug build at 512 tracks; CI runners take about twice as long
     add_executable(CommandPaletteSearchTests tests/CommandPaletteSearchTests.cpp)
     target_include_directories(CommandPaletteSearchTests PRIVATE src)
     target_compile_definitions(CommandPaletteSearchTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -872,7 +872,8 @@ if(BUILD_TESTING)
     target_link_libraries(WorkspaceLayoutTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     # It holds an engine, a controller and all nine views; a Debug build overflows Windows' default 1 MB stack.
-    target_link_options(WorkspaceLayoutTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    # LIVE-04: its view checks keep several engines on the stack (a Debug frame of 11 MB at 512 tracks).
+    target_link_options(WorkspaceLayoutTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME WorkspaceLayoutTests COMMAND WorkspaceLayoutTests)
     set_tests_properties(WorkspaceLayoutTests PROPERTIES TIMEOUT 120)
 
@@ -1036,6 +1037,7 @@ if(BUILD_TESTING)
     target_include_directories(PluginFaultTests PRIVATE src)
     target_compile_definitions(PluginFaultTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(PluginFaultTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_options(PluginFaultTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME PluginFaultTests COMMAND PluginFaultTests)
 
     # Plugin discovery and scanning. ScanChildHelper behaves like "--scan-vst3" but crashes, hangs or
@@ -1099,6 +1101,7 @@ if(BUILD_TESTING)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
         target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(PluginEndToEndTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        target_link_options(PluginEndToEndTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
 
@@ -1220,6 +1223,7 @@ if(BUILD_TESTING)
     add_test(NAME RackEngineTests COMMAND RackEngineTests)
     add_executable(RackLaunchTests tests/RackLaunchTests.cpp src/RackEngine.cpp)
     target_include_directories(RackLaunchTests PRIVATE src)
+    target_link_options(RackLaunchTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME RackLaunchTests COMMAND RackLaunchTests)
 
     add_executable(StockEffectsTests tests/StockEffectsTests.cpp)

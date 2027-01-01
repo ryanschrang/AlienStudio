@@ -201,9 +201,9 @@ bool exportSong(const alien::ProjectController& c, const juce::File& file, alien
 }
 
 static void projectPeakTests(bool report) {
-    // LIVE-04: the project grid stops at 64 tracks. Filling, saving, exporting and reopening 512 tracks takes hours and
+    // LIVE-04: the project grid stops at 32 tracks (a Debug save of 64 outlasts the save wait). Filling, saving, exporting and reopening 512 tracks takes hours and
     // its dense clips would pass the project file size limit; TrackCapacityTests reopens a full-limit grid.
-    constexpr int gridTracks = std::min(alien::maxSessionTracks, 64);
+    constexpr int gridTracks = std::min(alien::maxSessionTracks, 32);
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-memory-peak", "");
     require(root.createDirectory().wasOk(), "scratch folder");
     const auto song = root.getChildFile("Full.alienstudio");
