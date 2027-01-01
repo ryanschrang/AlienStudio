@@ -1117,14 +1117,12 @@ Session, Song, Mixer and Rack views have buttons of their own.
   retain the unfinished WAV and its recovery journal. **Recover takes...** repairs
   an interrupted file from its complete audio frames and publishes it without
   overwriting an existing destination.
-  Takes are loaded into Session when they fit the existing 128 MiB decoded-clip
-  and 512 MiB session budgets. Larger takes remain safely saved at the selected
-  WAV destination, with an explicit message; long-file streaming playback is a
-  separate milestone.
+  Takes are loaded into Session: up to 128 MiB decoded they are held in memory
+  (within the 512 MiB session budget), and longer ones stream from the saved WAV.
   Tempo matching reads a chosen WAV/MP3 source in bounded blocks and streams a
   separate WAV with no 60-second input cap, a 0.5–2x duration ratio and linked-stereo
-  WSOLA processing. Sources too large for Session can be selected directly. Large
-  results stay on disk when they exceed Session memory budgets; Cancel removes
+  WSOLA processing. Long sources can be selected directly, and long results
+  stream from disk like long takes; Cancel removes
   unpublished render output, and IO failures retain recoverable partial output.
 - Plugins: **Scan VST3...** opens a menu: scan the standard VST3 folders
   (`C:\Program Files\Common Files\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`), scan any

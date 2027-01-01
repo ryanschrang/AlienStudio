@@ -268,7 +268,7 @@ selection. Check the browser and pad buttons at the minimum window size.
 - Monitor process memory: capture storage should stay constant while the WAV grows.
 - Test disk full, permission failure, a slow/removable drive and input-device stop; inspect the saved prefix or retained partial file and error message.
 - Interrupt the app during a test take, restart, choose Audio lab > Recover takes; inspect recovered duration and channels. Test an existing destination collision without replacing it.
-- Record beyond the 128 MiB decoded-clip budget; verify the WAV stays saved and the UI clearly reports that it was not loaded into Session.
+- Record beyond the 128 MiB decoded-clip budget (about 6 minutes of stereo at 48 kHz); verify the take appears in its Session cell and plays, and again after reopening the project. Do the same with a recovered take and a tempo-matched copy that long.
 - Test a take beyond 4 GiB on a suitable filesystem and verify RF64 compatibility. This physical long-duration case has not been verified locally.
 
 ## Long tempo warping
