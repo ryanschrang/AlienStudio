@@ -42,7 +42,6 @@ What the other documents are for:
 - **More tracks, playing**: a project can hold 512 tracks, but the engine runs on one core, so on the development PC only about 64 to 100 playing MIDI tracks fit in real time. Left: multi-core processing, less CPU for idle tracks and less memory per used track ([TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md), `LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
-- **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
 - **DJ module**: no layouts for DJ controllers.

@@ -147,7 +147,7 @@ Track playlists store complete alternative versions of a track. Switch playlists
 
 To make an audio loop follow the project tempo, first set the loop's original tempo. Then warp it in the Song workspace, or render a tempo-matched copy in **Audio lab** with **Render tempo match**. Warp markers fix points in the audio to positions on the grid. Always check the result by listening. Detected tempos and transients are estimates.
 
-### Live Stretch and Live Re-Pitch
+### Live warp modes
 
 In the menu of an audio clip, open **Warp mode** to choose how the clip follows the tempo:
 
@@ -156,9 +156,11 @@ In the menu of an audio clip, open **Warp mode** to choose how the clip follows 
 - **Live Stretch: Beats** does the same but keeps attacks sharp. Use it for drums and percussion.
 - **Live Stretch: Texture** gives a smoother result for pads and ambience.
 - **Live Stretch: Complex** is for full mixes and voices. It takes more processing power than the others. When you transpose the clip, voices keep their natural colour.
+- **Live Slices** cuts the clip into sixteenth notes. Each plays at the clip's own speed from its start, so every attack stays as it was recorded. Slower than the original, the second half of a slice plays back and forth until the next one starts. Use it for drums whose hits fall on sixteenth notes.
+- **Live Cycles** rebuilds the sound from overlapping grains of about 40 milliseconds, like the time stretch of a hardware sampler. The further the tempo is from the original, the more you hear its grain. Use it as an effect.
 - **Pitch-preserving** renders the stretched audio in advance.
 
-The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on reversed, transposed and detuned clips. Live Re-Pitch and the Live Stretch modes both work on long files that stream from disk. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
+The live modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They work on reversed clips and on long files that stream from disk. The Live Stretch, Slices and Cycles modes also apply a clip's transpose and detune. A track plays one Live Stretch region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
 
 ### Looping and reversing audio
 

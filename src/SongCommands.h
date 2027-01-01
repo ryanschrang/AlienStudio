@@ -24,7 +24,7 @@ struct SongIds {
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdNotesFromPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdToggleLoop = 39,   // UISCALE-10: the loop strip's "Loop on / Loop off", which used to borrow cmdJump
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLoopParts = 90,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLiveSlices = 61, cmdLiveCycles = 62, cmdLoopParts = 90,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207, cmdFollowChords = 208,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -151,6 +151,8 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
     add("warp.beats", N::cmdLiveBeats, "Live Stretch: Beats (keeps attacks sharp)", warpMode);
     add("warp.texture", N::cmdLiveTexture, "Live Stretch: Texture (smooth, for pads and ambience)", warpMode);
     add("warp.complex", N::cmdLiveComplex, "Live Stretch: Complex (full mixes, keeps voices natural)", warpMode);
+    add("warp.slices", N::cmdLiveSlices, "Live Slices (drums: every attack left untouched)", warpMode);
+    add("warp.cycles", N::cmdLiveCycles, "Live Cycles (the grainy stretch of a hardware sampler)", warpMode);
     add("warp.addMarker", N::cmdAddWarp, "Add warp marker here", clip);
     add("warp.removeMarker", N::cmdRemoveWarp, "Remove warp marker", clip);
     add("warp.detectTransients", N::cmdDetectTransients, "Detect transients as warp markers", clip);
