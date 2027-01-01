@@ -472,6 +472,8 @@ int main() {
     instrumentChecks();
     juce8Checks();
     interfaceChecks();
+    userPresetChecks();
+    scriptChecks();
     std::cout << "StockPresetTests passed\n";
     return 0;
 }
