@@ -273,8 +273,8 @@ struct SetWriter {
         play.fadeOut = beats(r.fadeOut);
         play.transpose = r.transpose;
         play.detune = r.detune;
-        play.mode = r.warpMode == timeline::WarpMode::repitch ? 3 : r.warpMode == timeline::WarpMode::beats ? 0
-                  : r.warpMode == timeline::WarpMode::texture ? 2 : r.warpMode == timeline::WarpMode::complex ? 6 : 4;
+        play.mode = r.warpMode == timeline::WarpMode::repitch ? 3 : r.warpMode == timeline::WarpMode::beats || r.warpMode == timeline::WarpMode::slices ? 0
+                  : r.warpMode == timeline::WarpMode::texture || r.warpMode == timeline::WarpMode::cycles ? 2 : r.warpMode == timeline::WarpMode::complex ? 6 : 4;
         for (const auto& marker : r.warp) play.markers.emplace_back(marker.seconds, beats(marker.tick));
         juce::XmlElement* c = nullptr;
         if (play.markers.empty() && !r.loopSource) {   // an unwarped clip's start and end are in seconds
