@@ -140,7 +140,7 @@ public:
         if (const auto why = alien::user_device::problem(device); why.isNotEmpty()) { pluginPanel.setStatus(why); return; }
         openPlugStudio(std::move(device));
     }
-    juce::String insertUserDevice(const alien::user_device::Device& device, bool blocks) {
+    juce::String insertUserDevice(const alien::user_device::Device& device, bool blocks = false) {
         if (projectBusy() || controller.isBusy()) return "Wait for the save, import or export to finish.";
         if (controller.isTrackFrozen(host.pluginTarget())) return "Unfreeze the track before changing its instrument or effects.";
         const auto [stage, rack] = host.pluginRackAddress();
