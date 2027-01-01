@@ -5,6 +5,7 @@
 #include "ToneEngine.h"
 #include "ArrangementWarp.h"
 #include "RackSounds.h"
+#include "LiveSlices.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
