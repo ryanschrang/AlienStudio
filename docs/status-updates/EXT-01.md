@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: Script Console (#760/#761) with the C7 session/mixer allowlist and Save/Examples/Commands, and a sandboxed JavaScript host (src/ScriptHost.h) whose programs read the project and run allowlisted commands as one Undo step; ScriptHostTests and CommandEngineTests cover the language host, sandbox, limits, preview/apply/undo and save round-trip. The Max-style visual device SDK remains open
+status-evidence: Script Console (#760, #761), a sandboxed JavaScript host (src/ScriptHost.h) and MIDI FX and controller extension files (ScriptHostTests, CommandEngineTests). Code missing: the visual device builder for custom MIDI tools and devices.

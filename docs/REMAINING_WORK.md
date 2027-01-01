@@ -45,11 +45,9 @@ What the other documents are for:
 - **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
-- **Video** (`PARITY-43`): built, with automated decode and export tests on Windows (pull request 1253). The preview window, camera and phone files and picture/sound sync have not been tried.
 - **DJ module**: no layouts for DJ controllers.
 - **REX**: compressed `.rx2` and `.rcy` files are refused.
 - **Installer**: no in-app update check and no code signing.
-- **DAWproject** (`REQ-30`): import and export are built; no file from another DAW has been tried.
 
 ## Known problems
 
