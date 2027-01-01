@@ -2895,7 +2895,8 @@ private:
         auto* panel = new alien::ScriptConsole([safe = juce::Component::SafePointer<MainComponent>(this)] {
             if (!safe || safe->projectBusy || safe->activeCapture) return static_cast<alien::ProjectController*>(nullptr);
             return &safe->controller;
-        });
+        }, [safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->snapshotPlugins(SnapshotReason::always); },
+           [safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->restorePlugins(); });
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);
         options.dialogTitle = "Script Console";
@@ -4856,8 +4857,8 @@ private:
         const auto target = alien::preset_edit::capture(controller.document(), stage, address, slot);
         if (alien::preset_edit::targetRefusal(controller.document(), target).isNotEmpty()) return false;
         const auto effect = alien::stock_presets::effectOf(alien::preset_edit::deviceAt(controller.document(), target));
+        if (effect.isEmpty()) return false;
         auto presets = alien::stock_presets::forEffect(effect.toRawUTF8());
-        if (presets.empty()) return false;
         const int hostSlot = alien::fxSlotCode(slot);
         const bool onReturn = stage == alien::RackStage::returnTrack;
         const auto* processor = pluginHost.processorAt(rack, hostSlot);
@@ -4874,11 +4875,42 @@ private:
                 const auto* live = safe->pluginHost.processorAt(rack, hostSlot);
                 return live != nullptr && alien::preset_edit::resolve(safe->controller.document(), target).first >= 0
                     && alien::stock_presets::matches(*live, preset, onReturn);
-            });
+            },
+            ownEffectPresets(effect, rack, hostSlot, target));
         // Parented to this window, so the rows' tooltips show.
         auto& button = pluginPanel.presetsButton();
         juce::CallOutBox::launchAsynchronously(std::move(list), getLocalArea(&button, button.getLocalBounds()), this);
         return true;
+    }
+
+    // INST-08: the person's own presets of that stock effect, for the same list.
+    alien::StockPresetList::Own ownEffectPresets(const juce::String& effect, int rack, int hostSlot,
+                                                 const alien::preset_edit::Target& target) {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const auto root = alien::user_presets::defaultRoot();
+        const auto live = [safe, rack, hostSlot, target]() -> const juce::AudioProcessor* {
+            if (safe == nullptr || alien::preset_edit::resolve(safe->controller.document(), target).first < 0) return nullptr;
+            return safe->pluginHost.processorAt(rack, hostSlot);
+        };
+        alien::StockPresetList::Own own;
+        own.list = [root, effect] { return alien::user_presets::list(root, effect); };
+        own.load = [safe, target, effect](const alien::user_presets::Preset& preset) -> juce::String {
+            if (safe == nullptr) return "Alien Studio is closing.";
+            return safe->installPreset(target, [&](const alien::PluginState& before, int, juce::String& state) {
+                return alien::user_presets::prepare(before, effect, preset.values, state);
+            });
+        };
+        own.ticked = [live](const alien::user_presets::Preset& preset) {
+            const auto* processor = live();
+            return processor != nullptr && alien::user_presets::matches(*processor, preset.values);
+        };
+        own.save = [live, root, effect](const juce::String& name) -> juce::String {
+            const auto* processor = live();
+            if (processor == nullptr) return "That plugin is no longer available. Open its presets again.";
+            return alien::user_presets::save(root, effect, name, alien::user_presets::capture(*processor));
+        };
+        own.remove = [](const alien::user_presets::Preset& preset) { return alien::user_presets::remove(preset); };
+        return own;
     }
 
     void pluginAction(int op,int slot) {

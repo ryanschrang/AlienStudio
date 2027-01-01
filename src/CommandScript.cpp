@@ -384,6 +384,7 @@ juce::var arguments(const Command& command) {
         if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { object->setProperty("instance", instanceIdString(c->instance)); object->setProperty("parameter", c->parameter); }
         return result;
     }
+    if (const auto* c = std::get_if<LoadFactoryPreset>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("label", c->label); return result; }
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("bypassed", c->bypassed); return result; }
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { object->setProperty("track", c->track); object->setProperty("return", c->returnSlot); object->setProperty("level", c->level); return result; }
@@ -751,6 +752,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[227] = juce::StringArray{"track", "text"};
     allowed[228] = juce::StringArray{"marker", "note"};
     allowed[229] = juce::StringArray{"stage", "rack", "slot", "label"};
+    allowed[248] = juce::StringArray{"stage", "rack", "slot", "preset"};
     allowed[230] = juce::StringArray{"track", "playlist", "start", "end"};
     {
         juce::StringArray trackPatchArgs{"track", "base"};
@@ -1689,6 +1691,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (!stage) { ok = false; error = "SetSidechain needs a \"stage\" of track, bus, return or master."; break; }
             if (!from) { ok = false; error = "SetSidechain needs a \"from\" of track, post, bus or return."; break; }
             command = SetSidechain{*stage, rack, effect, *from, source}; break;
+        }
+        case 248: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot"); const auto preset = text("preset");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = LoadFactoryPreset{*stage, rack, slot, preset}; break;
         }
         case 43: case 44: case 45: case 46: {
             const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot");

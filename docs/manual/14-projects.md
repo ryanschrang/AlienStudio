@@ -97,6 +97,15 @@ The **Script Console** makes many small changes in one step. It can, for example
 
 A script is either a list of commands in JSON or a JavaScript program. A program can use loops and read the open project. It cannot reach your files or the internet, and it is stopped after one second. Click **Commands** to see what a script can change.
 
+A script can load a factory preset on a stock effect or instrument:
+
+```json
+{ "version": 1, "commands": [ { "command": "LoadFactoryPreset",
+  "args": { "stage": "track", "rack": 0, "slot": 0, "preset": "drum-punch" } } ] }
+```
+
+**stage** is `track`, `bus`, `return` or `master`. **rack** and **slot** count from 0; slot -1 is a track's instrument. If the preset name is wrong, **Preview** lists the names that the effect has.
+
 > **Note:** If the message says that a script did not stop, save your project and restart Alien Studio. Your project was not changed.
 
 ## Importing media

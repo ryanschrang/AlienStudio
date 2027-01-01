@@ -103,6 +103,19 @@ The **Scan plugins...** menu has two switches: **Run effect plugins in a separat
 
 Click **Presets...** beside the slot selector in the **Plugins** workspace to see the presets of the selected plugin. The list includes the plugin's own programs, `.vstpreset` files in your Documents and shared VST3 preset folders, and the factory presets inside the plugin bundle. Double-click a preset, or select it and click **Load preset**.
 
+## Presets for Alien Studio's effects and instruments
+
+Select a stock effect or instrument and click **Presets...**. The list shows its factory presets, then **Your presets**. Click a name to load it. A tick marks the preset that the controls match now, and **Edit › Undo** takes a load back.
+
+To save your own:
+
+1. Set the effect's controls as you want them.
+2. Click **Presets...**, type a name and click **Save**. A preset with the same name is replaced.
+
+Click **×** beside one of your presets to move it to the Recycle Bin.
+
+A preset of your own holds the settings that can be automated. It doesn't hold a loaded impulse response, a learned noise profile or a recorded loop: loading a preset leaves those as they are. It loads exactly as you saved it, including **Mix** on a return track. Your presets are saved in `%APPDATA%\Alien Studio\Effect Presets`, so updating or reinstalling Alien Studio leaves them alone. A project keeps the effect's settings, not the preset, so it opens the same on a computer that doesn't have it.
+
 ## Managing plugin instances
 
 - **Rename...** gives a plugin instance your own label, for example *Lead Vocal EQ*. The label is saved with the project and shown in the rack and in error messages.

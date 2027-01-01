@@ -705,7 +705,7 @@ enum class Id {
     // Listening Post, Alien Whistler's Field Station face (src/ListeningPostSkin.h)
     postTuned, postFlight, postSignal, postPitchTrace, postEcho,
     // INST-08: factory presets for the stock effects (src/presets/)
-    fxpTitle, fxpLoaded, plgNoPresetsTip, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
+    fxpTitle, fxpLoaded, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
     fxpEqWarmLowsTip, fxpEqLessMud, fxpEqLessMudTip, fxpEqPresence, fxpEqPresenceTip, fxpCompVocal,
     fxpCompVocalTip, fxpCompPunch, fxpCompPunchTip, fxpCompGlue, fxpCompGlueTip, fxpCompSmash,
     fxpCompSmashTip, fxpReverbRoom, fxpReverbRoomTip, fxpReverbPlate, fxpReverbPlateTip, fxpReverbHall,
@@ -757,6 +757,9 @@ enum class Id {
     clipEditorNotes, clipEditorNotesTip, clipEditorSteps, clipEditorStepsTip, stepsThisClip, stepsLoop, stepsLoopHint,
     stepsBar, stepsPreviousBar, stepsNextBar,
     simpleMode, simpleModeTip,
+    // INST-08: the person's own effect presets
+    fxpYours, fxpNameHint, fxpSave, fxpSaved, fxpReplaced, fxpDeleted, fxpDeleteTip, fxpDeleteFailed, fxpNoneYet,
+    fxpBadName, fxpNothingToSave, fxpWriteFailed,
     count
 };
 
@@ -1438,7 +1441,6 @@ inline constexpr Wording wordings[] = {
     {Id::postEcho, "Echo", "Eco"},
     {Id::fxpTitle, "%1 presets", "Presets de %1"},
     {Id::fxpLoaded, "Loaded \"%1\".", "\"%1\" cargado."},
-    {Id::plgNoPresetsTip, "This effect has no factory presets.", "Este efecto no tiene presets de fábrica."},
     {Id::fxpEqLowCutAir, "Low cut and air", "Recorte grave y aire"},
     {Id::fxpEqLowCutAirTip, "Trim the lows and open the top, for a vocal.", "Recorta los graves y abre los agudos, para una voz."},
     {Id::fxpEqWarmLows, "Warm lows", "Graves cálidos"},
@@ -1709,6 +1711,18 @@ inline constexpr Wording wordings[] = {
     {Id::simpleMode, "Simple", "Simple"},
     {Id::simpleModeTip, "Simple mode hides clock sync, tempo nudge, track delay, phase, VCA, output and routing controls. A control that is in use stays in view. The sound and the project do not change.",
         "El modo simple oculta la sincronía de reloj, el ajuste de tempo, el retardo de pista, la fase, el VCA, la salida y el enrutamiento. Un control en uso sigue visible. El sonido y el proyecto no cambian."},
+    {Id::fxpYours, "Your presets", "Tus presets"},
+    {Id::fxpNameHint, "Preset name", "Nombre del preset"},
+    {Id::fxpSave, "Save", "Guardar"},
+    {Id::fxpSaved, "Saved \"%1\".", "\"%1\" guardado."},
+    {Id::fxpReplaced, "Replaced \"%1\".", "\"%1\" reemplazado."},
+    {Id::fxpDeleted, "Deleted \"%1\".", "\"%1\" eliminado."},
+    {Id::fxpDeleteTip, "Move this preset to the Recycle Bin.", "Mover este preset a la Papelera de reciclaje."},
+    {Id::fxpDeleteFailed, "The preset could not be deleted.", "No se pudo eliminar el preset."},
+    {Id::fxpNoneYet, "None saved yet.", "Aún no hay ninguno."},
+    {Id::fxpBadName, "Give the preset a name of up to 64 characters.", "Pon al preset un nombre de hasta 64 caracteres."},
+    {Id::fxpNothingToSave, "This effect has no settings to save.", "Este efecto no tiene ajustes que guardar."},
+    {Id::fxpWriteFailed, "The preset could not be written.", "No se pudo escribir el preset."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

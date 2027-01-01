@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CommandEngine.h"
+#include <functional>
 
 namespace alien::script {
 
@@ -35,6 +36,7 @@ inline constexpr std::string_view supportedCommands[]{
     "DuplicateScene",
     "FillRackSteps",
     "InstallMidiDevice",
+    "LoadFactoryPreset",
     "MakeClipUnique",
     "MapController",
     "MoveClip",
@@ -87,7 +89,10 @@ struct Review {
 class UserScript {
 public:
     Review preview(ProjectController& controller, const juce::String& source);
-    command::Result apply(ProjectController& controller);
+    // `capture` and `rebuild` are the host's: a script that loads an effect preset needs the live racks saved into the
+    // project first and built again afterwards.
+    command::Result apply(ProjectController& controller, const std::function<void()>& capture = {},
+                          const std::function<void()>& rebuild = {});
     void clear();
 
 private:

@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "presets/FactoryPresetCommand.h"
 
 namespace alien::command {
 
@@ -512,6 +513,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return "Set sequencer step " + juce::String(c->step + 1) + " to " + juce::MidiMessage::getMidiNoteName(juce::jlimit(0, 127, c->pitch), true, true, 4);
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) return "Set sequencer step " + juce::String(c->step + 1) + " to velocity " + juce::String(c->velocity);
     if (std::holds_alternative<SetPluginPreset>(command)) return label(command);
+    if (const auto* c = std::get_if<LoadFactoryPreset>(&command))
+        return "Load the factory preset \"" + c->preset + "\" on " + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (std::holds_alternative<RecordAudioTakes>(command)) return label(command);
     if (std::holds_alternative<FreezeTrack>(command)) return label(command);
     if (std::holds_alternative<SetConvolutionResponse>(command) || std::holds_alternative<PlaceHarmonicMidi>(command)) return label(command);
@@ -698,6 +701,11 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     }
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::apply(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::apply(d, *edit);
+    if (const auto* c = std::get_if<LoadFactoryPreset>(&command)) {
+        preset_edit::Prepared prepared;
+        if (const auto why = factory_preset::prepare(d, c->stage, c->rack, c->slot, c->preset, prepared); why.isNotEmpty()) return why;
+        return preset_edit::apply(d, prepared);
+    }
     if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::apply(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? recorded_take::apply(d, *edit->prepared) : juce::String("There are no prepared recorded takes.");
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return freeze_edit::install(d, *edit, ToneEngine::audioClipLevel);
@@ -923,6 +931,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto edit = busEdit(command)) return bus_edit::refusal(d, *edit);
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::refusal(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::refusal(d, *edit);
+    if (const auto* c = std::get_if<LoadFactoryPreset>(&command)) {
+        preset_edit::Prepared prepared;
+        return factory_preset::prepare(d, c->stage, c->rack, c->slot, c->preset, prepared);
+    }
     if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::refusal(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? juce::String{} : juce::String("There are no prepared recorded takes.");
     if (std::holds_alternative<FreezeTrack>(command)) return {}; // validated by the prepared render reducer
@@ -1214,7 +1226,7 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return returnEdit(c).has_value(); })) return refused("Stop recording before adding, renaming or removing returns.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return busEdit(c).has_value(); })) return refused("Stop recording before adding, renaming or deleting buses.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return sidechainEdit(c).has_value(); })) return refused("Stop recording before changing a sidechain key.");
-    if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return deviceEdit(c).has_value() || std::holds_alternative<SetConvolutionResponse>(c) || std::holds_alternative<SetPluginPreset>(c); })) return refused("Stop recording before changing plugins.");
+    if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return deviceEdit(c).has_value() || std::holds_alternative<SetConvolutionResponse>(c) || std::holds_alternative<SetPluginPreset>(c) || std::holds_alternative<LoadFactoryPreset>(c); })) return refused("Stop recording before changing plugins.");
     for (const auto& command : commands)
         if (const auto edit = tempoEdit(command))
             if (const auto why = controller.tempoEditRefusal(*edit); why.isNotEmpty()) return refused(why);
@@ -1331,6 +1343,11 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto edit = sidechainEdit(command)) return controller.applySidechainCommand(*edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return controller.applyPluginPresetCommand(*edit);
+    if (const auto* c = std::get_if<LoadFactoryPreset>(&command)) {
+        preset_edit::Prepared prepared;
+        return factory_preset::prepare(controller.document(), c->stage, c->rack, c->slot, c->preset, prepared).isEmpty()
+            && controller.applyPluginPresetCommand(prepared);
+    }
     if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return controller.applyImportTracksCommand(*edit->request);
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return controller.applyRecordedTakesCommand(*edit->prepared);
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return controller.applyFreezeTrackCommand(*edit);

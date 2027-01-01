@@ -514,6 +514,13 @@ script running these commands directly has no capture or rebuild step. A lane au
 removed plugin stays saved, as before, and comes back with Undo. Rack-channel instruments
 and generic parameter or automation commands are not part of this family.
 
+`LoadFactoryPreset {stage, rack, slot, preset}` loads a stock effect's or instrument's factory preset, named by its
+stable id; slot -1 is a track's instrument. It prepares the new state from the device's saved state on an isolated copy
+and refuses a plugin, an empty slot, a frozen track, recording, and an id the effect does not have (the message lists
+the ids). It is on the Script Console's list: the console saves the live racks into the project before applying and
+rebuilds them after. A preview can't see knobs that have moved since the state was saved, so a script that loads a
+preset can be applied even when the preview would show no change. The person's own presets have no script form.
+
 ## Tempo and time signature commands
 
 `SetTempo {bpm}` sets the project tempo, a whole number from 60 to 200. It refuses a value

@@ -1,6 +1,7 @@
 #include "UserScript.h"
 #include "MidiFxPresets.h"
 #include "ScriptHost.h"
+#include <algorithm>
 #include <cstring>
 #include <iterator>
 
@@ -147,6 +148,11 @@ command::Result parse(const juce::String& source, const ProjectDocument& project
     }
     commands = std::move(parsed);
     return {true, {}, -1, false};
+}
+
+bool loadsPreset(const std::vector<command::Command>& commands) {
+    return std::any_of(commands.begin(), commands.end(),
+                       [](const auto& c) { return std::holds_alternative<command::LoadFactoryPreset>(c); });
 }
 
 bool canEdit(const ProjectController& controller) {
@@ -304,7 +310,8 @@ Review UserScript::preview(ProjectController& controller, const juce::String& so
     if (!parsed.ok) return {false, log + commandError(parsed)};
     const auto predicted = command::CommandEngine(controller).preview(commands);
     if (!predicted.ok) return {false, log + commandError(predicted)};
-    if (!predicted.changed) return {false, log + "The script would leave the project unchanged."};
+    // The saved state of an effect can lag behind its knobs, so a preset load counts even when it looks like no change.
+    if (!predicted.changed && !loadsPreset(commands)) return {false, log + "The script would leave the project unchanged."};
 
     juce::StringArray changes;
     for (int i = 0; i < predicted.changes.size(); ++i) {
@@ -326,7 +333,8 @@ Review UserScript::preview(ProjectController& controller, const juce::String& so
     return {true, log + changes.joinIntoString("\n")};
 }
 
-command::Result UserScript::apply(ProjectController& controller) {
+command::Result UserScript::apply(ProjectController& controller, const std::function<void()>& capture,
+                                  const std::function<void()>& rebuild) {
     auto reviewed = std::move(baseline);
     auto batch = std::exchange(commands, {});
     if (!reviewed) return refused("Preview the script before applying it.");
@@ -334,7 +342,15 @@ command::Result UserScript::apply(ProjectController& controller) {
     const auto& current = controller.document();
     if (current.identityScope != reviewed->identityScope || !sameContent(current, *reviewed))
         return refused("The project changed. Preview the script again.");
-    return command::CommandEngine(controller).batch(batch, "Run script");
+    const bool plugins = loadsPreset(batch);
+    command::CommandEngine engine(controller);
+    if (plugins) {
+        if (const auto predicted = engine.preview(batch); !predicted.ok) return predicted;   // refused: nothing captured
+        if (capture) capture();
+    }
+    auto result = engine.batch(batch, "Run script");
+    if (plugins && result.ok && result.changed && rebuild) rebuild();
+    return result;
 }
 
 void UserScript::clear() {
