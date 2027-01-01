@@ -1,14 +1,14 @@
 id: INST-08
-title: Factory presets core (item A of docs/FACTORY_PRESETS_PLAN.md)
+title: Save your own stock effect preset, and a script command for factory presets
 agent: claude
-branch: claude/ecstatic-margulis-452c02
-status: ready-for-review
-pr: 1191
-cloud-agent:
-files: src/presets/, src/PluginPresetCommands.h, src/PluginPanel.h, src/MainComponent.h, src/UiLocale.h, tests/StockPresetTests.cpp, CMakeLists.txt
+branch: claude/inst-08-user-effect-presets
+status: review
+pr: 1297
+cloud-agent: 
+files: src/presets/, src/CommandEngine.h/.cpp, src/CommandConvert3.cpp, src/CommandScript.cpp, src/UserScript.*, src/ScriptConsole.h, src/MainComponent.h, src/PluginPanel.h, src/UiLocale.h, CMakeLists.txt, tests/StockPresetTests.cpp, docs
 format-bump: none
-depends-on: JUCE 9 (merged)
+depends-on: none
 blocked-by: none
-next: owner listening check; items B, C, D add their tables in src/presets/
-updated: 2026-12-28
-notes: MainComponent.h edits are limited to the preset path (another session is fixing the plugin unsaved marker there).
+next: CI green, then the scheduled merge
+updated: 2026-12-31
+notes:

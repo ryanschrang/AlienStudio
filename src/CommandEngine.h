@@ -576,6 +576,11 @@ inline juce::String keyTitle(const ProjectDocument& d, const SetSidechain& c) {
 
 // The stable name, e.g. "RenameTrack". Scripts, macros and key bindings refer to commands by it.
 inline juce::String name(const Command& command) { return detail::stableName(command.index()); }
+// INST-08: a SetPluginPreset that names a factory preset. It shares that alternative because the variant is full.
+inline bool loadsFactoryPreset(const Command& command) {
+    const auto* edit = std::get_if<SetPluginPreset>(&command);
+    return edit != nullptr && edit->factory.has_value();
+}
 // What the undo menu shows for the command on its own.
 juce::String label(const Command& command);
 
@@ -676,7 +681,7 @@ public:
     template <class Capture, class Rebuild>
     Result executeWithPlugins(const Command& command, Capture&& capture, Rebuild&& rebuild) {
         if (!controller.canEditMidiClips() && sidechainEdit(command)) return refused("Stop recording before changing a sidechain key.");
-        if (!controller.canEditMidiClips() && deviceEdit(command)) return refused("Stop recording before changing plugins.");
+        if (!controller.canEditMidiClips() && changesPlugins(command)) return refused("Stop recording before changing plugins.");
         const auto predicted = preview(command);
         if (!predicted.ok || !predicted.changed) return predicted;
         capture();
@@ -692,7 +697,7 @@ public:
     template <class Capture, class Rebuild>
     Result batchWithPlugins(const std::vector<Command>& commands, const juce::String& undoLabel, Capture&& capture, Rebuild&& rebuild) {
         if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
-        const bool plugins = std::any_of(commands.begin(), commands.end(), [](const Command& c) { return deviceEdit(c).has_value() || sidechainEdit(c).has_value(); });
+        const bool plugins = std::any_of(commands.begin(), commands.end(), [](const Command& c) { return changesPlugins(c) || sidechainEdit(c).has_value(); });
         if (plugins && !controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
         const auto predicted = preview(commands);
         if (!predicted.ok || !predicted.changed) return predicted;
@@ -706,6 +711,7 @@ public:
 
 private:
     static Result refused(const juce::String& why) { Result r; r.error = why; return r; }
+    static bool changesPlugins(const Command& c) { return deviceEdit(c).has_value() || loadsFactoryPreset(c); }
 
     bool run(const Command& command, const clipboard_clip::Clipboard& clipboard);
 

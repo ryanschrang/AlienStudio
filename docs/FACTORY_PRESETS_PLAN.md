@@ -182,7 +182,7 @@ unacceptable gap: the existing preset path briefly detaches the audio callback.
 | **C. Modulation and pitch** | chorus, phaser, flanger, auto pan, auto filter, ring mod, freq shifter | A | one new table file |
 | **D. Colour and space** | filter, saturator, overdrive, cabinet, bit crusher, vinyl, imager, echo, grain delay, beat repeat | A | one new table file |
 | **E. Listening fixes** | Retune from the owner's notes | B, C, D and the listening pass | table files |
-| F. Optional: scripts | `LoadFactoryPreset` command so scripts and the assistant can load one | A | Command Engine |
+| F. Optional: scripts | `SetPluginPreset` with a factory preset id, so scripts and the assistant can load one | A | Command Engine |
 | **G. Later: user presets** | Save and delete per-effect presets | A, E | `MidiFxPresets`-style store |
 | **H. Translate existing names** | Synth and MIDI effect names, display only | A | `PresetBrowser.h`, `MidiFxPanel.h`, `UiLocale.h` |
 | **I. Drum kits** | The kits above, loaded from the drum panel | A | `DrumSamplerPanel.h`, new kit table, `UiLocale.h`, tests |

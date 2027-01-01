@@ -62,7 +62,9 @@ inline juce::String fileTargetRefusal(const ProjectDocument& d, const Target& ta
     return xml && description.loadFromXml(*xml) && description.pluginFormatName == "VST3"
         ? juce::String{} : juce::String("Only VST3 plugins load plugin presets.");
 }
-struct Prepared { Target target; PluginState before; juce::String state; };
+// INST-08: a script names the device and a factory preset instead, and the state is prepared when the command runs.
+struct FactoryRequest { RackStage stage{RackStage::track}; int rack{-1}, slot{-1}; juce::String preset; };
+struct Prepared { Target target; PluginState before; juce::String state; std::optional<FactoryRequest> factory{}; };
 inline juce::String refusal(const ProjectDocument& d, const Prepared& edit, bool beforeCapture = false) {
     if (const auto why = targetRefusal(d, edit.target); why.isNotEmpty()) return why;
     const auto [rack, slot] = resolve(d, edit.target);

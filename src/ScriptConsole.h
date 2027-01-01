@@ -10,8 +10,9 @@ namespace alien {
 
 class ScriptConsole final : public juce::Component {
 public:
-    explicit ScriptConsole(std::function<ProjectController*()> getProject)
-        : project(std::move(getProject)) {
+    explicit ScriptConsole(std::function<ProjectController*()> getProject, std::function<void()> capturePlugins = {},
+                           std::function<void()> rebuildPlugins = {})
+        : project(std::move(getProject)), capture(std::move(capturePlugins)), rebuild(std::move(rebuildPlugins)) {
         instructions.setText("Open or paste a JSON or JavaScript script, preview its changes, then apply them in one undo step.",
                              juce::dontSendNotification);
         source.setMultiLine(true);
@@ -62,7 +63,7 @@ public:
                 invalidateReview("Wait for the project operation or recording to finish and preview again.");
                 return;
             }
-            const auto result = script.apply(*controller);
+            const auto result = script.apply(*controller, capture, rebuild);
             invalidateReview(result.ok ? (result.changed ? "Script applied. Use Edit > Undo Run script to revert it."
                                                          : "The project is unchanged.")
                                        : alien::script::commandError(result));
@@ -269,6 +270,7 @@ private:
     }
 
     std::function<ProjectController*()> project;
+    std::function<void()> capture, rebuild;
     script::UserScript script;
     juce::String reviewedText;
     juce::Label instructions;
