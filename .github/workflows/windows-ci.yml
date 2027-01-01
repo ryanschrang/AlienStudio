@@ -150,9 +150,9 @@ jobs:
             Write-Host "::endgroup::"
           }
 
-  # LIVE-04: the same suite against a 64-track, 128-scene candidate. It is the largest profile the
-  # build allows for tracks (scene launches wait on a 64-bit mask). Manual runs and PRs labeled
-  # "capacity-64" only; the default 32/64 profile and saved projects are unchanged.
+  # LIVE-04: the same suite against a smaller 64-track, 128-scene build, to show that a non-default
+  # ALIEN_SESSION_TRACKS still compiles and passes. Manual runs and PRs labeled "capacity-64" only;
+  # the default profile is 512 tracks.
   capacity-candidate-64:
     name: Capacity candidate 64x128 (${{ matrix.group }})
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'capacity-64')

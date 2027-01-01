@@ -59,7 +59,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     articulations.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackNotes.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackColours.clear();
-    for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
+    for (int t = 0; t < tracks; ++t) trackColours.push_back(t % 256);   // saved as one byte; drawn modulo the palette
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
     sceneFollows.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneFollow{});
     sceneTriggers.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneTrigger{});

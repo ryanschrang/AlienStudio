@@ -6,7 +6,7 @@
 
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
-> **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 128-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+> **Project status:** Integrated, evolving Windows DAW with a Session of up to 512 tracks and 128 scenes (how many play in real time depends on the CPU), pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
 
 ## Download Alien Studio
 
@@ -126,7 +126,7 @@ This browser lists synth presets only: the factory sounds and your own saved one
 - [x] C++20/JUCE/CMake project, Windows Debug/Release CI, and automated tests.
 - [x] Polyphonic lead/bass/pluck synth, USB MIDI input/sustain/reconnection, typing and mouse piano.
 - [x] Editable 16-step pitch/velocity sequence and four-bar piano roll with processing, clipboard, and local undo/redo.
-- [x] Session clip launching with up to 32 tracks and 128 scenes (add, rename, reorder, duplicate, delete), up to 4,096 notes a clip, beat/bar timing, MIDI CC scene mapping, and audio clips.
+- [x] Session clip launching with up to 512 tracks and 128 scenes (add, rename, reorder, duplicate, delete), up to 4,096 notes a clip, beat/bar timing, MIDI CC scene mapping, and audio clips.
 - [x] Independent 16-voice Session synths, per-track preset/volume/balance/mute/solo and output meters.
 - [x] Versioned project save/open and portable project copies with collected audio.
 - [x] Project-wide undo/redo, unsaved-changes prompts, one-minute autosave and crash recovery.
@@ -435,7 +435,7 @@ focus is inside the piano roll:
 The **Session** tab is a grid of independent MIDI or audio clips laid out like FL Studio's
 Performance mode, with a few touches from Ableton Live: tracks are rows down the left and
 scenes are columns across the top. It starts with four tracks and four scenes; use **+ Track**
-and **+ Scene** to add more (up to 32 tracks and 128 scenes), and right-click a track header or
+and **+ Scene** to add more (up to 512 tracks and 128 scenes), and right-click a track header or
 scene button to rename, move, duplicate or delete it. The grid scrolls when it is larger than
 the window; the track headers stay at the left and the scene buttons stay at the top. Clip
 columns stop growing at 220 px in a wide window.

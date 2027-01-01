@@ -1216,6 +1216,7 @@ if(BUILD_TESTING)
 
     add_executable(RackEngineTests tests/RackEngineTests.cpp src/RackEngine.cpp)
     target_include_directories(RackEngineTests PRIVATE src tests)
+    target_link_options(RackEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME RackEngineTests COMMAND RackEngineTests)
     add_executable(RackLaunchTests tests/RackLaunchTests.cpp src/RackEngine.cpp)
     target_include_directories(RackLaunchTests PRIVATE src)

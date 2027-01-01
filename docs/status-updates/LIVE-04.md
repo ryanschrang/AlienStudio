@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: PR 1103 raises the supported profile to 128 scenes and 4,096 notes a clip, and gives the app 8 MB of stack for the larger Piano Roll selections. Tracks stay at 32 (each slot costs engine memory and the launch mask ends at 64). Windows check pending.
+status-evidence: PRs 1278, 1281 and 1283 removed the fixed 32-track ceiling in the engine and views; the limit raise sets 512 tracks and 128 scenes. Memory and callback time measured offline (TRACK_CAPACITY_DESIGN.md): the engine is single-core, so far fewer than 512 tracks play in real time. Not tried by hand or on an audio device.
