@@ -9,7 +9,7 @@ about whether a particular commercial plugin works, which is what this document 
 
 | Moment | What happens | If the plugin misbehaves |
 | --- | --- | --- |
-| **Scanning** (Plugins > Scan VST3, and in the background at startup unless switched off) | Every `.vst3` is loaded in a **separate process** with a time limit. Folders are searched recursively; `.vst3` bundles are not entered; symbolic-link loops are not followed. Results and failures are remembered per file (size + modification time), so unchanged files are not loaded again. | A crash, hang or odd exit is recorded against that file with the stage it reached ("while loading the plugin and reading its class list"), in the scan log. The scan carries on with the next file. **Cancel scan** stops at once, even in the middle of a stuck plugin, and records nothing about that file. **A scan that says OK means the plugin's description could be read.** Plugins that ship a module manifest (`moduleinfo.json`, which JUCE-built and most current plugins do) are described without being created, so the scan cannot tell whether they can be created. The safety check on the next row can. |
+| **Scanning** (Plugins > Scan VST3, and in the background at startup unless switched off) | Every `.vst3` is loaded in a **separate process** with a time limit; one that is still working when the time is up gets longer, up to five times the limit. Folders are searched recursively; `.vst3` bundles are not entered; symbolic-link loops are not followed. Results and failures are remembered per file (size + modification time), so unchanged files are not loaded again. | A crash, hang or odd exit is recorded against that file with the stage it reached ("while loading the plugin and reading its class list"), in the scan log. The scan carries on with the next file. **Cancel scan** stops at once, even in the middle of a stuck plugin, and records nothing about that file. **A scan that says OK means the plugin's description could be read.** Plugins that ship a module manifest (`moduleinfo.json`, which JUCE-built and most current plugins do) are described without being created, so the scan cannot tell whether they can be created. The safety check on the next row can. |
 | **Loading a project** | The first time a plugin file is seen, the **short compatibility check** (below) runs in a separate process. A plugin that passes is trusted until its file changes. | A plugin that crashes or hangs in the check is **not loaded**. Its slot stays in the project with its saved settings, labelled "NOT LOADED", with the reason. |
 | **Creating the plugin** | Inside Alien Studio, under a fault trap. | A crash or exception while creating it, applying its saved state or preparing it leaves a placeholder slot (settings kept) and a message. |
 | **Playing** | Every call into the plugin runs under a fault trap, and its output is checked for NaN/infinity. | The plugin is switched off for the rest of the session and is never called again. An effect passes its **unprocessed input** through; an instrument goes silent. The slot shows "FAILED - switched off". The report is written to `plugin-host.log`. |
@@ -124,7 +124,10 @@ reported each. What it found that the host has to handle:
 - **Hangs on damaged state** (Vital, Padshop's state round trip): the app loads plugins in its own process, so a project
   whose saved state for one of these is corrupt would hang while opening. Not handled; it needs the plugin vendor or
   out-of-process loading.
-- **Multi-output and mono plugins** are refused by the bus check, as designed.
+- **Multi-output and mono plugins** are refused by the bus check, as designed. (Later changed: instruments with more outputs
+  are hosted and heard on their first two; Steinberg's keep all outputs on, because they crash with them off.)
+- **Host-locked sets** (Cubase Plug-in Set, LoopMash FX, VST Connect, VST AmbiConverter, Wavelab Plug-in Set) offer no
+  plug-in to another host, and **VST Renderer** and **DrumReplacer** need a library from their maker's program.
 
 ### Valhalla Supermassive placements (T1-09)
 

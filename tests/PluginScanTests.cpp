@@ -174,6 +174,36 @@ static juce::String scannerVersionText(const juce::File& saved) {
 }
 
 // ---- the database ---------------------------------------------------------------------------
+// A file that is still working at the time limit is given longer; one that is only waiting is not.
+static void workingPastTheLimitTests(const juce::File& tmp) {
+    const auto helper = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                            .getSiblingFile(juce::String("ScanChildHelper") + (JUCE_WINDOWS ? ".exe" : ""));
+    const auto run = [&](const juce::String& name) {
+        const auto bundle = tmp.getChildFile(name + ".vst3"); bundle.replaceWithText("x");
+        return runChildProcess({helper, bundle.getFullPathName(), uniqueOutput(tmp, "busy"), 2000});
+    };
+    const auto busy = run("busy_synth");
+    check(busy.outcome == ChildResult::Outcome::finished && busy.stage == "done", "a plugin still working at the time limit is allowed to finish");
+    const auto idle = run("idle");
+    check(idle.outcome == ChildResult::Outcome::timedOut && idle.milliseconds < 6000, "a plugin waiting and doing nothing is stopped at the time limit: " + juce::String(idle.milliseconds));
+    const auto forever = run("busyforever");
+    check(forever.outcome == ChildResult::Outcome::timedOut && forever.milliseconds >= 9000 && forever.milliseconds < 20000,
+          "a plugin that works for ever is stopped at five times the limit: " + juce::String(forever.milliseconds));
+    const auto told = classify(forever, 0, 2000);
+    check(told.detail.contains("still working"), "the log says it was still working: " + told.detail);
+}
+
+#if JUCE_WINDOWS
+static void missingLibraryTests(const juce::File& tmp) {
+    const juce::File library(juce::String::fromUTF8(SCAN_NEEDS_LIBRARY));
+    const auto copy = tmp.getChildFile("needs dependency.vst3");
+    check(library.copyFileTo(copy), "test library is built");
+    const auto why = libraryProblem(copy);
+    check(why.contains("ScanMissingLibrary.dll"), "a library that cannot be loaded names what is missing: " + why);
+    check(libraryProblem(library).isEmpty(), "a library with everything beside it loads");
+}
+#endif
+
 static void databaseTests(const juce::File& tmp) {
     ScanDatabase db; auto bundle = makeBundle(tmp.getChildFile("db"), "Keep");
     ScanDatabase::Entry e; e.path = bundle.getFullPathName(); e.fingerprint = fingerprintOf(bundle); e.status = Status::crashed; e.detail = "boom \"quoted\" & <tagged>"; e.stage = "load"; e.plugins = 0; e.attempts = 3; e.scannedAt = 123456789012;
@@ -523,6 +553,10 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-scan-test", "", false); tmp.createDirectory();
     discoveryTests(tmp); inspectTests(tmp); classifyTests(); databaseTests(tmp); uniqueOutputTests(tmp); scanTests(tmp); fullTextTests(); realProcessTests(tmp);
+    workingPastTheLimitTests(tmp);
+   #if JUCE_WINDOWS
+    missingLibraryTests(tmp);
+   #endif
     hostedFormatTests(tmp);
     tmp.deleteRecursively();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
