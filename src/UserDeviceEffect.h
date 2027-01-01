@@ -33,6 +33,35 @@ class UserDeviceEffect final : public Effect, private juce::AudioProcessorListen
 public:
     static constexpr int maxBlocks = 103;   // a rack's own effect limit
 
+private:
+    struct Block {
+        // `saved`: the state as loaded. `settled`: what the tool itself wrote straight after taking it. A tool that rounds a
+        // value while loading still writes `saved` until something changes, so reopening does not mark the project edited.
+        juce::String id, saved, settled;
+        bool bypass{};
+        float wet{1.0f};
+        std::unique_ptr<Effect> fx;
+        EffectSlotMix mix;
+    };
+    struct Aim { juce::RangedAudioParameter* parameter{}; float from{}, to{}; };
+    struct Chain {
+        std::vector<std::unique_ptr<Block>> blocks;
+        std::array<std::vector<Aim>, userdevice::macros> aims;
+        std::array<float, userdevice::macros> turned{};   // the knob values already passed on
+        bool wired{};
+        std::vector<wiring::Wire> wires;
+        std::unique_ptr<wiring::Runner> runner;           // null for a chain
+    };
+
+    static auto latencyOf(const Chain& target) noexcept {
+        return [&target](int b) noexcept {
+            const auto& block = target.blocks[static_cast<std::size_t>(b)];
+            return block->fx != nullptr ? block->fx->getLatencySamples() : 0;
+        };
+    }
+
+public:
+
     UserDeviceEffect() : Effect(userdevice::info, layout()) {
         for (std::size_t i = 0; i < knobs.size(); ++i)
             knobs[i] = static_cast<MacroParameter*>(parameters.getParameter(userdevice::ids[i]));
@@ -269,36 +298,11 @@ private:
     private:
         juce::String label;
     };
-    struct Block {
-        // `saved`: the state as loaded. `settled`: what the tool itself wrote straight after taking it. A tool that rounds a
-        // value while loading still writes `saved` until something changes, so reopening does not mark the project edited.
-        juce::String id, saved, settled;
-        bool bypass{};
-        float wet{1.0f};
-        std::unique_ptr<Effect> fx;
-        EffectSlotMix mix;
-    };
-    struct Aim { juce::RangedAudioParameter* parameter{}; float from{}, to{}; };
-    struct Chain {
-        std::vector<std::unique_ptr<Block>> blocks;
-        std::array<std::vector<Aim>, userdevice::macros> aims;
-        std::array<float, userdevice::macros> turned{};   // the knob values already passed on
-        bool wired{};
-        std::vector<wiring::Wire> wires;
-        std::unique_ptr<wiring::Runner> runner;           // null for a chain
-    };
-
     static Layout layout() {
         Layout l;
         for (int i = 0; i < userdevice::macros; ++i)
             l.add(std::make_unique<MacroParameter>(userdevice::ids[static_cast<std::size_t>(i)], "Macro " + juce::String(i + 1)));
         return l;
-    }
-    static auto latencyOf(const Chain& target) noexcept {
-        return [&target](int b) noexcept {
-            const auto& block = target.blocks[static_cast<std::size_t>(b)];
-            return block->fx != nullptr ? block->fx->getLatencySamples() : 0;
-        };
     }
     static void restore(Block& block, const userdevice::Block& from) {
         block.saved = from.state;
