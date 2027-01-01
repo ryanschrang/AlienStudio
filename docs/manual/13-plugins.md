@@ -140,7 +140,7 @@ Devices are saved in `Documents/Alien Studio/User Devices`. To rename or delete 
 
 #### Wiring your own device
 
-The tools of a device normally run one after another. In Plug Studio, click **Wiring** to see them as boxes between **In** and **Out**, and to choose what feeds what. For example, you can run a reverb beside the dry signal, or send the input to two tools and add their results.
+The tools of a device normally run one after another. In Plug Studio, click **Wiring** to see them as boxes between **In** and **Out**, and to choose what feeds what. Click **Blocks** to return to the list. For example, you can run a reverb beside the dry signal, or send the input to two tools and add their results.
 
 1. Add tools from the **Stock tools** list by double-clicking them. While the device is still a chain, a new tool joins the chain. In a wired device, it starts with nothing wired to it.
 2. Drag from one box to another to wire them. Or click a box and tick its sources under **Inputs** (for **In**, tick what it feeds). Several wires into one box are added together.
