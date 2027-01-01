@@ -85,7 +85,8 @@ static void deviceBuilderChecks() {
     folder.deleteRecursively();
 
     // Into a rack as one slot, saved with the project, and taken out by one Undo.
-    ProjectController c;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
     require(!ud::insert(c, RackStage::track, 0, m.device(), [] {}, [] {}).ok, "Insert blocks is refused for a wired device");
     const auto before = c.document();
     require(ud::insertSlot(c, RackStage::track, 0, m.device(), [] {}, [] {}).ok && c.document().tracks[0].plugins.effects.size() == 1, "one slot");
