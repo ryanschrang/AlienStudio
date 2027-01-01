@@ -65,6 +65,7 @@
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
 #include "AssistantHost.h"
+#include "AssistantSketchHost.h"
 #include "ChordPadsPanel.h"
 #include "ChordName.h"
 #include "SessionPlayersPanel.h"
@@ -536,6 +537,7 @@ public:
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
         if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
         if (chordAssistantWindow != nullptr) delete chordAssistantWindow.getComponent();   // so does this one's
+        if (assistantHelpWindow != nullptr) delete assistantHelpWindow.getComponent();   // and its help window
         if (chordPadsWindow != nullptr) delete chordPadsWindow.getComponent();   // and this one's
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
@@ -3014,9 +3016,10 @@ private:
         if (projectBusy || activeCapture) return;
         if (chordAssistantWindow != nullptr) { chordAssistantWindow->toFront(true); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
-        auto* panel = new alien::assistant::Panel(
-            alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
-                [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }),
+        auto host = alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
+            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; });
+        host.more = [safe] { if (safe != nullptr) safe->showAssistantHelp(); };
+        auto* panel = new alien::assistant::Panel(std::move(host),
             juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Assistant.json"));
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);
@@ -3026,6 +3029,22 @@ private:
         options.useNativeTitleBar = true;
         options.resizable = false;
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
+    }
+
+    // AI-01: melody, bass line, synth sound and song layout help, opened from the chord assistant.
+    void showAssistantHelp() {
+        if (projectBusy || activeCapture) return;
+        if (assistantHelpWindow != nullptr) { assistantHelpWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(new alien::sketch::Panel(controller, [safe] { if (safe != nullptr) safe->refreshAll(); },
+            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }));
+        options.dialogTitle = alien::locale::tr(alien::locale::Id::sketchTitle);
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        assistantHelpWindow = alien::ui::launchThemedDialog(options);
     }
 
     // REQ-40 chord pads and REQ-33 one-key chords. The window turns one-key chords off again when it closes.
@@ -5136,7 +5155,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow, chordPadsWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, assistantHelpWindow, sessionPlayersWindow, chordPadsWindow;
     alien::chord_pads::State chordPadsState;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;

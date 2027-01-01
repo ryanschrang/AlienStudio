@@ -2177,6 +2177,7 @@ static void transientHistoryTests() {
 #include "BassLineEditorTests.h"
 #include "PatternSuggestEditorTests.h"
 #include "AssistantPanelTests.h"
+#include "AssistantSketchTests.h"
 #include "SessionPlayersPanelTests.h"
 #include "GenreTemplatesTests.h"
 #include "LegatoEditorTests.h"
@@ -2200,7 +2201,7 @@ int main() {
     fileNamingChecks();
     euclideanEditorTests();
     seedMelodyEditorTests();
-    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests(); sessionplayertests::all(); genretemplatetests::all();
+    bassLineEditorTests(); patternSuggestEditorTests(); assistantPanelTests(); assistantSketchTests(); sessionplayertests::all(); genretemplatetests::all();
     legatoEditorTests();
     flamEditorTests();
     recombineEditorTests();
