@@ -2,7 +2,7 @@
 
 *Generated 2027-01-01 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 18 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 19 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
-| Feature checklist (116) | 105 | 10 | 1 |
-| Workflow parity backlog (43) | 42 | 1 | 0 |
+| Feature checklist (116) | 108 | 7 | 1 |
+| Workflow parity backlog (43) | 43 | 0 | 0 |
 
 ## Tier 1: DAW foundation
 
@@ -96,7 +96,7 @@
 | PARITY-40 | Customizable Keymaps, Themes / Skins & Interface Scaling | Low | Medium | #731 |
 | PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | Key pressure (poly aftertouch) points in a clip's controller lanes, one controller number per key (format 156): they play to plug-in instruments and track MIDI output, let go when a clip stops, and round-trip through MIDI files and project save (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests). SysEx librarian and MIDI 2.0 transport are in. A Piano Roll lane per key draws it and the built-in synth follows it (SynthEngineTests, PianoRollPitchViewTests). Windows hand check pending. |
 | PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | Compare and Merge in Tools > Script Console: project diff (ProjectDiffTests), three-way merge with mine/theirs choices, copying of the other copy's audio into a new project, and a list of files that cannot be found (src/ProjectMerge.h, src/ProjectMergeFiles.h, src/ProjectMergeView.h, ProjectMergeTests). Live co-editing is REQ-32. Not tried on real projects from two computers. |
-| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview and muxed export (TimecodeTests, VideoDecoderTests, ProjectControllerTests); PR 1253 runs Windows decode and export on a generated H.264 file (VideoMediaTests) and crops decoder padding it found; camera and phone files, the preview window and A/V sync have not been checked |
+| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview window and muxed export; PR 1253 runs Windows decode and export on a generated H.264 file (TimecodeTests, VideoDecoderTests, VideoMediaTests, ProjectControllerTests). Owner checks: camera and phone files, the preview window and picture/sound sync. |
 
 The parity table's own Status column is maintained by hand and can lag behind merged work; check the pull request list before trusting an *Open* row.
 
@@ -104,6 +104,10 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1301 (2027-01-01) Docs: roadmap status review, four items are finished in code
+- #1300 (2027-01-01) AI-01: offline melody, bass, sound and arrangement help
+- #1299 (2027-01-01) LIVE-04: raise the Session track limit to 512
+- #1298 (2027-01-01) Docs: take the fixed frozen-track problem off the remaining-work list
 - #1297 (2027-01-01) INST-08: save your own effect preset, and a script command for factory presets
 - #1296 (2027-01-01) REQ-44: Chord device diatonic mode and custom shapes, saving from the chord track, chord banks (with REQ-33)
 - #1295 (2027-01-01) STREAM-03: load recorded and tempo-rendered audio over 128 MiB into Session
@@ -140,17 +144,10 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1263 (2026-12-30) DOCS-BANNER: Repair Midnight Producer README upload
 - #1262 (2026-12-31) CORE-01: Cross-platform installers and draft releases
 - #1261 (2026-12-30) REQ-36: make a backing from an audio loop in one step
-- #1260 (2026-12-30) MIX-02: a re-prepared engine starts its sends from zero
-- #1259 (2026-12-31) LIVE-04: track capacity without a practical limit (step 1: limit-independent masks and numbering)
-- #1257 (2026-12-30) REQ-41: parts follow the chord track
-- #1256 (2026-12-30) Docs: WARP-04 checklist row matches what is built
 
 ## Open pull requests
 
-- #1301 Docs: roadmap status review, four items are finished in code
-- #1300 AI-01: offline melody, bass, sound and arrangement help
-- #1299 LIVE-04: raise the Session track limit to 512
-- #1298 Docs: take the fixed frozen-track problem off the remaining-work list
+- #1302 WARP-04: Live Slices and Live Cycles warp modes
 - #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
 
 ## AI assistant (AI-01)
