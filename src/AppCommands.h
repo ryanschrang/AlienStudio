@@ -39,6 +39,7 @@ struct AppIds {
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
+        exportDdp = 1051,                        // File > Export CD image (DDP)..., C5
         savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
         undoHistory,                             // Edit > Undo history..., REQ-26
         fileNaming,                              // File > File naming..., REQ-24
@@ -180,6 +181,7 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const Test withSong = [](const AppState& s) { return appIdle(s) && s.hasSong; };
     add("exportSong", N::exportSong, tr(L::exportSong), file, withSong);
     add("exportLoop", N::exportLoop, tr(L::exportLoop), file, [](const AppState& s) { return appIdle(s) && s.hasSong && s.hasLoop; });
+    add("exportDdp", N::exportDdp, tr(L::exportDdp), file, withSong);
     add("exportMidi", N::exportMidi, tr(L::exportMidi), file, withSong);
     add("exportForeignProject", N::exportForeignProject, tr(L::exportForeignProject), file);
     add("savePreview", N::savePreview, plain("Save preview for the Open dialog"), file, withSong);

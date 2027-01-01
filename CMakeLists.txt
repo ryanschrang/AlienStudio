@@ -132,7 +132,7 @@ juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE Br
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png
         # Steinberg's trademark artwork, unaltered (T1-04 D42); not under the GPL.
         assets/branding/ASIO-compatible-logo-Steinberg-TM-BW.png)
-target_link_libraries(AlienStudio PRIVATE clap AlienBuildInfo AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
+target_link_libraries(AlienStudio PRIVATE clap AlienBuildInfo AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc juce::juce_dsp juce::juce_cryptography)
 juce_generate_juce_header(AlienStudio)
 alien_stamp_version(AlienStudio "Alien Studio")
 if(APPLE)
@@ -726,7 +726,7 @@ if(BUILD_TESTING)
     add_executable(CoordinatorTests tests/CoordinatorTests.cpp)
     target_include_directories(CoordinatorTests PRIVATE src)
     target_compile_definitions(CoordinatorTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(CoordinatorTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
+    target_link_libraries(CoordinatorTests PRIVATE juce::juce_cryptography AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics juce::juce_osc)
     target_link_options(CoordinatorTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME CoordinatorTests COMMAND CoordinatorTests)
@@ -776,6 +776,14 @@ if(BUILD_TESTING)
     target_compile_definitions(ExportFormatTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(ExportFormatTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats)
     add_test(NAME ExportFormatTests COMMAND ExportFormatTests)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(DdpExportTests tests/DdpExportTests.cpp)
+    target_include_directories(DdpExportTests PRIVATE src)
+    target_compile_definitions(DdpExportTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(DdpExportTests PRIVATE juce::juce_audio_formats juce::juce_cryptography)
+    add_test(NAME DdpExportTests COMMAND DdpExportTests)
 endif()
 
 if(BUILD_TESTING)
@@ -993,7 +1001,7 @@ if(BUILD_TESTING)
     target_compile_features(ManualScreenshots PRIVATE cxx_std_20)
     target_compile_definitions(ManualScreenshots PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
-    target_link_libraries(ManualScreenshots PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
+    target_link_libraries(ManualScreenshots PRIVATE juce::juce_cryptography AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats
         juce::juce_audio_devices juce::juce_audio_basics juce::juce_dsp juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
     target_link_options(ManualScreenshots PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_dependencies(ManualScreenshots AlienDJ)
@@ -1463,7 +1471,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienJuceShared STATIC)
     target_link_libraries(AlienJuceShared PRIVATE
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
-        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc juce::juce_dsp)
+        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc juce::juce_dsp juce::juce_cryptography)
     target_compile_definitions(AlienJuceShared
         PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         INTERFACE $<TARGET_PROPERTY:AlienJuceShared,COMPILE_DEFINITIONS>)

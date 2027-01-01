@@ -83,6 +83,7 @@ enum class Id {
     exportSong,
     exportLoop,
     exportMidi,
+    exportDdp,
     separateAudioStems,
     addStemsFromFolder,
     exitApp,
@@ -1811,6 +1812,7 @@ inline const char* english(Id id) {
         case Id::exportSong: return "Export song...";
         case Id::exportLoop: return "Export loop...";
         case Id::exportMidi: return "Export MIDI...";
+        case Id::exportDdp: return "Export CD image (DDP)...";
         case Id::separateAudioStems: return "Separate audio into stems...";
         case Id::addStemsFromFolder: return "Add stems from a folder...";
         case Id::exitApp: return "Exit Alien Studio";
@@ -2332,6 +2334,7 @@ inline const char* spanish(Id id) {
         case Id::exportSong: return "Exportar canción...";
         case Id::exportLoop: return "Exportar bucle...";
         case Id::exportMidi: return "Exportar MIDI...";
+        case Id::exportDdp: return "Exportar imagen de CD (DDP)...";
         case Id::separateAudioStems: return "Separar audio en pistas...";
         case Id::addStemsFromFolder: return "Añadir pistas desde una carpeta...";
         case Id::exitApp: return "Salir de Alien Studio";

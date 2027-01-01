@@ -213,6 +213,7 @@ public:
                 menu.addSeparator();
                 item(exportSong);
                 item(exportLoop);
+                item(exportDdp);
                 item(exportMidi);
                 item(exportForeignProject);
                 item(savePreview);

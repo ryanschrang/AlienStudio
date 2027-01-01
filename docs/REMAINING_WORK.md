@@ -27,7 +27,6 @@ What the other documents are for:
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Score / notation view.** MusicXML export of a clip exists.
-- **DDP export** for disc mastering.
 - **Modular patcher.** Parallel effect chains are built.
 - **Visual device SDK** (`EXT-01`). The Script Console and JavaScript scripts are built.
 - **AI clean-up filter** for samples (`REQ-20`). Needs a model with a suitable licence or a paid service. Offline and live denoise are built.
@@ -42,6 +41,7 @@ What the other documents are for:
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
+- **DDP export**: CD-Text is not written, and no replication plant or DDP checker has verified an image.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
 - **DJ module**: no layouts for DJ controllers.
 - **REX**: compressed `.rx2` and `.rcy` files are refused.

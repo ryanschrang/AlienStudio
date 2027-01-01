@@ -505,7 +505,7 @@ static void menusReadTheRegistry() {
     }
     require((fileOrder == std::vector<int>{Menu::newProject, Menu::openProject, Menu::openPluginsOff, Menu::importTracks,
                 Menu::importForeignProject, Menu::save, Menu::saveAs, Menu::savePortable, Menu::publishSnapshot, Menu::openSharedSnapshot,
-                Menu::keepVersionHistory, Menu::exportSong, Menu::exportLoop, Menu::exportMidi, Menu::exportForeignProject,
+                Menu::keepVersionHistory, Menu::exportSong, Menu::exportLoop, Menu::exportDdp, Menu::exportMidi, Menu::exportForeignProject,
                 Menu::savePreview, Menu::fileNaming,
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 Menu::separateAudioStems,
