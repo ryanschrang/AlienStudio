@@ -42,7 +42,6 @@ What the other documents are for:
 - **More tracks**: the limit is 32. The design for a practical no-limit is in [TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md) and the work has started (`LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
-- **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
 - **Video** (`PARITY-43`): built, with automated decode and export tests on Windows (pull request 1253). The preview window, camera and phone files and picture/sound sync have not been tried.

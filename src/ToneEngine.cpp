@@ -4,7 +4,7 @@
 #include "ToneEngine.h"
 #include "UserSynthPatchControls.h"
 #include "MtcSync.h"
-#include "LiveRepitch.h"
+#include "LiveSlices.h"
 
 bool ToneEngine::prepareTracks(int tracks) noexcept {
     const auto count = static_cast<std::size_t>(std::clamp(tracks, 1, static_cast<int>(sessionTracks)));
@@ -121,9 +121,18 @@ void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) 
     openWindows = std::move(nowOpen);
 }
 
-// Audio thread. What a live-read region plays at `tick`: re-pitched by resampling, or stretched by the track's stretcher.
+// Audio thread. What a live-read region plays at `tick`: re-pitched by resampling, cut into slices or grains, or stretched
+// by the track's stretcher.
 std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
                                             const alien::timeline::Region& region, double tick) noexcept {
+    if (region.liveSlice()) {   // WARP-04: no state and nothing to prepare
+        if (!clip.streamed())
+            return alien::liveSliceSample(clip, region, songTempo(), tick, [&clip](double frame) noexcept { return alien::memoryFrame(clip, frame); });
+        auto* window = song->windowFor(region.id);
+        if (window == nullptr) return {};
+        return alien::liveSliceSample(clip, region, songTempo(), tick,
+            [&clip, &region, window](double frame) noexcept { return alien::streamedFrame(*window, clip, frame, region.reversed); });
+    }
     if (!region.liveStretch()) {
         if (!clip.streamed()) return alien::liveRepitchSample(clip, region, tick);
         auto* window = song->windowFor(region.id);

@@ -22,4 +22,5 @@ none of it has been tried by hand. Record results in `WINDOWS_AUDIO_CHECKLIST.md
 | Tools and windows | Plug Studio build, edit a block, save and insert (REQ-21). Hover a mixer control and move a hardware knob (REQ-23). File naming patterns with a real recording (REQ-24). Save preview and play it from Open (REQ-25). Undo history search and snapshots (REQ-26). |
 | Mastering and stems | Run Analyse and master twice, reopen the project to check settings, export with a loudness target (T2-03). Separate a selected range and replace the original with stems, using a real model (CONV-02, PARITY-35). |
 | Parity backlog | Import, preview, drag in and relink FLAC, AIFF, OGG, M4A and REX1 files (PARITY-03). Capture, save and send a SysEx dump with a hardware synth (PARITY-41). Track playlists, versions and folders by eye (PARITY-32). Parallel effect chains by ear (PARITY-37). |
+| Live warp | Live Slices on drum loops and Live Cycles, slower and faster than the clip's own tempo, and while turning the tempo (WARP-04). |
 | The standing pass | QA-03, the Windows hardware verification pass across Tier 1, is the ongoing workstream these feed into. |

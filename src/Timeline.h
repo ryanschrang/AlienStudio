@@ -269,8 +269,12 @@ enum class FadeEdge { in, out, crossfade };
 // PARITY-16: stretch is Live Stretch tuned for tonal material (Tones); beats keeps attacks sharp with short windows; texture
 // smooths them away with long ones. WARP-04: complex is for full mixes, and keeps a transposed voice's formants. All four
 // are the same live stretcher, so they share every limit below.
-enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture, complex };
+// WARP-04: slices and cycles (LiveSlices.h) keep the pitch without that stretcher, by cutting the source into short pieces
+// that each play at their own speed. slices cuts on the sixteenth-note grid and leaves each attack untouched (drums);
+// cycles overlaps grains of about 40 ms, the sound of a hardware sampler's time stretch. Neither keeps any state.
+enum class WarpMode { pitchPreserving, repitch, stretch, beats, texture, complex, slices, cycles };
 inline constexpr bool isLiveStretchMode(WarpMode mode) noexcept { return mode == WarpMode::stretch || mode == WarpMode::beats || mode == WarpMode::texture || mode == WarpMode::complex; }
+inline constexpr bool isLiveSliceMode(WarpMode mode) noexcept { return mode == WarpMode::slices || mode == WarpMode::cycles; }
 
 struct WarpMarker {
     std::int64_t tick{};
@@ -334,12 +338,13 @@ struct Region {
     bool liveRepitch() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
     // Live Stretch reads the source ahead of the playhead; a reversed region is read through a mirrored source (LiveStretch.h).
     bool liveStretch() const noexcept { return isLiveStretchMode(warpMode) && !warp.empty(); }
-    // Read from the source in the audio callback (either way) instead of from a worker's cache.
-    bool liveWarp() const noexcept { return liveRepitch() || liveStretch(); }
+    bool liveSlice() const noexcept { return isLiveSliceMode(warpMode) && !warp.empty(); }
+    // Read from the source in the audio callback (any of the three) instead of from a worker's cache.
+    bool liveWarp() const noexcept { return liveRepitch() || liveStretch() || liveSlice(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
     // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
-    bool needsWarpCache() const noexcept { return (pitchShifted() && !liveStretch()) || (!warp.empty() && !liveWarp()); }   // a live stretcher shifts pitch itself
-    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || liveRepitch(); }
+    bool needsWarpCache() const noexcept { return (pitchShifted() && !liveStretch() && !liveSlice()) || (!warp.empty() && !liveWarp()); }   // these two shift pitch themselves
+    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || isLiveStretchMode(warpMode) || isLiveSliceMode(warpMode) || liveRepitch(); }
     bool muted{};
     // Set on the playback snapshot, never saved: an ARA plug-in renders this region, so the engine's own player leaves it
     // silent (PARITY-38 part 4).
@@ -1061,7 +1066,7 @@ struct Timeline {
         auto* r = find(id);
         if (!r || r->isPattern() || !validWarp(markers)) return false;
         const auto mode = markers.empty() ? WarpMode::pitchPreserving : requested.value_or(r->warpMode);
-        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch && !isLiveStretchMode(mode)) || (r->warp == markers && r->warpMode == mode)) return false;
+        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch && !isLiveStretchMode(mode) && !isLiveSliceMode(mode)) || (r->warp == markers && r->warpMode == mode)) return false;
         r->warp = std::move(markers);
         r->warpMode = mode;
         return true;
