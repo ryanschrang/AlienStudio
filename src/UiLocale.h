@@ -762,6 +762,9 @@ enum class Id {
     // INST-08: the person's own effect presets
     fxpYours, fxpNameHint, fxpSave, fxpSaved, fxpReplaced, fxpDeleted, fxpDeleteTip, fxpDeleteFailed, fxpNoneYet,
     fxpBadName, fxpNothingToSave, fxpWriteFailed,
+    // AI-01: the assistant's melody, bass, sound and song layout help (src/AssistantSketchHost.h)
+    sketchOpen, sketchOpenTip, sketchTitle, sketchWhat, sketchMelody, sketchBass, sketchSound, sketchSong, sketchAsk, sketchHint,
+    sketchSuggest, sketchAnother, sketchApply, sketchLoop, sketchRange, sketchTrack, sketchApplied,
     count
 };
 
@@ -1732,6 +1735,23 @@ inline constexpr Wording wordings[] = {
     {Id::fxpBadName, "Give the preset a name of up to 64 characters.", "Pon al preset un nombre de hasta 64 caracteres."},
     {Id::fxpNothingToSave, "This effect has no settings to save.", "Este efecto no tiene ajustes que guardar."},
     {Id::fxpWriteFailed, "The preset could not be written.", "No se pudo escribir el preset."},
+    {Id::sketchOpen, "More help...", "Más ayuda..."},
+    {Id::sketchOpenTip, "Melody, bass line, synth sound and song layout help, worked out on this computer", "Ayuda con melodía, línea de bajo, sonido y estructura, calculada en este ordenador"},
+    {Id::sketchTitle, "Assistant help", "Ayuda del asistente"},
+    {Id::sketchWhat, "Help with", "Ayuda con"},
+    {Id::sketchMelody, "Melody", "Melodía"},
+    {Id::sketchBass, "Bass line", "Línea de bajo"},
+    {Id::sketchSound, "Synth sound", "Sonido de sintetizador"},
+    {Id::sketchSong, "Song layout", "Estructura de la canción"},
+    {Id::sketchAsk, "In your words", "Con tus palabras"},
+    {Id::sketchHint, "For example: busy house bass, a warm pad, make it brighter, dance layout", "Escribe en inglés, por ejemplo: busy house bass, a warm pad, make it brighter"},
+    {Id::sketchSuggest, "Suggest", "Sugerir"},
+    {Id::sketchAnother, "Another idea", "Otra idea"},
+    {Id::sketchApply, "Apply", "Aplicar"},
+    {Id::sketchLoop, "The Song loop", "El bucle de la canción"},
+    {Id::sketchRange, "Write it in", "Escribir en"},
+    {Id::sketchTrack, "Track", "Pista"},
+    {Id::sketchApplied, "Done. One Undo removes it.", "Hecho. Un solo Deshacer lo quita."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

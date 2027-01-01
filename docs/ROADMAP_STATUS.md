@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
-| Feature checklist (116) | 106 | 8 | 2 |
+| Feature checklist (116) | 105 | 10 | 1 |
 | Workflow parity backlog (43) | 42 | 1 | 0 |
 
 ## Tier 1: DAW foundation
@@ -153,16 +153,16 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1298 Docs: take the fixed frozen-track problem off the remaining-work list
 - #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
 
-## AI assistant (AI-01, not scheduled)
+## AI assistant (AI-01)
 
-Status in the checklist: Planned (plan in AI_ASSISTANT_PLAN.md, Milestone J, after Tier 1). The assistant itself is not built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
+Status in the checklist: PR 1300: offline melody, bass line, synth sound and song layout help in the chord assistant (AssistantSketch tests); no general commands or questions, mixing help or preview before apply. Only parts of it are built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
 
 | Capability group | What it means | Already in code |
 | --- | --- | --- |
 | Natural-language and voice commands | Create tracks, rename or colour channels, mute and solo, set levels, move clips, add plug-ins or presets by typing or speaking. | The Command Engine (one named, undoable command per operation) and the script console are the surface an assistant would drive. |
 | Session awareness and questions | Answer what is in the project (track count, tempo, key, active plug-ins) and give workflow advice in context. | The project document, project key/scale and tempo map are queryable; nothing turns them into answers yet. |
-| MIDI, loops and arrangement generation | Chord progressions, basslines, drum patterns and multi-track starters from a prompt or from existing tracks. | Chord and scale tools (T2-04), drum and groove generators, Euclidean patterns and the Song structure already exist and produce undoable edits. |
-| Mixing, mastering and clean-up | Starting EQ, compression and mastering moves, stem separation, vocal tuning, noise and artifact clean-up. | Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist; stem separation and noise clean-up do not. |
+| MIDI, loops and arrangement generation | Chord progressions, basslines, drum patterns and multi-track starters from a prompt or from existing tracks. | The chord assistant, and its More help window for a melody, a bass line and a song layout from a few words (offline rules); Session Players, drum and groove generators and Euclidean patterns. No multi-track starter from a free prompt. |
+| Mixing, mastering and clean-up | Starting EQ, compression and mastering moves, stem separation, vocal tuning, noise and artifact clean-up. | The assistant changes or picks a built-in synth sound from words, and gives no mixing help. Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist. |
 
 ## Competitive audit gaps (2026-12-06)
 

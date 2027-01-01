@@ -336,6 +336,19 @@ You can also save straight from the chord track: right-click the chord track and
 5. Click each chord that does not suit the melody and read the line below the rows. Click **Swap** and choose one that holds more of its notes.
 6. Click **Add to song**.
 
+### Melody, bass, synth sounds and song layout
+
+Click **More help...** at the top of the chord assistant. The window works these out on your computer from built-in rules; nothing is sent anywhere. Pick what you want under **Help with**, say it in your own words (in English), and click **Suggest**. The window says what would change. Nothing changes until you click **Apply**, and one Undo removes it. **Another idea** offers a different one.
+
+| Help with | What it does | Words it understands |
+| --- | --- | --- |
+| **Melody** | Writes a tune over the chord track on a new track, in the project key if one is set | busy or simple; high or low |
+| **Bass line** | Writes a bass part that follows the chord track on a new track | rock, hip-hop, house, jazz or ballad; busy or simple; high |
+| **Synth sound** | Changes the sound of the track under **Track**, or picks a built-in sound for it | brighter, darker, warmer, pluckier, softer, punchier, longer, shorter, wider, dirtier, cleaner, resonant; or a description such as a dark slow pad |
+| **Song layout** | Builds sections from the Song loop: intro, verse, chorus and so on, with some parts left out in each | dance, or short |
+
+Melody and bass need chords on the chord track. A synth sound cannot be changed on a drum kit, a frozen track or a track with an instrument plug-in, and you hear it after you apply it. A song layout starts from a loop of whole bars with nothing arranged after it. It tells the parts apart by their instrument and notes, so check the list before you apply. The parts that the first section leaves out are muted there, not deleted. Audio clips play as another part, and automation is not copied to the new sections.
+
 ### Example: a verse and a chorus that belong together
 
 1. Create two sections of eight bars, *Verse* and *Chorus*.
