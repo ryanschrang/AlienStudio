@@ -3195,15 +3195,12 @@ private:
         if(!activeCapture)return;
         { const juce::ScopedLock lock(audio.getAudioCallbackLock());engine.capture.store(nullptr); }
         const auto take=std::move(activeCapture);const int track=takeTrack,scene=takeScene;
-        const auto available=controller.availableAudioBytes();
         audioTools.setBusy(true);audioTools.setMeter(0);audioTools.setStatus("Finalizing recorded WAV...");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,take,track,scene,available] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,take,track,scene] {
             auto result=std::make_shared<alien::RecordingResult>(take->finish());
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
-            const auto frames=result->writtenFrames;
-            if(result->file.existsAsFile() && frames<=std::min<std::size_t>(available,alien::SessionAudioClip::maxDecodedBytes)/(take->channels*sizeof(float)))
-                *decoded=alien::decodeSessionAudioClip(result->file);
+            if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             juce::MessageManager::callAsync([safe,result,decoded,track,scene]{if(safe)safe->recordingFinished(*result,*decoded,track,scene);});
             return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
@@ -3213,7 +3210,7 @@ private:
         if(result.file.existsAsFile()) {
             const bool installed=decoded.clip && alien::command::installDecodedAudio(controller,result.file,track,scene,decoded.clip).ok;
             juce::String message="Saved take: "+result.file.getFullPathName();
-            if(!installed)message+=". Kept on disk; this take could not be loaded into the RAM-based Session player.";
+            if(!installed)message+=". Kept on disk; this take could not be loaded into Session.";
             if(result.error.isNotEmpty())message+=" "+result.error;
             audioTools.setStatus(message);
             if(closeAfterTake && !result.interrupted && result.error.isEmpty()){closeAfterTake=false;juce::JUCEApplication::getInstance()->systemRequestedQuit();}
@@ -3237,14 +3234,12 @@ private:
     void recoverTake(const juce::File& journal) {
         if(projectBusy || controller.isBusy())return;
         const int track=controller.document().selectedTrack,scene=controller.document().selectedScene;
-        const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
         setProjectBusy(true);audioTools.setBusy(true);audioTools.setStatus("Recovering unfinished recording...");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,journal,track,scene,available] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,journal,track,scene] {
             auto result=std::make_shared<alien::RecordingResult>(alien::RecordingFile::recover(journal));
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
-            if(result->file.existsAsFile() && static_cast<std::uint64_t>(result->file.getSize())<=available/4*3+alien::RecordingFile::headerSize)
-                *decoded=alien::decodeSessionAudioClip(result->file);
+            if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             juce::MessageManager::callAsync([safe,result,decoded,track,scene]{if(safe)safe->recordingFinished(*result,*decoded,track,scene);});
             return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
@@ -3272,24 +3267,22 @@ private:
     void startTempoWarp(const juce::File& file,const juce::File& source,int track,int scene,double ratio) {
         if(projectBusy || controller.isBusy())return;
         if(file.exists()){audioTools.setStatus("Choose a new filename to preserve existing audio.");return;}
-        const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
         setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to disk...");
         audioWorkCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=audioWorkCancellation;
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel,available]{
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel]{
             auto result=std::make_shared<alien::RecordingResult>();
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
             try {
                 *result=alien::warpTempoFile(source,file,ratio,*cancel);
-                if(result->file.existsAsFile() && static_cast<std::uint64_t>(result->file.getSize())<=available/4*3+alien::RecordingFile::headerSize)
-                    *decoded=alien::decodeSessionAudioClip(result->file);
+                if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             } catch(const std::exception& e){result->error="Tempo render failed: "+juce::String(e.what());}
             juce::MessageManager::callAsync([safe,track,scene,result,decoded]{if(!safe)return;
                 safe->audioWorkCancellation.reset();safe->setProjectBusy(false);safe->audioTools.setBusy(false);
                 if(result->file.existsAsFile()) {
                     const bool installed=decoded->clip && alien::command::installDecodedAudio(safe->controller,result->file,track,scene,decoded->clip).ok;
                     safe->audioTools.setStatus("Tempo match saved: "+result->file.getFullPathName()+". Source preserved."+
-                        (installed?juce::String{}:juce::String(" Kept on disk; could not load into the RAM-based Session player.")));
+                        (installed?juce::String{}:juce::String(" Kept on disk; could not load into Session.")));
                 } else safe->audioTools.setStatus(result->error);
             });return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
