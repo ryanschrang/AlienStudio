@@ -35,6 +35,7 @@ struct AppIds {
         chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
         sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
         chordPads = 1075,                        // Tools > Chord pads..., REQ-40
+        askAssistant = 1076,                     // Tools > Ask the assistant..., AI-01
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
@@ -251,6 +252,7 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const auto tools = tr(L::menuTools);
     add("scriptConsole", N::scriptConsole, tr(L::scriptConsole), tools);
     add("chordAssistant", N::chordAssistant, plain("Chord assistant..."), tools);
+    add("askAssistant", N::askAssistant, tr(L::askAssistant), tools);
     add("chordPads", N::chordPads, tr(L::menuChordPads), tools);
     add("sessionPlayers", N::sessionPlayers, plain("Session players..."), tools);
     shownWhen(make("djModule", N::djModule, tr(L::djModule), tools, appAlways), [state] { return state().djModuleFound; });
