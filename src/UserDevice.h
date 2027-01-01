@@ -9,6 +9,7 @@
 // Inserting it adds its effects, as fresh devices, to the end of a rack and maps its macros onto the rack's free macro
 // knobs, as one Undo step built from the ordinary device and macro commands: no new command and no format change.
 // It holds stock effects only (no third-party plugin, no instrument, no sidechain key).
+// Slice 2: Insert puts the whole device in one rack slot (UserDeviceEffect.h); "Insert blocks" still expands it.
 namespace alien::user_device {
 inline constexpr const char* kind = "Alien Studio user device";
 inline constexpr int version = 1;
@@ -32,12 +33,21 @@ inline bool isStockEffect(const PluginState& p) {
     return xml != nullptr && description.loadFromXml(*xml) && stock::isStock(description) && !description.isInstrument;
 }
 
+// The stock identifier of an effect, or an empty string.
+inline juce::String stockId(const PluginState& p) {
+    const auto xml = juce::parseXML(p.descriptionXml);
+    juce::PluginDescription description;
+    return xml != nullptr && description.loadFromXml(*xml) && stock::isStock(description) ? description.fileOrIdentifier : juce::String{};
+}
+
 // Why the device cannot be saved or inserted, or an empty string.
 inline juce::String problem(const Device& device) {
     if (device.rack.effects.empty()) return "The canvas is empty. Add at least one stock tool.";
     if (device.rack.effects.size() > static_cast<std::size_t>(maxEffectSlots)) return "A rack holds at most " + juce::String(maxEffectSlots) + " effects.";
-    for (const auto& e : device.rack.effects)
+    for (const auto& e : device.rack.effects) {
         if (!isStockEffect(e)) return pluginDisplayName(e) + " is not one of Alien Studio's own effects. A user device holds stock tools only.";
+        if (stockId(e) == stock::userdevice::info.id) return "A user device cannot hold another user device.";
+    }
     if (device.name.length() > maxNameChars) return "The name can be at most " + juce::String(maxNameChars) + " characters.";
     if (!device.rack.valid()) return "The device is not valid (a macro points at something that is gone).";
     return {};
@@ -150,6 +160,55 @@ inline command::Result insert(ProjectController& controller, RackStage stage, in
     juce::String error;
     auto commands = insertCommands(controller.document(), stage, rack, device, error);
     if (commands.empty()) return refused(error);
+    return command::CommandEngine(controller).batchWithPlugins(std::move(commands), undoLabel, capture, rebuild);
+}
+// The whole device as one effect slot, named after the device. Nothing, with `error`, when it cannot go in one.
+inline std::optional<PluginState> slotState(const Device& device, juce::String& error) {
+    if (error = problem(device); error.isNotEmpty()) return std::nullopt;
+    stock::userdevice::Spec spec;
+    spec.name = device.name;
+    spec.colour = device.colour;
+    for (const auto& e : device.rack.effects) {
+        const auto id = stockId(e);
+        if (!stock::userdevice::canHold(id)) {
+            error = pluginDisplayName(e) + " cannot run inside one slot. Use Insert blocks.";
+            return std::nullopt;
+        }
+        spec.blocks.push_back({id, e.stateBase64, e.bypass, e.wet});
+    }
+    for (int m = 0; m < rackMacroCount; ++m) {
+        const auto& macro = device.rack.macros[static_cast<std::size_t>(m)];
+        auto& knob = spec.knobs[static_cast<std::size_t>(m)];
+        knob.name = macro.name;
+        knob.value = macro.value;
+        for (const auto& t : macro.targets)
+            for (std::size_t i = 0; i < device.rack.effects.size(); ++i)
+                if (device.rack.effects[i].instanceId == t.instance) knob.targets.push_back({static_cast<int>(i), t.parameterId, t.from, t.to});
+    }
+    stock::UserDeviceEffect effect;
+    effect.load(spec, true);
+    juce::MemoryBlock bytes;
+    effect.getStateInformation(bytes);
+    PluginState slot(stock::describe(stock::userdevice::info).createXml()->toString(), bytes.toBase64Encoding());
+    slot.label = device.name.removeCharacters("\r\n\t").substring(0, maxPluginLabelChars);
+    if (!slot.valid()) { error = "The device is too large to save in a project."; return std::nullopt; }
+    return slot;
+}
+
+// Adds the device to the end of a rack as one slot, as one Undo step.
+template <class Capture, class Rebuild>
+inline command::Result insertSlot(ProjectController& controller, RackStage stage, int rack, const Device& device, Capture&& capture, Rebuild&& rebuild) {
+    const auto refused = [](const juce::String& why) { command::Result r; r.error = why; return r; };
+    if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
+    if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
+    const auto* current = sidechain_edit::rackOf(controller.document(), stage, rack);
+    if (current == nullptr) return refused("There is no plugin rack there.");
+    if (current->effects.size() >= static_cast<std::size_t>(maxEffectSlots)) return refused("That rack is full.");
+    juce::String error;
+    auto slot = slotState(device, error);
+    if (!slot) return refused(error);
+    std::vector<command::Command> commands;
+    commands.push_back(command::InsertDevice{stage, rack, static_cast<int>(current->effects.size()), std::move(*slot)});
     return command::CommandEngine(controller).batchWithPlugins(std::move(commands), undoLabel, capture, rebuild);
 }
 } // namespace alien::user_device

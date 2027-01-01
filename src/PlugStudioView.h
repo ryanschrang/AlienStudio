@@ -49,7 +49,7 @@ public:
             row.value.onValueChange = [this, m] { if (!refreshing) model.setMacroValue(m, static_cast<float>(macroRows[static_cast<std::size_t>(m)].value.getValue())); followAudition(); };
             for (auto* c : std::array<juce::Component*, 3>{&row.name, &row.map, &row.value}) addAndMakeVisible(c);
         }
-        buttons = {&newButton, &openButton, &saveButton, &undoButton, &insertButton, &auditionButton, &manageButton};
+        buttons = {&newButton, &openButton, &saveButton, &undoButton, &insertButton, &auditionButton, &manageButton, &insertBlocksButton};
         manageButton.setButtonText("Manage...");
         manageButton.setTooltip("Rename or delete a saved device");
         manageButton.onClick = [this] { showManageMenu(); };
@@ -69,6 +69,13 @@ public:
             if (why.isNotEmpty() && model.device().rack.effects.empty()) { setStatus(why); return; }
             if (const auto problem = user_device::problem(model.device()); problem.isNotEmpty()) { setStatus(problem); return; }
             setStatus(insertCallback ? insertCallback(model.device()) : juce::String{});
+        };
+        insertButton.setTooltip("Add the device to the rack as one slot, with its macros as the slot's knobs");
+        insertBlocksButton.setButtonText("Insert blocks");
+        insertBlocksButton.setTooltip("Add each tool to the rack as an effect of its own");
+        insertBlocksButton.onClick = [this] {
+            if (const auto problem = user_device::problem(model.device()); problem.isNotEmpty()) { setStatus(problem); return; }
+            setStatus(insertBlocksCallback ? insertBlocksCallback(model.device()) : juce::String{});
         };
         blocksViewport.setViewedComponent(&canvas, false);
         blocksViewport.setScrollBarsShown(true, false);
@@ -90,6 +97,8 @@ public:
         std::function<juce::String(const user_device::Device&, bool starting)> play;
         std::function<void()> stop;
     };
+    // "Insert blocks": the device's tools as effects of their own.
+    void setInsertBlocks(std::function<juce::String(const user_device::Device&)> insert) { insertBlocksCallback = std::move(insert); }
     void setAudition(Audition hooks) { audition = std::move(hooks); refreshStatus(); }
     bool isAuditioning() const noexcept { return auditioning; }
     void stopAudition() {
@@ -433,7 +442,7 @@ private:
     }
 
     plug_studio::Model model;
-    std::function<juce::String(const user_device::Device&)> insertCallback;
+    std::function<juce::String(const user_device::Device&)> insertCallback, insertBlocksCallback;
     std::function<juce::File()> folderCallback;
     std::vector<int> shown;
     bool refreshing{false};
@@ -447,8 +456,8 @@ private:
     std::vector<std::unique_ptr<BlockRow>> rows;
     std::array<juce::TextButton, colourCount> colourButtons;
     std::array<MacroRow, rackMacroCount> macroRows;
-    juce::TextButton newButton, openButton, saveButton, undoButton, insertButton, auditionButton, manageButton;
-    std::array<juce::TextButton*, 7> buttons{};
+    juce::TextButton newButton, openButton, saveButton, undoButton, insertButton, auditionButton, manageButton, insertBlocksButton;
+    std::array<juce::TextButton*, 8> buttons{};
 };
 
 } // namespace alien

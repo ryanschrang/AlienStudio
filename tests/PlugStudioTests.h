@@ -216,6 +216,30 @@ static void plugStudioChecks() {
     require(twice.ok && c.document().tracks[0].plugins.effects.size() == 5
             && std::as_const(c.document().tracks[0].plugins.macros)[3].name == "Squeeze"
             && std::as_const(c.document().tracks[0].plugins.macros)[4].targets.size() == 1, "the same device inserts twice, on the next free knobs (it uses two)");
+    {   // Slice 2: the whole device in one slot, saved with the project, bypassed and undone like any effect.
+        const auto unchanged = c.document();
+        const auto slot = ud::insertSlot(c, RackStage::track, 0, opened.device(), [] {}, [] {});
+        const auto& effects = c.document().tracks[0].plugins.effects;
+        require(slot.ok && slot.changed && effects.size() == 6 && effects[5].label == opened.device().name && ud::stockId(effects[5]) == "userdevice"
+                && effects[5].valid() && c.undoLabel() == ud::undoLabel, "a device goes in as one named slot, as one step");
+        const auto kept = effects[5];
+        require(commands.execute(cmd::SetDeviceBypass{RackStage::track, 0, 5, true}).changed && c.document().tracks[0].plugins.effects[5].bypass
+                && c.undo(), "the slot bypasses like any effect");
+        alien::SessionProjectData reopened; juce::String why;
+        require(alien::parseSessionProject(alien::serializeSessionProject(alien::toProjectData(c.document())), reopened, why)
+                && reopened.plugins[0].effects.size() == 6 && reopened.plugins[0].effects[5] == kept, "and reopens with the project");
+        juce::String error;
+        juce::PluginDescription description; description.loadFromXml(*juce::parseXML(kept.descriptionXml));
+        auto processor = alien::instantiateStock(description, kept, false, error);
+        require(processor != nullptr, "the saved slot makes its processor");
+        auto& made = static_cast<alien::stock::UserDeviceEffect&>(*processor);
+        require(made.tool(0) != nullptr && made.tool(1) != nullptr && made.tool(2) == nullptr && made.deviceName() == opened.device().name
+                && made.parameters.getParameter("macro3")->getName(64) == "Squeeze", "with both tools and the macro on its own knob");
+        require(c.undo() && alien::sameContent(unchanged, c.document()), "one Undo takes the slot out");
+        auto nested = ud::fromRack(c.document().tracks[0].plugins, "Nested");
+        nested.rack.effects = {kept};
+        require(ud::problem(nested).isNotEmpty(), "a device cannot hold a device");
+    }
     require(!ud::insert(c, RackStage::track, 0, ud::Device{}, [] {}, [] {}).ok, "an empty device is refused");
     require(!ud::insert(c, RackStage::bus, 99, opened.device(), [] {}, [] {}).ok, "a rack that is not there is refused");
     folder.deleteRecursively();
