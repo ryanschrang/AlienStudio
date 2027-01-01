@@ -1,3 +1,4 @@
+#include "presets/FactoryPresetCommand.h"
 #include "CommandEngine.h"
 #include "ClipGrooveJson.h"
 #include "DrumPadFxJson.h"
@@ -384,7 +385,7 @@ juce::var arguments(const Command& command) {
         if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { object->setProperty("instance", instanceIdString(c->instance)); object->setProperty("parameter", c->parameter); }
         return result;
     }
-    if (const auto* c = std::get_if<LoadFactoryPreset>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("preset", c->preset); return result; }
+    if (const auto* c = std::get_if<SetPluginPreset>(&command); c != nullptr && c->factory) { object->setProperty("stage", detail::stageName(c->factory->stage)); object->setProperty("rack", c->factory->rack); object->setProperty("slot", c->factory->slot); object->setProperty("preset", c->factory->preset); return result; }
     if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("label", c->label); return result; }
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("bypassed", c->bypassed); return result; }
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { object->setProperty("track", c->track); object->setProperty("return", c->returnSlot); object->setProperty("level", c->level); return result; }
@@ -628,8 +629,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         error = "LoadRackMultisample takes decoded audio, which cannot be written as arguments.";
         return std::nullopt;
     }
-    if (commandName == "SetPluginPreset") {
-        error = "SetPluginPreset takes prepared plugin state, which cannot be written as arguments.";
+    if (commandName == "SetPluginPreset" && !(args.getDynamicObject() != nullptr && args.getDynamicObject()->hasProperty("preset"))) {
+        error = "SetPluginPreset takes prepared plugin state, which cannot be written as arguments. A factory preset is "
+                "named with \"stage\", \"rack\", \"slot\" and \"preset\".";
         return std::nullopt;
     }
     if (commandName == "RecordAudioTakes") {
@@ -752,7 +754,6 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[227] = juce::StringArray{"track", "text"};
     allowed[228] = juce::StringArray{"marker", "note"};
     allowed[229] = juce::StringArray{"stage", "rack", "slot", "label"};
-    allowed[248] = juce::StringArray{"stage", "rack", "slot", "preset"};
     allowed[230] = juce::StringArray{"track", "playlist", "start", "end"};
     {
         juce::StringArray trackPatchArgs{"track", "base"};
@@ -778,6 +779,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[245] = juce::StringArray{"stage", "rack", "macro", "on", "text"};
     allowed[246] = juce::StringArray{"marker", "locked"};
     allowed[247] = juce::StringArray{"frameRate", "startFrame", "showTimecode", "video", "videoStart"};
+    allowed[170] = juce::StringArray{"stage", "rack", "slot", "preset"};   // SetPluginPreset's factory-preset form
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1277,6 +1279,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 168: { const int channel = integer("channel"); command = RemoveRackChannelKeyZone{channel, integer("zone")}; break; }
         case 169: { const auto id = marker("section"); command = CopySongSection{id, wide("start")}; break; }
+        case 170: {   // SetPluginPreset: only its factory-preset form has arguments
+            const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot"); const auto preset = text("preset");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = factory_preset::request(*stage, rack, slot, preset); break;
+        }
         case 171: { const auto first = marker("first"); command = SwapSongSections{first, marker("second")}; break; }
         case 190: {   // every setting is optional and defaults to the preset's own
             const int channel = integer("channel");
@@ -1691,13 +1700,6 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (!stage) { ok = false; error = "SetSidechain needs a \"stage\" of track, bus, return or master."; break; }
             if (!from) { ok = false; error = "SetSidechain needs a \"from\" of track, post, bus or return."; break; }
             command = SetSidechain{*stage, rack, effect, *from, source}; break;
-        }
-        case 248: {
-            const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot"); const auto preset = text("preset");
-            if (!ok) break;
-            const auto stage = detail::stageNamed(stageText);
-            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
-            command = LoadFactoryPreset{*stage, rack, slot, preset}; break;
         }
         case 43: case 44: case 45: case 46: {
             const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot");

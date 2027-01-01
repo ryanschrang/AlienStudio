@@ -5,6 +5,7 @@
 #include "presets/StockPresetList.h"
 #include "TestInstrument.h"
 #include "UserScript.h"
+#include "presets/FactoryPresetCommand.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -394,14 +395,14 @@ static void scriptChecks() {
     const auto* preset = sp::forEffect("compressor")[1];
     const auto* room = sp::forEffect("reverb")[0];
 
-    const cmd::LoadFactoryPreset load_{RackStage::track, 0, 0, preset->id};
+    const cmd::SetPluginPreset load_ = alien::factory_preset::request(RackStage::track, 0, 0, preset->id);
     juce::String error;
-    const auto read = cmd::parse("LoadFactoryPreset", cmd::arguments(load_), error);
-    require(read && std::get<cmd::LoadFactoryPreset>(*read).preset == preset->id && cmd::name(*read) == "LoadFactoryPreset",
+    const auto read = cmd::parse("SetPluginPreset", cmd::arguments(load_), error);
+    require(read && std::get<cmd::SetPluginPreset>(*read).factory->preset == preset->id && cmd::label(*read) == "Load factory preset",
             "the script form round-trips: " + error);
 
     const auto script = [](const juce::String& stage, const juce::String& id) {
-        return juce::String(R"({"version":1,"commands":[{"command":"LoadFactoryPreset","args":{"stage":")") + stage
+        return juce::String(R"({"version":1,"commands":[{"command":"SetPluginPreset","args":{"stage":")") + stage
             + R"(","rack":0,"slot":0,"preset":")" + id + R"("}}]})";
     };
     alien::script::UserScript user;
@@ -423,14 +424,14 @@ static void scriptChecks() {
     require(user.apply(c, [] {}, [&] { ++rebuilt; }).ok && rebuilt == 1, "and changes nothing when nothing had moved");
     require(c.undo() && alien::sameContent(before, c.document()), "one Undo restores the previous sound exactly");
 
-    require(commands.execute(cmd::LoadFactoryPreset{RackStage::returnTrack, 0, 0, room->id}).changed, "on a return");
+    require(commands.execute(alien::factory_preset::request(RackStage::returnTrack, 0, 0, room->id)).changed, "on a return");
     const auto onReturn = alien::preset_edit::capture(c.document(), RackStage::returnTrack, 0, 0);
     auto reverb = alien::stock::create("reverb");
     load(*reverb, alien::preset_edit::deviceAt(c.document(), onReturn).stateBase64);
     require(std::abs(plain(*reverb, "mix") - sp::returnTrackMix) < 0.001, "loads with the return mix");
 
-    require(!commands.execute(cmd::LoadFactoryPreset{RackStage::track, 0, 5, preset->id}).ok, "an empty slot refuses");
-    require(!commands.execute(cmd::LoadFactoryPreset{RackStage::track, 0, 0, room->id}).ok, "another effect's preset refuses");
+    require(!commands.execute(alien::factory_preset::request(RackStage::track, 0, 5, preset->id)).ok, "an empty slot refuses");
+    require(!commands.execute(alien::factory_preset::request(RackStage::track, 0, 0, room->id)).ok, "another effect's preset refuses");
 }
 
 static void interfaceChecks() {

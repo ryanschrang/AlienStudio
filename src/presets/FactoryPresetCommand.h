@@ -1,5 +1,5 @@
 #pragma once
-// INST-08: LoadFactoryPreset, the script form of loading a factory preset. The command names the device by where it is
+// INST-08: the script form of SetPluginPreset, loading a factory preset. The command names the device by where it is
 // and the preset by its stable id; the state is prepared from what the document holds and installed like the panel's
 // Presets button installs it. A caller with live racks captures them first and rebuilds them after.
 #include "../PluginPresetCommands.h"
@@ -26,5 +26,14 @@ inline juce::String prepare(const ProjectDocument& d, RackStage stage, int rack,
     }
     return ids.isEmpty() ? "\"" + effect + "\" has no factory presets."
                          : "\"" + effect + "\" has no factory preset \"" + preset + "\". It has: " + ids.joinIntoString(", ") + ".";
+}
+// The SetPluginPreset command that asks for `preset` there.
+inline preset_edit::Prepared request(RackStage stage, int rack, int slot, const juce::String& preset) {
+    preset_edit::Prepared edit;
+    edit.factory = preset_edit::FactoryRequest{stage, rack, slot, preset};
+    return edit;
+}
+inline juce::String prepare(const ProjectDocument& d, const preset_edit::FactoryRequest& r, preset_edit::Prepared& out) {
+    return prepare(d, r.stage, r.rack, r.slot, r.preset, out);
 }
 } // namespace alien::factory_preset

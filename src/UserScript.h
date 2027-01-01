@@ -36,7 +36,7 @@ inline constexpr std::string_view supportedCommands[]{
     "DuplicateScene",
     "FillRackSteps",
     "InstallMidiDevice",
-    "LoadFactoryPreset",
+    "SetPluginPreset",
     "MakeClipUnique",
     "MapController",
     "MoveClip",

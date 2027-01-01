@@ -100,7 +100,7 @@ A script is either a list of commands in JSON or a JavaScript program. A program
 A script can load a factory preset on a stock effect or instrument:
 
 ```json
-{ "version": 1, "commands": [ { "command": "LoadFactoryPreset",
+{ "version": 1, "commands": [ { "command": "SetPluginPreset",
   "args": { "stage": "track", "rack": 0, "slot": 0, "preset": "drum-punch" } } ] }
 ```
 

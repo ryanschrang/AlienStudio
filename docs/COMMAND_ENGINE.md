@@ -514,7 +514,7 @@ script running these commands directly has no capture or rebuild step. A lane au
 removed plugin stays saved, as before, and comes back with Undo. Rack-channel instruments
 and generic parameter or automation commands are not part of this family.
 
-`LoadFactoryPreset {stage, rack, slot, preset}` loads a stock effect's or instrument's factory preset, named by its
+`SetPluginPreset {stage, rack, slot, preset}` loads a stock effect's or instrument's factory preset, named by its
 stable id; slot -1 is a track's instrument. It prepares the new state from the device's saved state on an isolated copy
 and refuses a plugin, an empty slot, a frozen track, recording, and an id the effect does not have (the message lists
 the ids). It is on the Script Console's list: the console saves the live racks into the project before applying and

@@ -152,7 +152,7 @@ command::Result parse(const juce::String& source, const ProjectDocument& project
 
 bool loadsPreset(const std::vector<command::Command>& commands) {
     return std::any_of(commands.begin(), commands.end(),
-                       [](const auto& c) { return std::holds_alternative<command::LoadFactoryPreset>(c); });
+                       [](const auto& c) { return command::loadsFactoryPreset(c); });
 }
 
 bool canEdit(const ProjectController& controller) {
