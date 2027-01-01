@@ -321,6 +321,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         song = fresh;
         timelineNextTempo = songTempo().nextChange(timelineTick);
         clickBarKnown = false;   // the meter may have changed
+        // Loaded ahead of Play from the snapshot this one replaces: asked for again below.
+        if (modeNow == 2 && !(playNow && wasPlaying && wasMode == 2))
+            for (std::size_t track = 0; track < boundSlots; ++track) audioPlayers[track].forgetPending();
         if (modeNow == 2 && playNow && wasPlaying && wasMode == 2) {
             for (std::size_t track = 0; track < boundSlots; ++track) {
                 auto& tail = tails[track];
@@ -381,9 +384,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         // A Link correction moves the playhead only: where the Song starts stays where the user left it.
         const bool linked = linkSeekTick >= 0.0 && playNow;
         const double target = linked ? linkSeekTick : timelineStart;
-        if (begins) seekTimeline(target, true);
+        if (begins) { loadAtPlayPosition(target); seekTimeline(target, true, true); }
         else if (playNow && (request >= 0 || linked)) seekTimeline(target, true);
         else if (request >= 0) { setTimelineTick(timelineStart); stoppedLocate = true; }
+        if (!playNow) loadAtPlayPosition(timelineStart);
     }
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;
@@ -1931,13 +1935,13 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
     if (!take.continuous && take.written >= clip.frames) endSessionOverdub(true);
 }
 
-void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail) noexcept {
+void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail, bool keepQueued) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
     followSounding[track].clear();
     restoreMidiClipCc(track);
     if (!keepTail) endTail(track, hard);
-    if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
+    if (hard) { flushMidiFx(track); if (!keepQueued || audioPlayers[track].isPlaying()) audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
     else {
         audioPlayers[track].release(timelineFadeSamples);
         if (trackLanes[track].audioWaiting) audioPlayers[track].cancelPending();   // its audio never started
@@ -2237,7 +2241,30 @@ void ToneEngine::fireRackSteps(int sample) noexcept {
     }
 }
 
-void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
+// Audio thread. Stopped, or as Play begins: asks the disk for what each track plays first at `tick` (a long clip, or
+// a warped clip's cache), so it is there when the transport starts instead of arriving late and fading in.
+void ToneEngine::loadAtPlayPosition(double tick) noexcept {
+    for (std::size_t t = 0; t < blockTracks; ++t) {
+        auto& player = audioPlayers[t];
+        if (player.isPlaying()) continue;
+        const auto* region = arrangementMailbox.regionsAt(static_cast<int>(t), tick + tickEpsilon).current;
+        if (region != nullptr && !region->muted && !region->araRendered && !region->liveWarp()) {
+            const auto* audio = song->clipFor(*region, t).audio;
+            if (audio != nullptr && audio->streamed()) {
+                const double into = std::max(0.0, tick - static_cast<double>(region->start));
+                const double frame = audio->sampleRate * (region->audioOffset
+                    + songTempo().secondsBetween(static_cast<double>(region->start), static_cast<double>(region->start) + into));
+                if (frame >= 0.0 && frame < static_cast<double>(audio->frames)) {
+                    if (!player.pendingMatches(audio, frame, 0.5)) player.queue(audio, 1, frame);
+                    continue;
+                }
+            }
+        }
+        if (player.hasPending()) player.forgetPending();
+    }
+}
+
+void ToneEngine::seekTimeline(double tick, bool hard, bool keepQueued) noexcept {
     if (hard) {
         samplePreview.cancelAligned();
         for (auto& output : midiOutputs) output.reset();
@@ -2245,7 +2272,7 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
     setTimelineTick(std::max(0.0, tick));
     loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
         && timelineTick < static_cast<double>(song->timeline.loopEnd);
-    for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard); trackLanes[t].boundary = -1.0; }   // look again at the new place
+    for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard, false, keepQueued); trackLanes[t].boundary = -1.0; }   // look again at the new place
     for (auto& lane : rackLaneState) lane = {};
     rackLaneReset.fill(true);
     if (hard) rackPlayer.stop();
