@@ -36,6 +36,8 @@ Audio lab is the quickest way to record a single take into a Session clip.
 6. Perform, then click **Stop & save take**.
 7. Play the new clip to check the recording.
 
+A take over 128 MiB of audio in memory (about 11 minutes of mono or 6 minutes of stereo at 48 kHz) plays from disk, so keep its WAV file where you saved it. Tools that need the audio in memory, such as **Audio to MIDI** and denoising, are not available for such a take. Tempo-matched copies and recovered takes load the same way.
+
 Audio lab records with input monitoring off. To hear yourself while you record, use the direct monitoring of your audio interface, or record on a track as described in the next section.
 
 ## Recording on a track

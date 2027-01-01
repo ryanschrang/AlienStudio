@@ -529,7 +529,6 @@ public:
         bool refused{};                   // the engine could not start the take
         bool discarded{};                 // the clip changed underneath the take, so nothing was kept
         bool noteLimitReached{};          // the clip is at its note limit
-        bool song{};                      // REQ-01: a MIDI take on the Song timeline
         std::uint64_t droppedEvents{};    // played notes the engine had no room to report
         juce::String error;               // a finished take could not be committed
     };
@@ -600,8 +599,8 @@ public:
     // looping clip play back what has been recorded so far, and finishes the take.
     void pollRecording();
 
-    // Song-view audio takes ----------------------------------------------------
-    // What the user is told when an audio take ends.
+    // Song-view takes -----------------------------------------------------------
+    // What the user is told when a take ends.
     struct SongTakeOutcome {
         int placed{};                // takes now on the timeline
         int recorded{};              // tracks that captured audio
@@ -610,16 +609,27 @@ public:
         int passes{};                // loop passes recorded (0 or 1: not a loop recording)
         std::vector<juce::File> kept; // files of the takes that could not be placed (abandoned, or failed to load)
         juce::String problems;       // disk or loading problems
+        // REQ-01: what the tracks that record notes got.
+        int noteTracks{};            // tracks that asked to record notes
+        int notes{};                 // notes now on the timeline
+        bool noteLimitReached{};
+        std::uint64_t droppedEvents{};
     };
     std::function<void(const SongTakeOutcome&)> onSongTakeFinished;
 
-    // Message thread only. Records every armed track whose input the device has (`deviceInputs` enabled
-    // channels) into a new WAV in `folder` while the song plays; the engine counts in and starts the song,
-    // and with punch on records only the loop range. The take is placed as one undo step when it ends.
+    // Message thread only. Records every armed track while the song plays: notes on the tracks for which
+    // recordsSongNotes is true, and audio into a new WAV in `folder` on the others whose input the device has
+    // (`deviceInputs` enabled channels). The engine counts in and starts the song, and with punch on records
+    // audio only in the loop range. The take is placed as one undo step when it ends (a note take longer
+    // than one clip holds adds a step for each further 16 bars).
     RecordStart startSongTake(const juce::File& folder, double sampleRate, int deviceInputs);
     bool isSongTakeActive() const noexcept { return songTake.active; }
-    // The tracks being recorded, for the view.
+    // The tracks recording audio and the tracks recording notes, for the view.
     std::vector<int> songTakeTracks() const;
+    std::vector<int> songNoteTracks() const;
+    // Whether an armed track records notes on the Song rather than audio. Every track has a built-in instrument,
+    // so this goes by how the track is set up and what is on it.
+    bool recordsSongNotes(int track, int deviceInputs) const;
 
     // Live side of SetRecordSettings. CommandEngine owns the history entry.
     bool applyRecordSettings(const RecordSettings& settings);
@@ -1058,11 +1068,10 @@ private:
         std::map<std::size_t, std::shared_ptr<const SessionPitchRender>> pitchRenders;
         std::vector<std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount>> drums;
         std::vector<std::pair<std::string, std::shared_ptr<SessionAudioClip>>> rackClips; // by resolved path
-        // Audio of clips in parked Session playlists, by {playlist, scene}. A file the grid also plays is shared with
-        // it; `parkedSources` holds the ones decoded only for a parked clip.
         struct ParkedAudio { std::shared_ptr<SessionAudioClip> audio; std::shared_ptr<const SessionPitchRender> render; };
         std::map<std::pair<std::size_t, std::size_t>, ParkedAudio> parkedAudio;
-        std::vector<std::shared_ptr<SessionAudioClip>> parkedSources;
+        // One owner per resolved Session source across the grid and parked playlists.
+        std::vector<std::shared_ptr<SessionAudioClip>> sessionSources;
         std::size_t decodedBytes{};
         std::vector<MissingMedia> missing; // referenced audio that could not be loaded; the project still opens
         juce::String error;
@@ -1149,13 +1158,9 @@ private:
         std::size_t previewedNotes{};
         int fixedSteps{};   // loop recording into an empty clip: its loop for the take, in steps (0: the clip's own)
         RecordingAssembler assembler;
-        bool song{};                        // REQ-01: a MIDI take on the Song timeline
-        SongMidiAssembler songNotes;
         recorded_take::Target target;
     };
     int loopRecordBars{};
-    RecordStart startSongMidiTake(int track);
-    void finishSongMidiTake();
     // The clip as the take records over it: its notes, with the loop recording length when it sets one.
     PianoRollPattern takeBase() const {
         auto base = doc.clip(take.track, take.scene).notes();
@@ -1179,6 +1184,8 @@ private:
         bool punch{};
         std::int64_t punchIn{}, punchOut{};
         std::int64_t loopStart{}, loopEnd{};   // where each pass of a loop recording begins and ends
+        std::vector<std::pair<int, SongMidiAssembler>> notes;   // track, what was played onto it
+        std::uint64_t droppedAtStart{};
     };
     SongTake songTake;
 

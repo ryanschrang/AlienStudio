@@ -2164,6 +2164,56 @@ static void denseSongPlaybackTests() {
     require(emptyRow.current == nullptr && emptyRow.upcoming == nullptr, "lookups stay on the requested row");
 }
 
+// The known problem "a warped clip starting at the play position fades in late": its warp cache is a disk file,
+// which was first asked for when Play was pressed. Stopped, the engine now loads what is at the play position.
+static void warpedAtPlayPositionTests() {
+    const auto input = makeSine(4, 441);
+    const auto warpedSong = [&] {
+        auto song = newSong(2);
+        song->clips[0][0].audio = &input;
+        auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
+        region.warp = {{0, 0}, {4 * ticksPerBeat, 3}};
+        region.warpMode = WarpMode::pitchPreserving; // the live modes read the source; this one plays a cache
+        place(*song, region);
+        std::atomic<bool> cancel{false}; juce::String error;
+        require(alien::prepareArrangementWarps(*song, cancel, error) && song->warped.size() == 1
+            && song->warped[0].owner->streamed(), "a warped clip plays from its cache file");
+        return song;
+    };
+    const auto retain = [](Rig& rig, const alien::ArrangementPlayback& song) {
+        rig.engine.retainDiskAudioSource(song.warped[0].owner->streamSource);
+    };
+    // Stopped callbacks, as a device gives them, with time for the disk worker.
+    const auto idle = [](Rig& rig) {
+        for (int i = 0; i < 4; ++i) { rig.render(256); std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+    };
+    for (const std::int64_t from : {std::int64_t{0}, std::int64_t{ticksPerBeat}}) {
+        const auto song = warpedSong();
+        Rig offline; offline.engine.renderStreamsDeterministically(); retain(offline, *song);
+        offline.publish(song); offline.seek(from); offline.play(); offline.render(4096);
+        require(offline.energy(0, 4096) > 10, "the reference render is heard");
+
+        Rig live; retain(live, *song);
+        live.publish(song); live.seek(from); idle(live);
+        const long begun = live.frames();
+        require(live.energy(0, begun) == 0, "loading ahead of Play makes no sound");
+        live.play(); live.render(4096);
+        const std::vector<float> heard(live.out.begin() + begun, live.out.end());
+        require(worstDifference(heard, offline.out, 0, 4096) < 1.0e-5,
+                "a warped clip at the play position is heard from the first sample, as an export plays it");
+
+        // An edit while stopped replaces the snapshot and its cache: the new one is loaded in its place.
+        live.engine.playing.store(false); live.render(256);
+        const auto edited = warpedSong();
+        retain(live, *edited);
+        live.publish(edited); live.seek(from); idle(live);
+        const long again = live.frames();
+        live.play(); live.render(4096);
+        const std::vector<float> after(live.out.begin() + again, live.out.end());
+        require(worstDifference(after, offline.out, 100, 4096) < 1.0e-5, "and so is the edited song");
+    }
+}
+
 int main() {
     timed("dense Song", denseSongPlaybackTests);
     timed("live Re-Pitch", liveRepitchChecks);
@@ -2179,6 +2229,7 @@ int main() {
         streamedJumpAndLoopChecks(WarpMode::repitch, true);
     });
     timed("warped audio", warpedPlaybackChecks);
+    timed("warped clip at the play position", warpedAtPlayPositionTests);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("track playlists", playlistPlaybackTests);
     timed("take comp", takeCompPlaybackTests);

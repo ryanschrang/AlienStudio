@@ -583,6 +583,55 @@ void controllerTests(const juce::File& root) {
     std::cout << "PASS: controller takes\n";
 }
 
+// REQ-01: one take records audio on one armed track and notes on another.
+void mixedTakeTests(const juce::File& root) {
+    ControllerRig rig;
+    auto& c = rig.controller;
+    auto settings = c.document().recording;
+    settings.countInBars = 0;
+    alien::command::CommandEngine(c).execute(alien::command::SetRecordSettings{settings}, "recordSettings");
+    rig.arm(0);
+    require(c.setTrackMidiInput(1, -1, 1) && c.setTrackArmed(1, true), "fixture: a note track");
+    c.commit("Arm");
+    require(c.startSongTake(root.getChildFile("mixed"), rate, 2).started && c.songTakeTracks() == std::vector<int>({0})
+            && c.songNoteTracks() == std::vector<int>({1}), "one track takes audio, the other notes");
+    rig.render(9600);
+    const auto device = rig.engine.midi.beginSession();
+    rig.engine.midi.push(device, 0x90, 64, 100);
+    rig.render(9600);
+    rig.engine.midi.push(device, 0x80, 64, 0);
+    rig.render(512);
+    c.stopRecording(); rig.render(512); rig.waitForFinish();
+    require(rig.outcomes.size() == 1 && rig.outcomes[0].placed == 1 && rig.outcomes[0].notes == 1 && rig.outcomes[0].problems.isEmpty(),
+            "both are placed");
+    int audio = 0, notes = 0;
+    for (const auto& r : c.timeline().regions) {
+        if (r.row == 0 && !r.clip) ++audio;
+        if (r.row == 1 && r.clip) ++notes;
+    }
+    require(audio == 1 && notes == 1, "audio on the first track, a note clip on the second");
+    require(c.undoLabel() == "Record take" && c.undo() && c.timeline().takes.empty() && c.timeline().regions.empty(), "one Undo removes both");
+    std::cout << "PASS: audio and notes in one take\n";
+}
+
+// REQ-01: note clips make a track record notes even with a working audio input, unless another input is chosen.
+void notesTrackTests(const juce::File& root) {
+    ControllerRig rig;
+    auto& c = rig.controller;
+    alien::PianoRollPattern notes;
+    notes.add(60, 0.0, 1.0);
+    alien::test::setNotes(c, 0, 0, notes, "Add notes");
+    rig.render(256);
+    rig.arm(0);
+    const auto folder = root.getChildFile("notes-track");
+    require(c.startSongTake(folder, rate, 2).started && c.songNoteTracks() == std::vector<int>({0}) && c.songTakeTracks().empty(),
+            "a track holding note clips records notes, not audio");
+    rig.render(4800);
+    c.stopRecording(); rig.render(512); rig.waitForFinish();
+    require(!folder.exists() || folder.findChildFiles(juce::File::findFiles, false).isEmpty(), "no audio file is written");
+    std::cout << "PASS: a track holding notes records notes\n";
+}
+
 // T1-04 E2: an audio take on the last track of a project with every track (and every scene) in use.
 void fullProjectTests(const juce::File& root) {
     const auto noCountIn = [](alien::ProjectController& c) {
@@ -610,7 +659,7 @@ void fullProjectTests(const juce::File& root) {
         notes.add(60, 0.0, 1.0);
         alien::test::setNotes(c, last, 0, notes, "Add notes");
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         require(c.startSongTake(root.getChildFile("full"), rate, 2).started && c.songTakeTracks() == std::vector<int>({last}),
                 "a take starts on the last track of a full project");
         rig.render(9600);
@@ -632,7 +681,7 @@ void fullProjectTests(const juce::File& root) {
         noCountIn(c);
         fillTrack(c, last);
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         const auto folder = root.getChildFile("no-room");
         const auto label = c.undoLabel();
         const auto start = c.startSongTake(folder, rate, 2);
@@ -660,7 +709,7 @@ void fullProjectTests(const juce::File& root) {
         const int scenes = c.document().sceneCount();
         require(scenes < alien::maxSessionScenes, "fixture: room for a scene");
         rig.render(256);
-        rig.arm(last);
+        rig.arm(last, false, 1);   // a chosen audio input: the track holds notes, which would otherwise record notes
         require(c.startSongTake(root.getChildFile("add-scene"), rate, 2).started, "a full track records while a scene can be added");
         rig.render(4800);
         c.stopRecording(); rig.render(512); rig.waitForFinish();
@@ -698,6 +747,8 @@ int main() {
     captureTests();
     refusalTests();
     controllerTests(root);
+    mixedTakeTests(root);
+    notesTrackTests(root);
     fullProjectTests(root);
     root.deleteRecursively();
     std::cout << "Song recording tests passed\n";

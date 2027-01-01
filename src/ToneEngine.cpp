@@ -177,6 +177,7 @@ void ToneEngine::prepare(double rate) {
     resetRecordingForDeviceChange();
     sampleRate = std::isfinite(rate) && rate > 0 ? rate : 44100.0;
     plugins->prepare(sampleRate);
+    std::fill(tickHistory.begin(), tickHistory.end(), -1.0);
     plugins->hardware.midi = {&ToneEngine::hardwareMidiState, &ToneEngine::hardwareMidiNote, this};
     for (auto& buffer : clipBuffers) buffer.setSize(2, alien::PluginRuntime::blockSize);
     for (auto& buffer : padRouteBuffers) { buffer.setSize(2, alien::PluginRuntime::blockSize); buffer.clear(); }
@@ -321,6 +322,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         song = fresh;
         timelineNextTempo = songTempo().nextChange(timelineTick);
         clickBarKnown = false;   // the meter may have changed
+        // Loaded ahead of Play from the snapshot this one replaces: asked for again below.
+        if (modeNow == 2 && !(playNow && wasPlaying && wasMode == 2))
+            for (std::size_t track = 0; track < boundSlots; ++track) audioPlayers[track].forgetPending();
         if (modeNow == 2 && playNow && wasPlaying && wasMode == 2) {
             for (std::size_t track = 0; track < boundSlots; ++track) {
                 auto& tail = tails[track];
@@ -381,9 +385,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         // A Link correction moves the playhead only: where the Song starts stays where the user left it.
         const bool linked = linkSeekTick >= 0.0 && playNow;
         const double target = linked ? linkSeekTick : timelineStart;
-        if (begins) seekTimeline(target, true);
+        if (begins) { loadAtPlayPosition(target); seekTimeline(target, true, true); }
         else if (playNow && (request >= 0 || linked)) seekTimeline(target, true);
         else if (request >= 0) { setTimelineTick(timelineStart); stoppedLocate = true; }
+        if (!playNow) loadAtPlayPosition(timelineStart);
     }
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;
@@ -969,14 +974,22 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
         }
     }
+    for (int i = 0; i < samples; ++i)
+        tickHistory[(tickClock + static_cast<std::uint64_t>(i)) % tickHistorySize] = automationTicks[static_cast<std::size_t>(i)];
+    // Delay compensation: everything past a latent plugin works on audio from that much earlier, and reads its lanes there.
+    const auto tempoMap = songTempo();
+    const auto stages = modeNow == 2 ? plugins->stageLatency(busPlan) : alien::PluginRuntime::StageLatency{};
     plugins->beginAutomationBlock();
     // Plugin parameter and rack macro automation (Song), set from where the song is at the start of the block.
     if (modeNow == 2 && (!song->timeline.parameterLanes.empty() || !song->macros.empty()))
         for (int i = 0; i < samples; ++i)
-            if (const double tick = automationTicks[static_cast<std::size_t>(i)]; tick >= 0.0) {
-                plugins->applyParameterAutomation(song->timeline.parameterLanes, tick,
+            if (automationTicks[static_cast<std::size_t>(i)] >= 0.0) {
+                const auto tickFor = [&](const alien::automation::ParameterTarget& target) {
+                    return automationTickAt(i, plugins->inputLatency(target, busPlan, stages), tempoMap);
+                };
+                plugins->applyParameterAutomation(song->timeline.parameterLanes, tickFor,
                     [this](const alien::automation::ParameterLane& lane) { return parameterLaneWriting(lane.target); });
-                plugins->applyMacroAutomation(song->macros, tick,
+                plugins->applyMacroAutomation(song->macros, tickFor,
                     [this](const alien::automation::MacroLane& lane) { return macroLaneWriting(lane.track, lane.macro); });
                 break;
             }
@@ -1105,10 +1118,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     });
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTap(static_cast<int>(t)), plugins->tracks[t], samples);
     deviceAudition.process(plugins->tracks, blockTracks, samples, sampleRate);   // after the taps: a recording never takes it
-    mixAutomationTick = modeNow == 2 && samples > 0 ? automationTicks[0] : -1.0;
+    // Each mixer lane is read at the position of the audio its fader has in this block's first sample.
+    mixStages = stages;
     mixAutomationLanes = &song->timeline.mixLanes;
     for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
         auto strip = returns[r].snapshot().asTrack();
+        mixAutomationTick = automationTickAt(0, stages.returns + plugins->returnLatency(), tempoMap);
         strip.gain = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::volume, strip.gain);
         strip.pan = mixAutomated(alien::automation::MixStage::returnTrack, static_cast<int>(r), alien::automation::Parameter::pan, strip.pan);
         strip.mute = mixMuted(alien::automation::MixStage::returnTrack, static_cast<int>(r), strip.mute);
@@ -1141,10 +1156,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         else mixedTracks[mixedCount++] = t;
     }
     // The settings a track's fader has at sample `i`: the block's, or with its automation lanes applied.
+    // Delay compensation hands the faders audio from that many samples ago, so their lanes are read there too.
+    // Without this a plugin's latency runs automation early, and a frozen track, with none, plays differently.
     const auto settingsAt = [&](std::size_t t, int i, alien::TrackSettings& automatedSettings, bool& automated,
                                 std::array<bool, alien::maxReturns>& automatedSends, bool& muteLane) -> const alien::TrackSettings& {
-        const double automationTick = automationTicks[static_cast<std::size_t>(i)];
-        if (modeNow != 2 || automationTick < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        if (modeNow != 2 || automationTicks[static_cast<std::size_t>(i)] < 0.0 || !laneAutomated[t]) return blockSettings[t];
+        const double automationTick = automationTickAt(i, stages.faders, tempoMap);
         automatedSettings = blockSettings[t];
         auto& settings = automatedSettings;
         const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
@@ -1249,6 +1266,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
+    mixAutomationTick = automationTickAt(0, stages.master + plugins->rackLatency(plugins->racks[alien::PluginRuntime::masterIndex]), tempoMap);
     const float masterTarget = mixMuted(alien::automation::MixStage::master, 0, false) ? 0.0f
         : alien::sanitizedMasterGain(mixAutomated(alien::automation::MixStage::master, 0, alien::automation::Parameter::volume,
                                                   masterControls.gain.load(std::memory_order_relaxed)));
@@ -1404,6 +1422,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     masterControls.peak.store(masterPeak, std::memory_order_relaxed);
     lastTrackPeaks[static_cast<std::size_t>(alien::maxSessionTracks + alien::maxReturns)] = masterPeak;
+    tickClock += static_cast<std::uint64_t>(samples);
     if (playNow) transportBeat += samples * bpm.load() / (sampleRate * 60.0);
     sessionBeat.store(playNow && modeNow == 1 ? transportBeat : -1.0, std::memory_order_relaxed);
     if (countingIn) countInBeats += samples * beatsPerSample;
@@ -1430,6 +1449,18 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     tapPosition += static_cast<std::uint64_t>(samples);
 }
 
+double ToneEngine::automationTickAt(int sample, int lag, const alien::timeline::TempoMap& tempo) const noexcept {
+    const double now = tickHistory[(tickClock + static_cast<std::uint64_t>(sample)) % tickHistorySize];
+    if (now < 0.0 || lag <= 0) return now;
+    const auto at = tickClock + static_cast<std::uint64_t>(sample);
+    if (static_cast<std::size_t>(lag) < tickHistorySize - alien::PluginRuntime::blockSize && at >= static_cast<std::uint64_t>(lag)) {
+        const double then = tickHistory[(at - static_cast<std::uint64_t>(lag)) % tickHistorySize];
+        if (then >= 0.0) return then;
+    }
+    // Before playback began: the same distance back by tempo.
+    return std::max(0.0, tempo.tickAfter(now, -lag / sampleRate));
+}
+
 void ToneEngine::mixBuses(int samples) noexcept {
     plugins->alignBypassingBuses(samples, busPlan);
     // Sources first: a bus feeding another has been mixed into that one's feed before the other runs.
@@ -1438,6 +1469,8 @@ void ToneEngine::mixBuses(int samples) noexcept {
         const auto index = static_cast<std::size_t>(b);
         plugins->processBus(b, samples, busPlan);
         auto strip = buses[index].snapshot().asTrack();
+        // Its lanes are behind this bus's own FX and whatever it waits for.
+        mixAutomationTick = automationTickAt(0, mixStages.faders + busPlan.outputLatency[index] + busPlan.outputDelay[index], songTempo());
         strip.gain = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::volume, strip.gain);   // PARITY-33 part 5
         strip.pan = mixAutomated(alien::automation::MixStage::bus, b, alien::automation::Parameter::pan, strip.pan);
         strip.mute = mixMuted(alien::automation::MixStage::bus, b, strip.mute);
@@ -1903,13 +1936,13 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
     if (!take.continuous && take.written >= clip.frames) endSessionOverdub(true);
 }
 
-void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail) noexcept {
+void ToneEngine::clearTrack(std::size_t track, bool hard, bool keepTail, bool keepQueued) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
     followSounding[track].clear();
     restoreMidiClipCc(track);
     if (!keepTail) endTail(track, hard);
-    if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
+    if (hard) { flushMidiFx(track); if (!keepQueued || audioPlayers[track].isPlaying()) audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); noteGates[track].clear(); }
     else {
         audioPlayers[track].release(timelineFadeSamples);
         if (trackLanes[track].audioWaiting) audioPlayers[track].cancelPending();   // its audio never started
@@ -2209,7 +2242,30 @@ void ToneEngine::fireRackSteps(int sample) noexcept {
     }
 }
 
-void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
+// Audio thread. Stopped, or as Play begins: asks the disk for what each track plays first at `tick` (a long clip, or
+// a warped clip's cache), so it is there when the transport starts instead of arriving late and fading in.
+void ToneEngine::loadAtPlayPosition(double tick) noexcept {
+    for (std::size_t t = 0; t < blockTracks; ++t) {
+        auto& player = audioPlayers[t];
+        if (player.isPlaying()) continue;
+        const auto* region = arrangementMailbox.regionsAt(static_cast<int>(t), tick + tickEpsilon).current;
+        if (region != nullptr && !region->muted && !region->araRendered && !region->liveWarp()) {
+            const auto* audio = song->clipFor(*region, t).audio;
+            if (audio != nullptr && audio->streamed()) {
+                const double into = std::max(0.0, tick - static_cast<double>(region->start));
+                const double frame = audio->sampleRate * (region->audioOffset
+                    + songTempo().secondsBetween(static_cast<double>(region->start), static_cast<double>(region->start) + into));
+                if (frame >= 0.0 && frame < static_cast<double>(audio->frames)) {
+                    if (!player.pendingMatches(audio, frame, 0.5)) player.queue(audio, 1, frame);
+                    continue;
+                }
+            }
+        }
+        if (player.hasPending()) player.forgetPending();
+    }
+}
+
+void ToneEngine::seekTimeline(double tick, bool hard, bool keepQueued) noexcept {
     if (hard) {
         samplePreview.cancelAligned();
         for (auto& output : midiOutputs) output.reset();
@@ -2217,7 +2273,7 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
     setTimelineTick(std::max(0.0, tick));
     loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
         && timelineTick < static_cast<double>(song->timeline.loopEnd);
-    for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard); trackLanes[t].boundary = -1.0; }   // look again at the new place
+    for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard, false, keepQueued); trackLanes[t].boundary = -1.0; }   // look again at the new place
     for (auto& lane : rackLaneState) lane = {};
     rackLaneReset.fill(true);
     if (hard) rackPlayer.stop();
@@ -2303,7 +2359,7 @@ bool ToneEngine::validRecordingTarget(int track, int scene) const noexcept {
         && scene >= 0 && scene < alien::maxSessionScenes;
 }
 
-void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel, const alien::RecordEvent* expression) noexcept {
+void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel, const alien::RecordEvent* expression, int track) noexcept {
     const int target = recording.targetTrack.load(std::memory_order_relaxed);
     const bool validTarget = target >= 0 && target < static_cast<int>(sessionTracks);
     if (!validTarget && kind != alien::RecordEventKind::end && kind != alien::RecordEventKind::refused) return;
@@ -2318,6 +2374,7 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
     }
     alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
                              recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
+    event.track = static_cast<std::int16_t>(track);
     if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
     recording.events.push(event);
 }
@@ -2349,7 +2406,7 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     const int scene = recording.targetScene.load(std::memory_order_relaxed);
     if (!validRecordingTarget(target, scene)) return;
     if (recording.songMidi.load(std::memory_order_relaxed)) {
-        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
+        captureSongNote(target, note, velocity, channel);
         return;
     }
     const auto& roll = rolls[static_cast<std::size_t>(target)];
@@ -2362,6 +2419,13 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
 }
 
+void ToneEngine::captureSongNote(int track, int note, float velocity, int channel) noexcept {
+    if (note < 0 || note > 127 || recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::recording) return;
+    if (track < 0 || track >= static_cast<int>(recording.songMidiTracks.size())
+        || !recording.songMidiTracks[static_cast<std::size_t>(track)].load(std::memory_order_relaxed)) return;
+    pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel, nullptr, track);
+}
+
 void ToneEngine::endRecording() noexcept {
     if (recording.audioTake.load(std::memory_order_relaxed)
         && songTake->ended.load(std::memory_order_relaxed) == alien::SongTakeCapture::notEnded)
@@ -2372,6 +2436,7 @@ void ToneEngine::endRecording() noexcept {
     recording.targetTrack.store(-1, std::memory_order_relaxed);
     recording.targetScene.store(-1, std::memory_order_relaxed);
     recording.songMidi.store(false, std::memory_order_relaxed);
+    for (auto& track : recording.songMidiTracks) track.store(false, std::memory_order_relaxed);
 }
 
 void ToneEngine::resetRecordingForDeviceChange() noexcept {
@@ -2773,7 +2838,8 @@ void ToneEngine::routeMidiInputNote(int note, float velocity, int channel, std::
             continue;
         }
         const int target = recording.targetTrack.load(std::memory_order_relaxed);
-        if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
+        if (armed && recording.songMidi.load(std::memory_order_relaxed)) captureSongNote(static_cast<int>(track), note, velocity, channel);
+        else if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
         if (monitoring) {
             captureLive(note, velocity, channel);
             if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel);

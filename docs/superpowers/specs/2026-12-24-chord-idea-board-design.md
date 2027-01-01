@@ -11,7 +11,7 @@ nothing.
 Goal: one window where you **hear it first, keep what you like, change the rest**, with or without a key.
 
 Ideas borrowed from other products (the design and code here are original): Hookpad's safe-to-adventurous
-grouping and "why this chord", Scaler's smooth voice movement, Cubase's click-to-hear, FL Studio's locks.
+grouping and "why this chord", Scaler's smooth voice movement; also click-to-hear and locks.
 
 ## What you will see
 

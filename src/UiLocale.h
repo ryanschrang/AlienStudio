@@ -702,6 +702,8 @@ enum class Id {
     whistlerTip, whistlerGlide, whistlerFall, whistlerVibratoRate, whistlerVibratoDepth, whistlerStatic, whistlerColour,
     whistlerAttack, whistlerRelease, whistlerSpace, whistlerUpper, whistlerUpperTip, whistlerSaucer, whistlerSaucerTip,
     whistlerClean, whistlerCleanTip, whistlerLost, whistlerLostTip,
+    // Listening Post, Alien Whistler's Field Station face (src/ListeningPostSkin.h)
+    postTuned, postFlight, postSignal, postPitchTrace, postEcho,
     // INST-08: factory presets for the stock effects (src/presets/)
     fxpTitle, fxpLoaded, plgNoPresetsTip, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
     fxpEqWarmLowsTip, fxpEqLessMud, fxpEqLessMudTip, fxpEqPresence, fxpEqPresenceTip, fxpCompVocal,
@@ -1429,6 +1431,11 @@ inline constexpr Wording wordings[] = {
     {Id::whistlerCleanTip, "A plain, dry whistle.", "Un silbido sencillo y seco."},
     {Id::whistlerLost, "Lost Transmission", "Transmisión perdida"},
     {Id::whistlerLostTip, "Much static, falling into each phrase.", "Mucha estática, cayendo al empezar cada frase."},
+    {Id::postTuned, "Tuned", "Sintonía"},
+    {Id::postFlight, "Flight", "Vuelo"},
+    {Id::postSignal, "Signal", "Señal"},
+    {Id::postPitchTrace, "Pitch trace", "Trazo de tono"},
+    {Id::postEcho, "Echo", "Eco"},
     {Id::fxpTitle, "%1 presets", "Presets de %1"},
     {Id::fxpLoaded, "Loaded \"%1\".", "\"%1\" cargado."},
     {Id::plgNoPresetsTip, "This effect has no factory presets.", "Este efecto no tiene presets de fábrica."},

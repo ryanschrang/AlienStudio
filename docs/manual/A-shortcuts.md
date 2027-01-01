@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-This appendix lists the default keyboard shortcuts. You can change the shortcuts for the main commands in **Appearance › Shortcuts** (see Section 4.9).
+This appendix lists the default keyboard shortcuts. You can change the shortcuts for the main commands in **Options > Theme, shortcuts and scaling** (see Section 4.9).
 
 ## Global shortcuts
 

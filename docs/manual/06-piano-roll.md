@@ -137,9 +137,13 @@ Alternative tunings apply to the built-in synths and to Channel Rack samples. Dr
 
 ### Recording MIDI takes in Song
 
-To record several takes in a loop, arm one track that has a plugin instrument, set a loop range in **Song** and click **Record**. Each loop pass becomes a take lane. Choose the best parts of each take to build a comp (see Section 9.7).
+To record several takes in a loop, arm one or more note tracks, set a loop range in **Song** and click **Record**. Each loop pass becomes a take lane on each note track. Choose the best parts of each take to build a comp (see Section 9.7).
 
-> **Note:** MIDI take recording records notes on one track at a time. Controller data, pitch bend, MPE and punch recording are not part of take recording. Armed tracks that use a built-in instrument record audio.
+An armed track records notes when it has a plugin instrument or a Drum Sampler, or when you give it a MIDI input or channel. It also records notes when its clips hold notes, even if it has a working audio input, or when there is no working audio input. (Earlier versions recorded audio on a track with note clips; to do that now, select an audio input other than the default.) A track with an audio input selected or with audio clips records audio. An empty synth track with a working audio input records audio too: give it a MIDI channel to record notes.
+
+The computer keyboard plays the selected note track, or the first one. MIDI hardware reaches each track by its MIDI input and channel.
+
+> **Note:** Controller data, pitch bend, MPE and punch recording are not part of note take recording.
 
 ## Step recording
 

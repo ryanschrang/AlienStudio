@@ -1070,6 +1070,182 @@ static void midiFxEditor() {
     require(parameter->getSelectedId() == 1, "the chooser falls back to Volume");
 }
 
+
+// Automation must follow delay compensation: what runs behind a latent plugin reads its lane that much later. Each case
+// plays one Song with and without an Alien Saturator (40 samples late at 48 kHz), in 40-sample blocks.
+namespace latency_timing {
+static int failures = 0;
+constexpr int block = 40, late = 40, step = 4000;   // the lanes change at sample `step`, tick 160 at 120 bpm
+constexpr std::int64_t stepTick = 160;
+
+static PluginState saturator() {
+    return PluginState(stock::describe(stock::catalog[6]).createXml()->toString(), {});
+}
+static PluginFactory laggingFactory() {
+    return [](const juce::PluginDescription& d, double, int, juce::String&) -> std::unique_ptr<juce::AudioProcessor> {
+        auto plugin = std::make_unique<TestEffect>(false);
+        if (d.fileOrIdentifier == "lagging") plugin->setLatencySamples(late);
+        return plugin;
+    };
+}
+
+struct Rig {
+    std::unique_ptr<ToneEngine> engine = std::make_unique<ToneEngine>();
+    std::unique_ptr<PluginHost> host;
+    std::vector<PluginRackState> racks{2};
+    PluginRackState master;
+    std::unique_ptr<ArrangementPlayback> song = std::make_unique<ArrangementPlayback>();
+    Rig() {
+        engine->prepare(48000);
+        host = std::make_unique<PluginHost>(*engine->plugins, juce::File{}, laggingFactory());
+        song->timeline.setLengthBars(2);
+        require(song->timeline.placeBars(0, 0, 0, 1), "a region plays");
+        PianoRollPattern note;
+        require(note.add(60, 0, note.loopSteps, 0.8f) != 0, "a held note");
+        song->clips[0][0].pattern = note;
+    }
+    ReturnRacks returns{};
+    BusRacks buses{};
+    std::vector<PluginState> channels;
+    void load() {
+        require(host->restore(racks, master, returns, buses, 48000).isEmpty(), "the plugins load");
+        if (!channels.empty()) require(host->restoreRackChannels(channels, 48000).isEmpty(), "the rack instruments load");
+    }
+    void start() {
+        require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+        engine->patternMode.store(2);
+        engine->playing.store(true);
+    }
+    void render(std::array<float, block>& left) {
+        std::array<float, block> right{};
+        float* outputs[]{left.data(), right.data()};
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, block, {});
+    }
+};
+
+static std::vector<automation::Point> drop() { return {{0, 1.0f, automation::Curve::hold}, {stepTick, 0.25f, automation::Curve::hold}}; }
+
+// The whole output with a latent plugin elsewhere is the output without it, 40 samples later.
+template <class Setup>
+static void shiftsAsOne(const char* name, int samples, Setup&& setup) {
+    const auto run = [&](bool latent) {
+        Rig rig;
+        setup(rig);
+        if (latent) rig.racks[1].effects = {saturator()};
+        rig.load();
+        rig.start();
+        std::vector<float> out;
+        std::array<float, block> left{};
+        while (static_cast<int>(out.size()) < samples + late) { rig.render(left); out.insert(out.end(), left.begin(), left.end()); }
+        return out;
+    };
+    const auto plain = run(false), latent = run(true);
+    float loudest = 0.0f, worst = 0.0f; int at = -1;
+    for (int n = 0; n < samples; ++n) {
+        loudest = std::max(loudest, std::abs(plain[static_cast<std::size_t>(n)]));
+        const float difference = std::abs(latent[static_cast<std::size_t>(n + late)] - plain[static_cast<std::size_t>(n)]);
+        if (difference > 1e-6f && at < 0) at = n;
+        worst = std::max(worst, difference);
+    }
+    require(loudest > 0.01f, "the Song is heard");
+    if (at >= 0) std::cerr << name << ": differs by " << worst << " from sample " << at << '\n';
+    std::printf("%s %s\n", at < 0 ? "ok  " : "EARLY", name);
+    if (at >= 0) ++failures;
+}
+
+// The first block in which the probe's cutoff has taken the lane's second value.
+template <class Setup>
+static void probeFlips(const char* name, int expected, int rack, int slot, Setup&& setup) {
+    Rig rig;
+    setup(rig);
+    rig.load();
+    auto& plugin = effectAt(*rig.engine->plugins, rack, slot);
+    const auto& state = rack == PluginRuntime::masterIndex ? rig.master : rack == PluginRuntime::returnIndex(0) ? rig.returns[0]
+        : rack == PluginRuntime::busIndex(0) ? rig.buses[0] : rig.racks[static_cast<std::size_t>(rack)];
+    const automation::ParameterTarget target{state.effects[static_cast<std::size_t>(slot)].instanceId, "cutoff"};
+    rig.song->timeline.parameterLanes.push_back({target, true, {{0, 0.0f, automation::Curve::hold}, {stepTick, 1.0f, automation::Curve::hold}}});
+    rig.start();
+    std::array<float, block> left{};
+    int flipped = -1;
+    for (int b = 0; b < step / block + 8 && flipped < 0; ++b) { rig.render(left); if (plugin.cutoff->get() == 1.0f) flipped = b; }
+    std::printf("%s %s: block %d, expected %d\n", flipped == expected ? "ok  " : "EARLY", name, flipped, expected);
+    if (flipped != expected) ++failures;
+}
+}
+
+static void latencyTiming() {
+    using namespace latency_timing;
+    using automation::MixStage;
+    using automation::Parameter;
+    // Audio: mixer lanes.
+    shiftsAsOne("master volume", 8000, [](Rig& rig) { rig.song->timeline.mixLanes.push_back({MixStage::master, 0, Parameter::volume, true, drop()}); });
+    shiftsAsOne("bus volume", 8000, [](Rig& rig) {
+        rig.engine->buses[0].active.store(true); rig.engine->tracks[0].output.store(0);
+        rig.song->timeline.mixLanes.push_back({MixStage::bus, 0, Parameter::volume, true, drop()});
+    });
+    shiftsAsOne("return volume", 8000, [](Rig& rig) {
+        rig.engine->tracks[0].send[0].store(1.0f);
+        rig.song->timeline.mixLanes.push_back({MixStage::returnTrack, 0, Parameter::volume, true, drop()});
+    });
+    shiftsAsOne("track volume", 8000, [](Rig& rig) { rig.song->timeline.automationLanes.push_back({0, Parameter::volume, true, drop()}); });
+    // One bar loop: just after the wrap the faders still play the end of the bar.
+    shiftsAsOne("track volume across a loop wrap", 100000, [](Rig& rig) {
+        auto& tl = rig.song->timeline;
+        tl.loopEnabled = true; tl.loopStart = 0; tl.loopEnd = timeline::ticksPerBar;
+        tl.automationLanes.push_back({0, Parameter::volume, true,
+            {{0, 1.0f, automation::Curve::hold}, {timeline::ticksPerBar / 2, 0.25f, automation::Curve::hold}}});
+    });
+    // Parameters: the block in which the probe's cutoff changes. 100 is on time, 101 is behind the latency.
+    const int now = step / block, after = now + late / block;
+    probeFlips("first FX, nothing latent", now, 0, 0, [](Rig& rig) { rig.racks[0].effects = {effect("probe")}; });
+    probeFlips("first FX, latency on another track", now, 0, 0, [](Rig& rig) {
+        rig.racks[0].effects = {effect("probe")}; rig.racks[1].effects = {saturator()}; });
+    probeFlips("track FX after a latent FX", after, 0, 1, [](Rig& rig) { rig.racks[0].effects = {saturator(), effect("probe")}; });
+    probeFlips("post-fader FX behind another track's latency", after, 0, 0, [](Rig& rig) {
+        rig.racks[0].effects = {effect("probe")}; rig.racks[0].postFader = 1; rig.racks[1].effects = {saturator()}; });
+    probeFlips("master FX", after, PluginRuntime::masterIndex, 0, [](Rig& rig) {
+        rig.master.effects = {effect("probe")}; rig.racks[1].effects = {saturator()}; });
+    probeFlips("bus FX", after, PluginRuntime::busIndex(0), 0, [](Rig& rig) {
+        rig.engine->buses[0].active.store(true); rig.buses[0].effects = {effect("probe")}; rig.racks[1].effects = {saturator()}; });
+    probeFlips("return FX", after, PluginRuntime::returnIndex(0), 0, [](Rig& rig) {
+        rig.returns[0].effects = {effect("probe")}; rig.racks[1].effects = {saturator()}; });
+    probeFlips("track FX behind a latent rack instrument", after, 0, 0, [](Rig& rig) {
+        rig.racks[0].effects = {effect("probe")}; rig.channels = {instrument("lagging", 501)}; });
+    // A macro lane reaches the same FX, so it has to wait the same time.
+    {
+        Rig rig;
+        rig.racks[0].effects = {saturator(), effect("probe")};
+        rig.load();
+        auto& plugin = effectAt(*rig.engine->plugins, 0, 1);
+        automation::MacroPlayback macro;
+        macro.lane = {0, 0, true, {}};
+        macro.lane.put({0, 0.0f, automation::Curve::hold});
+        macro.lane.put({stepTick, 1.0f, automation::Curve::hold});
+        macro.targets = {{{rig.racks[0].effects[1].instanceId, "cutoff"}, 0.0f, 1.0f}};
+        rig.song->macros.push_back(macro);
+        rig.start();
+        std::array<float, latency_timing::block> left{};
+        int flipped = -1;
+        for (int b = 0; b < now + 8 && flipped < 0; ++b) { rig.render(left); if (plugin.cutoff->get() == 1.0f) flipped = b; }
+        std::printf("%s macro lane after a latent FX: block %d, expected %d\n", flipped == after ? "ok  " : "EARLY", flipped, after);
+        if (flipped != after) ++failures;
+    }
+    // Instruments hear their notes at the song's position, so their lanes do not wait.
+    {
+        Rig rig;
+        rig.channels = {instrument("keys", 501)};
+        rig.racks[1].effects = {saturator()};
+        rig.load();
+        auto& plugin = channelAt(*rig.engine->plugins, 0);
+        rig.song->timeline.parameterLanes.push_back({{501, "cutoff"}, true, {{0, 0.0f, automation::Curve::hold}, {stepTick, 1.0f, automation::Curve::hold}}});
+        rig.start();
+        std::array<float, latency_timing::block> left{};
+        int flipped = -1;
+        for (int b = 0; b < now + 8 && flipped < 0; ++b) { rig.render(left); if (plugin.cutoff->get() == 1.0f) flipped = b; }
+        require(flipped == now, "an instrument's lane is read where its notes are");
+    }
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     midiFxEditor();
@@ -1084,6 +1260,8 @@ int main() {
     engine();
     rackAndMaster();
     bypassLane();
+    latencyTiming();
+    require(latency_timing::failures == 0, "automation follows delay compensation");
     editor();
     layerHost();
     pluginRecording();

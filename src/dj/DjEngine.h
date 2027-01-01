@@ -5,7 +5,7 @@
 // single-producer queue. Audio thread: render().
 //
 //   deck (direct copy | Hermite resample | LiveStretcher keylock) -> trim * channel fader * crossfader gain
-//   -> main bus * master -> clamp;  deck (before its fader) -> cue bus * headphone level -> clamp
+//   -> main bus * master -> limiter;  deck (before its fader) -> cue bus * headphone level -> clamp
 //
 // A track is immutable once built. Loading hands the audio thread a pointer through the command queue and
 // the replaced track comes back through a second queue, so it is freed on the message thread, never in render().
@@ -102,6 +102,33 @@ inline float hermite(float y0, float y1, float y2, float y3, float t) noexcept {
     const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
     return ((c3 * t + c2) * t + c1) * t + y1;
 }
+
+// The main output's peak limiter: one gain for both channels that drops at once when a sample would pass the
+// ceiling and recovers over about 100 ms, so a hot mix is turned down instead of clipped. It adds no latency, and
+// below the ceiling the signal passes bit for bit.
+class MainLimiter {
+public:
+    static constexpr float ceiling = 0.966051f;   // -0.3 dBFS
+
+    void prepare(double sampleRate) noexcept {
+        recovery = 1.0 - std::exp(-1.0 / (0.1 * sampleRate));
+        gain = 1.0;
+    }
+    void process(float& left, float& right) noexcept {
+        if (!std::isfinite(left)) left = 0.0f;
+        if (!std::isfinite(right)) right = 0.0f;
+        if (gain < 1.0) {
+            gain += (1.0 - gain) * recovery;
+            if (gain > 0.9999) gain = 1.0;   // under 0.001 dB: a quiet signal is exactly itself again
+        }
+        const float peak = std::max(std::abs(left), std::abs(right));
+        if (peak * gain > ceiling) gain = static_cast<double>(ceiling) / peak;
+        left = std::clamp(static_cast<float>(left * gain), -ceiling, ceiling);
+        right = std::clamp(static_cast<float>(right * gain), -ceiling, ceiling);
+    }
+private:
+    double gain{1.0}, recovery{};   // double: in float the recovery stalls short of unity
+};
 
 class Deck {
 public:
@@ -332,6 +359,7 @@ public:
         if (!(sampleRate >= 8000.0 && sampleRate <= 192000.0) || maxBlock < 1 || maxBlock > 65536) return false;
         rate_ = sampleRate;
         block_ = maxBlock;
+        limiter.prepare(sampleRate);
         for (auto& s : scratch) s.assign(static_cast<std::size_t>(maxBlock), 0.0f);
         for (auto& d : decks) {
             d.prepare(sampleRate);
@@ -715,8 +743,9 @@ private:
                 cueL[i] += (mainL[i] - cueL[i]) * headphoneMix;
                 cueR[i] += (mainR[i] - cueR[i]) * headphoneMix;
             }
-            mainL[i] = std::clamp(mainL[i] * master, -1.0f, 1.0f);
-            mainR[i] = std::clamp(mainR[i] * master, -1.0f, 1.0f);
+            mainL[i] *= master;
+            mainR[i] *= master;
+            limiter.process(mainL[i], mainR[i]);
             pl = std::max(pl, std::abs(mainL[i])); pr = std::max(pr, std::abs(mainR[i]));
             if (cueL && cueR) {
                 cueL[i] = std::clamp(cueL[i] * cueLevel, -1.0f, 1.0f);
@@ -767,6 +796,7 @@ private:
         published.write(s);
     }
 
+    MainLimiter limiter;
     std::array<Deck, ALIEN_DJ_DECKS> decks;
     std::array<std::vector<float>, 2> scratch;
     std::array<std::vector<float>, ALIEN_DJ_DECKS> overviews;
