@@ -86,6 +86,7 @@ inline std::optional<ChordBank> loadChordBank(const juce::File& file) {
 }
 
 inline juce::Array<juce::File> savedChordBanks(const juce::File& folder) {
+    if (!folder.isDirectory()) return {};
     auto files = folder.findChildFiles(juce::File::findFiles, false, juce::String("*") + chordBankSuffix);
     files.sort();
     return files;
