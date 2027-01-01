@@ -3,10 +3,6 @@
     "code": "complete",
     "note": "owner decision 2026-12-13: the clip -> quick sample -> slice -> multisample -> granular/resynthesis chain is complete in code (PR 784); only Windows listening is left"
   },
-  "AI-01": {
-    "state": "part",
-    "evidence": "offline helpers for chords, melody, bass, synth sounds and song layout; no general assistant"
-  },
   "PARITY-01": {
     "state": "done",
     "evidence": "#708"

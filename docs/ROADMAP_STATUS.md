@@ -155,7 +155,7 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 
 ## AI assistant (AI-01)
 
-Status in the checklist: offline helpers for chords, melody, bass, synth sounds and song layout; no general assistant. Only parts of it are built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
+Status in the checklist: PR 1300: offline melody, bass line, synth sound and song layout help in the chord assistant (AssistantSketch tests); no general commands or questions, mixing help or preview before apply. Only parts of it are built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
 
 | Capability group | What it means | Already in code |
 | --- | --- | --- |
