@@ -115,6 +115,30 @@ int main() {
         hi.note(120, 1.0f, true); hi.note(120, 0, false);
         require(hi.out.empty() && hi.strayOff == 0, "a dropped note leaves nothing behind");
     }
+    {   // REQ-33: in key, each note takes the chord of its degree in the project scale; custom shapes.
+        Rig r; r.set(one(Kind::chord, {0, 0, 1}));
+        r.chain.setScale({true, 0, alien::ScaleType::major});
+        r.note(62, 0.8f, true);
+        require((r.ons() == std::vector<int>{62, 65, 69}), "D in C major is minor");
+        r.chain.setScale({true, 2, alien::ScaleType::major});   // the key changes under a held note
+        r.note(62, 0, false);
+        require(r.held.empty() && r.strayOff == 0, "the chord that was made is the chord that ends");
+        r.out.clear();
+        r.note(62, 0.8f, true);
+        require((r.ons() == std::vector<int>{62, 66, 69}), "D in D major is major");
+        Rig seventh; seventh.set(one(Kind::chord, {0, 0, 2}));
+        seventh.note(71, 0.8f, true);   // no project scale: C major
+        require((seventh.ons() == std::vector<int>{71, 74, 77, 81}), "B's seventh chord in C major is half diminished");
+        Rig outside; outside.set(one(Kind::chord, {0, 1, 1}));
+        outside.note(61, 0.8f, true);
+        const auto made = outside.ons();
+        require(made.size() == 3 && made.front() > 61, "a note outside the scale plays the chord of the nearest scale note, inverted");
+        Rig custom; custom.set(one(Kind::chord, {0, 0, 3, 14, 7, 7}));
+        custom.note(60, 0.8f, true);
+        require((custom.ons() == std::vector<int>{60, 67, 74}), "a custom shape plays its notes once, lowest first");
+        custom.note(60, 0, false);
+        require(custom.held.empty() && custom.strayOff == 0, "and ends them");
+    }
     {
         Rig r; r.set(one(Kind::chord, {0, 0}));
         r.note(60, 0.8f, true);

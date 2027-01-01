@@ -33,6 +33,7 @@
 #include "TempoRamp.h"
 #include "TempoLaneView.h"
 #include "MidiFxPanel.h"
+#include "ProgressionLibrary.h"
 #include "ProjectController.h"
 #include "StudioWidgets.h"
 #include "Timeline.h"
@@ -205,6 +206,20 @@ public:
                 if (note.start < end && note.end > start) classes |= static_cast<std::uint16_t>(1u << (note.pitch % 12));
         }
         return classes;
+    }
+    // REQ-44: keeps the chord track between two ticks as a progression file, which the Chord assistant's "My
+    // progressions" loads in any project. Says what it did, or why not.
+    juce::File progressionFolder{music::defaultProgressionFolder()};
+    bool saveChordProgression(std::int64_t from, std::int64_t to) {
+        const auto& song = committed();
+        const auto kept = music::progressionFromTrack(song.chords, song.meterMap(), from, to);
+        if (kept.chords.empty()) { say("There are no chords on the chord track to save."); return false; }
+        const auto made = music::saveProgression(progressionFolder, kept.chords, controller.document().musicalScale);
+        if (made == juce::File()) { say("The progression could not be saved."); return false; }
+        say("Saved the progression " + made.getFileNameWithoutExtension() + "."
+            + (kept.simplified ? " It keeps whole and half bars, without inversions or slash basses." : "")
+            + (kept.cut ? " Only the first " + juce::String(music::maxIdeaBars) + " bars fit." : ""));
+        return true;
     }
     bool addChordFromLoop(int root, ChordType quality = ChordType::major) {
         const auto start = committed().loopStart, end = committed().loopEnd;
@@ -3207,7 +3222,7 @@ private:
                    bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700,
                    suggestNextBase = 10000, suggestInsteadBase = 10100 };
             const auto scope = controller.document().identityScope;
-            constexpr int zoomChord = 8050, copyChord = 8051;
+            constexpr int zoomChord = 8050, copyChord = 8051, saveAllChords = 8052, saveSectionChords = 8053;
             const auto playPosition = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
@@ -3286,10 +3301,20 @@ private:
                                  && selectedRange != std::pair{expected.start, expected.end});
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
+            // REQ-44: the chord track, or the part of it in this chord's section, as a progression for any project.
+            std::pair<std::int64_t, std::int64_t> inSection{};
+            if (found)
+                for (const auto& section : committed().sections)
+                    if (expected.start >= section.start && expected.start < section.end) inSection = {section.start, section.end};
+            menu.addSeparator();
+            menu.addItem(saveAllChords, "Save all chords as a progression", !committed().chords.empty());
+            if (inSection.second > inSection.first) menu.addItem(saveSectionChords, "Save this section's chords as a progression");
             launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent,
                                            previousNeighbour, nextNeighbour, selectedRange, tracks = std::move(tracks),
-                                           space, nextChords, insteadChords](int id) {
+                                           space, nextChords, insteadChords, inSection](int id) {
                 if (scope != controller.document().identityScope) return;
+                if (id == saveAllChords) { saveChordProgression(0, committed().length()); return; }
+                if (id == saveSectionChords) { saveChordProgression(inSection.first, inSection.second); return; }
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
                     return;

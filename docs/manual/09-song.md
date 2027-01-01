@@ -224,6 +224,8 @@ Right-click a chord to open its menu:
 | **Use current loop as chord range**, **Fit chord to selected clips** | Change where the chord starts and ends |
 | **Loop this chord**, **Zoom to chord**, **Go to chord start** | Move around the song |
 | **Delete chord** | Removes the chord |
+| **Save all chords as a progression** | Keeps the chord track for any project (see below) |
+| **Save this section's chords as a progression** | The same, for the chords that start in this chord's section |
 
 The suggestions use the key of the project and are worked out on your computer.
 
@@ -321,6 +323,8 @@ Click a chord to hear it. The line below the rows says why it is there and how m
 
 **Open the folder (to share files)** shows the saved files, so you can copy them to another computer or give them to a friend.
 
+You can also save straight from the chord track: right-click the chord track and choose **Save all chords as a progression**. The file appears under **My progressions** with the others. A progression holds whole bars, each with one chord and at most a second one in its later half. It keeps no inversion, voicing or slash bass, and holds up to 64 bars. A message says when something could not be kept as it was.
+
 ### Example: chords under a melody
 
 1. Record or draw a melody of eight bars on a synth track, and place its clip in the Song.
@@ -394,6 +398,30 @@ The pads sound on the same instrument as the on-screen keyboard. If you hear not
 | **One key plays a chord** | Lets one note from a MIDI controller or the computer keyboard play a whole chord |
 | **Strum** | The time between one note of the chord and the next, from 0 to 80 ms, lowest note first. At 0 all notes start together. |
 | **Humanize** | Varies the loudness and timing of the notes a little, so that repeated chords do not sound identical |
+
+### Your own chords: banks
+
+The pads can play seven chords of your choice, including chords from outside the key.
+
+1. Right-click a pad and choose a root, then a chord type. The other pads keep what they showed.
+2. Change more pads in the same way.
+3. Click **Save bank** to keep the seven chords. The bank is named after its chords.
+4. Pick a saved bank in the **Bank** list in any project. It moves into the key in use. **Chords of the key** brings the usual pads back.
+
+**Open the folder (to share files)** shows the saved banks, so you can copy them to another computer. **7th chords** does not apply to a bank, which names its own chords. **One key plays a chord** always plays the chords of the key.
+
+### The Chord effect on a track
+
+In the **Devices** panel, under **MIDI effects**, add **Chord** to a track to make each note of a clip or a controller play a chord. The effect is saved in the project. Its **Mode** chooses the notes:
+
+| Mode | Each note plays |
+| --- | --- |
+| **Shape** | The one chord type set in **Chord**, whatever the note |
+| **In key** | The triad of that note's place in the project key: in C major, D plays D minor |
+| **In key 7th** | The same, with the 7th |
+| **Custom** | The note itself, plus up to three notes that you set with **Note 2**, **Note 3** and **Note 4**, in semitones above it |
+
+**Inversion** raises the lowest notes an octave. In the two key modes, a note outside the key plays the chord of the nearest note in it, and a project with no key counts as C major.
 
 ### One key plays a chord
 

@@ -43,7 +43,6 @@ What the other documents are for:
 - **More tracks**: the limit is 32. The design for a practical no-limit is in [TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md) and the work has started (`LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
-- **Chords**: the saved Chord MIDI device has no diatonic mode or custom shapes; progressions cannot be saved straight from the chord track; no custom chord banks.
 - **Live warp**: no algorithms beyond Re-Pitch and the four Stretch modes (`WARP-04`).
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.

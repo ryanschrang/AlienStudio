@@ -4,7 +4,7 @@
 // them; each track has its own chain, and a chain with no enabled device leaves the notes exactly as they are.
 //
 // Two halves:
-//  * ChainSettings is the saved, plain-data description (at most maxDevices devices, four numbers each). The control
+//  * ChainSettings is the saved, plain-data description (at most maxDevices devices, six numbers each). The control
 //    thread edits it and hands it to the audio thread through ChainMailbox, which never allocates or locks.
 //  * Chain is the audio-thread processor. It has fixed storage, so nothing is allocated, locked or logged while it
 //    runs. note() takes one note event and gives the notes that result to `emit(pitch, velocity, on)`; advance() once
@@ -16,6 +16,7 @@
 // are enabled, or their order, flushes first; changing only a device's numbers does not (so they can be automated).
 // Time-based devices are block-accurate (they act at the start of the block holding the moment), like Arpeggiator.h.
 #include "Arpeggiator.h"
+#include "LiveChords.h"
 #include "MusicalContext.h"
 #include "NoteRepeat.h"
 #include "PianoRollScale.h"
@@ -31,7 +32,7 @@ namespace alien::midifx {
 enum class Kind : std::uint8_t { chord, arpeggiator, scale, pitch, velocity, noteLength, random, noteEcho };
 inline constexpr int kindCount = 8;
 inline constexpr int maxDevices = 8;
-inline constexpr int paramCount = 4;
+inline constexpr int paramCount = 6;
 
 // One number on a device. Whole-number parameters are saved and shown as integers; `names` (if any) label them.
 struct ParamInfo {
@@ -49,6 +50,13 @@ struct KindInfo {
 
 inline constexpr std::array<const char*, 11> chordNames{"Major", "Minor", "Sus 2", "Sus 4", "Diminished", "Augmented",
                                                         "Major 7th", "Minor 7th", "Dominant 7th", "Power", "Octaves"};
+// REQ-33: where a Chord device takes its notes from. "Shape" is the fixed Chord choice; "In key" gives each played note
+// the chord of its degree in the project scale; "Custom" is the shape set by Note 2 to Note 4.
+inline constexpr std::array<const char*, 4> chordModeNames{"Shape", "In key", "In key 7th", "Custom"};
+enum ChordMode { chordShape, chordInKey, chordInKeySevenths, chordCustom };
+// A note of a custom shape: semitones above the played note, or none.
+inline constexpr std::array<const char*, 25> chordNoteNames{"Off", "+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9", "+10", "+11", "+12",
+    "+13", "+14", "+15", "+16", "+17", "+18", "+19", "+20", "+21", "+22", "+23", "+24"};
 inline constexpr std::array<const char*, 12> rootNames{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 inline constexpr std::array<const char*, 10> scaleNames{"Major", "Natural minor", "Harmonic minor", "Melodic minor", "Dorian",
                                                         "Mixolydian", "Major pentatonic", "Minor pentatonic", "Blues", "Chromatic"};
@@ -61,7 +69,9 @@ inline constexpr std::array<const char*, 6> lengthNames{"1/32", "1/16", "1/8", "
 inline constexpr std::array<const char*, 5> echoTimeNames{"1/32", "1/16", "1/8", "1/4", "1/2"};
 
 inline constexpr std::array<KindInfo, kindCount> kinds{{
-    {"chord", "Chord", 2, {{{"Chord", 0, 10, 0, true, chordNames.data()}, {"Inversion", 0, 3, 0, true, nullptr}, {}, {}}}},
+    {"chord", "Chord", 6, {{{"Chord", 0, 10, 0, true, chordNames.data()}, {"Inversion", 0, 3, 0, true, nullptr},
+                            {"Mode", 0, 3, 0, true, chordModeNames.data()}, {"Note 2", 0, 24, 0, true, chordNoteNames.data()},
+                            {"Note 3", 0, 24, 0, true, chordNoteNames.data()}, {"Note 4", 0, 24, 0, true, chordNoteNames.data()}}}},
     {"arpeggiator", "Arpeggiator", 3, {{{"Rate", 1, 6, 4, true, NoteRepeat::rateNames.data()},
                                         {"Order", 0, 4, 0, true, Arpeggiator::orderNames.data()},
                                         {"Octaves", 1, 4, 1, true, nullptr}, {}}}},
@@ -228,6 +238,13 @@ inline float paramToNormalized(const ParamInfo& p, float value) noexcept {
     return p.max > p.min ? std::clamp((value - p.min) / (p.max - p.min), 0.0f, 1.0f) : 0.0f;
 }
 
+// Raises the `inversion` lowest of `n` notes an octave and leaves them lowest first.
+inline void invertChord(std::array<int, 4>& notes, int n, int inversion) noexcept {
+    const int raised = std::clamp(inversion, 0, n - 1);
+    for (int i = 0; i < raised; ++i) notes[static_cast<std::size_t>(i)] += 12;
+    std::sort(notes.begin(), notes.begin() + n);
+}
+
 // The notes of a chord type (semitones above the played note, lowest first) after `inversion` lowest notes are raised
 // an octave. Returns how many.
 inline int chordIntervals(int type, int inversion, std::array<int, 4>& out) noexcept {
@@ -237,9 +254,39 @@ inline int chordIntervals(int type, int inversion, std::array<int, 4>& out) noex
     const auto& shape = shapes[static_cast<std::size_t>(std::clamp(type, 0, 10))];
     int n = 0;
     for (const auto interval : shape) if (interval >= 0) out[static_cast<std::size_t>(n++)] = interval;
-    const int raised = std::clamp(inversion, 0, n - 1);
-    for (int i = 0; i < raised; ++i) out[static_cast<std::size_t>(i)] += 12;
-    std::sort(out.begin(), out.begin() + n);
+    invertChord(out, n, inversion);
+    return n;
+}
+
+// REQ-33: the pitches a Chord device makes of `pitch` with these numbers, lowest first; returns how many. `scale` is
+// the project scale (C major stands in when it has none). In key, a note outside the scale plays the chord of the
+// nearest scale note. Notes past the top of the keyboard are left out.
+inline int chordFromDevice(const std::array<float, paramCount>& p, int pitch, const ProjectMusicalScale& scale,
+                           std::array<int, 4>& out) noexcept {
+    const int mode = static_cast<int>(p[2]), inversion = static_cast<int>(p[1]);
+    std::array<int, 4> shape{};
+    int notes = 0, root = pitch;
+    if (mode == chordInKey || mode == chordInKeySevenths) {
+        const auto key = music::chordScale(scale);
+        root = music::nearestIn(pitch, music::scaleClasses(key));
+        const auto intervals = alien::chordIntervals(music::diatonicChordType(key, root % 12, mode == chordInKeySevenths));
+        for (std::size_t i = 0; i < intervals.count && notes < 4; ++i) shape[static_cast<std::size_t>(notes++)] = intervals.values[i];
+        invertChord(shape, notes, inversion);
+    } else if (mode == chordCustom) {
+        shape[static_cast<std::size_t>(notes++)] = 0;
+        for (int i = 3; i < paramCount; ++i) {
+            const int above = static_cast<int>(p[static_cast<std::size_t>(i)]);
+            if (above > 0 && std::find(shape.begin(), shape.begin() + notes, above) == shape.begin() + notes)
+                shape[static_cast<std::size_t>(notes++)] = above;
+        }
+        std::sort(shape.begin(), shape.begin() + notes);
+        invertChord(shape, notes, inversion);
+    } else notes = chordIntervals(static_cast<int>(p[0]), inversion, shape);
+    int n = 0;
+    for (int i = 0; i < notes; ++i) {
+        const int made = root + shape[static_cast<std::size_t>(i)];
+        if (made >= 0 && made <= 127) out[static_cast<std::size_t>(n++)] = made;
+    }
     return n;
 }
 
@@ -253,6 +300,8 @@ public:
         automated = false;
         configure(settings, emit);
     }
+    // REQ-33: the project scale an in-key Chord device takes its chords from. Notes already sounding keep theirs.
+    void setScale(const ProjectMusicalScale& next) noexcept { scale = next; }
     // True while lane values (not the base numbers) are what the chain runs.
     bool automated{};
     // True when at least one device is running; notes then go through note(), otherwise they go straight on.
@@ -413,12 +462,7 @@ private:
         float v = velocity;
         const auto& p = st.param;
         switch (st.kind) {
-        case Kind::chord: {
-            std::array<int, 4> shape{};
-            const int notes = chordIntervals(static_cast<int>(p[0]), static_cast<int>(p[1]), shape);
-            for (int i = 0; i < notes; ++i) if (pitch + shape[static_cast<std::size_t>(i)] <= 127) outs[static_cast<std::size_t>(n++)] = pitch + shape[static_cast<std::size_t>(i)];
-            break;
-        }
+        case Kind::chord: n = chordFromDevice(p, pitch, scale, outs); break;
         case Kind::scale: {
             const auto mask = music::fromRoot(scaleMask(static_cast<ScaleType>(static_cast<int>(p[1]))), static_cast<int>(p[0]));
             outs[0] = music::nearestIn(pitch, mask); n = 1;
@@ -508,6 +552,7 @@ private:
     }
 
     ChainSettings baseSettings{};
+    ProjectMusicalScale scale{};
     std::array<Stage, maxDevices> stage{};
     int stageCount{};
     std::array<std::uint8_t, 128> soundingCount{};

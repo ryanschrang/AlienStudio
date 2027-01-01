@@ -35,6 +35,7 @@ bool ProjectController::applyProjectScale(int root, ScaleType type) {
     const ProjectMusicalScale next{true, root, type};
     if (!projectScaleOpen() || !next.valid()) return false;
     doc.musicalScale = next;
+    engine.projectKey.store(ToneEngine::chordKeyValue(next));   // REQ-33
     if (onMusicalScaleChanged) onMusicalScaleChanged();
     return true;
 }
@@ -740,6 +741,7 @@ void ProjectController::pushDocumentToEngine() {
         engine.tracks[t].set(t < doc.tracks.size() ? doc.tracks[t].settings : TrackSettings{});
     engine.crossfadePosition.store(doc.crossfadePosition, std::memory_order_relaxed);
     engine.setActiveTracks(doc.trackCount());
+    engine.projectKey.store(ToneEngine::chordKeyValue(doc.musicalScale));   // REQ-33
     for (std::size_t t = 0; t < engine.tracks.size(); ++t) {   // PARITY-09: each track's MIDI FX chain (none for a slot not in use)
         if (t < doc.tracks.size()) engine.midiFxChains[t].publish(doc.tracks[t].settings.midiFx);
         else if (engine.midiFxChains.reserved(t)) engine.midiFxChains[t].publish(midifx::ChainSettings{});

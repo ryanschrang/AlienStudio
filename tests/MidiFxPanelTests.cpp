@@ -38,7 +38,7 @@ int main() {
     check(calls == before + 1, "one edit is one command");
     check(panel.setParam(1, 0, 99.0f) && last.devices[1].param[0] == 10.0f && last.valid(),
           "an out-of-range number is brought into range, never sent invalid");
-    check(!panel.setParam(1, 3, 1.0f), "a parameter the device lacks is refused");
+    check(!panel.setParam(1, midifx::info(midifx::Kind::chord).params, 1.0f), "a parameter the device lacks is refused");
     check(!panel.setParam(7, 0, 1.0f), "a missing device is refused");
     check(panel.removeEffect(0) && panel.rowCount() == 2 && last.count == 2, "removing drops the row");
 

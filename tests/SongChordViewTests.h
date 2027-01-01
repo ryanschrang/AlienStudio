@@ -21,6 +21,31 @@ static void chordVoicingChecks() {
     require(rig.controller.undo() && alien::sameContent(before, rig.controller.document()), "one Undo removes the voicing");
 }
 
+// REQ-44: the chord track saved as a progression that loads with its chords, moved into another key.
+static void chordProgressionSaveChecks() {
+    Rig rig; auto& canvas = rig.c;
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienTrackChords", "", false);
+    canvas.progressionFolder = folder;
+    require(!canvas.saveChordProgression(0, rig.t().length()), "an empty chord track saves nothing");
+    require(alien::command::setProjectScale(rig.controller, 0, alien::ScaleType::major, rig.controller.document().identityScope), "a key");
+    require(alien::command::CommandEngine(rig.controller).batch({alien::command::AddSongChord{bar, 3 * bar, 0, alien::ChordType::major},
+        alien::command::AddSongChord{3 * bar, 3 * bar + bar / 2, 5, alien::ChordType::major},
+        alien::command::AddSongChord{3 * bar + bar / 2, 4 * bar, 7, alien::ChordType::dominant7}}, "Chords").changed, "chords");
+    rig.view.refresh();
+    require(canvas.saveChordProgression(0, rig.t().length()), "the chord track saves");
+    const auto files = alien::music::savedProgressions(folder);
+    require(files.size() == 1, "one file");
+    const auto rows = alien::music::loadProgression(files[0], {true, 2, alien::ScaleType::major});
+    require(rows && rows->size() == 2 && (*rows)[0].bar == 1 && (*rows)[0].bars == 2 && (*rows)[0].root == 2
+            && (*rows)[1].bar == 3 && (*rows)[1].root == 7 && (*rows)[1].passRoot == 9
+            && (*rows)[1].passQuality == alien::ChordType::dominant7, "whole and half bars come back in D major");
+    const auto simple = alien::music::progressionFromTrack(rig.t().chords, rig.t().meterMap(), 0, rig.t().length());
+    require(!simple.simplified && !simple.cut, "nothing was lost");
+    const std::vector<alien::timeline::SongChord> short_{{1, 0, bar / 4, 0, alien::ChordType::major, {}}};
+    require(alien::music::progressionFromTrack(short_, rig.t().meterMap(), 0, bar).simplified, "a quarter-bar chord is said to be rounded");
+    folder.deleteRecursively();
+}
+
 static void chordViewChecks() {
     Rig rig; auto& canvas = rig.c;
     auto* chordsButton = childNamed<juce::TextButton>(rig.view, "Go to Song chord");

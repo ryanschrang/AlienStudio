@@ -1461,6 +1461,22 @@ void chordKeyTests() {
         require(rig.find(62) != nullptr && rig.find(65) != nullptr && rig.find(69) != nullptr && rig.find(66) == nullptr,
                 "D in C major records D minor");
     }
+    {   // REQ-44: a chord bank's pad records its own chord, outside the key. REQ-33: the engine knows the project scale.
+        ControllerRig rig;
+        auto& c = rig.controller;
+        require(c.applyProjectScale(2, alien::ScaleType::major)
+                && rig.engine.projectKey.load() == ToneEngine::chordKeyValue({true, 2, alien::ScaleType::major}), "the engine has the project scale");
+        rig.engine.chordSmooth.store(false);
+        rig.engine.padChords[1].store(10 * 64 + static_cast<int>(alien::ChordType::major));
+        rig.playClip();
+        require(c.startRecording().started, "a take with a bank pad");
+        rig.render(25000 - rig.total);
+        rig.engine.chordPads.push(1, 0.8f); rig.render(6000);
+        rig.engine.chordPads.push(1, 0.0f); rig.render(256);
+        c.stopRecording(); rig.render(512);
+        require(rig.find(70) != nullptr && rig.find(74) != nullptr && rig.find(77) != nullptr && rig.find(1) == nullptr,
+                "pad 2 of the bank records A sharp major");
+    }
     std::cout << "PASS: chord keys and chord pads\n";
 }
 

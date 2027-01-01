@@ -374,11 +374,16 @@ public:
     std::atomic<bool> chordKeys{false}, chordSevenths{false}, chordSmooth{true};
     std::atomic<int> chordStrumMs{0}, chordHumanize{0};
     std::atomic<int> chordKey{0};
+    // REQ-33: the project scale (a chordKeyValue), for a saved Chord device that plays in key.
+    std::atomic<int> projectKey{0};
     static int chordKeyValue(const alien::ProjectMusicalScale& scale) noexcept {
         const auto used = alien::music::chordScale(scale);
         return used.rootPitchClass * 16 + static_cast<int>(used.type);
     }
     TimedNoteQueue chordPads;
+    // REQ-44: a chord bank's pads. Pad notes 0 to 6 play these chords (root * 64 + ChordType, -1 none); the pads of the
+    // key send the scale's own notes, from middle C up, which never collide with them.
+    std::array<std::atomic<int>, 7> padChords{-1, -1, -1, -1, -1, -1, -1};
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};

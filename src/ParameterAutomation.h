@@ -106,7 +106,7 @@ struct MacroLane {
 // named by the id its chain gave it, so the lane follows it when the chain is reordered; a lane whose device is
 // removed is dropped with it. `track` is the Session track's index, kept right when tracks are deleted or swapped.
 // midifx::paramCount (MidiFx.h), which SessionProject.cpp checks stays equal.
-inline constexpr int midiFxParamsPerDevice = 4;
+inline constexpr int midiFxParamsPerDevice = 6;
 struct MidiFxLane {
     int track{-1};
     std::uint16_t device{};

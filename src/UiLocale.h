@@ -689,6 +689,8 @@ enum class Id {
     doppelAugmented, doppelDiminished, doppelNamed, doppelEither, doppelAbove, doppelBelow, doppelRange,
     // REQ-40 chord pads (src/ChordPadsPanel.h)
     menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
+    // REQ-44 chord banks (src/ChordPadsPanel.h)
+    chordBankLabel, chordBankTip, chordBankKeyChords, chordBankUnsaved, chordBankSave, chordBankNotSaved, chordBankUnreadable,
     // REQ-42 backing track and hints (src/AssistantPanel.h)
     backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
     // REQ-34 discovery (src/AssistantPanel.h)
@@ -1381,6 +1383,13 @@ inline constexpr Wording wordings[] = {
     {Id::chordPadsStrum, "Strum", "Rasgueo"},
     {Id::chordPadsHumanize, "Humanize", "Humanizar"},
     {Id::chordPadsHint, "Click a pad or press 1 to 7. Record a clip to keep what you play.", "Haz clic en un pad o pulsa 1 a 7. Graba un clip para conservar lo que tocas."},
+    {Id::chordBankLabel, "Bank", "Banco"},
+    {Id::chordBankTip, "Which chords the pads play. Right-click a pad to give it another chord.", "Qué acordes tocan los pads. Haz clic derecho en un pad para darle otro acorde."},
+    {Id::chordBankKeyChords, "Chords of the key", "Acordes de la tonalidad"},
+    {Id::chordBankUnsaved, "Own chords, not saved", "Acordes propios, sin guardar"},
+    {Id::chordBankSave, "Save bank", "Guardar banco"},
+    {Id::chordBankNotSaved, "The chord bank could not be saved.", "No se pudo guardar el banco de acordes."},
+    {Id::chordBankUnreadable, "That file is not a chord bank this version can read.", "Ese archivo no es un banco de acordes que esta versión pueda leer."},
     {Id::backingButton, "Add backing track", "Añadir acompañamiento"},
     {Id::backingTip, "Puts this row on the chord track with drums, bass and keys on new tracks. One Undo removes it all.", "Pone esta fila en la pista de acordes con batería, bajo y teclas en pistas nuevas. Un solo Deshacer lo quita todo."},
     {Id::backingDone, "Added the chords with drums, bass and keys. Press Play to hear them.", "Añadidos los acordes con batería, bajo y teclas. Pulsa Reproducir para oírlos."},
