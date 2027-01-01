@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: C9 Discover tab ships offline Splice-shaped search plus MCP request/response scaffolding and fixture tests; live OAuth, Streamable HTTP MCP and credit download remain for S2–S4
+status-evidence: Local sample and preset browser with tempo and key matched audition, and an offline Splice-shaped Discover tab. Code missing: Splice sign-in (OAuth), the Streamable HTTP MCP connection, live search and credit download (AI_ASSISTANT_PLAN.md, S2 to S4); Connect Splice stays disabled.

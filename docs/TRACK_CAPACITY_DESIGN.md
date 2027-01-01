@@ -70,3 +70,34 @@ count. Raising these two is separate work.
 
 Offline callback timing on one PC is not a promise for an audio device, a plug-in load or
 another computer. 500 tracks of running plug-ins is bounded by the CPU, as in any DAW.
+
+## Measured at the raised limit (2026-12-31)
+
+The default build allows 512 tracks (`ALIEN_SESSION_TRACKS`, 16 to 1024). Release build on the
+development PC, offline, no audio device and no plug-ins.
+
+Engine heap (`operator new` only; `RackIntegrationTests --capacity-report` with
+`ALIEN_CAPACITY_HEAP_ONLY=1`):
+
+| Tracks in use | Engine heap |
+| --- | --- |
+| 4 | 44 MiB |
+| 32 | 148 MiB |
+| 128 | 505 MiB |
+| 512 | 1,932 MiB |
+
+That is about 3.7 MiB for each used track. The MIDI output queues are allocated only when MIDI
+output is first switched on; allocating them with the engine cost a further 112 MiB per project.
+
+Audio callback at 256 frames (share of the block's time, p95, unless a column says otherwise):
+
+| Tracks | Transport, no clips | All tracks playing MIDI | Drums |
+| --- | --- | --- | --- |
+| 32 | 5.6 % | 23 % (p50) | 23 % (p50) |
+| 128 | 29 % | 153 % | 100 % |
+| 512 | 166 % | 1011 % | not measured |
+
+No allocation happened in the callback. 512 is therefore how many tracks a project can hold, not
+how many this PC can play: the engine runs on one core, and about 64 to 100 playing MIDI tracks
+fit in a block. A project file is limited to 128 MiB, so a large project with every clip dense
+cannot be saved.

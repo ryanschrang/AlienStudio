@@ -229,7 +229,7 @@ int main() {
     mailboxTests();
     // Clips point at shared notes, so a song snapshot stays small (it was 16 MiB of copied notes).
     // The clip table grows with tracks x scenes (the 64 KiB limit is for the default 32 x 64 profile).
-    static_assert(sizeof(alien::ArrangementPlayback) < 64 * 1024 * (alien::maxSessionTracks * alien::maxSessionScenes) / (32 * 64) + 1,
+    static_assert(sizeof(alien::ArrangementPlayback) < std::size_t{64 * 1024} * (alien::maxSessionTracks * alien::maxSessionScenes) / (32 * 64) + 1,
                   "a song snapshot holds pointers, not notes");
     {
         alien::SharedPianoRoll none;

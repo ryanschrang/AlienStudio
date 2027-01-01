@@ -191,7 +191,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::pan: return with([&](rack::Channel& c) { c.pan = static_cast<float>(e.level); });
     case Kind::mute: return with([&](rack::Channel& c) { c.mute = e.on; });
     case Kind::solo: return with([&](rack::Channel& c) { c.solo = e.on; });
-    case Kind::output: return with([&](rack::Channel& c) { c.output = static_cast<std::int8_t>(e.value); });
+    case Kind::output: return with([&](rack::Channel& c) { c.output = static_cast<std::int16_t>(e.value); });
     case Kind::choke: return with([&](rack::Channel& c) { c.chokeGroup = static_cast<std::uint8_t>(e.value); });
     // Granular and resynthesis are two ways to play the sample: turning one on turns the other off.
     case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; if (e.granular.on) c.resynthesis.on = false; });

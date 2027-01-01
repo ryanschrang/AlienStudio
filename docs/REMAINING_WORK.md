@@ -2,7 +2,7 @@
 
 This is the one list of unfinished work in Alien Studio. Start here.
 
-Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1283 taken into account, by reading it. Nothing was built, run or listened to for this list.
+Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1294 taken into account, by reading it. Nothing was built, run or listened to for this list.
 
 ## How to keep it right
 
@@ -39,21 +39,18 @@ What the other documents are for:
 - **Recording notes on the Song timeline**: there is no per-track Notes/Audio switch (adding one needs a project format change). An armed track's setup decides (`src/ProjectController.cpp`, `recordsSongNotes`), so an empty synth track with a working audio input records audio. Song takes also hold no controllers or pitch bend, and punch does not limit them.
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.
 - **MIDI 2.0**: no device can be used in a released build. Pull request 1258 (draft, open) adds it. MIDI-CI and per-note controllers are not in it (`MIDI-10`).
-- **More tracks**: the limit is 32. The design for a practical no-limit is in [TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md) and the work has started (`LIVE-04`).
+- **More tracks, playing**: a project can hold 512 tracks, but the engine runs on one core, so on the development PC only about 64 to 100 playing MIDI tracks fit in real time. Left: multi-core processing, less CPU for idle tracks and less memory per used track ([TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md), `LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
-- **Video** (`PARITY-43`): built, with automated decode and export tests on Windows (pull request 1253). The preview window, camera and phone files and picture/sound sync have not been tried.
 - **DJ module**: no layouts for DJ controllers.
 - **REX**: compressed `.rx2` and `.rcy` files are refused.
 - **Installer**: no in-app update check and no code signing.
-- **DAWproject** (`REQ-30`): import and export are built; no file from another DAW has been tried.
 
 ## Known problems
 
 - Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
-- A frozen track with Alien Saturator sounds slightly different from the live one.
 - **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
 ## Waiting for a person to try it
