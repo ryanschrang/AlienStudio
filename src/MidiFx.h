@@ -4,7 +4,7 @@
 // them; each track has its own chain, and a chain with no enabled device leaves the notes exactly as they are.
 //
 // Two halves:
-//  * ChainSettings is the saved, plain-data description (at most maxDevices devices, four numbers each). The control
+//  * ChainSettings is the saved, plain-data description (at most maxDevices devices, six numbers each). The control
 //    thread edits it and hands it to the audio thread through ChainMailbox, which never allocates or locks.
 //  * Chain is the audio-thread processor. It has fixed storage, so nothing is allocated, locked or logged while it
 //    runs. note() takes one note event and gives the notes that result to `emit(pitch, velocity, on)`; advance() once

@@ -1047,10 +1047,10 @@ static void midiFxEditor() {
     juce::StringArray menus;
     for (juce::PopupMenu::MenuItemIterator it(*parameter->getRootMenu()); it.next();) if (it.getItem().subMenu) menus.add(it.getItem().text);
     require(menus.contains("MIDI effects"), "the track offers its MIDI effects");
-    require(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 2) >= 0
-            && parameter->getItemText(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 2)) == "2. Pitch: Semitones"
-            && parameter->indexOfItemId(TrackAutomationEditor::fxBase + 3) < 0, "a chord has two numbers and Pitch one, named by their place in the chain");
-    parameter->setSelectedId(TrackAutomationEditor::fxBase + 2, juce::sendNotificationSync);
+    require(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 6) >= 0
+            && parameter->getItemText(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 6)) == "2. Pitch: Semitones"
+            && parameter->indexOfItemId(TrackAutomationEditor::fxBase + 7) < 0, "a chord has six numbers and Pitch one, named by their place in the chain");
+    parameter->setSelectedId(TrackAutomationEditor::fxBase + 6, juce::sendNotificationSync);
     require(!mode->isEnabled(), "a MIDI effect lane is drawn, not recorded");
     editor.mouseDown(mouse(editor, {450, 42}));
     editor.mouseUp(mouse(editor, {450, 42}));
@@ -1062,7 +1062,7 @@ static void midiFxEditor() {
     editor.mouseUp(mouse(editor, {450, 107}));
     require(lanes[0].points.size() == 1 && lanes[0].points[0].value == 0.5f, "a point lands on a whole step: halfway is zero semitones");
     editor.refresh();
-    require(parameter->getSelectedId() == TrackAutomationEditor::fxBase + 2, "the number stays chosen across a refresh");
+    require(parameter->getSelectedId() == TrackAutomationEditor::fxBase + 6, "the number stays chosen across a refresh");
     // The effect is taken out: its lane goes, and the chooser falls back to a track lane.
     auto without = chain;
     require(without.remove(1) && c.setTrackMidiFx(0, without) && c.timeline().midiFxLanes.empty(), "removing the effect drops its lane");
