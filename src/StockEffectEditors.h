@@ -3631,7 +3631,7 @@ namespace alien::stock {
 class UserDeviceEditor final : public EffectEditor {
 public:
     explicit UserDeviceEditor(UserDeviceEffect& device)
-        : EffectEditor(device, juce::Colour(0xff4aa3df), 420, 250), title(device.deviceName()) {
+        : EffectEditor(device, ui::colours::accent, 420, 250), title(device.deviceName()) {
         const auto spec = device.spec();
         if (spec.colour != 0) accent = juce::Colour(spec.colour);
         headerNote = "Plug Studio device";
