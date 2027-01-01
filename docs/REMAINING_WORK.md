@@ -2,7 +2,7 @@
 
 This is the one list of unfinished work in Alien Studio. Start here.
 
-Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1283 taken into account, by reading it. Nothing was built, run or listened to for this list.
+Checked against the code of `main` on 2026-12-30, with the pull requests merged up to 1294 taken into account, by reading it. Nothing was built, run or listened to for this list.
 
 ## How to keep it right
 
@@ -54,7 +54,6 @@ What the other documents are for:
 ## Known problems
 
 - Some plug-ins have been reported not to load (`PLUG-01`). Two causes are fixed (pull request 1254); plug-ins that crash or time out may still fail.
-- A frozen track with Alien Saturator sounds slightly different from the live one.
 - **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
 ## Waiting for a person to try it
