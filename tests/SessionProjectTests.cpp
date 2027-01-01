@@ -869,6 +869,14 @@ static void warpFormatChecks() {
             && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveStretch(), "Beats, Texture and Complex round-trip");
         require(!flavoured.timeline.playbackEquals(stretch.timeline), "the stretch flavour is part of what plays");
     }
+    for (const auto mode : {alien::timeline::WarpMode::slices, alien::timeline::WarpMode::cycles}) {   // WARP-04
+        auto cut = source;
+        require(cut.timeline.setWarp(cut.timeline.regions[0].id, cut.timeline.regions[0].warp, mode)
+            && cut.timeline.regions[0].liveSlice() && !cut.timeline.regions[0].needsWarpCache(), "Slices and Cycles are live-read modes with no cache");
+        require(alien::parseSessionProject(alien::serializeSessionProject(cut), loaded, error)
+            && loaded.timeline.regions[0].warpMode == mode && loaded.timeline.regions[0].liveSlice(), "Slices and Cycles round-trip");
+        require(!cut.timeline.playbackEquals(stretch.timeline), "a slice mode is part of what plays");
+    }
     stretch.timeline.regions[0].reversed = true;
     require(stretch.timeline.valid(), "a reversed stretch region stays valid");
     require(!stretch.timeline.regions[0].needsWarpCache() && stretch.timeline.regions[0].liveStretch(), "a reversed stretch region is read live");

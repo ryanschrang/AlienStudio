@@ -5,6 +5,7 @@
 #include "ToneEngine.h"
 #include "ArrangementWarp.h"
 #include "RackSounds.h"
+#include "LiveSlices.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -2098,6 +2099,126 @@ static void streamedLiveRepitchChecks() {
     require(allocationCount == allocations, "streamed Re-Pitch does not allocate on the callback");
 }
 
+// WARP-04: Live Slices and Live Cycles cut the source into pieces that each play at their own speed.
+static void liveSliceChecks(WarpMode mode) {
+    alien::SessionAudioClip noise;   // every frame its own value, so a wrong source frame shows
+    noise.sampleRate = 48000; noise.channels = 1; noise.frames = 4 * 48000; noise.left.resize(noise.frames);
+    std::uint32_t seed = 1;
+    for (auto& v : noise.left) { seed = seed * 1664525u + 1013904223u; v = static_cast<float>(seed >> 8) / 16777216.0f - 0.5f; }
+    noise.buildWaveform();
+    Region region;
+    region.length = 8 * ticksPerBeat;
+    region.warp = {{0, 0}, {8 * ticksPerBeat, 4}};   // the clip's own speed at 120 BPM
+    region.warpMode = mode;
+    require(region.liveSlice() && region.liveWarp() && !region.needsWarpCache() && region.validWarpMode(), "a slice mode is a live read with no cache");
+    const std::vector<alien::timeline::TempoChange> none;
+    const auto play = [&](const Region& r, double bpm, std::size_t frames, const alien::SessionAudioClip& clip) {
+        const alien::timeline::TempoMap tempo{none, bpm};
+        std::vector<float> out(frames);
+        const double step = bpm * static_cast<double>(ticksPerBeat) / (48000.0 * 60.0);
+        for (std::size_t i = 0; i < frames; ++i)
+            out[i] = alien::liveSliceSample(clip, r, tempo, static_cast<double>(r.start) + static_cast<double>(i) * step,
+                                            [&clip](double frame) noexcept { return alien::memoryFrame(clip, frame); })[0];
+        return out;
+    };
+    const auto same = [](const std::vector<float>& out, std::size_t from, const std::vector<float>& source, std::size_t at, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i)
+            if (std::abs(out[from + i] - source[at + i]) > 2.0e-3f) return false;
+        return true;
+    };
+    require(same(play(region, 120, 48000, noise), 0, noise.left, 0, 48000), "at the clip's own tempo the source comes out unchanged");
+
+    auto backwards = region; backwards.reversed = true;
+    auto turned = noise.left; std::reverse(turned.begin(), turned.end());
+    require(same(play(backwards, 120, 24000, noise), 0, turned, 0, 24000), "a reversed clip plays from its end");
+
+    auto trimmed = region; trimmed.start = trimmed.offset = 700;   // starts inside a sixteenth
+    trimmed.length = region.length - 700;
+    require(same(play(trimmed, 120, 20000, noise), 100, noise.left, 700 * 25 + 100, 19900), "a trimmed clip keeps its place in the source");
+
+    auto looped = region; looped.loopSource = true;
+    looped.warp = {{0, 0}, {ticksPerBeat, .5}};   // half a second of source, repeated
+    looped.length = 8 * ticksPerBeat;
+    auto shortClip = noise; shortClip.frames = 24000; shortClip.left.resize(shortClip.frames);
+    require(same(play(looped, 120, 60000, shortClip), 48000 + 200, shortClip.left, 200, 5000), "a looped source repeats");
+
+    const auto sine = makeSine(8, 430);
+    auto long_ = region; long_.length = 16 * ticksPerBeat; long_.warp = {{0, 0}, {16 * ticksPerBeat, 8}};
+    const auto crossings = [&](double bpm, int transpose) {
+        auto r = long_; r.transpose = transpose;
+        const auto out = play(r, bpm, 48000, sine);
+        int count = 0; double energy = 0;
+        for (std::size_t i = 1; i < out.size(); ++i) { if (out[i - 1] <= 0 && out[i] > 0) ++count; energy += out[i] * out[i]; }
+        require(energy / 48000.0 > 0.05, "the stretched clip is audible");
+        return count;
+    };
+    for (const double bpm : {60.0, 90.0, 180.0}) require(std::abs(crossings(bpm, 0) - 430) <= 43, "a tempo change keeps the pitch");
+    require(std::abs(crossings(120, 12) - 860) <= 86, "an octave of transpose doubles the pitch");
+
+    if (mode == WarpMode::slices) {
+        const auto slow = play(region, 60, 48000, noise);   // a sixteenth lasts 12000 frames and holds 6000
+        require(same(slow, 0, noise.left, 0, 6000) && same(slow, 12000 + 96, noise.left, 6000 + 96, 5900),
+                "slower, each attack is the source's and starts on its sixteenth");
+        double tail = 0; for (std::size_t i = 6000; i < 12000; ++i) tail += slow[i] * slow[i];
+        require(tail > 100, "slower, the gap before the next sixteenth is filled");
+        const auto fast = play(region, 240, 24000, noise);   // a sixteenth lasts 3000 frames
+        require(same(fast, 3000 + 96, noise.left, 6000 + 96, 2900), "faster, each piece is cut off by the next");
+    }
+
+    // Through the engine: any callback size, no allocation.
+    auto song = newSong(2);
+    song->clips[0][0].audio = &sine;
+    auto placed = regionOf(0, 0, 0, 4 * ticksPerBeat);
+    placed.warp = {{0, 0}, {4 * ticksPerBeat, 3}};   // the source runs at 1.5x
+    placed.warpMode = mode;
+    const auto id = place(*song, placed);
+    require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveSlice(), "a slice-mode region publishes without a cache");
+    const auto render = [&](int block) {
+        Rig rig; rig.block = block; rig.publish(song); rig.seek(120); rig.play(); rig.render(9600);
+        return rig.out;
+    };
+    const auto first = render(64);
+    require(first == render(311), "slice modes are sample-identical across callback sizes");
+    double energy = 0; for (const auto v : first) energy += v * v;
+    require(energy > 100, "the engine plays the slice-mode region");
+    Rig rig; rig.publish(song); rig.seek(0); rig.play(); rig.render(960);
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "slice modes do not allocate on the callback");
+}
+
+// The same regions of a streamed clip play as the decoded one does.
+static void streamedLiveSliceChecks(WarpMode mode) {
+    const auto input = makeSine(4, 400);
+    alien::SessionAudioClip streamed;
+    streamed.sampleRate = 48000; streamed.channels = 1; streamed.frames = 48000 * 4;
+    streamed.streamSource = std::make_shared<SineFile>(static_cast<std::int64_t>(streamed.frames));
+    const auto made = [&](const alien::SessionAudioClip& audio) {
+        auto song = newSong(4);
+        song->clips[0][0].audio = &audio;
+        auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
+        region.warp = {{0, 0}, {4 * ticksPerBeat, 3}};
+        region.warpMode = mode;
+        place(*song, region);
+        return song;
+    };
+    const auto song = made(streamed);
+    Rig disk, memory;
+    disk.publish(song); memory.publish(made(input));
+    require(song->streamWindows.size() == 1, "a streamed slice-mode region has a disk window");
+    for (const auto& [id, window] : song->streamWindows)
+        for (int i = 0; i < 400 && !window->ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    disk.seek(0); disk.play(); disk.render(48000);
+    memory.seek(0); memory.play(); memory.render(48000);
+    double worst = 0, energy = 0;
+    for (std::size_t i = 0; i < disk.out.size(); ++i) {
+        worst = std::max(worst, std::abs(static_cast<double>(disk.out[i]) - memory.out[i]));
+        energy += static_cast<double>(memory.out[i]) * memory.out[i];
+    }
+    require(energy > 500 && worst < 1.0e-3, "a streamed slice-mode clip plays as the decoded one does");
+}
+
 static void warpedPlaybackChecks() {
     auto input=makeSine(2);
     auto song=newSong(2);song->clips[0][0].audio=&input;
@@ -2221,6 +2342,10 @@ int main() {
     timed("live Stretch (Beats)", [] { liveStretchChecks(WarpMode::beats); });
     timed("live Stretch (Texture)", [] { liveStretchChecks(WarpMode::texture); });
     timed("live Stretch (Complex)", [] { liveStretchChecks(WarpMode::complex); });
+    for (const auto mode : {WarpMode::slices, WarpMode::cycles}) {
+        timed(mode == WarpMode::slices ? "live Slices" : "live Cycles", [mode] { liveSliceChecks(mode); });
+        timed(mode == WarpMode::slices ? "live Slices (streamed)" : "live Cycles (streamed)", [mode] { streamedLiveSliceChecks(mode); });
+    }
     timed("live Stretch (streamed)", streamedLiveStretchChecks);
     timed("live Re-Pitch (streamed)", streamedLiveRepitchChecks);
     timed("streamed jumps and loops", [] {
