@@ -501,7 +501,7 @@ static void mixerTests() {
         rig.project.addChannel("x", ""); rig.setClip(3, dc(10));
         for (int c = 0; c < 4; ++c) rig.on(c, 0);
         const int outputs[4] = {2, masterOutput, 5, 0};
-        for (int c = 0; c < 4; ++c) { auto ch = rig.project.channels[static_cast<std::size_t>(c)]; ch.output = static_cast<std::int8_t>(outputs[c]); rig.project.setChannel(c, ch); }
+        for (int c = 0; c < 4; ++c) { auto ch = rig.project.channels[static_cast<std::size_t>(c)]; ch.output = static_cast<std::int16_t>(outputs[c]); rig.project.setChannel(c, ch); }
         rig.run(100, true, 120.0, 4);
         near(rig.left[2][0], kCenter, 1e-5, "channel routed to track 3 lands on bus 2");
         near(rig.left[0][0], kCenter, 1e-5, "channel routed to track 1 lands on bus 0");
@@ -595,7 +595,7 @@ static void independenceTests() {
         while (rig.project.channelCount < 6) rig.project.addChannel("x", "");
         for (int c = 0; c < 6; ++c) {
             rig.setClip(c, makeClip(1500 + 300 * static_cast<std::size_t>(c), 44100.0 + 1000.0 * c, [&noise, c](std::size_t i) { return noise[(i + static_cast<std::size_t>(c) * 97) % noise.size()]; }));
-            auto ch = rig.project.channels[static_cast<std::size_t>(c)]; ch.pan = (c - 2.5f) / 3.0f; ch.volume = 0.5f + 0.08f * c; ch.output = static_cast<std::int8_t>(c % 3 - 1); ch.chokeGroup = static_cast<std::uint8_t>(c % 2 ? 1 : 0);
+            auto ch = rig.project.channels[static_cast<std::size_t>(c)]; ch.pan = (c - 2.5f) / 3.0f; ch.volume = 0.5f + 0.08f * c; ch.output = static_cast<std::int16_t>(c % 3 - 1); ch.chokeGroup = static_cast<std::uint8_t>(c % 2 ? 1 : 0);
             rig.project.setChannel(c, ch);
             for (int s = 0; s < 32; ++s) if ((s * 7 + c * 3) % 5 < 2) {
                 rig.on(c, s, 20 + (s * 13 + c) % 100);

@@ -22,6 +22,7 @@ bool ToneEngine::prepareTracks(int tracks) noexcept {
             drumKits[t];   // the mailbox creates it
             auto& voices = trackSynths.reserve(t); voices.setTuning(&tuning); voices.prepare(sampleRate);
             drumSamplers.reserve(t).prepare(sampleRate);
+            trackMixers.reserve(t).prepare(sampleRate, true);
             reservedSlots.store(t + 1, std::memory_order_release);
         }
     } catch (const std::exception&) {
@@ -192,7 +193,7 @@ void ToneEngine::prepare(double rate) {
     factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterCompare.prepare(sampleRate); masterStereo.prepare(sampleRate);
     for (std::size_t t = 0; t < readySlots(); ++t) { trackSynths[t].prepare(sampleRate); drumSamplers[t].prepare(sampleRate); }
     rackPlayer.prepare(sampleRate); rackStep.store(-1);
-    for (auto& mixer : trackMixers) mixer.prepare(sampleRate, true);   // PARITY-26: tracks have a delay line
+    for (std::size_t t = 0; t < readySlots(); ++t) trackMixers[t].prepare(sampleRate, true);   // PARITY-26: tracks have a delay line
     for (auto& mixer : returnMixers) mixer.prepare(sampleRate);
     for (auto& mixer : busMixers) mixer.prepare(sampleRate);
     for (auto& trackSends : sendRamps) for (auto& ramp : trackSends) ramp.prepare(sampleRate);

@@ -25,7 +25,7 @@ namespace alien::capacity {
 // real time, which no disk stream keeps up with; on a device the callbacks come at playback's pace.
 struct Case { const char* name; int kind, tracks, occurrences; bool deviceOnly = false; };
 
-inline std::vector<Case> cases(int full) {
+inline std::vector<Case> cases(int limit) {
     std::vector<Case> all{{"Transport, no clips", 0, 1, 0}, {"Transport, no clips", 0, 16, 0}, {"1 Session rack occurrence", 1, 16, 1},
         {"16 Session rack occurrences", 1, 16, 16}, {"4 Song rack occurrences", 3, 16, 0}, {"16 Session MIDI tracks", 4, 16, 16},
         // T1-04 D22: loaded versus playing tracks, sends and returns, audio clips and plugins (measurement gates 2 and 3).
@@ -47,7 +47,10 @@ inline std::vector<Case> cases(int full) {
         // T1-04 D37: the tracks' MIDI played by an outside instrument, one instance per track, in place of the
         // built-in synth. Device only, as for the effect (--instrument).
         {"16 Session MIDI tracks playing a VST3 instrument", 14, 16, 16, true}};
-    if (full > 16) {
+    std::vector<int> tiers;   // LIVE-04: 32 and 128 tracks as well as the compiled maximum
+    for (const int n : {32, 128}) if (n < limit) tiers.push_back(n);
+    if (limit > 16) tiers.push_back(limit);
+    for (const int full : tiers) {
         all.push_back({"Transport, no clips", 0, full, 0});
         all.push_back({"All Session rack occurrences", 1, full, full});
         all.push_back({"All Session MIDI tracks", 4, full, full});
@@ -65,7 +68,7 @@ inline std::vector<Case> cases(int full) {
         all.push_back({"All Session MIDI tracks through a VST3 effect", 13, full, full, true});
         all.push_back({"All Session MIDI tracks playing a VST3 instrument", 14, full, full, true});
     }
-    all.push_back({"All Session MIDI tracks at the clip note limit", 15, full, full});
+    all.push_back({"All Session MIDI tracks at the clip note limit", 15, limit, limit});
     return all;
 }
 

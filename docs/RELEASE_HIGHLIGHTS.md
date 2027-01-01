@@ -3,7 +3,7 @@
 ![The step grid of the Piano Roll — an easy first pattern.](manual/screenshots/step-grid.png)
 Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit d045401b on December 31, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
-Launch the app, open Audio settings (Ctrl+,), select a suitable output, then open the Piano Roll, click Steps, draw a few notes and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 128 scenes.
+Launch the app, open Audio settings (Ctrl+,), select a suitable output, then open the Piano Roll, click Steps, draw a few notes and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 512 tracks / 128 scenes; how many tracks play in real time depends on the CPU.
 
 Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
 

@@ -499,7 +499,7 @@ static void stems() {
         const std::size_t worst = 2u * (alien::maxSessionTracks + 1 + alien::maxBuses) * (alien::PluginRuntime::maxDelay + 1u) * sizeof(float);
         std::cout << "Stem capture delay lines: " << capture.delayBytes() << " bytes with no latency (were "
                   << worst / (1024.0 * 1024.0) << " MiB)" << std::endl;
-        require(capture.delayBytes() < 1024, "a render without latency keeps no capture delay audio");
+        require(capture.delayBytes() <= (alien::maxSessionTracks + 1 + alien::maxBuses) * 2 * sizeof(float), "a render without latency keeps no capture delay audio");
     }
     {   // T1-04 D20: latency that grows past what the capture was prepared for is counted, so the render fails.
         Rig rig;

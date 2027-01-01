@@ -205,7 +205,7 @@ static void channelTests() {
     check(full.channelCount == 64 && !full.addChannel("x", "") && full.valid(), "no more than 64 channels");
     // Track bookkeeping.
     auto r = Project::createDefault();
-    for (int i = 0; i < 4; ++i) { Channel o = r.channels[static_cast<std::size_t>(i)]; o.output = static_cast<std::int8_t>(i - 1); r.setChannel(i, o); }   // master, 0, 1, 2
+    for (int i = 0; i < 4; ++i) { Channel o = r.channels[static_cast<std::size_t>(i)]; o.output = static_cast<std::int16_t>(i - 1); r.setChannel(i, o); }   // master, 0, 1, 2
     r.trackDeleted(1);
     check(r.channels[0].output == masterOutput && r.channels[1].output == 0 && r.channels[2].output == masterOutput && r.channels[3].output == 1,
           "deleting track 2 sends its channels to the master and shifts later tracks up");

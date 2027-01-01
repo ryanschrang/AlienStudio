@@ -59,7 +59,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     articulations.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackNotes.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackColours.clear();
-    for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
+    for (int t = 0; t < tracks; ++t) trackColours.push_back(t % 256);   // saved as one byte; drawn modulo the palette
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
     sceneFollows.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneFollow{});
     sceneTriggers.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneTrigger{});
@@ -445,7 +445,8 @@ bool trackRegistryFromVar(const juce::var& value, TrackRegistry& registry) {
         const auto idValue = o->getProperty("id"), role = o->getProperty("role"), slot = o->getProperty("slot");
         if (!idValue.isString() || !role.isInt() || !slot.isInt() || static_cast<int>(role) < 0
             || static_cast<int>(role) > static_cast<int>(TrackRole::bus) || static_cast<int>(slot) < 0
-            || static_cast<int>(slot) >= rack::maxChannels) return false;
+            // a Session track's slot goes to the track limit (LIVE-04); returns, buses, rack and master are far fewer
+            || static_cast<int>(slot) >= (static_cast<TrackRole>(static_cast<int>(role)) == TrackRole::session ? maxSessionTracks : rack::maxChannels)) return false;
         const auto id = library::parseId<TrackKind>(idValue.toString().toStdString());
         if (!id) return false;
         entries.push_back({TrackId{id->value}, {static_cast<TrackRole>(static_cast<int>(role)), static_cast<std::uint64_t>(static_cast<int>(slot) + 1)}});

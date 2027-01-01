@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
 
 namespace alien {
 
@@ -35,7 +36,11 @@ public:
     }
     Token session() const noexcept { return session_.load(std::memory_order_acquire); }
 
+    // Message thread only. The first enable reserves the queue (LIVE-04: 512 track slots must not each
+    // hold one); the release in the exchange publishes it to the audio thread, which pushes only when enabled.
     void setEnabled(bool enabled) noexcept {
+        if (enabled && events_ == nullptr) events_.reset(new (std::nothrow) Event[capacity]);
+        if (enabled && events_ == nullptr) return;
         if (enabled_.exchange(enabled, std::memory_order_acq_rel) != enabled) beginSession();
     }
     bool enabled() const noexcept { return enabled_.load(std::memory_order_acquire); }
@@ -125,8 +130,8 @@ private:
     }
 
     // Keep the sizeable fixed-capacity queue off the stack. Allocation happens
-    // when a pipe is constructed, never in the audio callback.
-    std::unique_ptr<Event[]> events_{std::make_unique<Event[]>(capacity)};
+    // when a pipe is first enabled, never in the audio callback.
+    std::unique_ptr<Event[]> events_;
     std::atomic<std::size_t> read_{}, write_{};
     std::atomic<Token> session_{};
     std::atomic<std::uint64_t> epoch_{1}, completedBlock_{}, overflows_{};

@@ -34,9 +34,11 @@ jobs:
       - name: JUCE source
         id: juce
         uses: ./.github/actions/juce-source
+      # Debug compiles 32 Session tracks, not the app's 512: at 512 the Debug test step takes about two hours (LIVE-04).
+      # The Release jobs test 512. A fault that only a Debug build at 512 tracks shows is not caught here.
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 -DALIEN_SESSION_TRACKS=32 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
       - name: Build
         id: build
         timeout-minutes: 150
@@ -150,9 +152,9 @@ jobs:
             Write-Host "::endgroup::"
           }
 
-  # LIVE-04: the same suite against a 64-track, 128-scene candidate. It is the largest profile the
-  # build allows for tracks (scene launches wait on a 64-bit mask). Manual runs and PRs labeled
-  # "capacity-64" only; the default 32/64 profile and saved projects are unchanged.
+  # LIVE-04: the same suite against a smaller 64-track, 128-scene build, to show that a non-default
+  # ALIEN_SESSION_TRACKS still compiles and passes. Manual runs and PRs labeled "capacity-64" only;
+  # the default profile is 512 tracks.
   capacity-candidate-64:
     name: Capacity candidate 64x128 (${{ matrix.group }})
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'capacity-64')

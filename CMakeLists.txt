@@ -4,8 +4,8 @@ project(AlienStudio VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Threads REQUIRED)
-# Session capacity profile (T1-04, src/SessionCapacity.h). Release defaults are 32 tracks and 64 scenes.
-set(ALIEN_SESSION_TRACKS 32 CACHE STRING "Compiled Session track capacity (16-64; default 32)")
+# Session capacity profile (T1-04, src/SessionCapacity.h). Release defaults are 512 tracks and 128 scenes.
+set(ALIEN_SESSION_TRACKS 512 CACHE STRING "Compiled Session track capacity (16-1024; default 512)")
 set(ALIEN_SESSION_SCENES 128 CACHE STRING "Compiled Session scene capacity (32-256; default 128)")
 add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_MAX_SESSION_SCENES=${ALIEN_SESSION_SCENES})
 include(FetchContent)
@@ -555,7 +555,7 @@ if(BUILD_TESTING)
     target_link_libraries(TrackCapacityTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME TrackCapacityTests COMMAND TrackCapacityTests)
-    set_tests_properties(TrackCapacityTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(TrackCapacityTests PROPERTIES TIMEOUT 600)   # about 190 s in a local Release build at 512 tracks
     add_executable(ProjectControllerTests tests/ProjectControllerTests.cpp)
     target_include_directories(ProjectControllerTests PRIVATE src)
     target_compile_definitions(ProjectControllerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -564,9 +564,10 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     # Its test functions hold many projects, and the rack model grew with key zones (T2-01): a Debug build overflowed Windows' default 1 MB stack.
     # Still needed with heap-backed Piano Roll clips (Debug CI segfaulted without it).
-    target_link_options(ProjectControllerTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    # 64 MB since LIVE-04: the drum slice tests put several per-track tables for all 512 slots on the stack.
+    target_link_options(ProjectControllerTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME ProjectControllerTests COMMAND ProjectControllerTests)
-    set_tests_properties(ProjectControllerTests PROPERTIES TIMEOUT 60)
+    set_tests_properties(ProjectControllerTests PROPERTIES TIMEOUT 180)   # about 40 s in a local Release build at 512 tracks; CI runners take longer
     # T1-04 D4: peak C++ heap while a full project is saved, opened, edited and exported (--report prints it).
     add_executable(MemoryPeakTests tests/MemoryPeakTests.cpp)
     target_include_directories(MemoryPeakTests PRIVATE src)
@@ -871,7 +872,8 @@ if(BUILD_TESTING)
     target_link_libraries(WorkspaceLayoutTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra juce::juce_dsp
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     # It holds an engine, a controller and all nine views; a Debug build overflows Windows' default 1 MB stack.
-    target_link_options(WorkspaceLayoutTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+    # LIVE-04: its view checks keep several engines on the stack (a Debug frame of 11 MB at 512 tracks).
+    target_link_options(WorkspaceLayoutTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME WorkspaceLayoutTests COMMAND WorkspaceLayoutTests)
     set_tests_properties(WorkspaceLayoutTests PROPERTIES TIMEOUT 120)
 
@@ -1035,6 +1037,7 @@ if(BUILD_TESTING)
     target_include_directories(PluginFaultTests PRIVATE src)
     target_compile_definitions(PluginFaultTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(PluginFaultTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_options(PluginFaultTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME PluginFaultTests COMMAND PluginFaultTests)
 
     # Plugin discovery and scanning. ScanChildHelper behaves like "--scan-vst3" but crashes, hangs or
@@ -1098,6 +1101,7 @@ if(BUILD_TESTING)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
         target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(PluginEndToEndTests PRIVATE clap juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        target_link_options(PluginEndToEndTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
 
@@ -1215,9 +1219,11 @@ if(BUILD_TESTING)
 
     add_executable(RackEngineTests tests/RackEngineTests.cpp src/RackEngine.cpp)
     target_include_directories(RackEngineTests PRIVATE src tests)
+    target_link_options(RackEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME RackEngineTests COMMAND RackEngineTests)
     add_executable(RackLaunchTests tests/RackLaunchTests.cpp src/RackEngine.cpp)
     target_include_directories(RackLaunchTests PRIVATE src)
+    target_link_options(RackLaunchTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:67108864>")
     add_test(NAME RackLaunchTests COMMAND RackLaunchTests)
 
     add_executable(StockEffectsTests tests/StockEffectsTests.cpp)
@@ -1531,6 +1537,11 @@ if(BUILD_TESTING)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
+        endif()
+        # LIVE-04: an engine is bigger with 512 track slots, and tests keep one on the stack. 8 MB as the app, unless a target asks for more.
+        get_target_property(options ${target} LINK_OPTIONS)
+        if(NOT "${options}" MATCHES "/STACK:")
+            target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()
         get_target_property(shared ${target} ALIEN_SHARED_JUCE_USER)
         if(shared)
