@@ -62,9 +62,9 @@ inline int padNote(const ProjectMusicalScale& scale, int degree) noexcept {
 inline std::string romanNumeral(int degree, ChordType type) {
     static constexpr const char* upper[]{"I", "II", "III", "IV", "V", "VI", "VII"};
     static constexpr const char* lower[]{"i", "ii", "iii", "iv", "v", "vi", "vii"};
-    const bool small = type == ChordType::minor || type == ChordType::minor7 || type == ChordType::minor6 || type == ChordType::minorMajor7
+    const bool lowerCase = type == ChordType::minor || type == ChordType::minor7 || type == ChordType::minor6 || type == ChordType::minorMajor7
         || type == ChordType::diminished || type == ChordType::diminished7 || type == ChordType::halfDiminished7;
-    std::string out = (small ? lower : upper)[std::clamp(degree, 0, 6)];
+    std::string out = (lowerCase ? lower : upper)[std::clamp(degree, 0, 6)];
     switch (type) {
         case ChordType::diminished: out += "\xc2\xb0"; break;
         case ChordType::diminished7: out += "\xc2\xb0" "7"; break;
