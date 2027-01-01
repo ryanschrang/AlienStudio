@@ -1,8 +1,8 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-31 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2027-01-01 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 2 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 17 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
-| Feature checklist (116) | 105 | 9 | 2 |
-| Workflow parity backlog (43) | 42 | 1 | 0 |
+| Feature checklist (116) | 108 | 6 | 2 |
+| Workflow parity backlog (43) | 43 | 0 | 0 |
 
 ## Tier 1: DAW foundation
 
@@ -96,7 +96,7 @@
 | PARITY-40 | Customizable Keymaps, Themes / Skins & Interface Scaling | Low | Medium | #731 |
 | PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | Key pressure (poly aftertouch) points in a clip's controller lanes, one controller number per key (format 156): they play to plug-in instruments and track MIDI output, let go when a clip stops, and round-trip through MIDI files and project save (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests). SysEx librarian and MIDI 2.0 transport are in. A Piano Roll lane per key draws it and the built-in synth follows it (SynthEngineTests, PianoRollPitchViewTests). Windows hand check pending. |
 | PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | Compare and Merge in Tools > Script Console: project diff (ProjectDiffTests), three-way merge with mine/theirs choices, copying of the other copy's audio into a new project, and a list of files that cannot be found (src/ProjectMerge.h, src/ProjectMergeFiles.h, src/ProjectMergeView.h, ProjectMergeTests). Live co-editing is REQ-32. Not tried on real projects from two computers. |
-| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview and muxed export (TimecodeTests, VideoDecoderTests, ProjectControllerTests); video playback and export have not been run on Windows |
+| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview window and muxed export; PR 1253 runs Windows decode and export on a generated H.264 file (TimecodeTests, VideoDecoderTests, VideoMediaTests, ProjectControllerTests). Owner checks: camera and phone files, the preview window and picture/sound sync. |
 
 The parity table's own Status column is maintained by hand and can lag behind merged work; check the pull request list before trusting an *Open* row.
 
@@ -104,6 +104,34 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #1297 (2027-01-01) INST-08: save your own effect preset, and a script command for factory presets
+- #1296 (2027-01-01) REQ-44: Chord device diatonic mode and custom shapes, saving from the chord track, chord banks (with REQ-33)
+- #1295 (2027-01-01) STREAM-03: load recorded and tempo-rendered audio over 128 MiB into Session
+- #1294 (2027-01-01) WARP-04: a warped clip at the play position starts on time
+- #1293 (2026-12-31) DJ-02: limiter on the DJ main output
+- #1292 (2026-12-31) T1-04: release the progress note of the merged Session audio fix
+- #1291 (2026-12-31) REQ-01: test and document that a track holding notes records notes
+- #1290 (2026-12-31) FINISH-01: bus, return, master and parameter automation follow delay compensation
+- #1289 (2026-12-31) FX-02: Listening Post, the Field Station skin for Alien Whistler
+- #1288 (2026-12-31) REQ-01: Song note takes on built-in and several tracks; MIDI file drops on the Song
+- #1287 (2026-12-31) FX-02: release the progress notes of the merged Field Station skins
+- #1286 (2026-12-31) Docs: name other DAWs only where Alien Studio works with them
+- #1285 (2026-12-31) T1-04: Charge shared Session audio once when reopening projects
+- #1284 (2026-12-31) Docs: fix outdated README and manual statements
+- #1283 (2026-12-31) LIVE-04: create each track's voices when the track is first used
+- #1282 (2026-12-31) DOCS-MANUAL-PDF: a program that draws the manual's pictures
+- #1281 (2026-12-31) LIVE-04: create clip buttons and mixer strips only when in view
+- #1280 (2026-12-31) DOCS-MANUAL: pictures of the new windows and a December 31 PDF
+- #1279 (2026-12-31) FINISH-01: a frozen track sounds as it did, from the first sample
+- #1278 (2026-12-31) LIVE-04: allocate per-track engine state as tracks are added (step 2)
+- #1277 (2026-12-31) Docs: say open-source in the PDFs and Starter Pack
+- #1276 (2026-12-31) REL-02: stable and nightly downloads with links that keep working
+- #1275 (2026-12-31) About box and splash: say open-source
+- #1274 (2026-12-31) Docs: licence and funding wording that keeps paid options open
+- #1273 (2026-12-31) Docs: Community Edition and paid edition wording
+- #1272 (2026-12-31) REQ-39: a Simple / Pro switch
+- #1271 (2026-12-31) REQ-44: the saved progression's row shows Stop while it plays
+- #1270 (2026-12-31) Docs: one list of remaining work; correct outdated plan documents
 - #1269 (2026-12-31) DOCS-MANUAL: chord assistant, chord pads, session players and DJ module in depth
 - #1267 (2026-12-31) REL-01: show the real version, 1.0.<build number>
 - #1266 (2026-12-31) T1-12: Windows Audio devices open in seconds, not over a minute
@@ -116,41 +144,13 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #1259 (2026-12-31) LIVE-04: track capacity without a practical limit (step 1: limit-independent masks and numbering)
 - #1257 (2026-12-30) REQ-41: parts follow the chord track
 - #1256 (2026-12-30) Docs: WARP-04 checklist row matches what is built
-- #1255 (2026-12-31) REQ-38: step entry in the clip editor
-- #1254 (2026-12-31) PLUG-01: rescan old scanner failures; say why an editor cannot open
-- #1252 (2026-12-31) REQ-30: test DAWproject against the schema and hand-written files
-- #1251 (2026-12-31) WARP-04: Live Stretch gains a Complex mode
-- #1250 (2026-12-30) REQ-43: richer chords and a voicing editor
-- #1249 (2026-12-30) P0-04: correct outdated documentation claims
-- #1248 (2026-12-30) PARITY-16: no silence after a jump or loop wrap on live-warped streamed clips
-- #1247 (2026-12-30) QA-04: regression tests for drums, rack, effects, routing, automation, tempo, warp, launching, stems, freeze and sample rates
-- #1246 (2026-12-30) PLAYER-01: bass and keys no longer land on a drum kit track's pads
-- #1245 (2026-12-30) QA-01: release the progress file
-- #1244 (2026-12-30) PLAYER-01: drums on a chosen synth track play as a drum kit
-- #1243 (2026-12-30) P0-04: allow the Windows Debug test step 75 minutes
-- #1242 (2026-12-30) T1-04 D42: ASIO support on Windows, under the GPLv3 option
-- #1241 (2026-12-30) T1-04 D41: audio-rate LFOs step only the devices they move; lighter Channel Rack note-on
-- #1240 (2026-12-30) T1-04 D40: performance baseline at 32-256 frames, fast LFOs and a busy Channel Rack
-- #1239 (2026-12-30) P0-04: filtered sample rate conversion for clip playback and export
-- #1238 (2026-12-30) P0-04: track freeze renders at the chosen export sample rate
-- #1237 (2026-12-30) QA-01: end-to-end regression tests on the reference projects
-- #1236 (2026-12-29) P0-04: stem export uses the chosen export sample rate
-- #1235 (2026-12-30) INST-08: Starter Pack drum kits (item I)
-- #1234 (2026-12-29) Docs: truth pass on capacity claims, next steps, competitive audit and status page
-- #1233 (2026-12-29) MIDI-02: place live notes by arrival time and anchor MIDI output to sample time
-- #1232 (2026-12-30) PLUG-01: sandbox deadline shared by the whole audio callback
-- #1231 (2026-12-29) INST-12: Alien Whistler
-- #1230 (2026-12-29) FX-02: longer Premonition, named Doppelganger intervals
-- #1226 (2026-12-29) INST-08: translate synth and MIDI effect preset names (item H)
-- #1225 (2026-12-30) REQ-37: genre starter templates
-- #1224 (2026-12-29) INST-08: factory presets, colour and space (item D)
 
 ## Open pull requests
 
-- #1270 Docs: one list of remaining work; correct outdated plan documents
+- #1300 AI-01: offline melody, bass, sound and arrangement help
+- #1299 LIVE-04: raise the Session track limit to 512
+- #1298 Docs: take the fixed frozen-track problem off the remaining-work list
 - #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
-- #1253 PARITY-43: video playback and export tests run on Windows
-- #1148 Docs: nightly build update 2026-12-27
 
 ## AI assistant (AI-01, not scheduled)
 
