@@ -674,7 +674,7 @@ private:
     void overdubSessionLoop(int i, int offset) noexcept;
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
-    void clearTrack(std::size_t track, bool hard, bool keepTail = false) noexcept;
+    void clearTrack(std::size_t track, bool hard, bool keepTail = false, bool keepQueued = false) noexcept;
     // A track slot leaving use (T1-04 C), in the last block it is processed: its notes end, its clips and rack
     // occurrence stop, and its voices are cut.
     void releaseTrackSlot(std::size_t track) noexcept;
@@ -698,7 +698,8 @@ private:
     // Puts the playhead at `tick` and makes every lane catch up there on the next
     // sample. `hard` (the user jumped) silences what was sounding; a loop wrap
     // lets release tails ring.
-    void seekTimeline(double tick, bool hard) noexcept;
+    void loadAtPlayPosition(double tick) noexcept;
+    void seekTimeline(double tick, bool hard, bool keepQueued = false) noexcept;
     // The timeline changed while the song plays: every lane looks again.
     void resyncTimeline() noexcept;
     // One sample of the song: wraps at the loop, brings every lane up to date when

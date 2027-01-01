@@ -221,6 +221,11 @@ public:
         if (pendingClip && pendingClip->streamed() && pendingVoice) pendingVoice->request(nullptr);
         pendingClip = nullptr; pending = false; pendingGeneration = 0; pendingStart = 0.0;
     }
+    // Drops a queued clip without looking at it: the snapshot that owns it may already be gone.
+    void forgetPending() noexcept {
+        if (pending && pendingVoice) pendingVoice->request(nullptr);
+        pendingClip = nullptr; pending = false; pendingGeneration = 0; pendingStart = 0.0;
+    }
     bool hasPending() const noexcept { return pending; }
     bool pendingIsAudio() const noexcept { return pendingClip != nullptr; }
     int pendingQuantizationSteps() const noexcept { return pendingQuantization; }
