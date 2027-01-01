@@ -272,10 +272,10 @@ AI_GROUPS = [
      "The project document, project key/scale and tempo map are queryable; nothing turns them into answers yet."),
     ("MIDI, loops and arrangement generation",
      "Chord progressions, basslines, drum patterns and multi-track starters from a prompt or from existing tracks.",
-     "Chord and scale tools (T2-04), drum and groove generators, Euclidean patterns and the Song structure already exist and produce undoable edits."),
+     "The chord assistant, and its More help window for a melody, a bass line and a song layout from a few words (offline rules); Session Players, drum and groove generators and Euclidean patterns. No multi-track starter from a free prompt."),
     ("Mixing, mastering and clean-up",
      "Starting EQ, compression and mastering moves, stem separation, vocal tuning, noise and artifact clean-up.",
-     "Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist; stem separation and noise clean-up do not."),
+     "The assistant changes or picks a built-in synth sound from words, and gives no mixing help. Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist."),
 ]
 
 
@@ -395,9 +395,9 @@ def to_markdown(d):
     for p in d["open"]:
         add(f"- #{p['number']} {md_cell(p['title'])}")
     add("")
-    add("## AI assistant (AI-01, not scheduled)")
+    add("## AI assistant (AI-01)")
     add("")
-    add(f"Status in the checklist: {md_cell(d['ai']['status'])}. The assistant itself is not built; these are the four "
+    add(f"Status in the checklist: {md_cell(d['ai']['status'])}. Only parts of it are built; these are the four "
         "capability groups a DAW assistant is expected to cover, and what already exists underneath each.")
     add("")
     add("| Capability group | What it means | Already in code |")
@@ -487,7 +487,7 @@ a listening or hardware check waiting on you is shown separately and never count
 <section id="p0"><h2>Professional-adoption gaps (P0)</h2><p class="sub">From P0_IMPLEMENTATION_SPEC.md; state is read from the status table at the top of that file.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Where it lives</th></tr></thead><tbody>{p0}</tbody></table></div></section>
 <section id="parity"><h2>Workflow parity backlog</h2><p class="sub">From WORKFLOW_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
 <section id="merged"><h2>Recently merged</h2><p class="sub">The 40 most recent merged pull requests, so finished work shows even when a doc row has not caught up.</p><ul>{merged}</ul><h2>Open pull requests</h2><ul>{opened}</ul></section>
-<section id="ai"><h2>AI assistant (AI-01, not scheduled)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. The assistant is not built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
+<section id="ai"><h2>AI assistant (AI-01)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. Only parts of it are built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
 <section id="gaps"><h2>Competitive audit gaps</h2><p class="sub">From COMPETITIVE_AUDIT.md (2026-12-06). Each shows the audit's Status column, then the gap as it was found on that date.</p><ul>{gaps}</ul></section>
 <section id="checklist"><h2>Feature checklist</h2><input id="q" placeholder="Filter by ID or name" oninput="for(const r of document.querySelectorAll('#cl tr'))r.hidden=!r.dataset.t.includes(this.value.toLowerCase())"><div class="scroll"><table><thead><tr><th>ID</th><th>Capability</th><th>State</th></tr></thead><tbody id="cl">{checklist}</tbody></table></div></section>
 <footer>Regenerate with <code>python tools/roadmap_status.py</code>. Reads ROADMAP.md, FEATURE_CHECKLIST.md, WORKFLOW_PARITY_AUDIT.md, COMPETITIVE_AUDIT.md, P0_IMPLEMENTATION_SPEC.md and docs/changes.</footer>
