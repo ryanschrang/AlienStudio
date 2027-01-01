@@ -10,9 +10,11 @@
 // knobs, as one Undo step built from the ordinary device and macro commands: no new command and no format change.
 // It holds stock effects only (no third-party plugin, no instrument, no sidechain key).
 // Slice 2: Insert puts the whole device in one rack slot (UserDeviceEffect.h); "Insert blocks" still expands it.
+// EXT-01: a device may be wired (DeviceWiring.h) instead of a chain. Such a file is version 2.
 namespace alien::user_device {
 inline constexpr const char* kind = "Alien Studio user device";
-inline constexpr int version = 1;
+inline constexpr int version = 2;   // 1 a chain, 2 a wired device
+namespace wiring = stock::wiring;
 inline constexpr const char* extension = ".aliendevice";
 inline constexpr const char* undoLabel = "Insert user device";
 inline constexpr int maxNameChars = 48;
@@ -22,7 +24,9 @@ inline constexpr juce::int64 maxFileBytes = rack_preset::maxFileBytes;
 struct Device {
     juce::String name;
     juce::uint32 colour{defaultColour};
-    PluginRackState rack;   // effects in series, and the macros whose targets are those effects
+    PluginRackState rack;   // the effects, and the macros whose targets are those effects
+    bool wired{};           // false: the effects run in a chain, and `wires` is empty
+    std::vector<wiring::Wire> wires;
     bool operator==(const Device&) const = default;
 };
 
@@ -40,8 +44,9 @@ inline juce::String stockId(const PluginState& p) {
     return xml != nullptr && description.loadFromXml(*xml) && stock::isStock(description) ? description.fileOrIdentifier : juce::String{};
 }
 
-// Why the device cannot be saved or inserted, or an empty string.
-inline juce::String problem(const Device& device) {
+// Why the device cannot be saved or inserted, or an empty string. Audition passes `needsOutput` false: a wiring that does
+// not reach Out yet is played as the silence it makes.
+inline juce::String problem(const Device& device, bool needsOutput = true) {
     if (device.rack.effects.empty()) return "The canvas is empty. Add at least one stock tool.";
     if (device.rack.effects.size() > static_cast<std::size_t>(maxEffectSlots)) return "A rack holds at most " + juce::String(maxEffectSlots) + " effects.";
     for (const auto& e : device.rack.effects) {
@@ -50,6 +55,10 @@ inline juce::String problem(const Device& device) {
     }
     if (device.name.length() > maxNameChars) return "The name can be at most " + juce::String(maxNameChars) + " characters.";
     if (!device.rack.valid()) return "The device is not valid (a macro points at something that is gone).";
+    if (device.wired) {
+        if (const auto why = wiring::problem(device.wires, static_cast<int>(device.rack.effects.size())); why.isNotEmpty()) return why;
+        if (needsOutput && !wiring::reachesOutput(device.wires)) return "Nothing is wired to Out, so the device would be silent.";
+    }
     return {};
 }
 
@@ -64,10 +73,21 @@ inline Device fromRack(const PluginRackState& rack, const juce::String& name) {
 inline juce::String toJson(const Device& device) {
     auto value = juce::var(new juce::DynamicObject());
     value.getDynamicObject()->setProperty("kind", kind);
-    value.getDynamicObject()->setProperty("version", version);
+    value.getDynamicObject()->setProperty("version", device.wired ? 2 : 1);
     value.getDynamicObject()->setProperty("name", device.name);
     value.getDynamicObject()->setProperty("colour", juce::String::toHexString(static_cast<int>(device.colour)));
     value.getDynamicObject()->setProperty("rack", rackToVar(device.rack));
+    if (device.wired) {
+        juce::Array<juce::var> wires;
+        for (const auto& w : device.wires) {
+            auto wire = juce::var(new juce::DynamicObject());
+            wire.getDynamicObject()->setProperty("from", w.from);
+            wire.getDynamicObject()->setProperty("to", w.to);
+            wire.getDynamicObject()->setProperty("level", static_cast<double>(w.level));
+            wires.add(wire);
+        }
+        value.getDynamicObject()->setProperty("wires", wires);
+    }
     return juce::JSON::toString(value);
 }
 
@@ -98,6 +118,20 @@ inline std::optional<Device> fromJson(const juce::String& json, juce::String& er
         device.rack.effects[i].wet = saved.effects[i].wet;
         device.rack.effects[i].label = saved.effects[i].label;
     }
+    if (static_cast<int>(o->getProperty("version")) == 2) {
+        const auto* wires = o->getProperty("wires").getArray();
+        if (wires == nullptr || wires->size() > wiring::maxWires) { error = "That user device is damaged."; return std::nullopt; }
+        device.wired = true;
+        for (const auto& entry : *wires) {
+            const auto* wire = entry.getDynamicObject();
+            const auto level = wire != nullptr ? wire->getProperty("level") : juce::var();
+            if (wire == nullptr || !wire->getProperty("from").isInt() || !wire->getProperty("to").isInt() || !(level.isInt() || level.isDouble())) {
+                error = "That user device is damaged."; return std::nullopt;
+            }
+            device.wires.push_back({static_cast<int>(wire->getProperty("from")), static_cast<int>(wire->getProperty("to")),
+                                    static_cast<float>(static_cast<double>(level))});
+        }
+    }
     if (const auto why = problem(device); why.isNotEmpty()) { error = why; return std::nullopt; }
     return device;
 }
@@ -113,6 +147,7 @@ inline std::vector<command::Command> insertCommands(const ProjectDocument& d, Ra
     std::vector<command::Command> list;
     const auto* current = sidechain_edit::rackOf(d, stage, rack);
     if (current == nullptr) { error = "There is no plugin rack there."; return list; }
+    if (device.wired) { error = "This device has its own wiring, which a rack cannot show as separate effects. Use Insert."; return list; }
     if (const auto why = problem(device); why.isNotEmpty()) { error = why; return list; }
     if (current->effects.size() + device.rack.effects.size() > static_cast<std::size_t>(maxEffectSlots)) {
         error = "That rack has room for " + juce::String(maxEffectSlots - static_cast<int>(current->effects.size())) + " more effects; the device has "
@@ -163,11 +198,13 @@ inline command::Result insert(ProjectController& controller, RackStage stage, in
     return command::CommandEngine(controller).batchWithPlugins(std::move(commands), undoLabel, capture, rebuild);
 }
 // The whole device as one effect slot, named after the device. Nothing, with `error`, when it cannot go in one.
-inline std::optional<PluginState> slotState(const Device& device, juce::String& error) {
-    if (error = problem(device); error.isNotEmpty()) return std::nullopt;
+inline std::optional<PluginState> slotState(const Device& device, juce::String& error, bool needsOutput = true) {
+    if (error = problem(device, needsOutput); error.isNotEmpty()) return std::nullopt;
     stock::userdevice::Spec spec;
     spec.name = device.name;
     spec.colour = device.colour;
+    spec.wired = device.wired;
+    spec.wires = device.wires;
     for (const auto& e : device.rack.effects) {
         const auto id = stockId(e);
         if (!stock::userdevice::canHold(id)) {

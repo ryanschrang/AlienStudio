@@ -3634,7 +3634,7 @@ public:
         : EffectEditor(device, ui::colours::accent, 420, 250), title(device.deviceName()) {
         const auto spec = device.spec();
         if (spec.colour != 0) accent = juce::Colour(spec.colour);
-        headerNote = "Plug Studio device";
+        headerNote = spec.wired ? "Plug Studio device, wired" : "Plug Studio device";
         juce::StringArray tools;
         for (std::size_t i = 0; i < spec.blocks.size(); ++i)
             if (const auto* tool = device.tool(i)) tools.add(tool->getName() + (spec.blocks[i].bypass ? " (off)" : ""));

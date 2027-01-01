@@ -29,11 +29,11 @@ What the other documents are for:
 - **Score / notation view.** MusicXML export of a clip exists.
 - **DDP export** for disc mastering.
 - **Modular patcher.** Parallel effect chains are built.
-- **Visual device SDK** (`EXT-01`). The Script Console and JavaScript scripts are built.
 - **AI clean-up filter** for samples (`REQ-20`). Needs a model with a suitable licence or a paid service. Offline and live denoise are built.
 
 ## Partly built
 
+- **Visual device SDK** (`EXT-01`): Plug Studio wires stock effects into audio effect devices. Not built: MIDI tool blocks, instrument blocks, LFO or envelope blocks, and a panel you lay out yourself ([DEVICE_BUILDER_DESIGN.md](DEVICE_BUILDER_DESIGN.md)).
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
 - **Recording notes on the Song timeline**: there is no per-track Notes/Audio switch (adding one needs a project format change). An armed track's setup decides (`src/ProjectController.cpp`, `recordsSongNotes`), so an empty synth track with a working audio input records audio. Song takes also hold no controllers or pitch bend, and punch does not limit them.
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.

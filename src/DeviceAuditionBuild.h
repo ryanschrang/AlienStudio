@@ -21,6 +21,7 @@ inline std::shared_ptr<DeviceAuditionChain> DeviceAuditionChain::build(const Plu
         auto block = std::make_unique<Block>();
         block->device = effect.instanceId;
         block->description = effect.descriptionXml;
+        block->state = effect.stateBase64;
         block->mix.prepare(PluginRuntime::maxDelay, rate, effect.wet);
         block->processor = std::move(processor);
         chain->blocks.push_back(std::move(block));
@@ -37,6 +38,14 @@ inline bool DeviceAuditionChain::follow(const PluginRackState& rack) {
         const auto& effect = rack.effects[i];
         block.wet.store(effect.wet, std::memory_order_relaxed);
         block.bypass.store(effect.bypass, std::memory_order_relaxed);
+        // EXT-01: a wired device plays as its one slot; its wiring and tools are in the slot's state, not in parameters.
+        if (dynamic_cast<stock::UserDeviceEffect*>(block.processor.get()) != nullptr) {
+            juce::MemoryBlock bytes;
+            if (effect.stateBase64 != block.state && bytes.fromBase64Encoding(effect.stateBase64))
+                block.processor->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+            block.state = effect.stateBase64;
+            continue;
+        }
         juce::String error;
         const auto wanted = stockOf(effect, error);
         if (!wanted) continue;

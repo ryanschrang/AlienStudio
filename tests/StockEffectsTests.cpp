@@ -4398,8 +4398,102 @@ static void userDeviceTests() {
     } else check(false, "the face opens");
 }
 
+// EXT-01: a wired user device: the checks on wires, paths that meet, and the slot.
+static void deviceWiringTests() {
+    namespace w = stock::wiring;
+    check(w::problem(w::series(3), 3).isEmpty() && w::problem({}, 2).isEmpty() && w::series(0) == std::vector<w::Wire>{{w::input, w::output, 1.0f}}, "a chain is a wiring");
+    check(w::problem({{0, 1, 1.0f}, {1, 0, 1.0f}}, 2).contains("loop") && w::problem({{0, 0, 1.0f}}, 1).isNotEmpty()
+          && w::problem({{2, w::output, 1.0f}}, 2).isNotEmpty() && w::problem({{w::output, 0, 1.0f}}, 1).isNotEmpty()
+          && w::problem({{0, w::input, 1.0f}}, 1).isNotEmpty() && w::problem({{w::input, 0, 2.5f}}, 1).isNotEmpty()
+          && w::problem({{w::input, 0, std::numeric_limits<float>::quiet_NaN()}}, 1).isNotEmpty()
+          && w::problem({{w::input, 0, 1.0f}, {w::input, 0, 0.5f}}, 1).isNotEmpty() && w::problem({}, w::maxBlocks + 1).isNotEmpty(), "bad wirings are refused");
+    {   // Two paths, one late by 100 samples: they arrive together, and the levels add.
+        w::Runner runner({{w::input, 0, 1.0f}, {0, w::output, 1.0f}, {w::input, w::output, 0.5f}}, 1, 512);
+        std::array<float, 101> delayed{};
+        int at = 0;
+        const auto latency = [](int) { return 100; };
+        const auto run = [&](int, float* l, float*) {
+            for (int i = 0; i < 512; ++i) { delayed[static_cast<std::size_t>(at)] = l[i]; at = (at + 1) % 101; l[i] = delayed[static_cast<std::size_t>(at)]; }
+        };
+        std::vector<float> l(512, 0.0f), r(512, 0.0f);
+        l[3] = r[3] = 1.0f;
+        runner.process(l.data(), r.data(), 512, latency, run);
+        int heard = 0;
+        for (const float x : l) heard += x != 0.0f ? 1 : 0;
+        check(runner.latency(latency) == 100 && heard == 1 && std::abs(l[103] - 1.5f) < 1.0e-6f && std::abs(r[103] - 0.5f) < 1.0e-6f, "paths that meet are lined up");
+    }
+    const auto level = [&](stock::Effect& e) {
+        auto l = sine(440.0, 0.25, 24000), r = l;
+        process(e, l, r);
+        return peak(l, 12000, 24000);
+    };
+    const auto id = stock::userdevice::info.id;
+    stock::userdevice::Spec spec;
+    spec.name = "Side by side";
+    spec.blocks = {{"utility", {}, false, 1.0f}, {"utility", {}, false, 1.0f}};
+    spec.wired = true;
+    spec.wires = {{w::input, 0, 1.0f}, {w::input, 1, 1.0f}, {0, w::output, 1.0f}, {1, w::output, 1.0f}};
+    auto made = make(id);
+    auto& device = static_cast<stock::UserDeviceEffect&>(*made);
+    device.load(spec, true);
+    checkNear(level(device), 0.5, 0.01, "two tools side by side add up");
+    auto* tool = device.tool(0);
+    juce::MemoryBlock full;
+    device.getStateInformation(full);
+    auto quieter = device.spec();
+    quieter.wires[3].level = 0.0f;
+    device.load(quieter, false);
+    checkNear(level(device), 0.25, 0.01, "a wire turned to nothing");
+    auto fewer = device.spec();
+    fewer.wires = {{w::input, 0, 1.0f}, {0, 1, 1.0f}, {1, w::output, 1.0f}};
+    device.load(fewer, false);
+    checkNear(level(device), 0.25, 0.01, "rewired to a chain of wires");
+    check(device.tool(0) == tool, "rewiring keeps the tools running");
+    device.setStateInformation(full.getData(), static_cast<int>(full.getSize()));
+    checkNear(level(device), 0.5, 0.01, "a restored state rewires");
+
+    juce::MemoryBlock saved, again;
+    device.getStateInformation(saved);
+    auto reopened = make(id);
+    reopened->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    checkNear(level(*reopened), 0.5, 0.01, "the saved slot reopens wired");
+    reopened->getStateInformation(again);
+    check(again == saved, "and writes the same state");
+
+    // A state whose wires loop is refused whole: the slot keeps what it has.
+    const auto damaged = [&](const juce::String& from, const juce::String& to) {
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+        auto* wire = xml->getChildByName("WIRE");
+        wire->setAttribute("from", from); wire->setAttribute("to", to);
+        juce::MemoryBlock bytes;
+        juce::AudioProcessor::copyXmlToBinary(*xml, bytes);
+        auto fresh = make(id);
+        fresh->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+        return static_cast<stock::UserDeviceEffect&>(*fresh).tool(0) == nullptr;
+    };
+    check(damaged("0", "0") && damaged("9", "1") && damaged("-2", "0"), "a damaged wiring loads nothing");
+
+    // A tool with latency on one side: the slot reports it, and processing does not allocate.
+    stock::userdevice::Spec late = spec;
+    late.blocks = {{"utility", {}, false, 1.0f}, {"limiter", {}, false, 1.0f}};
+    late.wires[3].level = 1.0f;
+    device.load(late, true);
+    auto limiter = make("limiter");
+    check(limiter->getLatencySamples() > 0 && device.getLatencySamples() == limiter->getLatencySamples(), "the longest path sets the latency");
+    checkNear(level(device), 0.5, 0.02, "and the shorter path waits for it");
+    auto l = sine(440.0, 0.25, 512), r = l;
+    float* pointers[]{l.data(), r.data()};
+    juce::AudioBuffer<float> view(pointers, 2, 512);
+    juce::MidiBuffer midi;
+    const auto before = allocations;
+    device.processBlock(view, midi);
+    const auto allocated = allocations - before;
+    check(allocated == 0, "a wired slot processes without allocating");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    deviceWiringTests();
     userDeviceTests();
     convolutionHostTests();
     convolutionResponseStateTests();

@@ -1,7 +1,10 @@
 #pragma once
+#include "DeviceWiring.h"
+
 // REQ-21 slice 2: a Plug Studio device as one effect. It runs its own chain of stock effects in series, so a rack holds,
 // saves, bypasses, copies and undoes it like any other stock effect. Its eight knobs are the device's face macros, as
 // ordinary automatable parameters. Its state is the whole device: the chain with each tool's own state, and the macros.
+// EXT-01: a device may instead be wired (DeviceWiring.h): the tools then run as its wires say.
 // Included by StockEffects.h, which declares Effect and create() first.
 
 namespace alien::stock {
@@ -19,6 +22,8 @@ struct Spec {
     juce::uint32 colour{};
     std::vector<Block> blocks;
     std::array<Macro, macros> knobs;
+    bool wired{};                     // false: the blocks run in a chain, and `wires` is not read
+    std::vector<wiring::Wire> wires;
 };
 // A tool a device cannot hold: another device (no nesting), and outboard hardware, which the host cannot reach inside one.
 inline bool canHold(const juce::String& id) { return id != info.id && id != "external"; }
@@ -38,6 +43,7 @@ public:
     // does; a saved slot already has those values in its tools' states.
     void load(const userdevice::Spec& spec, bool applyMacros) {
         const juce::ScopedLock state(stateLock);
+        if (spec.wired && wiring::problem(spec.wires, static_cast<int>(spec.blocks.size())).isNotEmpty()) return;
         name = spec.name;
         colour = spec.colour;
         for (std::size_t i = 0; i < knobs.size(); ++i) {
@@ -52,12 +58,21 @@ public:
         if (sameTools) {
             // The same tools (an Undo or Redo of a setting): they keep running, so tails are not cut.
             for (std::size_t i = 0; i < count; ++i) restore(*chain->blocks[i], spec.blocks[i]);
-            const juce::SpinLock::ScopedLockType lock(chainLock);
-            for (std::size_t i = 0; i < count; ++i) {
-                chain->blocks[i]->bypass = spec.blocks[i].bypass;
-                chain->blocks[i]->wet = spec.blocks[i].wet;
+            const int tools = static_cast<int>(count);
+            const bool kept = spec.wired && chain->runner != nullptr && chain->runner->sameShape(spec.wires, tools);
+            auto runner = spec.wired && !kept ? std::make_unique<wiring::Runner>(spec.wires, tools, PluginRuntime::blockSize) : nullptr;
+            {
+                const juce::SpinLock::ScopedLockType lock(chainLock);
+                for (std::size_t i = 0; i < count; ++i) {
+                    chain->blocks[i]->bypass = spec.blocks[i].bypass;
+                    chain->blocks[i]->wet = spec.blocks[i].wet;
+                }
+                if (kept) chain->runner->setLevels(spec.wires);
+                else std::swap(chain->runner, runner);
+                chain->wired = spec.wired;
+                chain->wires = spec.wired ? spec.wires : std::vector<wiring::Wire>{};
+                aim(*chain, applyMacros);
             }
-            aim(*chain, applyMacros);
         } else {
             auto next = std::make_unique<Chain>();
             for (std::size_t i = 0; i < count; ++i) {
@@ -69,6 +84,11 @@ public:
                 restore(*block, spec.blocks[i]);
                 if (block->fx != nullptr) block->fx->addListener(this);
                 next->blocks.push_back(std::move(block));
+            }
+            next->wired = spec.wired;
+            if (spec.wired) {
+                next->wires = spec.wires;
+                next->runner = std::make_unique<wiring::Runner>(spec.wires, static_cast<int>(count), PluginRuntime::blockSize);
             }
             aim(*next, applyMacros);
             if (prepared) prepare(*next);
@@ -90,6 +110,10 @@ public:
         userdevice::Spec out;
         out.name = name;
         out.colour = colour;
+        if (chain != nullptr) {
+            out.wired = chain->wired;
+            out.wires = chain->wires;
+        }
         if (chain != nullptr)
             for (const auto& block : chain->blocks) {
                 userdevice::Block b{block->id, block->saved, block->bypass, block->wet};
@@ -124,7 +148,9 @@ public:
     }
     void reset() override {
         const juce::SpinLock::ScopedTryLockType lock(chainLock);
-        if (lock.isLocked() && chain != nullptr) for (auto& block : chain->blocks) if (block->fx != nullptr) block->fx->reset();
+        if (!lock.isLocked() || chain == nullptr) return;
+        for (auto& block : chain->blocks) if (block->fx != nullptr) block->fx->reset();
+        if (chain->runner != nullptr) chain->runner->reset();
     }
     void setNonRealtime(bool offline) noexcept override {
         juce::AudioProcessor::setNonRealtime(offline);
@@ -138,25 +164,34 @@ public:
         const juce::SpinLock::ScopedTryLockType lock(chainLock);
         if (!lock.isLocked() || chain == nullptr) return;   // a state is being swapped in: the input passes
         turn(*chain);
+        auto& blocks = chain->blocks;
+        const auto run = [this, &blocks](int b, float* left, float* right, int count) noexcept {
+            auto& block = *blocks[static_cast<std::size_t>(b)];
+            if (block.fx == nullptr) return;
+            std::copy_n(left, count, dry[0].data());
+            std::copy_n(right, count, dry[1].data());
+            float* channels[]{left, right};
+            juce::AudioBuffer<float> view(channels, 2, count);
+            midi.clear();
+            block.fx->setPlayHead(getPlayHead());
+            block.fx->processBlock(view, midi);
+            // A tool that is off still runs and is mixed fully dry, so the slot's latency does not move.
+            block.mix.process(left, right, dry[0].data(), dry[1].data(), count, block.fx->getLatencySamples(), block.bypass ? 0.0f : block.wet);
+        };
         for (int start = 0; start < buffer.getNumSamples(); start += PluginRuntime::blockSize) {
             const int count = std::min(PluginRuntime::blockSize, buffer.getNumSamples() - start);
-            juce::AudioBuffer<float> view(buffer.getArrayOfWritePointers(), 2, start, count);
-            for (auto& block : chain->blocks) {
-                if (block->fx == nullptr) continue;
-                for (int c = 0; c < 2; ++c) std::copy_n(view.getReadPointer(c), count, dry[static_cast<std::size_t>(c)].data());
-                midi.clear();
-                block->fx->setPlayHead(getPlayHead());
-                block->fx->processBlock(view, midi);
-                // A tool that is off still runs and is mixed fully dry, so the slot's latency does not move.
-                block->mix.process(view.getWritePointer(0), view.getWritePointer(1), dry[0].data(), dry[1].data(), count,
-                                   block->fx->getLatencySamples(), block->bypass ? 0.0f : block->wet);
-            }
+            auto* left = buffer.getWritePointer(0, start);
+            auto* right = buffer.getWritePointer(1, start);
+            if (chain->runner != nullptr)
+                chain->runner->process(left, right, count, latencyOf(*chain), [&run, count](int b, float* l, float* r) noexcept { run(b, l, r, count); });
+            else
+                for (int b = 0; b < static_cast<int>(blocks.size()); ++b) run(b, left, right, count);
         }
     }
     void getStateInformation(juce::MemoryBlock& destination) override {
         const auto now = spec();
         juce::XmlElement xml(parameters.state.getType().toString());
-        xml.setAttribute("version", 1);
+        xml.setAttribute("version", now.wired ? 2 : 1);
         xml.setAttribute("name", now.name);
         xml.setAttribute("colour", juce::String::toHexString(static_cast<int>(now.colour)));
         for (const auto& b : now.blocks) {
@@ -178,6 +213,12 @@ public:
                 target->setAttribute("from", static_cast<double>(t.from));
                 target->setAttribute("to", static_cast<double>(t.to));
             }
+        }
+        for (const auto& w : now.wires) {
+            auto* e = xml.createNewChildElement("WIRE");
+            e->setAttribute("from", w.from);
+            e->setAttribute("to", w.to);
+            e->setAttribute("level", static_cast<double>(w.level));
         }
         copyXmlToBinary(xml, destination);
     }
@@ -201,6 +242,16 @@ public:
             macro.value = number(*e, "value", 0.0f);
             for (const auto* t : e->getChildWithTagNameIterator("TARGET"))
                 macro.targets.push_back({t->getIntAttribute("block", -1), t->getStringAttribute("param"), number(*t, "from", 0.0f), number(*t, "to", 1.0f)});
+        }
+        // A wired state is taken whole or not at all: a wire that cannot be read leaves the slot as it was.
+        next.wired = xml->getIntAttribute("version", 1) == 2;
+        if (xml->getIntAttribute("version", 1) > 2) return;
+        if (next.wired) {
+            for (const auto* e : xml->getChildWithTagNameIterator("WIRE")) {
+                if (!e->hasAttribute("from") || !e->hasAttribute("to") || !e->hasAttribute("level")) return;
+                next.wires.push_back({e->getIntAttribute("from"), e->getIntAttribute("to"), static_cast<float>(e->getDoubleAttribute("level"))});
+            }
+            if (wiring::problem(next.wires, static_cast<int>(next.blocks.size())).isNotEmpty()) return;
         }
         load(next, false);
     }
@@ -232,6 +283,9 @@ private:
         std::vector<std::unique_ptr<Block>> blocks;
         std::array<std::vector<Aim>, userdevice::macros> aims;
         std::array<float, userdevice::macros> turned{};   // the knob values already passed on
+        bool wired{};
+        std::vector<wiring::Wire> wires;
+        std::unique_ptr<wiring::Runner> runner;           // null for a chain
     };
 
     static Layout layout() {
@@ -239,6 +293,12 @@ private:
         for (int i = 0; i < userdevice::macros; ++i)
             l.add(std::make_unique<MacroParameter>(userdevice::ids[static_cast<std::size_t>(i)], "Macro " + juce::String(i + 1)));
         return l;
+    }
+    static auto latencyOf(const Chain& target) noexcept {
+        return [&target](int b) noexcept {
+            const auto& block = target.blocks[static_cast<std::size_t>(b)];
+            return block->fx != nullptr ? block->fx->getLatencySamples() : 0;
+        };
     }
     static void restore(Block& block, const userdevice::Block& from) {
         block.saved = from.state;
@@ -276,6 +336,7 @@ private:
         }
     }
     void prepare(Chain& target) {
+        if (target.runner != nullptr) target.runner->reset();
         const double sampleRate = rate.load();
         for (auto& block : target.blocks) {
             if (block->fx == nullptr) continue;
@@ -294,6 +355,7 @@ private:
                     latency += block->fx->getLatencySamples();
                     seconds += block->fx->getTailLengthSeconds();
                 }
+        if (chain != nullptr && chain->runner != nullptr) latency = chain->runner->latency(latencyOf(*chain));
         tail = seconds;
         setLatencySamples(std::min(latency, PluginRuntime::maxDelay));
     }
