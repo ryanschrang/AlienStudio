@@ -1,7 +1,7 @@
 # Third-party notices
 
-Alien Studio's own code and artwork are original (see `LICENSE`). The material below is
-not, and is distributed under its own terms.
+`LICENSE` covers Alien Studio's own source code. The material below comes from other projects
+and is distributed under its own terms.
 
 ## Starter Pack (`content/Starter Pack`)
 
@@ -24,6 +24,35 @@ Alien Studio hosts ARA 2 plug-ins using the ARA SDK 2.3 by Celemony Software Gmb
 (<https://www.apache.org/licenses/LICENSE-2.0>). It is fetched at build time and not
 modified. ARA is a trademark of Celemony Software GmbH. The test build also fetches
 Steinberg's VST3 SDK (MIT) to build the ARA SDK's test plug-in, which is not distributed.
+
+## CLAP
+
+Alien Studio hosts CLAP plug-ins using the CLAP 1.2.7 headers (<https://github.com/free-audio/clap>),
+fetched at configure time and not modified.
+
+```text
+MIT License
+
+Copyright (c) 2021 Alexandre BIQUE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## JUCE
 
@@ -92,8 +121,8 @@ licensed separately; see the fetched source tree for its license terms.
 Header-only time-stretch and pitch-shift library, Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
 (<https://github.com/Signalsmith-Audio/signalsmith-stretch>, version 1.3.2, commit 88061fd), and the Signalsmith
 Linear FFT library it uses, Copyright (c) 2025 Signalsmith Audio (<https://github.com/Signalsmith-Audio/linear>,
-commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used only by the optional
-`ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
+commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used by Live Stretch
+and by the optional `ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
 
 ## REX / REX2 (not bundled)
 

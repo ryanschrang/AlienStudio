@@ -75,22 +75,30 @@ inline std::unique_ptr<stock::Effect> makeDevice(const juce::String& id) {
     return stock::createInstrument(id);
 }
 
-// The state `before` becomes with `preset` loaded. Empty on success, otherwise why not. The playing effect is not touched.
-inline juce::String prepare(const PluginState& before, const Preset& preset, bool onReturn, juce::String& state,
-                            const Maker& make = makeDevice) {
+// The state the device `before` becomes once `change` has moved its knobs. It starts from the device's current state, so
+// anything that is not a parameter is kept. Empty on success, otherwise why not. The playing device is not touched.
+inline juce::String prepareWith(const PluginState& before, const juce::String& id,
+                                const std::function<void(juce::AudioProcessor&)>& change, juce::String& state,
+                                const Maker& make = makeDevice) {
     state.clear();
-    if (effectOf(before) != preset.effect) return "That preset is for another effect.";
-    auto effect = make(preset.effect);
+    if (effectOf(before) != id) return "That preset is for another effect.";
+    auto effect = make(id);
     if (!effect) return "Unknown stock effect.";
     juce::MemoryBlock bytes;
     if (before.stateBase64.isNotEmpty()) {
         if (!bytes.fromBase64Encoding(before.stateBase64)) return "Invalid plugin state data";
         effect->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
     }
-    set(*effect, preset, onReturn);
+    change(*effect);
     juce::MemoryBlock result;
     effect->getStateInformation(result);
     state = result.toBase64Encoding();
     return {};
+}
+
+// The state `before` becomes with a factory preset loaded.
+inline juce::String prepare(const PluginState& before, const Preset& preset, bool onReturn, juce::String& state,
+                            const Maker& make = makeDevice) {
+    return prepareWith(before, preset.effect, [&](juce::AudioProcessor& effect) { set(effect, preset, onReturn); }, state, make);
 }
 } // namespace alien::stock_presets

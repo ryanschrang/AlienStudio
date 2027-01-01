@@ -3,6 +3,7 @@
 #include "NoteRepeat.h"
 #include "Arpeggiator.h"
 #include "StudioWidgets.h"
+#include "UiLocale.h"
 #include "Branding.h"
 #include "MidiRecording.h"
 #include "ViewModes.h"
@@ -85,6 +86,13 @@ public:
                             "Off: Play plays the pattern or clips of the view you are in.");
         songMode.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.35f));
         songMode.onClick = [this] { if (onSongModeToggled) onSongModeToggled(songMode.getToggleState()); };
+        // REQ-39: the Simple / Pro switch. It only changes which controls are shown.
+        addAndMakeVisible(simpleButton);
+        simpleButton.getProperties().set("style", "tab");
+        simpleButton.setClickingTogglesState(true);
+        simpleButton.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.45f));
+        simpleButton.onClick = [this] { if (onSimpleToggled) onSimpleToggled(simpleButton.getToggleState()); };
+        applyLanguage();
         addAndMakeVisible(tapTempoButton);
         tapTempoButton.setButtonText("Tap");
         tapTempoButton.setName("Tap tempo");
@@ -254,7 +262,22 @@ public:
             viewButtons[i].setToggleState(switchViews[i] == view, juce::dontSendNotification);
     }
     void setSongMode(bool on) { songMode.setToggleState(on, juce::dontSendNotification); }
-    void setSyncSource(int source) { syncSource.setSelectedId(source + 1, juce::dontSendNotification); }
+    void setSyncSource(int source) {
+        syncSource.setSelectedId(source + 1, juce::dontSendNotification);
+        showAdvanced();
+    }
+    // REQ-39: Simple hides the clock source and the tempo nudges. A clock source other than Internal stays in view.
+    void setSimple(bool on) {
+        simple = on;
+        simpleButton.setToggleState(on, juce::dontSendNotification);
+        showAdvanced();
+    }
+    void applyLanguage() {
+        simpleButton.setButtonText(locale::tr(locale::Id::simpleMode));
+        simpleButton.setName("Simple mode");
+        simpleButton.setTooltip(locale::tr(locale::Id::simpleModeTip));
+    }
+    std::function<void(bool)> onSimpleToggled;
     bool isSongMode() const { return songMode.getToggleState(); }
 
     void setPlaying(bool playing) {
@@ -327,10 +350,12 @@ public:
     void resized() override {
         extraViews.setBounds(12, 62, 155, 24);
         songMode.setBounds(175, 62, 104, 24);
-        syncSource.setBounds(288, 62, 150, 24);
-        tapTempoButton.setBounds(446, 62, 52, 24);
-        nudgeDownButton.setBounds(504, 62, 30, 24);
-        nudgeUpButton.setBounds(538, 62, 30, 24);
+        simpleButton.setBounds(288, 62, 72, 24);
+        int x = 366;   // REQ-39: a hidden control leaves no gap
+        if (syncSource.isVisible()) { syncSource.setBounds(x, 62, 150, 24); x += 158; }
+        tapTempoButton.setBounds(x, 62, 52, 24);
+        nudgeDownButton.setBounds(x + 58, 62, 30, 24);
+        nudgeUpButton.setBounds(x + 92, 62, 30, 24);
         auto top = getLocalBounds().withHeight(58).reduced(12, 0);
         // Five view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
         const bool compact = getWidth() < ui::breakpoint::topBarCompactWidth;
@@ -400,6 +425,13 @@ public:
     }
 
 private:
+    void showAdvanced() {
+        syncSource.setVisible(!simple || syncSource.getSelectedId() > 1);
+        nudgeDownButton.setVisible(!simple);
+        nudgeUpButton.setVisible(!simple);
+        resized();
+    }
+    bool simple{};
     void askForTempo() {
         auto* window = new juce::AlertWindow("Tempo", "Beats per minute, 20 to 999.", juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("bpm", alien::tempo_edit::bpmText(tempo.getValue()));
@@ -580,7 +612,7 @@ private:
     static constexpr std::array<views::Id, viewCount> switchViews{views::pianoRoll, views::session, views::song, views::mixer, views::rack};
     static constexpr std::array<views::Id, 3> moreViews{views::drums, views::audioLab, views::plugins};
     std::array<ui::GlyphButton, viewCount> viewButtons;
-    ui::GlyphButton songMode;
+    ui::GlyphButton songMode, simpleButton;
     juce::ComboBox syncSource;
     ui::GlyphButton tapTempoButton, nudgeDownButton, nudgeUpButton;
     alien::tap_tempo::Tracker tapTracker;

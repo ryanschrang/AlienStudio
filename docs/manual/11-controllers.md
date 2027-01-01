@@ -51,7 +51,7 @@ In Program 1, the knobs send CC 3, 9 and 12–15 (bank A), 16–21 (bank B) and 
 5. For mixer and transport control, choose **FLkey 2 (HUI)** in the control surface settings and select the FLkey's separate DAW input and output.
 6. To use the encoders, set them to absolute CC values in Novation Components, then map them to parameters with MIDI Learn.
 
-In HUI mode the FLkey controls volume, pan, track selection, mute, solo, bank changes and the transport. FL Studio scripts and the proprietary display functions are not supported. See also the Novation [FLkey 2 Mini settings](https://userguides.novationmusic.com/hc/en-gb/articles/35710660189202-FLkey-2-Mini-25-Settings) and [HUI setup](https://support.novationmusic.com/hc/en-gb/articles/35005140669842-How-to-setup-the-FLkey-2-as-a-HUI-device) articles.
+In HUI mode the FLkey controls volume, pan, track selection, mute, solo, bank changes and the transport. The controller's DAW-specific scripts and proprietary display functions are not supported. See also the Novation [FLkey 2 Mini settings](https://userguides.novationmusic.com/hc/en-gb/articles/35710660189202-FLkey-2-Mini-25-Settings) and [HUI setup](https://support.novationmusic.com/hc/en-gb/articles/35005140669842-How-to-setup-the-FLkey-2-as-a-HUI-device) articles.
 
 ## Ableton Push 2
 

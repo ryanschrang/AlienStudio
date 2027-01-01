@@ -5,6 +5,7 @@
 #include "ViewModes.h"
 #include "StudioTheme.h"
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -266,6 +267,39 @@ static void randomizeScaleEditorChecks() {
     require(alien::samePianoRollPattern(editor.getPattern(), pattern), "one Undo restores the original note");
 }
 
+// REQ-39: Simple hides the clock source and the nudges, and keeps a clock source in use in view.
+static void simpleMode() {
+    for (const int width : {960, 1600}) {
+        TopBar bar;
+        bar.setSize(width, TopBar::height);
+        auto* toggle = named(bar, "Simple mode");
+        juce::ComboBox* sync = nullptr;
+        for (auto* child : bar.getChildren())
+            if (auto* c = dynamic_cast<juce::ComboBox*>(child); c != nullptr && c->getItemText(0).startsWith("Sync")) sync = c;
+        auto* down = named(bar, "Tempo nudge down");
+        auto* up = named(bar, "Tempo nudge up");
+        auto* tap = named(bar, "Tap tempo");
+        require(toggle && sync && down && up && tap, "the switch and the clock controls are present");
+        require(!toggle->getToggleState() && sync->isVisible() && down->isVisible() && up->isVisible(), "a new bar is in Pro mode");
+        std::optional<bool> asked;
+        bar.onSimpleToggled = [&](bool on) { asked = on; };
+        clickButton(*toggle);
+        require(asked && *asked, "the switch asks for Simple mode");
+        bar.setSimple(true);
+        require(toggle->getToggleState() && !sync->isVisible() && !down->isVisible() && !up->isVisible() && tap->isVisible(),
+                "Simple hides the clock source and the nudges");
+        require(tap->getX() == toggle->getRight() + 6, "and leaves no gap");
+        bar.setSyncSource(1);
+        require(sync->isVisible() && !sync->getBounds().intersects(tap->getBounds()), "a clock source in use stays in view");
+        bar.setSyncSource(0);
+        require(!sync->isVisible(), "Internal goes out of view again");
+        bar.setSimple(false);
+        require(sync->isVisible() && down->isVisible() && up->isVisible() && sync->getX() == toggle->getRight() + 6,
+                "Pro shows them all again");
+    }
+    std::cout << "PASS: Simple mode on the top bar\n";
+}
+
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     viewModes();
@@ -274,6 +308,7 @@ int main(int argc,char** argv) {
     songModeSwitch();
     typedTempo();
     tempoControls();
+    simpleMode();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});
     randomizeScaleEditorChecks();

@@ -2,6 +2,7 @@
 // REQ-44: progressions kept as small files on this computer, so one can be used in another project or given to someone.
 // A file remembers the key it was saved in; loading moves the chords to the key asked for.
 #include "ChordIdeas.h"
+#include "Timeline.h"
 #include <juce_core/juce_core.h>
 #include <optional>
 #include <vector>
@@ -9,6 +10,50 @@
 namespace alien::music {
 
 inline constexpr const char* progressionSuffix = ".alienchords";
+
+inline juce::File defaultProgressionFolder() {
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Progressions");
+}
+
+// The chord track between two Song ticks as a progression's rows. A progression holds whole bars, each with one chord
+// and at most a second taking its later half, and no inversion, voicing or slash bass; `simplified` is set when the
+// track had something that could not be kept. `cut` is set when chords past the longest progression were left out.
+struct TrackProgression {
+    std::vector<IdeaChord> chords;
+    bool simplified{}, cut{};
+};
+inline TrackProgression progressionFromTrack(const std::vector<timeline::SongChord>& track, const timeline::MeterMap& meters,
+                                             std::int64_t from, std::int64_t to) {
+    TrackProgression out;
+    std::vector<timeline::SongChord> chords;
+    for (const auto& c : track) if (c.start >= from && c.start < to) chords.push_back(c);
+    if (chords.empty()) return out;
+    const auto first = meters.barAt(static_cast<double>(chords.front().start)).index;
+    const auto last = meters.barAt(static_cast<double>(chords.back().end - 1)).index;
+    out.cut = last - first + 1 > maxIdeaBars;
+    std::uint32_t lastId = 0;   // the chord the last row holds on its own, so the next bar can extend it
+    for (int row = 0; row < maxIdeaBars && first + row <= last; ++row) {
+        const auto start = meters.tickOfBar(first + row), end = meters.tickOfBar(first + row + 1);
+        std::vector<const timeline::SongChord*> here;
+        for (const auto& c : chords) if (c.start < end && c.end > start) here.push_back(&c);
+        if (here.empty()) { lastId = 0; continue; }
+        const auto& main = *here.front();
+        const auto* second = here.size() > 1 ? here[1] : nullptr;
+        const auto half = start + (end - start) / 2;
+        if (here.size() > 2 || main.start > start || main.shape != ChordShape{}
+            || (second != nullptr ? second->start != half || main.end != half || second->end < end || second->shape != ChordShape{}
+                                  : main.end < end))
+            out.simplified = true;
+        if (!out.chords.empty() && lastId == main.id && out.chords.back().bar + out.chords.back().bars == row + 1) ++out.chords.back().bars;
+        else out.chords.push_back({row + 1, 1, main.root, main.quality, false, {}});
+        if (second != nullptr) {
+            out.chords.back().passRoot = second->root;
+            out.chords.back().passQuality = second->quality;
+        }
+        lastId = second != nullptr ? 0 : main.id;
+    }
+    return out;
+}
 
 // The major key sharing the scale's notes (A minor counts as C), or -1 when there is no major or minor key.
 inline int progressionTonic(const ProjectMusicalScale& scale) noexcept {

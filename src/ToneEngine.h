@@ -154,7 +154,7 @@ public:
     alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;
-    std::array<alien::TrackControls, sessionTracks> tracks;
+    FixedHeapArray<alien::TrackControls, sessionTracks> tracks;   // on the heap: the engine object must stay small
     std::array<alien::ReturnControls, alien::maxReturns> returns;   // return slots; `active` says which exist
     std::array<alien::VcaControls, alien::maxVcas> vcas;   // VCA faders (ROADMAP 7.2); members name one in their `vca`
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
@@ -177,8 +177,8 @@ public:
     // A Song-view audio take (recording.audioTake): the armed tracks' sinks and what was captured.
     std::unique_ptr<alien::SongTakeCapture> songTake = std::make_unique<alien::SongTakeCapture>();
     // 128 pads a track (about 9 KiB each) are too big to sit inside the engine object: tests keep a whole engine on the stack.
-    FixedHeapArray<alien::DrumKitControls, sessionTracks> drumKits;
-    std::array<NoteQueue, sessionTracks> drumAuditions;
+    MailboxSlots<alien::DrumKitControls, sessionTracks> drumKits;   // created as slots are used (LIVE-04)
+    FixedHeapArray<NoteQueue, sessionTracks> drumAuditions;
     std::atomic<int> liveDrumTrack{-1};
     // A Channel Rack channel whose plugin instrument plays the live MIDI (T1-09), or -1. A track in liveDrumTrack,
     // and an armed track while recording, take precedence.
@@ -374,11 +374,16 @@ public:
     std::atomic<bool> chordKeys{false}, chordSevenths{false}, chordSmooth{true};
     std::atomic<int> chordStrumMs{0}, chordHumanize{0};
     std::atomic<int> chordKey{0};
+    // REQ-33: the project scale (a chordKeyValue), for a saved Chord device that plays in key.
+    std::atomic<int> projectKey{0};
     static int chordKeyValue(const alien::ProjectMusicalScale& scale) noexcept {
         const auto used = alien::music::chordScale(scale);
         return used.rootPitchClass * 16 + static_cast<int>(used.type);
     }
     TimedNoteQueue chordPads;
+    // REQ-44: a chord bank's pads. Pad notes 0 to 6 play these chords (root * 64 + ChordType, -1 none); the pads of the
+    // key send the scale's own notes, from middle C up, which never collide with them.
+    std::array<std::atomic<int>, 7> padChords{-1, -1, -1, -1, -1, -1, -1};
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};
@@ -511,7 +516,7 @@ private:
         if (alien::isInternalInput(index)) {
             const int relative = index - alien::internalInputBase, which = relative / 2;
             return which < alien::internalTapCount && tapWanted[static_cast<std::size_t>(which)]
-                ? &tapViews[(static_cast<std::size_t>(which) * 2 + static_cast<std::size_t>(relative % 2)) * tapViewLength] : nullptr;
+                ? taps[static_cast<std::size_t>(which)].view[static_cast<std::size_t>(relative % 2)].data() : nullptr;
         }
         return deviceInputs != nullptr && index >= 0 && index < deviceInputCount ? deviceInputs[index] + offset : nullptr;
     }
@@ -522,16 +527,22 @@ private:
     // behind the tap, when it places the take (sourceLatencySamples). Only taps a recording is using are written.
     static constexpr int tapViewLength = alien::PluginRuntime::blockSize, tapDelay = alien::PluginRuntime::blockSize, tapRing = 2 * tapDelay;
     static_assert((tapRing & (tapRing - 1)) == 0, "the tap ring wraps with a mask");
-    std::unique_ptr<float[]> tapRings = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapRing);
-    std::unique_ptr<float[]> tapViews = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapViewLength);
+    // One stereo ring and view per tap. The master's and the buses' exist from the start; a track's two
+    // are reserved with its slot (prepareTracks), and a tap without them is never wanted.
+    struct Tap {
+        std::array<std::array<float, tapRing>, 2> ring{};
+        std::array<std::array<float, tapViewLength>, 2> view{};
+    };
+    SlotStore<Tap, alien::internalTapCount> taps;
     std::array<bool, alien::internalTapCount> tapWanted{}, tapWasWanted{};   // audio thread
     std::uint64_t tapPosition{};   // audio thread: samples written to every ring so far
     void prepareTaps(int samples) noexcept;
     void tapStore(int tap, int i, float left, float right) noexcept {
         if (!tapWanted[static_cast<std::size_t>(tap)]) return;
         const auto at = static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i)) & (tapRing - 1));
-        tapRings[(static_cast<std::size_t>(tap) * 2) * tapRing + at] = left;
-        tapRings[(static_cast<std::size_t>(tap) * 2 + 1) * tapRing + at] = right;
+        auto& ring = taps[static_cast<std::size_t>(tap)].ring;
+        ring[0][at] = left;
+        ring[1][at] = right;
     }
     void tapStoreBuffer(int tap, const juce::AudioBuffer<float>& buffer, int samples) noexcept {
         if (!tapWanted[static_cast<std::size_t>(tap)]) return;
@@ -663,7 +674,7 @@ private:
     void overdubSessionLoop(int i, int offset) noexcept;
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
-    void clearTrack(std::size_t track, bool hard, bool keepTail = false) noexcept;
+    void clearTrack(std::size_t track, bool hard, bool keepTail = false, bool keepQueued = false) noexcept;
     // A track slot leaving use (T1-04 C), in the last block it is processed: its notes end, its clips and rack
     // occurrence stop, and its voices are cut.
     void releaseTrackSlot(std::size_t track) noexcept;
@@ -687,7 +698,8 @@ private:
     // Puts the playhead at `tick` and makes every lane catch up there on the next
     // sample. `hard` (the user jumped) silences what was sounding; a loop wrap
     // lets release tails ring.
-    void seekTimeline(double tick, bool hard) noexcept;
+    void loadAtPlayPosition(double tick) noexcept;
+    void seekTimeline(double tick, bool hard, bool keepQueued = false) noexcept;
     // The timeline changed while the song plays: every lane looks again.
     void resyncTimeline() noexcept;
     // One sample of the song: wraps at the loop, brings every lane up to date when
@@ -725,7 +737,7 @@ private:
     alien::RecordPosition recordPositionNow(std::size_t track) const noexcept;
     bool validRecordingTarget(int track, int scene) const noexcept;
     void pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel = 0,
-                         const alien::RecordEvent* expression = nullptr) noexcept;
+                         const alien::RecordEvent* expression = nullptr, int track = -1) noexcept;
     // MIDI-08 part 2: while a MIDI take records with live MPE on, each channel's bend, pressure and slide, sent to the
     // recorder at most once a block for each channel that changed (so a busy controller cannot flood the ring).
     void noteExpressionChange(int channel, int controller, int value) noexcept;
@@ -733,6 +745,8 @@ private:
     // Only notes played while the chosen clip is the one actually looping on its
     // track are captured, so they always line up with that clip.
     void captureNote(int note, float velocity, int channel = 0) noexcept;
+    // A Song MIDI take: a note on one of the tracks that record notes.
+    void captureSongNote(int track, int note, float velocity, int channel) noexcept;
     void endRecording() noexcept;
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;
@@ -899,8 +913,8 @@ private:
     alien::DrumExtras drumExtras;   // the pads' sends and outputs for the sample being rendered
     std::array<bool, static_cast<std::size_t>(alien::maxReturns)> padSendUsed{};
     alien::SynthEngine synth; // Live keyboard and legacy step sequencer.
-    FixedHeapArray<alien::SynthEngine, sessionTracks> trackSynths;
-    FixedHeapArray<alien::TrackMixer, sessionTracks> trackMixers;
+    SlotStore<alien::SynthEngine, sessionTracks> trackSynths;   // reserved with a slot (LIVE-04)
+    SlotStore<alien::TrackMixer, sessionTracks> trackMixers;   // reserved with a slot (LIVE-04): each holds a delay line
     std::array<alien::TrackMixer, alien::maxReturns> returnMixers{};
     std::array<alien::TrackMixer, alien::maxBuses> busMixers{};
     std::array<int, sessionTracks> trackOutputs{};   // this block: -1 the master, else the bus
@@ -915,8 +929,15 @@ private:
     // PARITY-33 part 5: this block's Song tick (or -1 when the Song is not playing) and the Song's mixer lanes, so the master's,
     // the returns' and the buses' volume and pan can follow a lane once per block (their own smoothing glides between blocks).
     double mixAutomationTick{-1.0};
+    alien::PluginRuntime::StageLatency mixStages{};
     const std::vector<alien::automation::MixLane>* mixAutomationLanes{nullptr};
     void applyChannelAutomation(double tick) noexcept;
+    // The song tick each recent sample was rendered at (-1 outside the playing Song), so what is heard late reads
+    // the automation of its own moment, through a loop wrap or a tempo change. Longer waits work back by tempo.
+    static constexpr std::size_t tickHistorySize = std::size_t{1} << 17;
+    std::vector<double> tickHistory = std::vector<double>(tickHistorySize, -1.0);
+    std::uint64_t tickClock{};   // the history position of this block's first sample
+    double automationTickAt(int sample, int lag, const alien::timeline::TempoMap& tempo) const noexcept;
     // A strip's mute as its mute lane has it, or `manual` with no lane playing.
     bool mixMuted(alien::automation::MixStage stage, int index, bool manual) const noexcept {
         return mixAutomated(stage, index, alien::automation::Parameter::mute, manual ? 1.0f : 0.0f) >= 0.5f;
@@ -929,7 +950,7 @@ private:
                 return std::clamp(lane.valueAt(mixAutomationTick, manual), alien::automation::mixMinimum(parameter), alien::automation::mixMaximum(stage, parameter));
         return manual;
     }
-    FixedHeapArray<alien::DrumSampler, sessionTracks> drumSamplers;
+    SlotStore<alien::DrumSampler, sessionTracks> drumSamplers;   // reserved with a slot (LIVE-04)
     std::array<int, sessionTracks> instrumentModes{};
     int currentLiveDrumTrack{-1};
     int currentLiveRackChannel{-1};   // audio thread: liveRackChannel as applied
@@ -1004,11 +1025,14 @@ private:
     bool synchronizedScenePending{};
     alien::TrackMask synchronizedSceneTracksQueued;   // a bit per track slot
     std::size_t tracksInUse{}, blockTracks{};   // audio thread: renderBlock (no slot is in use before the first block)
+    // Slots whose per-track objects exist: note paths may touch any slot below this.
+    std::size_t readySlots() const noexcept { return reservedSlots.load(std::memory_order_acquire); }
+    // This block's controls per track, filled in renderBlock: a member, as the whole limit is too big for the stack.
+    FixedHeapArray<alien::TrackSettings, sessionTracks> blockSettings;
     std::atomic<std::size_t> reservedSlots{};   // control thread: slots whose voices and note state exist (setActiveTracks)
     std::size_t boundSlots{};                   // audio thread: slots adopted (players bound, note state readable)
     std::uint64_t releaseAnswered{};            // audio thread: the last audioReleaseRequest answered
     std::uint64_t editedAnswered{};             // audio thread: the last editedAudioRequest answered (D16)
-    static_assert(sessionTracks <= 64, "Scene launch tracking uses a 64-bit mask");
     int synchronizedSceneQuantizationSteps{16};
     int activeStepPitch{-1};
 };

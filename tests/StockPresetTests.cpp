@@ -4,12 +4,15 @@
 #include "PluginPanel.h"
 #include "presets/StockPresetList.h"
 #include "TestInstrument.h"
+#include "UserScript.h"
+#include "presets/FactoryPresetCommand.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <set>
 
 namespace cmd = alien::command;
+namespace up = alien::user_presets;
 namespace sp = alien::stock_presets;
 using alien::RackStage;
 
@@ -314,11 +317,128 @@ static void juce8Checks() {
     require(checked == 4, "all four JUCE 8 states were checked");
 }
 
+// A folder of its own for the saved presets, removed when the checks are done.
+struct PresetRoot {
+    juce::File folder{juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("AlienStockPresetTests-" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64()))};
+    ~PresetRoot() { folder.deleteRecursively(); }
+};
+
+static void userPresetChecks() {
+    const PresetRoot root;
+    auto made = alien::stock::create("compressor");
+    move(*made, "threshold", -33.0f);
+    move(*made, "mix", 0.7f);
+    require(up::list(root.folder, "compressor").empty(), "nothing saved yet");
+    require(up::save(root.folder, "compressor", "  My squeeze ", up::capture(*made)).isEmpty(), "saves");
+    const auto found = up::list(root.folder, "compressor");
+    require(found.size() == 1 && found[0].name == "My squeeze" && found[0].file.getParentDirectory().getFileName() == "compressor",
+            "listed by name, in the effect's own folder");
+    require(up::list(root.folder, "eq").empty(), "and only for that effect");
+    require(up::defaultRoot().getFullPathName().contains("Alien Studio"), "saved with the person's other files, not with the app");
+
+    auto other = alien::stock::create("compressor");
+    move(*other, "threshold", -5.0f);
+    move(*other, "ratio", 8.0f);
+    require(!up::matches(*other, found[0].values), "differs before loading");
+    juce::String state;
+    require(up::prepare(device(1, encodedState(*other)), "compressor", found[0].values, state).isEmpty(), "prepares");
+    load(*other, state);
+    require(up::matches(*other, found[0].values) && std::abs(plain(*other, "threshold") + 33) < 0.001
+                && std::abs(plain(*other, "mix") - 0.7) < 0.001, "the saved values load");
+    require(up::prepare(device(0), "compressor", found[0].values, state).isNotEmpty() && state.isEmpty(), "not into another effect");
+
+    // A parameter the file does not name goes back to its default.
+    move(*other, "ratio", 9.0f);
+    up::set(*other, {{"threshold", -20.0}});
+    require(std::abs(plain(*other, "ratio") - plain(*alien::stock::create("compressor"), "ratio")) < 0.001, "unnamed is default");
+
+    require(up::save(root.folder, "compressor", "CON", up::capture(*made)).isNotEmpty()
+                && up::save(root.folder, "compressor", "   ", up::capture(*made)).isNotEmpty(), "unusable names are refused");
+    require(up::save(root.folder, "compressor", "Empty", {}).isNotEmpty(), "and a preset of nothing");
+    const auto folder = root.folder.getChildFile("compressor");
+    folder.getChildFile("broken.effectpreset").replaceWithText("{ not json");
+    folder.getChildFile("other.effectpreset").replaceWithText(up::serialise("eq", up::capture(*made)));
+    folder.getChildFile("text.effectpreset").replaceWithText(
+        R"({"format":"alien-effect-preset","version":1,"effect":"compressor","values":{"ratio":"four"}})");
+    require(up::list(root.folder, "compressor").size() == 1, "bad files are left out");
+
+    // The panel's list: save, load, tick, replace, delete.
+    auto live = alien::stock::create("compressor");
+    move(*live, "threshold", -12.0f);
+    alien::StockPresetList::Own own;
+    own.list = [&] { return up::list(root.folder, "compressor"); };
+    own.load = [&](const up::Preset& preset) -> juce::String { up::set(*live, preset.values); return {}; };
+    own.ticked = [&](const up::Preset& preset) { return up::matches(*live, preset.values); };
+    own.save = [&](const juce::String& name) { return up::save(root.folder, "compressor", name, up::capture(*live)); };
+    own.remove = [](const up::Preset& preset) { return preset.file.deleteFile(); };
+    alien::StockPresetList list("Alien Compressor", sp::forEffect("compressor"), {}, {}, own);
+    const int oneRow = list.getHeight();
+    require(list.size() == 4 && list.ownSize() == 1 && list.ownRowText(0) == "My squeeze" && !list.isOwnTicked(0), "both kinds are listed");
+    require(list.saveAs("Second") && list.ownSize() == 2 && list.statusText() == "Saved \"Second\"." && list.getHeight() > oneRow,
+            "saving adds a row");
+    require(list.isOwnTicked(1), "which is ticked, being what the knobs show");
+    require(list.chooseOwn(0) && list.isOwnTicked(0) && !list.isOwnTicked(1) && std::abs(plain(*live, "threshold") + 33) < 0.001,
+            "choosing one loads it");
+    require(list.saveAs("second") && list.ownSize() == 2 && list.statusText() == "Replaced \"second\".", "the same name replaces");
+    require(!list.saveAs("..") && list.ownSize() == 2, "an unusable name says why and adds nothing");
+    require(list.removeOwn(0) && list.ownSize() == 1 && !list.removeOwn(5), "and one can be deleted");
+}
+
+static void scriptChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, device(1)}).ok, "compressor in");
+    require(commands.execute(cmd::InsertDevice{RackStage::returnTrack, 0, 0, device(2)}).ok, "reverb on the return");
+    c.markAsNewBaseline();
+    const auto* preset = sp::forEffect("compressor")[1];
+    const auto* room = sp::forEffect("reverb")[0];
+
+    const cmd::SetPluginPreset load_ = alien::factory_preset::request(RackStage::track, 0, 0, preset->id);
+    juce::String error;
+    const auto read = cmd::parse("SetPluginPreset", cmd::arguments(load_), error);
+    require(read && std::get<cmd::SetPluginPreset>(*read).factory->preset == preset->id && cmd::label(*read) == "Load factory preset",
+            "the script form round-trips: " + error);
+
+    const auto script = [](const juce::String& stage, const juce::String& id) {
+        return juce::String(R"({"version":1,"commands":[{"command":"SetPluginPreset","args":{"stage":")") + stage
+            + R"(","rack":0,"slot":0,"preset":")" + id + R"("}}]})";
+    };
+    alien::script::UserScript user;
+    const auto unknown = user.preview(c, script("track", "nope"));
+    require(!unknown.canApply && unknown.text.contains(preset->id), "an unknown id is refused and the real ones are listed");
+
+    const auto before = c.document();
+    require(user.preview(c, script("track", preset->id)).canApply, "previews");
+    int captured = 0, rebuilt = 0;
+    const auto applied = user.apply(c, [&] { ++captured; }, [&] { ++rebuilt; });
+    require(applied.ok && applied.changed && captured == 1 && rebuilt == 1, "applies, capturing and rebuilding once: " + applied.error);
+    const auto target = alien::preset_edit::capture(c.document(), RackStage::track, 0, 0);
+    auto loaded = alien::stock::create("compressor");
+    load(*loaded, alien::preset_edit::deviceAt(c.document(), target).stateBase64);
+    require(sp::matches(*loaded, *preset, false), "with the preset's values");
+
+    // The same again looks like no change, but the knobs may have moved since the state was saved.
+    require(user.preview(c, script("track", preset->id)).canApply, "a reload is still offered");
+    require(user.apply(c, [] {}, [&] { ++rebuilt; }).ok && rebuilt == 1, "and changes nothing when nothing had moved");
+    require(c.undo() && alien::sameContent(before, c.document()), "one Undo restores the previous sound exactly");
+
+    require(commands.execute(alien::factory_preset::request(RackStage::returnTrack, 0, 0, room->id)).changed, "on a return");
+    const auto onReturn = alien::preset_edit::capture(c.document(), RackStage::returnTrack, 0, 0);
+    auto reverb = alien::stock::create("reverb");
+    load(*reverb, alien::preset_edit::deviceAt(c.document(), onReturn).stateBase64);
+    require(std::abs(plain(*reverb, "mix") - sp::returnTrackMix) < 0.001, "loads with the return mix");
+
+    require(!commands.execute(alien::factory_preset::request(RackStage::track, 0, 5, preset->id)).ok, "an empty slot refuses");
+    require(!commands.execute(alien::factory_preset::request(RackStage::track, 0, 0, room->id)).ok, "another effect's preset refuses");
+}
+
 static void interfaceChecks() {
     alien::PluginPanel panel;
     panel.setSize(900, 500);
     alien::PluginRackState rack;
-    rack.effects = {device(0), device(16)};   // EQ has presets, Convolution has none
+    rack.effects = {device(0), device(16)};   // EQ has factory presets, Convolution has none
     juce::KnownPluginList list;
     panel.refresh({"Track 1"}, rack, list);
     auto& slots = panel.slotList();
@@ -326,7 +446,7 @@ static void interfaceChecks() {
     slots.setSelectedId(2, juce::sendNotificationSync);
     require(button.isEnabled(), "an effect with presets enables the button");
     slots.setSelectedId(3, juce::sendNotificationSync);
-    require(!button.isEnabled() && button.getTooltip() == "This effect has no factory presets.", "one without says why");
+    require(button.isEnabled(), "one with no factory presets still saves the person's own");
 
     auto effect = alien::stock::create("eq");
     alien::StockPresetList presets("Alien EQ", sp::forEffect("eq"),
@@ -353,6 +473,8 @@ int main() {
     instrumentChecks();
     juce8Checks();
     interfaceChecks();
+    userPresetChecks();
+    scriptChecks();
     std::cout << "StockPresetTests passed\n";
     return 0;
 }

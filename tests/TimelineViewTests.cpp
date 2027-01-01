@@ -3285,7 +3285,7 @@ static void explorerDropChecks() {
     const juce::StringArray both{audio.file.getFullPathName(), audio.file.getFullPathName()};
     const auto point = juce::Point<int>{juce::roundToInt(canvas.xForTick(3840)), TimelineCanvas::topHeight + TimelineCanvas::rowHeight + 20};
     juce::String said; canvas.onMessage = [&](const juce::String& text) { if (text.isNotEmpty()) said = text; };
-    require(canvas.isInterestedInFileDrag(one) && canvas.isInterestedInFileDrag(both) && !canvas.isInterestedInFileDrag({"C:\\clips\\groove.mid"}), "Song takes audio files from Explorer, not MIDI");
+    require(canvas.isInterestedInFileDrag(one) && canvas.isInterestedInFileDrag(both) && !canvas.isInterestedInFileDrag({"C:\\clips\\groove.txt"}), "Song takes audio files from Explorer");
     canvas.fileDragEnter(one, point.x, point.y); require(canvas.dropPreview().valid && canvas.dropPreview().row == 1 && canvas.dropPreview().tick == 3840 && c.timeline().regions.empty(), "hovering previews without changing the Song");
     canvas.fileDragExit(one); require(!canvas.dropPreview().valid, "leaving clears the preview");
     canvas.fileDragEnter(both, point.x, point.y); require(!canvas.dropPreview().valid, "several files preview nothing");
@@ -3293,6 +3293,39 @@ static void explorerDropChecks() {
     canvas.fileDragEnter(one, point.x, point.y); canvas.filesDropped(one, point.x, point.y); SampleDropFixture::wait(c);
     require(c.timeline().regions.size() == 1 && c.timeline().regions[0].row == 1 && c.timeline().regions[0].start == 3840 && !canvas.dropPreview().valid, "a drop imports at the pointed lane and tick");
     c.undo(); require(c.timeline().regions.empty(), "an Explorer drop has one Undo step");
+}
+
+// A .mid file dropped on a lane becomes a note clip there, in one Undo step, and never over another clip.
+static void midiDropChecks() {
+    SampleDropFixture folder; ToneEngine engine; ProjectController c(engine); TimelineCanvas canvas(c); canvas.setSize(1000, 600);
+    const auto file = folder.root.getChildFile("riff.mid");
+    {
+        juce::MidiMessageSequence sequence;
+        sequence.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+        sequence.addEvent(juce::MidiMessage::noteOff(1, 60), 480);
+        sequence.addEvent(juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(100)), 960);
+        sequence.addEvent(juce::MidiMessage::noteOff(1, 64), 1440);
+        juce::MidiFile midi; midi.setTicksPerQuarterNote(480); midi.addTrack(sequence);
+        juce::FileOutputStream out(file); require(out.openedOk() && midi.writeTo(out), "write the MIDI file");
+    }
+    const juce::StringArray one{file.getFullPathName()};
+    const auto point = juce::Point<int>{juce::roundToInt(canvas.xForTick(3840)), TimelineCanvas::topHeight + TimelineCanvas::rowHeight + 20};
+    juce::String said; canvas.onMessage = [&](const juce::String& text) { if (text.isNotEmpty()) said = text; };
+    require(canvas.isInterestedInFileDrag(one), "Song takes a MIDI file from Explorer");
+    canvas.fileDragEnter(one, point.x, point.y);
+    require(canvas.dropPreview().valid && canvas.dropPreview().row == 1 && canvas.dropPreview().tick == 3840 && c.timeline().regions.empty(), "hovering previews without changing the Song");
+    canvas.filesDropped(one, point.x, 10); require(c.timeline().regions.empty(), "the ruler takes no MIDI");
+    canvas.filesDropped({file.getFullPathName(), file.getFullPathName()}, point.x, point.y);
+    require(c.timeline().regions.empty() && said == alien::filedrop::oneFileMessage, "several files import nothing and say why");
+    canvas.filesDropped(one, point.x, point.y);
+    require(c.timeline().regions.size() == 1 && !canvas.dropPreview().valid, "a drop makes one clip");
+    const auto region = c.timeline().regions[0];
+    require(region.row == 1 && region.start == 3840 && region.length == alien::timeline::ticksPerBar && region.ownsClip(), "the clip is a bar at the pointed lane and tick");
+    const auto& notes = c.document().placementContent(region).notes().notes;
+    require(notes.size() == 2 && notes[0].pitch == 60 && notes[0].startStep == 0.0 && notes[1].pitch == 64 && notes[1].startStep == 8.0, "it holds the file's notes");
+    canvas.filesDropped(one, point.x, point.y);
+    require(c.timeline().regions.size() == 1 && said.contains("free Song range"), "a drop never replaces a clip");
+    require(c.undo() && c.timeline().regions.empty(), "a MIDI drop has one Undo step");
 }
 
 // The track header's arm button and recording menu run commands.
@@ -3572,6 +3605,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
     chordVoicingChecks();
+    chordProgressionSaveChecks();
     scoringViewChecks();
     chordSuggestionViewChecks();
     trackHeightChecks();
@@ -3589,6 +3623,7 @@ int main() {
     sectionProgressionChecks();
     sampleDropChecks();
     explorerDropChecks();
+    midiDropChecks();
     recordingCommandViewChecks();
     clipPitchRenderChecks();
     sessionClipPitchChecks();

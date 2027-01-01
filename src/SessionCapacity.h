@@ -1,9 +1,9 @@
 #pragma once
 #include <cstddef>
-// The supported Session profile is 32 tracks and 128 scenes. Alternate profiles
+// The supported Session profile is 512 tracks and 128 scenes (LIVE-04: more than FL Studio's 500 mixer tracks). Alternate profiles
 // can be compiled with the CMake ALIEN_SESSION_TRACKS and ALIEN_SESSION_SCENES settings.
 #ifndef ALIEN_MAX_SESSION_TRACKS
-#define ALIEN_MAX_SESSION_TRACKS 32
+#define ALIEN_MAX_SESSION_TRACKS 512
 #endif
 #ifndef ALIEN_MAX_SESSION_SCENES
 #define ALIEN_MAX_SESSION_SCENES 128
@@ -12,13 +12,14 @@ namespace alien {
 inline constexpr int maxSessionTracks = ALIEN_MAX_SESSION_TRACKS;
 inline constexpr int maxSessionScenes = ALIEN_MAX_SESSION_SCENES;
 // The supported release profile, which saved projects and the documentation assume today.
-inline constexpr int supportedSessionTracks = 32;
+inline constexpr int supportedSessionTracks = 512;
 inline constexpr int supportedSessionScenes = 128;
 inline constexpr bool isSupportedCapacityProfile = maxSessionTracks == supportedSessionTracks
                                                 && maxSessionScenes == supportedSessionScenes;
-// Scene launches wait on a 64-bit mask of tracks; formats 8-31 numbered rack lanes after 16 rows.
-static_assert(maxSessionTracks >= 16 && maxSessionTracks <= 64,
-              "Session track capacity must be between 16 and 64");
+// Formats 8-31 numbered rack lanes after 16 rows. Each slot of the limit still costs a few tens of KiB
+// whether used or not (docs/TRACK_CAPACITY_DESIGN.md), so the range stops at 1024.
+static_assert(maxSessionTracks >= 16 && maxSessionTracks <= 1024,
+              "Session track capacity must be between 16 and 1024");
 static_assert(maxSessionScenes >= 32 && maxSessionScenes <= 256,
               "Session scene capacity must be between 32 and 256");
 // Return track slots A-H: every track can send to each return in use, and each has its own FX rack.

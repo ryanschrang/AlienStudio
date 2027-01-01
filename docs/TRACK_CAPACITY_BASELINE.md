@@ -4,6 +4,8 @@ Release output follows. These are compiled-layout measurements, not an audio-dev
 
 # Track capacity baseline
 
+Historical measurement; current limits are higher (`src/SessionCapacity.h`).
+
 Compiler-measured static object sizes on a 64-bit build.
 Compiled limits: 16 Session tracks, 32 scenes, 1024 notes per sequence; 64 rack channels and 64 rack patterns.
 

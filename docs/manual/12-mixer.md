@@ -43,6 +43,10 @@ If your audio interface has a second pair of outputs switched on in the Audio se
 
 > **Caution:** Always clear all solo and mute buttons and listen to the full mix before you export.
 
+### Talkback
+
+Hold **TB** on the Master strip to speak to a performer: your audio input goes to the cue output (or the main output) and the mix is turned down while you hold it. Choose how far it is turned down beside the button. Right-click **TB** to assign it to a controller with MIDI Learn. Talkback needs an audio input device.
+
 ## Routing, buses and sends
 
 - **Output:** Each track sends its audio to the **Master**, to a bus or to an enabled hardware output pair.
@@ -214,7 +218,7 @@ When a track folder is collapsed in the Song view, the Mixer shows only the fold
 
 ## CPU and latency readouts
 
-When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Click the readout to list the load of each plugin on the track, highest first. Use these readouts to find tracks to freeze (see Section 13.7).
+When a track uses a plugin, its Mixer strip shows the track's share of the CPU load and the delay that its plugins add, in milliseconds. Click the readout to list the load of each plugin on the track, highest first. Use these readouts to find tracks to freeze (see Section 13.8).
 
 ## Mastering
 

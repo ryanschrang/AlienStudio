@@ -16,6 +16,19 @@ This chapter explains how Alien Studio stores your work, how to move projects be
 
 The window title shows an unsaved marker when the project has changes that are not saved.
 
+### Starting from a template
+
+**File › New from template** starts a new project with a short band arrangement that you can play along to. Choose a style:
+
+| Template | Tempo | Empty track for you |
+| --- | --- | --- |
+| **EDM** | 128 BPM | Vocals |
+| **Pop** | 104 BPM | Vocals |
+| **Rock** | 115 BPM | Guitar |
+| **Punk** | 170 BPM | Guitar |
+
+Each project has eight looped bars with drums, bass and chords written by the session players (see Section 9.12). A guide track plays a simple melody to show where your part could go. Mute or delete it when you record your own. The drum sounds come from the Starter Pack. If it is missing, a message says that the drum pads are empty.
+
 ### Plugins that have another version
 
 A saved project records the version of each third-party plugin that is running in it. When you open the project and a plugin has another version on your computer, the status line says how many plugins differ. Hold the pointer over the message to see each plugin with both versions, or open **Library** in the **Plugins** workspace. Nothing else changes: the plugins load as usual.
@@ -83,6 +96,15 @@ The **Script Console** makes many small changes in one step. It can, for example
 4. Click **Apply**. To take all of it back, choose **Edit › Undo Run script**.
 
 A script is either a list of commands in JSON or a JavaScript program. A program can use loops and read the open project. It cannot reach your files or the internet, and it is stopped after one second. Click **Commands** to see what a script can change.
+
+A script can load a factory preset on a stock effect or instrument:
+
+```json
+{ "version": 1, "commands": [ { "command": "SetPluginPreset",
+  "args": { "stage": "track", "rack": 0, "slot": 0, "preset": "drum-punch" } } ] }
+```
+
+**stage** is `track`, `bus`, `return` or `master`. **rack** and **slot** count from 0; slot -1 is a track's instrument. If the preset name is wrong, **Preview** lists the names that the effect has.
 
 > **Note:** If the message says that a script did not stop, save your project and restart Alien Studio. Your project was not changed.
 

@@ -1,7 +1,7 @@
 # VST3 plugin compatibility
 
-Status of the work described here: **automated tests pass on Linux, against a real VST3 built for the purpose; nothing in this
-file has been run on Windows yet.** Every "NOT RUN" below stays that way until a person has run the check on a Windows
+Status of the work described here: **automated tests pass on Linux, against a real VST3 built for the purpose; the in-app checks in this
+file have not been run on Windows yet (a check-tool run is recorded below).** Every "NOT RUN" below stays that way until a person has run the check on a Windows
 machine and recorded the result. Passing CI says the machinery works against purpose-built test plugins. It says nothing
 about whether a particular commercial plugin works, which is what this document is for.
 
@@ -42,7 +42,7 @@ A fault trap is not a sandbox. These still take the whole application down, and 
 
 The safety check exists because of these: a plugin that dies this way in the check dies in a child process, not in your session.
 A plugin that passes the check can still fail later; the check samples behaviour, it does not prove it.
-Running plugins in a separate process permanently (out-of-process hosting) is a larger project and is not part of this change.
+Running plugins in a separate process permanently (out-of-process hosting) was added later as an experimental option that is off by default.
 
 ## Running the check on Windows
 

@@ -62,9 +62,9 @@ inline int padNote(const ProjectMusicalScale& scale, int degree) noexcept {
 inline std::string romanNumeral(int degree, ChordType type) {
     static constexpr const char* upper[]{"I", "II", "III", "IV", "V", "VI", "VII"};
     static constexpr const char* lower[]{"i", "ii", "iii", "iv", "v", "vi", "vii"};
-    const bool small = type == ChordType::minor || type == ChordType::minor7 || type == ChordType::minor6 || type == ChordType::minorMajor7
+    const bool lowerCase = type == ChordType::minor || type == ChordType::minor7 || type == ChordType::minor6 || type == ChordType::minorMajor7
         || type == ChordType::diminished || type == ChordType::diminished7 || type == ChordType::halfDiminished7;
-    std::string out = (small ? lower : upper)[std::clamp(degree, 0, 6)];
+    std::string out = (lowerCase ? lower : upper)[std::clamp(degree, 0, 6)];
     switch (type) {
         case ChordType::diminished: out += "\xc2\xb0"; break;
         case ChordType::diminished7: out += "\xc2\xb0" "7"; break;
@@ -85,22 +85,31 @@ struct LiveChordSettings {
     bool followOctave{true};   // smooth voicing moves with the key's octave; the chord pads keep one register
 };
 
+// REQ-44: a chord named outright (a chord bank's pad), instead of the chord the key would give.
+struct FixedChord {
+    int root{};   // pitch class
+    ChordType quality{ChordType::major};
+    bool operator==(const FixedChord&) const = default;
+};
+
 class LiveChords {
 public:
     static constexpr int maxHeld = 16, maxStrumMs = 80;
 
     // The notes `key` plays: the chord on the scale note nearest to it, in the key's octave.
-    ChordPitches voiceFor(int key, const ProjectMusicalScale& scale, const LiveChordSettings& settings) const noexcept {
+    // With `fixed` the chord is that one, around middle C, whatever the key.
+    ChordPitches voiceFor(int key, const ProjectMusicalScale& scale, const LiveChordSettings& settings,
+                          const FixedChord* fixed = nullptr) const noexcept {
         const auto chords = chordScale(scale);
-        const int snapped = nearestIn(std::clamp(key, 0, 127), scaleClasses(chords));
+        const int snapped = fixed != nullptr ? 60 + fixed->root : nearestIn(std::clamp(key, 0, 127), scaleClasses(chords));
         const int root = snapped % 12;
-        const auto type = diatonicChordType(chords, root, settings.sevenths);
+        const auto type = fixed != nullptr ? fixed->quality : diatonicChordType(chords, root, settings.sevenths);
         ChordStampSettings stamp;
         stamp.root = snapped;
         stamp.type = type;
         if (!settings.smooth) return inRange(chordPitches(stamp));
         auto notes = nearestVoicing(root, type, previous);
-        const int shift = octaveShift(snapped, settings);
+        const int shift = fixed != nullptr ? 0 : octaveShift(snapped, settings);
         for (std::size_t i = 0; i < notes.count; ++i) notes.values[i] += shift;
         return inRange(notes);
     }
@@ -108,16 +117,16 @@ public:
     // A key or pad goes down. `route` and `source` come back with its notes and name the key together with `key`.
     template <class Emit>
     void press(int key, int route, int source, float velocity, const ProjectMusicalScale& scale, const LiveChordSettings& settings,
-               double sampleRate, Emit&& emit) noexcept {
+               double sampleRate, Emit&& emit, const FixedChord* fixed = nullptr) noexcept {
         if (key < 0 || key > 127 || !(velocity > 0.0f)) return;
         release(key, route, source, emit);   // struck again without an end
         Held* slot = nullptr;
         for (auto& h : held) if (!h.used) { slot = &h; break; }
         if (slot == nullptr) return;
-        const auto notes = voiceFor(key, scale, settings);
+        const auto notes = voiceFor(key, scale, settings, fixed);
         if (notes.count == 0) return;
         auto voicing = notes;
-        const int shift = settings.smooth ? octaveShift(nearestIn(key, scaleClasses(chordScale(scale))), settings) : 0;
+        const int shift = settings.smooth && fixed == nullptr ? octaveShift(nearestIn(key, scaleClasses(chordScale(scale))), settings) : 0;
         for (std::size_t i = 0; i < voicing.count; ++i) voicing.values[i] -= shift;
         previous = voicing;
         *slot = Held{};
@@ -178,7 +187,7 @@ public:
 
 private:
     struct Note { int pitch{}; float velocity{}; double wait{}; bool struck{}; };
-    struct Held { bool used{}; int key{}, route{}, source{}; std::array<Note, 4> notes{}; std::size_t count{}; };
+    struct Held { bool used{}; int key{}, route{}, source{}; std::array<Note, 8> notes{}; std::size_t count{}; };
 
     // nearestVoicing works around middle C (MIDI 60); a key's octave moves its chord from there.
     static int octaveShift(int snapped, const LiveChordSettings& settings) noexcept {

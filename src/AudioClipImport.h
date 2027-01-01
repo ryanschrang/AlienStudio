@@ -83,6 +83,10 @@ inline AudioClipImportResult decodeSessionAudioClip(const juce::File& file, bool
     return {std::move(clip), {}};
 }
 
+// A Session take the app has just written to disk (finished, recovered or tempo-rendered), loaded on a worker. Past
+// maxDecodedBytes it streams from that file, as an imported one does.
+inline AudioClipImportResult loadRecordedSessionAudio(const juce::File& file) { return decodeSessionAudioClip(file, true); }
+
 // Session clips (import, project load, recorded takes): decoded clips also have their tempo heard here (TEMPO-02).
 inline AudioClipImportResult importSessionAudioClip(const juce::File& file) {
     auto result = decodeSessionAudioClip(file, true);

@@ -1,13 +1,13 @@
 # Session performance
 
-The Session workspace is a grid for launching clips and scenes during a live performance or while you develop ideas. Each column is a track and each row is a scene. A clip in a cell can be a MIDI clip or an audio clip.
+The Session workspace is a grid for launching clips and scenes during a live performance or while you develop ideas. Each row is a track, with its controls at the left end, and each column is a scene, with its launch button at the top. A clip in a cell can be a MIDI clip or an audio clip.
 
 ## Session overview
 
 ![The Session grid, with scene launch, capture, clip import and edit buttons.](screenshots/session.png)
 
 - A **track** owns an instrument or audio source and its mixer routing.
-- A **scene** is a row of cells across all tracks. Launching a scene launches every clip in that row.
+- A **scene** is a column of cells across all tracks. Launching a scene launches every clip in that column.
 - A project supports up to 32 tracks and 128 scenes (see Appendix C). A new project starts with a smaller grid. Add tracks and scenes when you need them.
 
 Right-click a clip, a track name or a scene name to open its context menu.
@@ -46,6 +46,8 @@ A playlist is an alternative set of clips, MIDI or audio, for one track. Use pla
 3. **Rename this playlist...** renames the showing playlist. **Delete playlist** removes one of the others.
 
 Each of these is one Undo step. A track can have up to 16 playlists. A playlist cannot keep a Channel Rack clip, so a track that has one cannot add or switch playlists until you clear it. A track whose Session clips are used in the Song cannot add or switch playlists.
+
+To make a synth track change its notes with the chords of the Song, use **Follow the chord track** in the same menu (see Section 9.13).
 
 ## MIDI clip envelopes and audio note pitch
 

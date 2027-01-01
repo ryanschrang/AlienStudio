@@ -78,7 +78,7 @@ used for ARA, so a crashing Melodyne cannot take the project down.
    "Edit in ARA plug-in" on a clip tells the editor which region is selected. The plug-in's selection is not read back.
 7. **Content exchange**: tempo, key and note content, so a Melodyne note edit can feed PARITY-39 (note-level editor).
    Done: tempo and bars go to the plug-in; its notes are read back per region (`Session::notes`,
-   `SandboxedPlugin::araNotes`). No key is given (the Song has none), and nothing in the app uses the notes yet.
+   `SandboxedPlugin::araNotes`). No key is given (the Song has none), and the app can make a track from them.
 8. **Undo**: map the host's undo history to `didDeactivateAudioModificationForUndoHistory`. Done: a file that leaves
    the song keeps its source and modification deactivated for the life of the session, so undoing the delete returns the
    plug-in's edits. This does not survive a save and reload, or a worker restart before the next state snapshot.

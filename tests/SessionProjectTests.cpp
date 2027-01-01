@@ -1420,6 +1420,23 @@ static void channelLaneFormatTests() {
     require(!bad.valid(), "a bypass lane holds only 0 and 1");
 }
 
+// REQ-33 (format 167): a Chord device's mode and custom shape are saved; one with a fixed shape writes two numbers.
+static void chordDeviceFormatTests() {
+    using namespace alien::midifx;
+    alien::SessionProjectData source;
+    auto own = Device::make(Kind::chord);
+    own.param[2] = static_cast<float>(chordCustom); own.param[3] = 7.0f; own.param[4] = 14.0f;
+    ChainSettings chain;
+    require(chain.add(own) && chain.add(Device::make(Kind::chord)), "a custom and a plain Chord device");
+    source.trackSettings[0].midiFx = chain;
+    alien::SessionProjectData restored;
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(source), restored, error) && restored.trackSettings[0].midiFx == chain,
+            "both come back as they were");
+    const auto saved = alien::midiFxToVar(chain);
+    require(saved[0]["params"].size() == paramCount && saved[1]["params"].size() == 2, "a fixed shape is written as before");
+}
+
 static void midiFxLaneFormatTests() {
     using namespace alien::midifx;
     alien::SessionProjectData source;
@@ -1692,6 +1709,7 @@ int main() {
     mixLaneFormatTests();
     channelLaneFormatTests();
     midiFxFormatTests();
+    chordDeviceFormatTests();
     exportSettingsFormatTests();
     masteringSettingsFormatTests();
     syncSourceFormatTests();

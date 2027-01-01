@@ -46,8 +46,8 @@ DOCS = ROOT / "docs"
 MANUAL = DOCS / "manual"
 FONTS = Path(__file__).resolve().parent / "fonts"
 BASE = "5ee033b2"
-CURRENT = "9947a6f7"
-DATE = "December 25, 2026"
+CURRENT = "d045401b"
+DATE = "December 31, 2026"
 EDITION = "December 2026 edition"
 REPO = "https://github.com/ryanschrang/AlienStudio"
 
@@ -537,7 +537,7 @@ def front_matter(title):
     notice = [
         f"<b>Alien Studio {title}</b>",
         f"{EDITION}. This edition describes Alien Studio for Windows 11 as of {DATE} (main branch commit {CURRENT}).",
-        "Alien Studio is free software released under the GNU General Public License, version 3. The application "
+        "This version of Alien Studio is open-source software released under the GNU General Public License, version 3. The application "
         f"source code, this manual's Markdown source and the script that builds it are available at "
         f'<link href="{REPO}" color="#06705D"><u>{REPO.replace("https://", "")}</u></link>.',
         "The information in this manual is provided for guidance and can change as the software develops. "
@@ -597,6 +597,15 @@ def git(args):
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8", errors="replace")
 
 
+# Early pull requests whose title or branch compares Alien Studio with another DAW. The documents name other
+# music software only where Alien Studio works with it, so these are listed in our own words.
+REGISTER_WORDING = {
+    "709": "docs: Add prioritized workflow parity audit",
+    "58": "Make Session track-menu regression independent of native popup timing",
+    "57": "Channel Rack: new look",
+}
+
+
 def refresh_register():
     raw = git(["log", "--first-parent", "--format=%h%x1f%as%x1f%s%x1f%P", f"{BASE}..{CURRENT}"])
     # Merge commits, plus pull requests merged by squashing: one parent, and a subject ending in "(#1234)".
@@ -627,7 +636,7 @@ def refresh_register():
             summary = branch
         else:
             summary = f"{tip} • {branch}"
-        summary = summary.replace("|", "/").replace("\n", " ")
+        summary = REGISTER_WORDING.get(match[1] if match else "", summary).replace("|", "/").replace("\n", " ")
         rows.append(f"| {date} | {ident} / {short} | {summary} |")
     (MANUAL / "CHANGE_REGISTER.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print("Register entries:", len(merges))

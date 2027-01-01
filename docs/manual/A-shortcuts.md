@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-This appendix lists the default keyboard shortcuts. You can change the shortcuts for the main commands in **Appearance › Shortcuts** (see Section 4.9).
+This appendix lists the default keyboard shortcuts. You can change the shortcuts for the main commands in **Options > Theme, shortcuts and scaling** (see Section 4.9).
 
 ## Global shortcuts
 
@@ -73,7 +73,7 @@ This appendix lists the default keyboard shortcuts. You can change the shortcuts
 | Change the velocity of a step | `Alt`-drag |
 | Erase steps | Right-drag, `Delete` or `Backspace` |
 
-## Steps workspace
+## Step grid of the Piano Roll
 
 | Command | Shortcut |
 | --- | --- |
@@ -82,6 +82,14 @@ This appendix lists the default keyboard shortcuts. You can change the shortcuts
 | Change the pitch of a note | `Shift`-drag, or `Shift+Up` / `Shift+Down` |
 | Change the velocity of a note | `Alt`-drag |
 | Move an octave | Page Up / Page Down |
+
+## Chord pads window
+
+These shortcuts work while the chord pads window is in front.
+
+| Command | Shortcut |
+| --- | --- |
+| Play pads 1 to 7 | `1` to `7` |
 
 ## DJ window
 

@@ -352,8 +352,22 @@ static void trackMasksPastSixtyFour() {
     require(shared.load() == mask, "a mask crosses threads unchanged");
 }
 
+// A track slot's MIDI buffer and recording taps are made when a track first uses the slot.
+static void slotsAreReservedAsTracksAreAdded() {
+    Engine rig;
+    rig.engine->setActiveTracks(1);
+    const auto first = static_cast<std::size_t>(rig.engine->preparedTracks());
+    require(rig.engine->plugins->reservedTracks() == first, "the plug-in runtime has the engine's slots and no more");
+    require(first < static_cast<std::size_t>(tracks), "a new engine does not reserve every compiled slot");
+    rig.engine->setActiveTracks(tracks);
+    require(rig.engine->plugins->reservedTracks() == static_cast<std::size_t>(tracks), "every track in use has its slot");
+    rig.engine->setActiveTracks(1);
+    require(rig.engine->plugins->reservedTracks() == static_cast<std::size_t>(tracks), "a slot is kept once made");
+}
+
 int main() {
     trackMasksPastSixtyFour();
+    slotsAreReservedAsTracksAreAdded();
     structureEditsAtTheLimits();
     clipboardAtTheLimits();
     everyTrackAndSceneLaunches();

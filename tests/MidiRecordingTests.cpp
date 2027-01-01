@@ -951,13 +951,15 @@ void songMidiTakeTests() {
     require(c.setTrackArmed(0, true), "arm it");
     auto settings = c.document().recording; settings.countInBars = 0;
     require(c.applyRecordSettings(settings), "no count-in");
+    std::vector<alien::ProjectController::SongTakeOutcome> songOutcomes;
+    c.onSongTakeFinished = [&](const alien::ProjectController::SongTakeOutcome& o) { songOutcomes.push_back(o); };
     require(c.startSongTake({}, 48000, 0).started, "a MIDI take starts without any audio input");
     rig.render(48000);
     rig.tap(62, 24000);
     c.stopRecording();
     rig.render(1024);
     const auto& timeline = c.document().timeline;
-    require(!c.isRecording() && rig.outcomes.size() == 1 && rig.outcomes[0].notesAdded == 1, "the take ends with its note");
+    require(!c.isRecording() && songOutcomes.size() == 1 && songOutcomes[0].notes == 1, "the take ends with its note");
     require(timeline.takes.size() == 1 && timeline.regions.size() == 1 && timeline.takes[0].ownsClip(), "one take, placed on the Song");
     require(c.document().contentOf(alien::library::ClipId{timeline.takes[0].clip}).pattern->notes.size() == 1, "the take keeps its note");
     auto saved = std::make_unique<alien::SessionProjectData>(); juce::String error;
@@ -966,6 +968,54 @@ void songMidiTakeTests() {
             && loaded.timeline.takes.size() == 1, "a MIDI take saves and loads");
     require(c.undo() && c.document().timeline.takes.empty() && c.document().timeline.regions.empty(), "one Undo removes it");
     std::cout << "PASS: MIDI takes on the Song\n";
+}
+
+// REQ-01: armed tracks without a plug-in record notes too, and several in one take, each from its own MIDI input.
+void songMultiTrackNoteTests() {
+    ControllerRig rig;
+    auto& c = rig.controller;
+    alien::command::routeAudioRecordingEdits(c);
+    rig.engine.patternMode.store(2);
+    std::vector<alien::ProjectController::SongTakeOutcome> outcomes;
+    c.onSongTakeFinished = [&](const alien::ProjectController::SongTakeOutcome& o) { outcomes.push_back(o); };
+    auto settings = c.document().recording; settings.countInBars = 0;
+    require(c.applyRecordSettings(settings), "no count-in");
+
+    require(c.recordsSongNotes(0, 0) && !c.recordsSongNotes(0, 2), "a plain empty track records audio when it has an input for it");
+    require(c.setTrackInput(1, 1, false) && !c.recordsSongNotes(1, 0), "a chosen audio input records audio");
+    require(c.setTrackInput(1, 0, false), "restore the input");
+    alien::test::setNotes(c, 2, 0, twoNotes(), "Add notes");
+    require(c.recordsSongNotes(2, 2), "a track holding notes records notes");
+
+    require(c.setTrackMidiInput(0, -1, 1) && c.setTrackMidiInput(1, -1, 2), "a MIDI channel for each track");
+    require(c.setTrackArmed(0, true) && c.setTrackArmed(1, true), "arm both");
+    c.selectClip(1, 0);
+    require(c.startSongTake({}, 48000, 2).started && c.songNoteTracks() == std::vector<int>({0, 1}) && c.songTakeTracks().empty(),
+            "both tracks record notes");
+    rig.render(24000);
+    const auto device = rig.engine.midi.beginSession();
+    rig.engine.midi.push(device, 0x90, 60, 100);
+    rig.engine.midi.push(device, 0x91, 67, 100);
+    rig.render(12000);
+    rig.engine.midi.push(device, 0x80, 60, 0);
+    rig.engine.midi.push(device, 0x81, 67, 0);
+    rig.render(512);
+    rig.tap(72, 12000);   // the computer keyboard goes to the selected track
+    c.stopRecording();
+    rig.render(1024);
+    require(!c.isRecording() && outcomes.size() == 1 && outcomes[0].noteTracks == 2 && outcomes[0].notes == 3 && outcomes[0].problems.isEmpty(),
+            "one take ends with every note");
+    const auto& timeline = c.document().timeline;
+    std::vector<std::vector<int>> pitches(2);
+    for (const auto& region : timeline.regions) {
+        if (!region.clip || region.row > 1) continue;
+        const auto content = c.document().contentOf(alien::library::ClipId{region.clip});
+        for (const auto& note : content.notes().notes) pitches[static_cast<std::size_t>(region.row)].push_back(note.pitch);
+        std::sort(pitches[static_cast<std::size_t>(region.row)].begin(), pitches[static_cast<std::size_t>(region.row)].end());
+    }
+    require(pitches[0] == std::vector<int>({60}) && pitches[1] == std::vector<int>({67, 72}), "each track has its own notes");
+    require(c.undo() && c.document().timeline.takes.empty(), "one Undo removes both");
+    std::cout << "PASS: notes on several Song tracks\n";
 }
 
 void recordingAtTheLimitsTests() {
@@ -1411,6 +1461,22 @@ void chordKeyTests() {
         require(rig.find(62) != nullptr && rig.find(65) != nullptr && rig.find(69) != nullptr && rig.find(66) == nullptr,
                 "D in C major records D minor");
     }
+    {   // REQ-44: a chord bank's pad records its own chord, outside the key. REQ-33: the engine knows the project scale.
+        ControllerRig rig;
+        auto& c = rig.controller;
+        require(c.applyProjectScale(2, alien::ScaleType::major)
+                && rig.engine.projectKey.load() == ToneEngine::chordKeyValue({true, 2, alien::ScaleType::major}), "the engine has the project scale");
+        rig.engine.chordSmooth.store(false);
+        rig.engine.padChords[1].store(10 * 64 + static_cast<int>(alien::ChordType::major));
+        rig.playClip();
+        require(c.startRecording().started, "a take with a bank pad");
+        rig.render(25000 - rig.total);
+        rig.engine.chordPads.push(1, 0.8f); rig.render(6000);
+        rig.engine.chordPads.push(1, 0.0f); rig.render(256);
+        c.stopRecording(); rig.render(512);
+        require(rig.find(70) != nullptr && rig.find(74) != nullptr && rig.find(77) != nullptr && rig.find(1) == nullptr,
+                "pad 2 of the bank records A sharp major");
+    }
     std::cout << "PASS: chord keys and chord pads\n";
 }
 
@@ -1779,6 +1845,7 @@ int main() {
     noteRepeatTests();
     arpeggiatorTests();
     songMidiTakeTests();
+    songMultiTrackNoteTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();

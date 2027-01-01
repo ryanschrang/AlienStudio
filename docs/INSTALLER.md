@@ -1,6 +1,10 @@
 # Alien Studio installers
 
-Choose a published version in [Releases](https://github.com/ryanschrang/AlienStudio/releases) or try the [nightly](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly).
+There are two kinds of download:
+
+- **Stable version:** none has been released yet. When one is, it will be on [Releases](https://github.com/ryanschrang/AlienStudio/releases), marked **Latest**.
+- **Nightly build:** the [nightly](https://github.com/ryanschrang/AlienStudio/releases/tag/nightly) is whatever was last merged to `main`, not a tested release.
+
 Compare the download with the matching entry in `SHA256SUMS.txt` using `Get-FileHash` on Windows, `shasum -a 256` on Mac or `sha256sum` on Linux. A checksum detects corruption. It does not authenticate the publisher.
 
 ## macOS (experimental)
@@ -61,13 +65,38 @@ About dialog also shows the short commit hash, with a `+` for uncommitted change
 in `CMakeLists.txt`. A shallow clone or a source archive without git gives build number 0; set
 `ALIEN_BUILD_NUMBER` to choose one.
 
+## Download links
+
+Every release carries each file twice: once with the version in its name and once without, for example
+`AlienStudio-Setup-1.0.3450.exe` and `AlienStudio-Setup.exe`. Link to the name without a version, because
+publishing a nightly deletes the previous nightly's versioned files:
+
+- Nightly: `https://github.com/ryanschrang/AlienStudio/releases/download/nightly/AlienStudio-Setup.exe`
+- Newest stable version: `https://github.com/ryanschrang/AlienStudio/releases/latest/download/AlienStudio-Setup.exe` (works once a stable version is published)
+
+The other names are `AlienStudio-DJ-Setup.exe`, `AlienStudio-macos-universal.dmg` and `AlienStudio-linux-x86_64`
+with `.deb`, `.rpm` or `.AppImage`. `packaging/publish.sh` makes the copies and `SHA256SUMS.txt` lists both sets.
+
 ## Release process
+
+### Making a nightly the stable version
+
+1. Choose a nightly that passed the listening and install checks. Its release notes give the version and the full commit.
+2. Tag that commit and push the tag: `git tag v1.0.3450 <commit>`, then `git push origin v1.0.3450`. The number must be
+   that commit's own version. The installer workflow rebuilds it and makes a **draft** release.
+3. Install from the draft's files and check them as described below.
+4. On GitHub, edit the draft, tick **Set as the latest release** and publish it. Leave **pre-release** off, or the
+   `latest` links do not find it.
+5. In the wiki's Home page, this page, the README and the manual's setup chapter, replace "none has been released yet" with the
+   `releases/latest/download/` links above. They then follow every later stable version without another edit.
+
+### Details
 
 **Actions → Alien Studio installers → Run workflow** builds artifacts only. Packaging pull requests also build without publishing. The Windows CI suite runs separately. After a qualifying push to main, all three platform jobs must succeed before the rolling nightly is updated. The Windows DJ installer remains separate.
 
-For a stable candidate, push a tag matching the version of the tagged commit, e.g. `v1.0.3450` (`cmake -DSOURCE_DIR=<checkout> -DPRINT=ON -P cmake/AlienVersion.cmake` prints it). This creates a **draft** with six versioned assets and checksums. Only create the tag from a reviewed commit with passing CI. Review JUCE, bundled content, dependency notices and corresponding source availability before publishing.
+For a stable candidate, push a tag matching the version of the tagged commit, e.g. `v1.0.3450` (`cmake -DSOURCE_DIR=<checkout> -DPRINT=ON -P cmake/AlienVersion.cmake` prints it). This creates a **draft** with six installers, each under a versioned and a fixed name, and checksums. Only create the tag from a reviewed commit with passing CI. Review JUCE, bundled content, dependency notices and corresponding source availability before publishing.
 
-For a Developer ID build on a Mac, configure the universal Release build as in the workflow. Set `MAC_SIGN_IDENTITY` to a local Developer ID Application identity and `MAC_NOTARY_PROFILE` to a notarytool keychain profile. Run `bash packaging/macos/package.sh 1.0.3450` with the candidate version from a clean build. The host and worker allow loading third-party plug-ins. Keep credentials out of the repository. Sign Windows installers with Authenticode before distribution. Replace draft assets with signed copies and regenerate `SHA256SUMS.txt` over the final files.
+For a Developer ID build on a Mac, configure the universal Release build as in the workflow. Set `MAC_SIGN_IDENTITY` to a local Developer ID Application identity and `MAC_NOTARY_PROFILE` to a notarytool keychain profile. Run `bash packaging/macos/package.sh 1.0.3450` with the candidate version from a clean build. The host and worker allow loading third-party plug-ins. Keep credentials out of the repository. Sign Windows installers with Authenticode before distribution. Replace draft assets, under both names, with signed copies and regenerate `SHA256SUMS.txt` over the final files.
 
 Before publishing, install on clean machines, check launch and uninstall, load the Starter Pack and manuals, record and play back audio and MIDI, scan and load a sandboxed plugin, then reopen a saved project on another OS. Check both Mac architectures and each Linux format. Record the results in the release notes.
 

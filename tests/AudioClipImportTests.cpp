@@ -1,4 +1,5 @@
 #include "AudioClipImport.h"
+#include "DiskRecording.h"
 #include "Sf2TestFont.h"
 #include "SoundFontImport.h"
 #include <array>
@@ -55,7 +56,42 @@ static bool writeEncodedAudio(const juce::File& file, juce::AudioFormat& format,
     return ok && file.existsAsFile() && file.getSize() > 0;
 }
 
+// A take as DiskRecording writes it (24-bit mono WAV), silent but for its last frame.
+static juce::File createTake(std::uint64_t frames) {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioTake", ".wav", false);
+    auto out = file.createOutputStream();
+    require(out != nullptr, "the take fixture is created");
+    const auto header = alien::RecordingFile::makeHeader(48000.0, 1, frames);
+    require(out->write(header.data(), header.size())
+        && out->setPosition(static_cast<juce::int64>(header.size() + (frames - 1) * 3)), "the take fixture is sized");
+    const std::uint8_t last[4]{0, 0, 0x40, 0};   // half scale, then the data chunk's pad byte
+    require(out->write(last, (frames * 3 & 1u) != 0 ? 4u : 3u), "the take fixture is written");
+    out->flush();
+    return file;
+}
+
+static void recordedTakesLoadIntoSession() {
+    constexpr auto decodedFrames = alien::SessionAudioClip::maxDecodedBytes / sizeof(float);   // mono
+    const auto small = createTake(480);
+    const auto kept = alien::loadRecordedSessionAudio(small);
+    require(kept.clip != nullptr && !kept.clip->streamed() && kept.clip->frames == 480, "a short take is decoded");
+    small.deleteFile();
+
+    const auto large = createTake(decodedFrames + 1);
+    const auto loaded = alien::loadRecordedSessionAudio(large);
+    require(loaded.clip != nullptr, "a take over 128 MiB loads into Session");
+    require(loaded.clip->streamed() && loaded.clip->decodedBytes() == 0 && loaded.clip->left.empty(),
+        "a take over 128 MiB plays from disk, none of it held in memory");
+    require(loaded.clip->valid() && loaded.clip->frames == decodedFrames + 1, "the whole take is there");
+    float end{};
+    const auto reader = loaded.clip->streamSource->open();
+    require(reader && reader->read(static_cast<std::int64_t>(decodedFrames), &end, nullptr, 1) && end > 0.49f,
+        "its last frame is read from disk");
+    large.deleteFile();
+}
+
 int main() {
+    recordedTakesLoadIntoSession();
     const auto wav = createTestWav();
     const auto decoded = alien::decodeSessionAudioClip(wav);
     require(decoded.clip != nullptr && decoded.error.isEmpty(), "valid PCM WAV imports successfully");

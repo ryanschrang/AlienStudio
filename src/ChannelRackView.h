@@ -410,10 +410,10 @@ public:
     enum MenuId { cmdRename = 1, cmdMute, cmdSolo, cmdClearSteps, cmdMoveUp, cmdMoveDown, cmdDelete, cmdSilent, cmdLoadSample,
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
-                  synthBase = 200, builtinBase = 20, outputMaster = 300, outputBase = 301, chokeNone = 380, chokeBase = 381,
+                  synthBase = 200, builtinBase = 20, outputMaster = 60000, outputBase = 60001, chokeNone = 380, chokeBase = 381,
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, cmdChannelMacros = 191, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, soundFontBase = 47000, starterBase = 50000 };
     // One id per Session track, so the output block must clear the synth presets before it and the choke block after it.
-    static_assert(synthBase + alien::presetCount <= outputMaster && outputBase + rack::maxOutputTrack < chokeNone && chokeBase + rack::maxChokeGroup < pluginBase,
+    static_assert(starterBase + 10000 <= outputMaster && synthBase + alien::presetCount <= chokeNone && chokeBase + rack::maxChokeGroup < pluginBase,
                   "menu ids for output tracks and choke groups must not overlap other ids");
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
@@ -1097,11 +1097,11 @@ public:
         else if (id == cmdLoadMultisample) chooseMultisample(row);
         else if (id == cmdPluginEditor) { if (onOpenPluginEditor) onOpenPluginEditor(row); }
         else if (id == cmdChannelMacros) { if (onOpenChannelMacros) onOpenChannelMacros(row); }
-        else if (id >= starterBase) {
+        else if (id >= starterBase && id < outputMaster) {
             const auto index = static_cast<std::size_t>(id - starterBase);
             if (index < starterSamples.size()) command::loadRackSample(controller, starterSamples[index].file, row);
         }
-        else if (id >= pluginBase) { if (onChoosePlugin) onChoosePlugin(row, id - pluginBase); changed(); }
+        else if (id >= pluginBase && id < granularBase) { if (onChoosePlugin) onChoosePlugin(row, id - pluginBase); changed(); }
         else if (id >= synthBase && id < synthBase + alien::presetCount) {
             const int preset = id - synthBase;
             runForRows(rows, "Change channel instrument", [preset](int r) { return command::SetRackChannelSynth{r, preset}; });

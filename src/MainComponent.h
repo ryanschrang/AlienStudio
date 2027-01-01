@@ -65,6 +65,7 @@
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
 #include "AssistantHost.h"
+#include "AssistantSketchHost.h"
 #include "ChordPadsPanel.h"
 #include "ChordName.h"
 #include "SessionPlayersPanel.h"
@@ -124,6 +125,7 @@ public:
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         noteEditor.applyLanguage();
+        topBar.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
@@ -535,6 +537,7 @@ public:
         if (djModuleWindow != nullptr) delete djModuleWindow.getComponent();
         if (sessionPlayersWindow != nullptr) delete sessionPlayersWindow.getComponent();   // its timer reads the project
         if (chordAssistantWindow != nullptr) delete chordAssistantWindow.getComponent();   // so does this one's
+        if (assistantHelpWindow != nullptr) delete assistantHelpWindow.getComponent();   // and its help window
         if (chordPadsWindow != nullptr) delete chordPadsWindow.getComponent();   // and this one's
         if (djAudio) { audio.removeAudioCallback(djAudio.get()); djAudio.reset(); }
         djModule.unload();
@@ -1006,7 +1009,7 @@ private:
                 case Menu::djModule:openDjModule();break;
                 case Menu::about: {
                     const juce::String about = juce::String("Alien Studio Version ") + alien::build::version() + " (" + alien::build::commit() + ")"
-                        + juce::String("\nAn original, free and open-source digital audio workstation.\n\n"
+                        + juce::String("\nAn original, open-source digital audio workstation.\n\n"
                         "Create patterns, arrange songs, record audio and MIDI, and host VST3 instruments and effects.")
                        #if JUCE_ASIO
                         + juce::String(juce::CharPointer_UTF8("\n\nASIO\xc2\xae support, used under the GNU GPL version 3.\n"
@@ -1093,6 +1096,14 @@ private:
     void wireTopBar() {
         topBar.onViewSelected = [this](alien::views::Id view) { showView(view); };
         topBar.onPlayToggled = [this] { togglePlay(); };
+        topBar.setSimple(appearance.simple);   // REQ-39
+        mixerPanel.setSimple(appearance.simple);
+        topBar.onSimpleToggled = [this](bool on) {
+            appearance.simple = on;
+            alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
+            topBar.setSimple(on);
+            mixerPanel.setSimple(on);
+        };
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
             const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
@@ -2071,29 +2082,40 @@ private:
                                                     device->getActiveInputChannels().countNumberOfSetBits());
         if (!start.started) { statusBar.setProjectStatus(start.reason, start.reason); return; }
         const auto& rec = controller.document().recording;
-        if (controller.songTakeTracks().empty()) {   // REQ-01: a MIDI take
-            statusBar.setProjectStatus("Recording MIDI. Press Record or Stop to finish.", {});
-            return;
-        }
-        statusBar.setProjectStatus(juce::String("Recording ") + juce::String(static_cast<int>(controller.songTakeTracks().size()))
-                                       + (controller.songTakeTracks().size() == 1 ? " track" : " tracks")
-                                       + (rec.punch ? " between the loop markers" : "") + ". Press Record or Stop to finish.",
-                                   "Takes are saved in " + songTakeFolder().getFullPathName());
+        const auto audioTracks = controller.songTakeTracks();
+        const auto noteTracks = controller.songNoteTracks();
+        const auto named = [this](const std::vector<int>& tracks, const char* what) {
+            juce::StringArray names;
+            for (const int t : tracks) names.add(controller.document().tracks[static_cast<std::size_t>(t)].name);
+            return juce::String(what) + " on " + names.joinIntoString(", ");
+        };
+        juce::StringArray doing;   // REQ-01: which tracks take notes and which audio
+        if (!noteTracks.empty()) doing.add(named(noteTracks, "notes"));
+        if (!audioTracks.empty()) doing.add(named(audioTracks, "audio") + (rec.punch ? " between the loop markers" : ""));
+        statusBar.setProjectStatus("Recording " + doing.joinIntoString("; ") + ". Press Record or Stop to finish.",
+                                   audioTracks.empty() ? juce::String() : "Takes are saved in " + songTakeFolder().getFullPathName());
     }
     void finishedSongTake(const alien::ProjectController::SongTakeOutcome& outcome) {
         juce::String message;
         if (outcome.refused) message = "Recording could not start. Open the Song view and try again.";
-        else if (outcome.recorded == 0) message = "Nothing was recorded" + juce::String(outcome.ended == 0 || outcome.ended == alien::SongTakeCapture::stopped
+        else if (outcome.abandoned && outcome.recorded == 0) message = "The project changed while recording, so the notes were not kept.";
+        else if (outcome.recorded == 0 && outcome.noteTracks == 0) message = "Nothing was recorded" + juce::String(outcome.ended == 0 || outcome.ended == alien::SongTakeCapture::stopped
                                                      ? "." : " (the playhead never reached the punch-in).");
         else if (outcome.abandoned) message = "The project changed while recording, so the takes were kept on disk only.";
+        else if (outcome.recorded == 0 && outcome.notes == 0) message = "Nothing was recorded.";
         else {
-            message = "Recorded " + juce::String(outcome.placed) + (outcome.placed == 1 ? " take" : " takes") + " onto the Song";
+            juce::StringArray made;
+            if (outcome.recorded > 0) made.add(juce::String(outcome.placed) + (outcome.placed == 1 ? " take" : " takes"));
+            if (outcome.notes > 0) made.add(juce::String(outcome.notes) + (outcome.notes == 1 ? " note" : " notes"));
+            message = "Recorded " + made.joinIntoString(" and ") + " onto the Song";
             if (outcome.passes > 1) message += ", " + juce::String(outcome.passes) + " loop passes each; the last full pass plays, the others are in Takes";
             if (outcome.ended == alien::SongTakeCapture::punchedOut) message += " (stopped at the punch-out)";
             else if (outcome.ended == alien::SongTakeCapture::loopWrapped) message += " (stopped after the most loop passes a take can hold)";
             else if (outcome.ended == alien::SongTakeCapture::jumped) message += " (stopped where the playhead jumped)";
             message += ".";
         }
+        if (outcome.noteLimitReached) message += " Some notes did not fit in a clip.";
+        if (outcome.droppedEvents > 0) message += " Some played notes could not be captured.";
         if (outcome.problems.isNotEmpty()) message += " " + outcome.problems.trim();
         juce::String detail = message;
         for (const auto& file : outcome.kept) detail += "\n" + file.getFullPathName();
@@ -2106,16 +2128,6 @@ private:
     void finishedRecording(const alien::ProjectController::RecordingOutcome& outcome) {
         const auto where = "Track " + juce::String(outcome.track + 1) + ", Scene " + juce::String(outcome.scene + 1);
         juce::String message;
-        if (outcome.song) {   // REQ-01
-            message = outcome.refused ? juce::String("Recording could not start. Open the Song view and try again.")
-                : outcome.error.isNotEmpty() ? "The take was not kept: " + outcome.error
-                : outcome.notesAdded <= 0 ? juce::String("Nothing was recorded.")
-                : "Recorded " + juce::String(outcome.notesAdded) + (outcome.notesAdded == 1 ? " note" : " notes") + " onto the Song, track " + juce::String(outcome.track + 1);
-            if (outcome.droppedEvents > 0) message += ". Some played notes could not be captured";
-            statusBar.setProjectStatus(message, message);
-            refreshExtraViews();
-            return;
-        }
         if (outcome.refused) message = "Recording could not start. Open the Piano Roll or Session view and try again.";
         else if (outcome.error.isNotEmpty()) message = "The take was not kept: " + outcome.error;
         else if (outcome.discarded) message = "The clip changed while recording, so the take was not kept.";
@@ -2181,7 +2193,7 @@ public:
         if (!view.empty()) showView(view);
     }
     void filesDropped(const juce::StringArray& files, int, int) override {
-        statusBar.setProjectStatus(files.size() == 1 ? juce::String("Drop audio on a Session cell or a Song lane, and MIDI on the piano roll or Channel Rack. Nothing was imported.")
+        statusBar.setProjectStatus(files.size() == 1 ? juce::String("Drop audio on a Session cell or a Song lane, and MIDI on a Song lane, the piano roll or the Channel Rack. Nothing was imported.")
                                                      : juce::String(alien::filedrop::oneFileMessage), {});
     }
 private:
@@ -2765,7 +2777,9 @@ private:
     }
 
     void applyUserAppearance(const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {
+        const bool simple = appearance.simple;   // REQ-39: the toolbar owns it, not the Options panel
         appearance = nextAppearance;
+        appearance.simple = simple;
         appearance.scale = alien::prefs::snapUiScale(appearance.scale);
         keymap = nextKeymap;
         alien::locale::setLanguage(appearance.language);
@@ -2797,6 +2811,7 @@ private:
         applicationToolbar.applyLanguageLabels();
         pianoRoll.applyLanguage();
         noteEditor.applyLanguage();
+        topBar.applyLanguage();
         mixerPanel.applyLanguage();
         pluginPanel.applyLanguage();
         devicesView.applyLanguage();
@@ -2882,7 +2897,8 @@ private:
         auto* panel = new alien::ScriptConsole([safe = juce::Component::SafePointer<MainComponent>(this)] {
             if (!safe || safe->projectBusy || safe->activeCapture) return static_cast<alien::ProjectController*>(nullptr);
             return &safe->controller;
-        });
+        }, [safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->snapshotPlugins(SnapshotReason::always); },
+           [safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->restorePlugins(); });
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);
         options.dialogTitle = "Script Console";
@@ -3000,9 +3016,10 @@ private:
         if (projectBusy || activeCapture) return;
         if (chordAssistantWindow != nullptr) { chordAssistantWindow->toFront(true); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
-        auto* panel = new alien::assistant::Panel(
-            alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
-                [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }),
+        auto host = alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
+            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; });
+        host.more = [safe] { if (safe != nullptr) safe->showAssistantHelp(); };
+        auto* panel = new alien::assistant::Panel(std::move(host),
             juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Assistant.json"));
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned(panel);
@@ -3014,6 +3031,22 @@ private:
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
     }
 
+    // AI-01: melody, bass line, synth sound and song layout help, opened from the chord assistant.
+    void showAssistantHelp() {
+        if (projectBusy || activeCapture) return;
+        if (assistantHelpWindow != nullptr) { assistantHelpWindow->toFront(true); return; }
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(new alien::sketch::Panel(controller, [safe] { if (safe != nullptr) safe->refreshAll(); },
+            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }));
+        options.dialogTitle = alien::locale::tr(alien::locale::Id::sketchTitle);
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        assistantHelpWindow = alien::ui::launchThemedDialog(options);
+    }
+
     // REQ-40 chord pads and REQ-33 one-key chords. The window turns one-key chords off again when it closes.
     void showChordPads() {
         if (projectBusy) return;
@@ -3022,6 +3055,7 @@ private:
         alien::chord_pads::Panel::Host host;
         host.project = [safe] { return safe == nullptr ? alien::ProjectMusicalScale{} : safe->controller.document().musicalScale; };
         host.changed = [safe](const alien::chord_pads::State&) { if (safe != nullptr) safe->applyChordSettings(); };
+        host.bankFolder = alien::music::defaultChordBankFolder();
         host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
         auto* panel = new alien::chord_pads::Panel(std::move(host), chordPadsState);
         juce::DialogWindow::LaunchOptions options;
@@ -3040,7 +3074,16 @@ private:
     }
     void applyChordSettings() {
         const auto& state = chordPadsState;
-        engine.chordKey.store(ToneEngine::chordKeyValue(alien::chord_pads::scaleFor(state, controller.document().musicalScale)));
+        const auto padScale = alien::chord_pads::scaleFor(state, controller.document().musicalScale);
+        engine.chordKey.store(ToneEngine::chordKeyValue(padScale));
+        for (std::size_t i = 0; i < engine.padChords.size(); ++i) {   // REQ-44
+            int chord = -1;
+            if (state.bank) {
+                const auto fixed = alien::music::bankInKey(*state.bank, padScale).chords[i];
+                chord = fixed.root * 64 + static_cast<int>(fixed.quality);
+            }
+            engine.padChords[i].store(chord);
+        }
         engine.chordSevenths.store(state.sevenths);
         engine.chordSmooth.store(state.smooth);
         engine.chordStrumMs.store(state.strumMs);
@@ -3182,15 +3225,12 @@ private:
         if(!activeCapture)return;
         { const juce::ScopedLock lock(audio.getAudioCallbackLock());engine.capture.store(nullptr); }
         const auto take=std::move(activeCapture);const int track=takeTrack,scene=takeScene;
-        const auto available=controller.availableAudioBytes();
         audioTools.setBusy(true);audioTools.setMeter(0);audioTools.setStatus("Finalizing recorded WAV...");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,take,track,scene,available] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,take,track,scene] {
             auto result=std::make_shared<alien::RecordingResult>(take->finish());
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
-            const auto frames=result->writtenFrames;
-            if(result->file.existsAsFile() && frames<=std::min<std::size_t>(available,alien::SessionAudioClip::maxDecodedBytes)/(take->channels*sizeof(float)))
-                *decoded=alien::decodeSessionAudioClip(result->file);
+            if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             juce::MessageManager::callAsync([safe,result,decoded,track,scene]{if(safe)safe->recordingFinished(*result,*decoded,track,scene);});
             return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
@@ -3200,7 +3240,7 @@ private:
         if(result.file.existsAsFile()) {
             const bool installed=decoded.clip && alien::command::installDecodedAudio(controller,result.file,track,scene,decoded.clip).ok;
             juce::String message="Saved take: "+result.file.getFullPathName();
-            if(!installed)message+=". Kept on disk; this take could not be loaded into the RAM-based Session player.";
+            if(!installed)message+=". Kept on disk; this take could not be loaded into Session.";
             if(result.error.isNotEmpty())message+=" "+result.error;
             audioTools.setStatus(message);
             if(closeAfterTake && !result.interrupted && result.error.isEmpty()){closeAfterTake=false;juce::JUCEApplication::getInstance()->systemRequestedQuit();}
@@ -3224,14 +3264,12 @@ private:
     void recoverTake(const juce::File& journal) {
         if(projectBusy || controller.isBusy())return;
         const int track=controller.document().selectedTrack,scene=controller.document().selectedScene;
-        const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
         setProjectBusy(true);audioTools.setBusy(true);audioTools.setStatus("Recovering unfinished recording...");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,journal,track,scene,available] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,journal,track,scene] {
             auto result=std::make_shared<alien::RecordingResult>(alien::RecordingFile::recover(journal));
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
-            if(result->file.existsAsFile() && static_cast<std::uint64_t>(result->file.getSize())<=available/4*3+alien::RecordingFile::headerSize)
-                *decoded=alien::decodeSessionAudioClip(result->file);
+            if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             juce::MessageManager::callAsync([safe,result,decoded,track,scene]{if(safe)safe->recordingFinished(*result,*decoded,track,scene);});
             return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
@@ -3259,24 +3297,22 @@ private:
     void startTempoWarp(const juce::File& file,const juce::File& source,int track,int scene,double ratio) {
         if(projectBusy || controller.isBusy())return;
         if(file.exists()){audioTools.setStatus("Choose a new filename to preserve existing audio.");return;}
-        const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
         setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to disk...");
         audioWorkCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=audioWorkCancellation;
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel,available]{
+        std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel]{
             auto result=std::make_shared<alien::RecordingResult>();
             auto decoded=std::make_shared<alien::AudioClipImportResult>();
             try {
                 *result=alien::warpTempoFile(source,file,ratio,*cancel);
-                if(result->file.existsAsFile() && static_cast<std::uint64_t>(result->file.getSize())<=available/4*3+alien::RecordingFile::headerSize)
-                    *decoded=alien::decodeSessionAudioClip(result->file);
+                if(result->file.existsAsFile()) *decoded=alien::loadRecordedSessionAudio(result->file);
             } catch(const std::exception& e){result->error="Tempo render failed: "+juce::String(e.what());}
             juce::MessageManager::callAsync([safe,track,scene,result,decoded]{if(!safe)return;
                 safe->audioWorkCancellation.reset();safe->setProjectBusy(false);safe->audioTools.setBusy(false);
                 if(result->file.existsAsFile()) {
                     const bool installed=decoded->clip && alien::command::installDecodedAudio(safe->controller,result->file,track,scene,decoded->clip).ok;
                     safe->audioTools.setStatus("Tempo match saved: "+result->file.getFullPathName()+". Source preserved."+
-                        (installed?juce::String{}:juce::String(" Kept on disk; could not load into the RAM-based Session player.")));
+                        (installed?juce::String{}:juce::String(" Kept on disk; could not load into Session.")));
                 } else safe->audioTools.setStatus(result->error);
             });return juce::ThreadPoolJob::jobHasFinished;
         };audioWorkPool.addJob(std::move(job));
@@ -4843,8 +4879,8 @@ private:
         const auto target = alien::preset_edit::capture(controller.document(), stage, address, slot);
         if (alien::preset_edit::targetRefusal(controller.document(), target).isNotEmpty()) return false;
         const auto effect = alien::stock_presets::effectOf(alien::preset_edit::deviceAt(controller.document(), target));
+        if (effect.isEmpty()) return false;
         auto presets = alien::stock_presets::forEffect(effect.toRawUTF8());
-        if (presets.empty()) return false;
         const int hostSlot = alien::fxSlotCode(slot);
         const bool onReturn = stage == alien::RackStage::returnTrack;
         const auto* processor = pluginHost.processorAt(rack, hostSlot);
@@ -4861,11 +4897,42 @@ private:
                 const auto* live = safe->pluginHost.processorAt(rack, hostSlot);
                 return live != nullptr && alien::preset_edit::resolve(safe->controller.document(), target).first >= 0
                     && alien::stock_presets::matches(*live, preset, onReturn);
-            });
+            },
+            ownEffectPresets(effect, rack, hostSlot, target));
         // Parented to this window, so the rows' tooltips show.
         auto& button = pluginPanel.presetsButton();
         juce::CallOutBox::launchAsynchronously(std::move(list), getLocalArea(&button, button.getLocalBounds()), this);
         return true;
+    }
+
+    // INST-08: the person's own presets of that stock effect, for the same list.
+    alien::StockPresetList::Own ownEffectPresets(const juce::String& effect, int rack, int hostSlot,
+                                                 const alien::preset_edit::Target& target) {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const auto root = alien::user_presets::defaultRoot();
+        const auto live = [safe, rack, hostSlot, target]() -> const juce::AudioProcessor* {
+            if (safe == nullptr || alien::preset_edit::resolve(safe->controller.document(), target).first < 0) return nullptr;
+            return safe->pluginHost.processorAt(rack, hostSlot);
+        };
+        alien::StockPresetList::Own own;
+        own.list = [root, effect] { return alien::user_presets::list(root, effect); };
+        own.load = [safe, target, effect](const alien::user_presets::Preset& preset) -> juce::String {
+            if (safe == nullptr) return "Alien Studio is closing.";
+            return safe->installPreset(target, [&](const alien::PluginState& before, int, juce::String& state) {
+                return alien::user_presets::prepare(before, effect, preset.values, state);
+            });
+        };
+        own.ticked = [live](const alien::user_presets::Preset& preset) {
+            const auto* processor = live();
+            return processor != nullptr && alien::user_presets::matches(*processor, preset.values);
+        };
+        own.save = [live, root, effect](const juce::String& name) -> juce::String {
+            const auto* processor = live();
+            if (processor == nullptr) return "That plugin is no longer available. Open its presets again.";
+            return alien::user_presets::save(root, effect, name, alien::user_presets::capture(*processor));
+        };
+        own.remove = [](const alien::user_presets::Preset& preset) { return alien::user_presets::remove(preset); };
+        return own;
     }
 
     void pluginAction(int op,int slot) {
@@ -5088,7 +5155,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, sessionPlayersWindow, chordPadsWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow, chordAssistantWindow, assistantHelpWindow, sessionPlayersWindow, chordPadsWindow;
     alien::chord_pads::State chordPadsState;
     juce::Component::SafePointer<juce::DocumentWindow> djModuleWindow;
     alien::dj::ModuleLoader djModule;

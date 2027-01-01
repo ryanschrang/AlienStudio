@@ -689,6 +689,8 @@ enum class Id {
     doppelAugmented, doppelDiminished, doppelNamed, doppelEither, doppelAbove, doppelBelow, doppelRange,
     // REQ-40 chord pads (src/ChordPadsPanel.h)
     menuChordPads, chordPadsTitle, chordPadsKey, chordPadsProjectKey, chordPadsMajor, chordPadsMinor, chordPadsSevenths, chordPadsSmooth, chordPadsSmoothTip, chordPadsKeys, chordPadsKeysTip, chordPadsStrum, chordPadsHumanize, chordPadsHint,
+    // REQ-44 chord banks (src/ChordPadsPanel.h)
+    chordBankLabel, chordBankTip, chordBankKeyChords, chordBankUnsaved, chordBankSave, chordBankNotSaved, chordBankUnreadable,
     // REQ-42 backing track and hints (src/AssistantPanel.h)
     backingButton, backingTip, backingDone, ideaSafeTip, ideaColourTip, ideaBoldTip,
     // REQ-34 discovery (src/AssistantPanel.h)
@@ -702,8 +704,10 @@ enum class Id {
     whistlerTip, whistlerGlide, whistlerFall, whistlerVibratoRate, whistlerVibratoDepth, whistlerStatic, whistlerColour,
     whistlerAttack, whistlerRelease, whistlerSpace, whistlerUpper, whistlerUpperTip, whistlerSaucer, whistlerSaucerTip,
     whistlerClean, whistlerCleanTip, whistlerLost, whistlerLostTip,
+    // Listening Post, Alien Whistler's Field Station face (src/ListeningPostSkin.h)
+    postTuned, postFlight, postSignal, postPitchTrace, postEcho,
     // INST-08: factory presets for the stock effects (src/presets/)
-    fxpTitle, fxpLoaded, plgNoPresetsTip, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
+    fxpTitle, fxpLoaded, fxpEqLowCutAir, fxpEqLowCutAirTip, fxpEqWarmLows,
     fxpEqWarmLowsTip, fxpEqLessMud, fxpEqLessMudTip, fxpEqPresence, fxpEqPresenceTip, fxpCompVocal,
     fxpCompVocalTip, fxpCompPunch, fxpCompPunchTip, fxpCompGlue, fxpCompGlueTip, fxpCompSmash,
     fxpCompSmashTip, fxpReverbRoom, fxpReverbRoomTip, fxpReverbPlate, fxpReverbPlateTip, fxpReverbHall,
@@ -754,6 +758,13 @@ enum class Id {
     drumKitMissing, drumKitFailed, drumKitLoaded,
     clipEditorNotes, clipEditorNotesTip, clipEditorSteps, clipEditorStepsTip, stepsThisClip, stepsLoop, stepsLoopHint,
     stepsBar, stepsPreviousBar, stepsNextBar,
+    simpleMode, simpleModeTip,
+    // INST-08: the person's own effect presets
+    fxpYours, fxpNameHint, fxpSave, fxpSaved, fxpReplaced, fxpDeleted, fxpDeleteTip, fxpDeleteFailed, fxpNoneYet,
+    fxpBadName, fxpNothingToSave, fxpWriteFailed,
+    // AI-01: the assistant's melody, bass, sound and song layout help (src/AssistantSketchHost.h)
+    sketchOpen, sketchOpenTip, sketchTitle, sketchWhat, sketchMelody, sketchBass, sketchSound, sketchSong, sketchAsk, sketchHint,
+    sketchSuggest, sketchAnother, sketchApply, sketchLoop, sketchRange, sketchTrack, sketchApplied,
     count
 };
 
@@ -1378,6 +1389,13 @@ inline constexpr Wording wordings[] = {
     {Id::chordPadsStrum, "Strum", "Rasgueo"},
     {Id::chordPadsHumanize, "Humanize", "Humanizar"},
     {Id::chordPadsHint, "Click a pad or press 1 to 7. Record a clip to keep what you play.", "Haz clic en un pad o pulsa 1 a 7. Graba un clip para conservar lo que tocas."},
+    {Id::chordBankLabel, "Bank", "Banco"},
+    {Id::chordBankTip, "Which chords the pads play. Right-click a pad to give it another chord.", "Qué acordes tocan los pads. Haz clic derecho en un pad para darle otro acorde."},
+    {Id::chordBankKeyChords, "Chords of the key", "Acordes de la tonalidad"},
+    {Id::chordBankUnsaved, "Own chords, not saved", "Acordes propios, sin guardar"},
+    {Id::chordBankSave, "Save bank", "Guardar banco"},
+    {Id::chordBankNotSaved, "The chord bank could not be saved.", "No se pudo guardar el banco de acordes."},
+    {Id::chordBankUnreadable, "That file is not a chord bank this version can read.", "Ese archivo no es un banco de acordes que esta versión pueda leer."},
     {Id::backingButton, "Add backing track", "Añadir acompañamiento"},
     {Id::backingTip, "Puts this row on the chord track with drums, bass and keys on new tracks. One Undo removes it all.", "Pone esta fila en la pista de acordes con batería, bajo y teclas en pistas nuevas. Un solo Deshacer lo quita todo."},
     {Id::backingDone, "Added the chords with drums, bass and keys. Press Play to hear them.", "Añadidos los acordes con batería, bajo y teclas. Pulsa Reproducir para oírlos."},
@@ -1428,9 +1446,13 @@ inline constexpr Wording wordings[] = {
     {Id::whistlerCleanTip, "A plain, dry whistle.", "Un silbido sencillo y seco."},
     {Id::whistlerLost, "Lost Transmission", "Transmisión perdida"},
     {Id::whistlerLostTip, "Much static, falling into each phrase.", "Mucha estática, cayendo al empezar cada frase."},
+    {Id::postTuned, "Tuned", "Sintonía"},
+    {Id::postFlight, "Flight", "Vuelo"},
+    {Id::postSignal, "Signal", "Señal"},
+    {Id::postPitchTrace, "Pitch trace", "Trazo de tono"},
+    {Id::postEcho, "Echo", "Eco"},
     {Id::fxpTitle, "%1 presets", "Presets de %1"},
     {Id::fxpLoaded, "Loaded \"%1\".", "\"%1\" cargado."},
-    {Id::plgNoPresetsTip, "This effect has no factory presets.", "Este efecto no tiene presets de fábrica."},
     {Id::fxpEqLowCutAir, "Low cut and air", "Recorte grave y aire"},
     {Id::fxpEqLowCutAirTip, "Trim the lows and open the top, for a vocal.", "Recorta los graves y abre los agudos, para una voz."},
     {Id::fxpEqWarmLows, "Warm lows", "Graves cálidos"},
@@ -1698,6 +1720,38 @@ inline constexpr Wording wordings[] = {
     {Id::stepsBar, "Bar", "Compás"},
     {Id::stepsPreviousBar, "Previous bar", "Compás anterior"},
     {Id::stepsNextBar, "Next bar", "Compás siguiente"},
+    {Id::simpleMode, "Simple", "Simple"},
+    {Id::simpleModeTip, "Simple mode hides clock sync, tempo nudge, track delay, phase, VCA, output and routing controls. A control that is in use stays in view. The sound and the project do not change.",
+        "El modo simple oculta la sincronía de reloj, el ajuste de tempo, el retardo de pista, la fase, el VCA, la salida y el enrutamiento. Un control en uso sigue visible. El sonido y el proyecto no cambian."},
+    {Id::fxpYours, "Your presets", "Tus presets"},
+    {Id::fxpNameHint, "Preset name", "Nombre del preset"},
+    {Id::fxpSave, "Save", "Guardar"},
+    {Id::fxpSaved, "Saved \"%1\".", "\"%1\" guardado."},
+    {Id::fxpReplaced, "Replaced \"%1\".", "\"%1\" reemplazado."},
+    {Id::fxpDeleted, "Deleted \"%1\".", "\"%1\" eliminado."},
+    {Id::fxpDeleteTip, "Move this preset to the Recycle Bin.", "Mover este preset a la Papelera de reciclaje."},
+    {Id::fxpDeleteFailed, "The preset could not be deleted.", "No se pudo eliminar el preset."},
+    {Id::fxpNoneYet, "None saved yet.", "Aún no hay ninguno."},
+    {Id::fxpBadName, "Give the preset a name of up to 64 characters.", "Pon al preset un nombre de hasta 64 caracteres."},
+    {Id::fxpNothingToSave, "This effect has no settings to save.", "Este efecto no tiene ajustes que guardar."},
+    {Id::fxpWriteFailed, "The preset could not be written.", "No se pudo escribir el preset."},
+    {Id::sketchOpen, "More help...", "Más ayuda..."},
+    {Id::sketchOpenTip, "Melody, bass line, synth sound and song layout help, worked out on this computer", "Ayuda con melodía, línea de bajo, sonido y estructura, calculada en este ordenador"},
+    {Id::sketchTitle, "Assistant help", "Ayuda del asistente"},
+    {Id::sketchWhat, "Help with", "Ayuda con"},
+    {Id::sketchMelody, "Melody", "Melodía"},
+    {Id::sketchBass, "Bass line", "Línea de bajo"},
+    {Id::sketchSound, "Synth sound", "Sonido de sintetizador"},
+    {Id::sketchSong, "Song layout", "Estructura de la canción"},
+    {Id::sketchAsk, "In your words", "Con tus palabras"},
+    {Id::sketchHint, "For example: busy house bass, a warm pad, make it brighter, dance layout", "Escribe en inglés, por ejemplo: busy house bass, a warm pad, make it brighter"},
+    {Id::sketchSuggest, "Suggest", "Sugerir"},
+    {Id::sketchAnother, "Another idea", "Otra idea"},
+    {Id::sketchApply, "Apply", "Aplicar"},
+    {Id::sketchLoop, "The Song loop", "El bucle de la canción"},
+    {Id::sketchRange, "Write it in", "Escribir en"},
+    {Id::sketchTrack, "Track", "Pista"},
+    {Id::sketchApplied, "Done. One Undo removes it.", "Hecho. Un solo Deshacer lo quita."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);

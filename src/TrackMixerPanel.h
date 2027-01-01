@@ -263,6 +263,13 @@ public:
 
     std::function<void()> onMixCommandExecuted;
 
+    // REQ-39: Simple hides delay, phase, VCA and output, each only while it is at its default.
+    void setSimple(bool on) {
+        if (simple == on) return;
+        simple = on;
+        resized();
+    }
+
     // Called with the project destination when the user picks an output.
     std::function<void(int)> onOutputChosen;
     std::function<void(int)> onVcaChosen;   // a VCA fader number, or -1 for none (ROADMAP 7.2)
@@ -364,6 +371,7 @@ public:
         }
         gain.updateText();
         pan.updateText();
+        if (simple && advancedShown() != laidOut) resized();
     }
 
     // REQ-17: "CPU 3%  12 ms" above the volume fader; hidden while the track has no plugins.
@@ -416,7 +424,12 @@ public:
     static constexpr int compactMinFaderHeight = 88;
     // Lays the strip out and returns the height the fader got.
     int layoutRows(bool compact, bool showDelay, bool showVca) {
+        laidOut = advancedShown();
+        const auto [wantsDelay, wantsPolarity, wantsVca, wantsOutput] = laidOut;
+        showDelay = showDelay && wantsDelay;
+        showVca = showVca && wantsVca;
         for (auto* caption : {&outputLabel, &sendsLabel, &gainLabel}) caption->setVisible(!compact);
+        outputLabel.setVisible(!compact && wantsOutput); output.setVisible(wantsOutput); polarity.setVisible(wantsPolarity);
         vcaBox.setVisible(showVca); delay.setVisible(showDelay); delayUnit.setVisible(showDelay);
         auto r = getLocalBounds().reduced(8, compact ? 4 : 8);
         title.setBounds(r.removeFromBottom(compact ? 22 : 26));
@@ -424,8 +437,10 @@ public:
         preset.setBounds(r.removeFromTop(compact ? 22 : 26));
         if (crossfade.isVisible()) crossfade.setBounds(r.removeFromTop(22));
         r.removeFromTop(compact ? 2 : 4);
-        if (!compact) outputLabel.setBounds(r.removeFromTop(12));
-        output.setBounds(r.removeFromTop(compact ? 22 : 24));
+        if (wantsOutput) {
+            if (!compact) outputLabel.setBounds(r.removeFromTop(12));
+            output.setBounds(r.removeFromTop(compact ? 22 : 24));
+        }
         if (showVca) { r.removeFromTop(2); vcaBox.setBounds(r.removeFromTop(22)); }
         r.removeFromTop(compact ? 4 : 6);
         if (!compact) sendsLabel.setBounds(r.removeFromTop(12));
@@ -465,8 +480,7 @@ public:
         }
         r.removeFromTop(compact ? 4 : 6);
         auto buttons = r.removeFromTop(compact ? 22 : 24);
-        polarity.setBounds(buttons.removeFromLeft(26));
-        buttons.removeFromLeft(4);
+        if (wantsPolarity) { polarity.setBounds(buttons.removeFromLeft(26)); buttons.removeFromLeft(4); }
         if (cueButton.isVisible()) {
             cueButton.setBounds(buttons.removeFromRight(30));
             buttons.removeFromRight(4);
@@ -589,6 +603,14 @@ private:
         sendModes[i].setTooltip(mixer_text::say(pre ? locale::Id::mixSendPreTip : locale::Id::mixSendPostTip, letter));
     }
 
+    // REQ-39: delay, phase, VCA, output. A delay being dragged stays until it is let go.
+    std::array<bool, 4> advancedShown() const {
+        if (!simple) return {true, true, true, true};
+        return {delay.getValue() != 0.0 || delay.isMouseButtonDown(), polarity.getToggleState(),
+                vcaBox.getSelectedId() > 1, output.getSelectedId() > 1};
+    }
+    bool simple{};
+    std::array<bool, 4> laidOut{true, true, true, true};
     TrackControls& controls;
     juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel, loadLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
@@ -819,6 +841,11 @@ public:
     }
 
     std::function<void()> onMenu;   // the name button: rename or delete
+    void setSimple(bool on) {   // REQ-39: hides the output and VCA choices while they are at their defaults
+        if (simple == on) return;
+        simple = on;
+        resized();
+    }
     std::function<void(int)> onOutputChosen;   // the master (-1) or another bus slot (ROADMAP 7.2)
     std::function<void(int)> onVcaChosen;      // a VCA fader number, or -1 for none
     void setVca(int vca) { fillVcaBox(vcaBox, vca); }
@@ -853,6 +880,7 @@ public:
         mute.setToggleState(s.mute, juce::dontSendNotification);
         solo.setToggleState(s.solo, juce::dontSendNotification);
         gain.updateText();
+        if (simple && (output.isVisible() != (output.getSelectedId() > 1) || vcaBox.isVisible() != (vcaBox.getSelectedId() > 1))) resized();
     }
     void tick() { meter.setPeak(controls.peak.load()); }
 
@@ -860,9 +888,10 @@ public:
         auto r = getLocalBounds().reduced(6, 8);
         title.setBounds(r.removeFromBottom(26));
         r.removeFromBottom(4);
-        output.setBounds(r.removeFromBottom(24));
-        r.removeFromBottom(2);
-        vcaBox.setBounds(r.removeFromBottom(22));
+        output.setVisible(!simple || output.getSelectedId() > 1);
+        vcaBox.setVisible(!simple || vcaBox.getSelectedId() > 1);
+        if (output.isVisible()) { output.setBounds(r.removeFromBottom(24)); r.removeFromBottom(2); }
+        if (vcaBox.isVisible()) vcaBox.setBounds(r.removeFromBottom(22));
         r.removeFromBottom(8);
         panLabel.setBounds(r.removeFromTop(12));
         pan.setBounds(r.removeFromTop(44).withSizeKeepingCentre(44, 44));
@@ -898,6 +927,7 @@ private:
     juce::Label panLabel, gainLabel;
     juce::ComboBox output;   // where the bus goes: the master or another bus
     juce::ComboBox vcaBox;   // the VCA fader the bus follows
+    bool simple{};
     juce::Slider pan, gain;
     ui::LevelMeter meter;
 };
@@ -1384,7 +1414,7 @@ private:
 class TrackMixerPanel final : public juce::Component, public ProjectChangeListener, private juce::Timer {
 public:
     TrackMixerPanel(ProjectController& projectController,
-                    std::array<TrackControls, ToneEngine::sessionTracks>& engineControls,
+                    FixedHeapArray<TrackControls, ToneEngine::sessionTracks>& engineControls,
                     std::array<ReturnControls, maxReturns>& engineReturnControls,
                     MasterControls& masterControls,
                     std::array<BusControls, maxBuses>& engineBusControls,
@@ -1454,6 +1484,7 @@ public:
         routingGraph.onSendModeRequested = [this](int track, int r, bool pre) { return chooseSendMode(track, r, pre); };
 
         addAndMakeVisible(viewport);
+        viewport.onScrolled = [this] { if (virtualStrips) placeStrips(); };
         viewport.setViewedComponent(&content, false);
         viewport.setScrollBarsShown(false, true);
         viewport.setScrollBarThickness(10);
@@ -1479,7 +1510,7 @@ public:
         routingButton.setTooltip(tr(Id::mixRoutingTip));
         routingModeButton.setButtonText(tr(routingGraph.showsSends() ? Id::mixShowOutputs : Id::mixShowSends));
         masterStrip.applyLanguage();
-        for (auto& strip : strips) strip->applyLanguage();
+        for (auto& strip : strips) if (strip) strip->applyLanguage();
         for (auto& [slot, strip] : returnStrips) strip->applyLanguage();
         for (auto& [slot, strip] : busStrips) strip->applyLanguage();
         for (auto& [v, strip] : vcaStrips) strip->applyLanguage();
@@ -1528,6 +1559,96 @@ public:
     std::function<void()> onReturnCommandExecuted;
     std::function<void()> onBusCommandExecuted;   // the same, for a bus
 
+    // LIVE-04: with more tracks than this, a strip is made when it first scrolls into view.
+    static constexpr int eagerStrips = 64;
+    void setEagerStripLimit(int limit) { eagerStripLimit = limit; rebuild(); }
+    int madeStripCount() const {
+        int made = 0;
+        for (const auto& strip : strips) made += strip != nullptr ? 1 : 0;
+        return made;
+    }
+    juce::Viewport& stripViewport() { return viewport; }
+
+private:
+    MixerChannelStrip& makeStrip(int t) {
+        const auto& d = controller.document();
+        auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
+        strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
+        strip->sampleRate = [this] { return deviceSampleRate ? deviceSampleRate() : 0.0; };
+        strip->pluginCosts = [this](int index) { return trackPluginCosts ? trackPluginCosts(index) : std::vector<track_load::PluginCost>{}; };
+        strip->onHover = [this, t](controller_map::Kind kind, bool inside) { if (onTrackControlHover) onTrackControlHover(kind, t, inside); };
+        strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
+        strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
+        strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };
+        if (outputControls) {
+            const auto id = d.tracks[static_cast<std::size_t>(t)].id;
+            strip->configureCue(cueTrackIds.contains(id), [this, id, scope = d.identityScope](bool cued) {
+                if (controller.document().identityScope != scope) return;
+                if (cued) cueTrackIds.insert(id);
+                else cueTrackIds.erase(id);
+                publishTrackCue();
+            });
+        }
+        if (crossfadePosition) {
+            const auto id = d.tracks[static_cast<std::size_t>(t)].id;
+            const auto scope = d.identityScope;
+            const auto side = d.tracks[static_cast<std::size_t>(t)].settings.crossfade;
+            strip->configureCrossfade(side, [this, id, scope](CrossfadeSide value) {
+                const auto& current = controller.document();
+                if (scope != current.identityScope) return;
+                for (std::size_t i = 0; i < current.tracks.size(); ++i) {
+                    if (current.tracks[i].id != id) continue;
+                    controller.editTrackCrossfade(static_cast<int>(i), value);
+                    if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(static_cast<int>(i));
+                    return;
+                }
+            });
+        }
+        strip->setSimple(simple);
+        content.addAndMakeVisible(*strip);
+        auto& slot = strips[static_cast<std::size_t>(t)];
+        slot = std::move(strip);
+        return *slot;
+    }
+
+    // The names a strip's output and send menus list, then everything else it reads from the project.
+    void refreshStrip(int t) {
+        const auto& d = controller.document();
+        std::array<juce::String, maxBuses> busNames;
+        for (std::size_t b = 0; b < busNames.size(); ++b) if (d.buses[b].used) busNames[b] = d.buses[b].name;
+        std::array<juce::String, maxReturns> returnNames;
+        for (std::size_t r = 0; r < returnNames.size(); ++r) if (d.returns[r].used) returnNames[r] = d.returns[r].name;
+        auto& strip = *strips[static_cast<std::size_t>(t)];
+        const auto& track = d.tracks[static_cast<std::size_t>(t)];
+        strip.setTrack(track.name, ui::trackColour(track.colour));
+        strip.setOutputs(busNames, track.settings.output, activeHardwareOutputs);
+        strip.setVca(track.settings.vca);
+        strip.setReturns(returnNames);
+        strip.setCrossfade(track.settings.crossfade);
+        strip.refreshSettings();
+    }
+
+    // Places the strips in their columns. A virtual panel also makes the ones that scrolled into view.
+    void placeStrips() {
+        const auto view = viewport.getViewArea();
+        const int count = std::min(static_cast<int>(strips.size()), controller.document().trackCount());
+        int column = 0;
+        for (int t = 0; t < count; ++t) {
+            const bool hide = trackStripHidden(t);
+            const int x = column * (stripWidth + gap);
+            if (!hide) ++column;
+            auto* strip = strips[static_cast<std::size_t>(t)].get();
+            if (strip == nullptr) {
+                if (hide || x + stripWidth * 2 < view.getX() || x > view.getRight() + stripWidth) continue;
+                strip = &makeStrip(t);
+                refreshStrip(t);
+            }
+            strip->setVisible(!hide);
+            if (!hide) strip->setBounds(x, 0, stripWidth, content.getHeight());
+        }
+    }
+
+public:
     // Recreate strips after tracks are added, removed or reordered.
     void rebuild() {
         builtAt = controller.changeSerial();
@@ -1549,43 +1670,14 @@ public:
             crossfader.setValue(d.crossfadePosition, juce::dontSendNotification);
             crossfadePosition->store(d.crossfadePosition, std::memory_order_relaxed);
         }
-        for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
-            auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
-            strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
-            strip->sampleRate = [this] { return deviceSampleRate ? deviceSampleRate() : 0.0; };
-            strip->pluginCosts = [this](int index) { return trackPluginCosts ? trackPluginCosts(index) : std::vector<track_load::PluginCost>{}; };
-            strip->onHover = [this, t](controller_map::Kind kind, bool inside) { if (onTrackControlHover) onTrackControlHover(kind, t, inside); };
-            strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
-            strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
-            strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };
-            if (outputControls) {
-                const auto id = d.tracks[static_cast<std::size_t>(t)].id;
-                strip->configureCue(cueTrackIds.contains(id), [this, id, scope = d.identityScope](bool cued) {
-                    if (controller.document().identityScope != scope) return;
-                    if (cued) cueTrackIds.insert(id);
-                    else cueTrackIds.erase(id);
-                    publishTrackCue();
-                });
-            }
-            if (crossfadePosition) {
-                const auto id = d.tracks[static_cast<std::size_t>(t)].id;
-                const auto scope = d.identityScope;
-                const auto side = d.tracks[static_cast<std::size_t>(t)].settings.crossfade;
-                controls[static_cast<std::size_t>(t)].crossfadeSide.store(side, std::memory_order_relaxed);
-                strip->configureCrossfade(side, [this, id, scope](CrossfadeSide value) {
-                    const auto& current = controller.document();
-                    if (scope != current.identityScope) return;
-                    for (std::size_t i = 0; i < current.tracks.size(); ++i) {
-                        if (current.tracks[i].id != id) continue;
-                        controller.editTrackCrossfade(static_cast<int>(i), value);
-                        if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(static_cast<int>(i));
-                        return;
-                    }
-                });
-            }
-            content.addAndMakeVisible(*strip);
-            strips.push_back(std::move(strip));
-        }
+        const int count = std::min(d.trackCount(), static_cast<int>(controls.size()));
+        strips.resize(static_cast<std::size_t>(count));
+        if (crossfadePosition)
+            for (int t = 0; t < count; ++t)
+                controls[static_cast<std::size_t>(t)].crossfadeSide.store(d.tracks[static_cast<std::size_t>(t)].settings.crossfade, std::memory_order_relaxed);
+        virtualStrips = count > eagerStripLimit;
+        if (!virtualStrips)
+            for (int t = 0; t < count; ++t) makeStrip(t);
         publishTrackCue();
         rebuildBuses();
         rebuildReturns();
@@ -1624,14 +1716,8 @@ public:
         for (std::size_t r = 0; r < returnNames.size(); ++r) if (d.returns[r].used) returnNames[r] = d.returns[r].name;
         if (crossfadePosition)
             crossfader.setValue(d.crossfadePosition, juce::dontSendNotification);
-        for (std::size_t t = 0; t < strips.size() && t < d.tracks.size(); ++t) {
-            strips[t]->setTrack(d.tracks[t].name, ui::trackColour(d.tracks[t].colour));
-            strips[t]->setOutputs(busNames, d.tracks[t].settings.output, activeHardwareOutputs);
-            strips[t]->setVca(d.tracks[t].settings.vca);
-            strips[t]->setReturns(returnNames);
-            strips[t]->setCrossfade(d.tracks[t].settings.crossfade);
-            strips[t]->refreshSettings();
-        }
+        for (std::size_t t = 0; t < strips.size() && t < d.tracks.size(); ++t)
+            if (strips[t] != nullptr) refreshStrip(static_cast<int>(t));
         for (auto& [slot, strip] : busStrips) {
             strip->setBusName(d.buses[static_cast<std::size_t>(slot)].name);
             strip->setRouting(busNames, bus_edit::outputs(d));
@@ -1665,7 +1751,7 @@ public:
             const int height = sidechainGraph.contentHeight(); sidechainGraph.refresh();
             if (height != sidechainGraph.contentHeight()) resized();
         }
-        for (auto& strip : strips) strip->tick();
+        for (auto& strip : strips) if (strip) strip->tick();
         for (auto& [slot, strip] : busStrips) strip->tick();
         for (auto& [slot, strip] : returnStrips) strip->tick();
         masterStrip.tick();
@@ -1738,6 +1824,15 @@ public:
         help.setTooltip(help.getText());   // a narrow panel clips the line
     }
     TrackSidechainView& trackSidechainView() { return sidechainGraph; }
+    // REQ-39: Simple hides each strip's advanced controls and the Routing view.
+    void setSimple(bool on) {
+        simple = on;
+        for (auto& strip : strips) if (strip) strip->setSimple(on);
+        for (auto& [slot, strip] : busStrips) strip->setSimple(on);
+        routingButton.setVisible(!on);
+        if (on && routingShown) showRouting(false);
+        else resized();
+    }
     bool chooseSend(int track, int r, double level) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackSend{track, r, level});
         refreshSettings();
@@ -1769,8 +1864,7 @@ public:
         const bool compact = getHeight() < ui::breakpoint::mixerPanelCompactHeight;
         auto area = getLocalBounds().reduced(16, compact ? 6 : 12);
         auto header = area.removeFromTop(22);
-        routingButton.setBounds(header.removeFromRight(80));
-        header.removeFromRight(gap);
+        if (routingButton.isVisible()) { routingButton.setBounds(header.removeFromRight(80)); header.removeFromRight(gap); }
         hoverMapButton.setBounds(header.removeFromRight(90));
         header.removeFromRight(gap);
         hoverMapLabel.setVisible(hoverMapOn() && hoverMapLabel.getText().isNotEmpty());
@@ -1843,22 +1937,15 @@ public:
             + (vcaStrips.empty() ? 0 : gap * 2 + static_cast<int>(vcaStrips.size()) * (returnStripWidth + 4) - 4);
         // PARITY-32: a track hidden by a collapsed folder has no strip (it still plays); the folder's first member stays.
         int visibleStrips = 0;
-        for (std::size_t i = 0; i < strips.size(); ++i) {
-            const bool hide = trackStripHidden(static_cast<int>(i));
-            strips[i]->setVisible(!hide);
-            if (!hide) ++visibleStrips;
-        }
+        for (std::size_t i = 0; i < strips.size(); ++i)
+            if (!trackStripHidden(static_cast<int>(i))) ++visibleStrips;
         const int count = juce::jmax(1, visibleStrips);
-        const int stripWidth = juce::jlimit(minStripWidth, 168, (area.getWidth() - busWidth - (count - 1) * gap) / count);
+        stripWidth = juce::jlimit(minStripWidth, 168, (area.getWidth() - busWidth - (count - 1) * gap) / count);
         const int tracksWidth = count * stripWidth + (count - 1) * gap;
         const int contentWidth = tracksWidth + busWidth;
         const int height = area.getHeight() - (contentWidth > area.getWidth() ? 12 : 0);
         content.setSize(contentWidth, height);
-        int column = 0;
-        for (std::size_t i = 0; i < strips.size(); ++i) {
-            if (trackStripHidden(static_cast<int>(i))) continue;
-            strips[i]->setBounds(column++ * (stripWidth + gap), 0, stripWidth, height);
-        }
+        placeStrips();
         int x = tracksWidth + gap * 2;
         for (auto& [slot, strip] : busStrips) { strip->setBounds(x, 0, returnStripWidth, height); x += returnStripWidth + 4; }
         if (!vcaStrips.empty()) x += gap * 2 - 4;
@@ -1875,7 +1962,15 @@ public:
     }
 
     // For the tests.
-    MixerChannelStrip* trackStrip(int t) { return t >= 0 && t < static_cast<int>(strips.size()) ? strips[static_cast<std::size_t>(t)].get() : nullptr; }
+    MixerChannelStrip* trackStrip(int t) {
+        if (t < 0 || t >= static_cast<int>(strips.size())) return nullptr;
+        if (strips[static_cast<std::size_t>(t)] == nullptr && t < controller.document().trackCount()) {
+            makeStrip(t);
+            refreshStrip(t);
+            placeStrips();
+        }
+        return strips[static_cast<std::size_t>(t)].get();
+    }
     ReturnChannelStrip* returnStrip(int r) {
         for (auto& [slot, strip] : returnStrips) if (slot == r) return strip.get();
         return nullptr;
@@ -1980,6 +2075,7 @@ private:
             strip->onOutputChosen = [this, b](int output) { chooseBusOutput(b, output); };
             strip->onVcaChosen = [this, b](int vca) { chooseVca(true, b, vca); };
             content.addAndMakeVisible(*strip);
+            strip->setSimple(simple);
             busStrips.emplace_back(b, std::move(strip));
         }
     }
@@ -2010,7 +2106,7 @@ private:
     }
 
     ProjectController& controller;
-    std::array<TrackControls, ToneEngine::sessionTracks>& controls;
+    FixedHeapArray<TrackControls, ToneEngine::sessionTracks>& controls;
     std::array<ReturnControls, maxReturns>& returnControls;
     std::array<BusControls, maxBuses>& busControls;
 
@@ -2030,12 +2126,20 @@ private:
     juce::Viewport routingViewport;
     juce::Viewport sidechainViewport;
     juce::TextButton routingButton, routingModeButton, sidechainButton, hoverMapButton;
+    bool simple{};   // REQ-39
     juce::Label hoverMapLabel;
     bool routingShown{}, sidechainsShown{}, routingToggled{};
     std::vector<std::pair<int, std::unique_ptr<ReturnChannelStrip>>> returnStrips;   // (slot, strip), in slot order
     juce::Label help;
     juce::TextButton addBusButton, addReturnButton;
-    juce::Viewport viewport;
+    struct StripViewport final : juce::Viewport {
+        std::function<void()> onScrolled;
+        void visibleAreaChanged(const juce::Rectangle<int>&) override { if (onScrolled) onScrolled(); }
+    };
+    StripViewport viewport;
+    int stripWidth{minStripWidth};
+    bool virtualStrips{};
+    int eagerStripLimit{eagerStrips};
     juce::Component content;
     std::vector<std::unique_ptr<MixerChannelStrip>> strips;
     std::vector<bool> shownFolded;   // which strips the last layout folded away

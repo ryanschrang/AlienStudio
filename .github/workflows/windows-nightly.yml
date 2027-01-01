@@ -122,11 +122,22 @@ jobs:
           python3 tests/test_version.py
       - name: Linux build and packaging dependencies
         if: runner.os == 'Linux'
+        timeout-minutes: 25
+        # A stalled package mirror once held this step, and so the nightly, for hours. Each try is stopped
+        # after a few minutes and started again.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
-            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
-            libxrender-dev libxi-dev libegl-dev libglu1-mesa-dev mesa-common-dev rpm desktop-file-utils
+          packages=(libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev
+            libxrender-dev libxi-dev libegl-dev libglu1-mesa-dev mesa-common-dev rpm desktop-file-utils)
+          limited() { sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 "$@"; }
+          apt=(apt-get -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+            -o DPkg::Lock::Timeout=60)
+          for try in 1 2 3; do
+            if limited 120 "${apt[@]}" update && limited 300 "${apt[@]}" install "${packages[@]}"; then exit 0; fi
+            echo "::warning::Try $try to install the Linux dependencies failed or stalled"
+            limited 60 dpkg --configure -a || true
+          done
+          exit 1
       - name: Check editor numbers and fault guard headers with the native compiler
         run: |
           c++ -std=c++20 -Isrc tests/EditorNumberTests.cpp -o "$RUNNER_TEMP/editor-numbers"

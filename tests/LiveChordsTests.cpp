@@ -46,6 +46,16 @@ struct Rig {
 int main() {
     const ProjectMusicalScale cMajor{true, 0, ScaleType::major}, aMinor{true, 9, ScaleType::naturalMinor};
 
+    {   // REQ-44: a named chord, whatever the key, including one with more than four notes.
+        Rig r;
+        const FixedChord ninth{10, ChordType::dominant9};
+        r.chords->press(0, 0, 1, 0.8f, r.scale, r.settings, 1000.0, r.emit(), &ninth);
+        require(r.held.size() == 5, "all five notes of a ninth chord sound");
+        std::set<int> classes;
+        for (const int n : r.held) classes.insert(n % 12);
+        require((classes == std::set<int>{10, 2, 5, 8, 0}), "and they are that chord's notes");
+        require(r.chords->release(0, 0, 1, r.emit()) && r.held.empty(), "lifting the pad ends them all");
+    }
     require(diatonicChordType(cMajor, 0, false) == ChordType::major && diatonicChordType(cMajor, 2, false) == ChordType::minor
             && diatonicChordType(cMajor, 11, false) == ChordType::diminished, "triads follow the scale degree");
     require(diatonicChordType(cMajor, 0, true) == ChordType::major7 && diatonicChordType(cMajor, 7, true) == ChordType::dominant7

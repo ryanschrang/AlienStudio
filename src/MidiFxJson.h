@@ -3,6 +3,7 @@
 // chain presets. Each device saves only the numbers its kind has. midiFxFromVar refuses an unknown kind, the wrong
 // number of params, a number out of range, too many devices or two devices with one id, and leaves `out` alone then.
 #include "MidiFx.h"
+#include <algorithm>
 #include <juce_core/juce_core.h>
 
 namespace alien {
@@ -16,7 +17,10 @@ inline juce::var midiFxToVar(const midifx::ChainSettings& chain) {
         object->setProperty("kind", juce::String(midifx::info(d.kind).id));
         object->setProperty("on", d.enabled);
         juce::Array<juce::var> params;
-        for (int p = 0; p < midifx::info(d.kind).params; ++p) params.add(static_cast<double>(d.param[static_cast<std::size_t>(p)]));
+        // A Chord device that plays a fixed shape writes the two numbers it always has, so older chain files stay alike.
+        int count = midifx::info(d.kind).params;
+        if (d.kind == midifx::Kind::chord && std::all_of(d.param.begin() + 2, d.param.end(), [](float v) { return v == 0.0f; })) count = 2;
+        for (int p = 0; p < count; ++p) params.add(static_cast<double>(d.param[static_cast<std::size_t>(p)]));
         object->setProperty("params", params);
         devices.add(juce::var(object));
     }
@@ -36,7 +40,8 @@ inline bool midiFxFromVar(const juce::var& value, midifx::ChainSettings& out) {
         const auto* params = paramsValue.getArray();
         midifx::Kind kind{};
         if (!kindName.isString() || !on.isBool() || params == nullptr
-            || !midifx::kindFromId(kindName.toString().toRawUTF8(), kind) || params->size() != midifx::info(kind).params) return false;
+            || !midifx::kindFromId(kindName.toString().toRawUTF8(), kind)
+            || (params->size() != midifx::info(kind).params && !(kind == midifx::Kind::chord && params->size() == 2))) return false;
         auto device = midifx::Device::make(kind);
         device.enabled = static_cast<bool>(on);
         for (int p = 0; p < params->size(); ++p) {

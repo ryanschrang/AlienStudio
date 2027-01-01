@@ -94,6 +94,7 @@ public:
         std::function<void(int row, int note, float velocity)> play;       // velocity 0 releases the note
         std::function<void()> silence;                                     // releases every previewed note, wherever it went
         std::function<double(int startBar, int bar, int bars)> milliseconds;
+        std::function<void()> more;                                       // AI-01: opens the melody, sound and layout help
         std::function<juce::String(Provider)> loadKey;
         std::function<bool(Provider, const juce::String&)> saveKey;
         Transport send = sendOverHttps;
@@ -134,6 +135,12 @@ public:
         libraryButton.setButtonText(locale::tr(locale::Id::progressionMenu));
         libraryButton.setTooltip(locale::tr(locale::Id::progressionMenuTip));
         libraryButton.onClick = [this] { showLibrary(); };
+        moreHelp.setButtonText(locale::tr(locale::Id::sketchOpen));
+        moreHelp.setTooltip(locale::tr(locale::Id::sketchOpenTip));
+        moreHelp.onClick = [this] { stopPlaying(); host.more(); };
+        moreHelp.setName("Assistant more help");
+        addChildComponent(moreHelp);
+        moreHelp.setVisible(host.more != nullptr);
         circleButton.setButtonText(locale::tr(locale::Id::circleButton));
         circleButton.setTooltip(locale::tr(locale::Id::circleTip));
         dragButton.setButtonText(locale::tr(locale::Id::dragMidi));
@@ -241,7 +248,9 @@ public:
     void resized() override {
         auto area = getLocalBounds().reduced(12);
         const auto row = [&](int height) { auto r = area.removeFromTop(height); area.removeFromTop(6); return r; };
-        auto r = row(28); settingsButton.setBounds(r.removeFromRight(90)); heading.setBounds(r);
+        auto r = row(28); settingsButton.setBounds(r.removeFromRight(90)); r.removeFromRight(6);
+        if (host.more) { moreHelp.setBounds(r.removeFromRight(130)); r.removeFromRight(6); }
+        heading.setBounds(r);
         status.setBounds(area.removeFromBottom(36));
         area.removeFromBottom(4);
         if (settingsOpen) {
@@ -596,7 +605,7 @@ private:
     void showState() {
         if (player.step() < 0) soundingRow = -1;
         const bool canHear = chosenTrack.has_value() && host.canPlay();
-        for (int i = 0; i <= online; ++i)
+        for (int i = 0; i < static_cast<int>(boards.size()); ++i)
             boards[static_cast<std::size_t>(i)].view.setState(i == chosenRow ? chosenChord : -1, i != soundingRow || player.step() < 0 ? -1
                                                              : oneChord ? firstChord : player.step() < static_cast<int>(stepCells.size()) ? stepCells[static_cast<std::size_t>(player.step())] : -1,
                                                              i == soundingRow && !oneChord, canHear);
@@ -779,7 +788,7 @@ private:
     juce::ComboBox provider, part, mood, length, start, hear, genre, keyChoice, lift;
     juce::ToggleButton passing;   // REQ-43
     juce::Label genreLabel, keyChoiceLabel;
-    juce::TextButton circleButton, libraryButton;
+    juce::TextButton circleButton, libraryButton, moreHelp;
     DragMidi dragButton;
     juce::TextEditor model, key, prompt, sent;
     juce::TextButton settingsButton{"Settings"}, sharedButton{"What gets shared"}, saveKeyButton{"Save key"}, askButton{"Ask online AI"},

@@ -50,6 +50,36 @@ int main() {
         state.keys = true;
     }
     require(!state.keys && !last.keys, "closing the window turns one-key chords off");
+    {   // REQ-44: pads of one's own, saved as a bank and moved into another key.
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienChordBanks", "", false);
+        chord_pads::State own;
+        std::vector<std::pair<int, float>> played;
+        ProjectMusicalScale key{true, 0, ScaleType::major};
+        chord_pads::Panel::Host host;
+        host.project = [&] { return key; };
+        host.changed = [](const chord_pads::State&) {};
+        host.pad = [&](int note, float velocity) { played.push_back({note, velocity}); };
+        host.bankFolder = folder;
+        chord_pads::Panel panel(host, own);
+        panel.setPadChord(1, 10, ChordType::dominant9);
+        require(own.bank && panel.padText(1).startsWith("A#9\n") && panel.padText(0).startsWith("C\n"),
+                "one pad changes; the rest keep the chords of the key");
+        panel.press(1, true);
+        panel.press(1, false);
+        require(played.size() == 2 && played[0].first == 1 && played[1] == std::make_pair(1, 0.0f), "a bank's pad sends its number");
+        require(panel.saveCurrentBank() && music::savedChordBanks(folder).size() == 1, "the bank is a file");
+        const auto file = music::savedChordBanks(folder)[0];
+        panel.useKeyChords();
+        require(!own.bank && panel.padText(1).startsWith("Dm\n"), "back to the chords of the key");
+        key = {true, 2, ScaleType::major};
+        panel.refresh();
+        require(panel.loadBank(file) && panel.padText(0).startsWith("D\n") && panel.padText(1).startsWith("C9\n"),
+                "a saved bank moves into the project's key");
+        const auto broken = folder.getChildFile("broken.alienbank");
+        broken.replaceWithText("{\"format\":\"alien-chord-bank\",\"version\":1,\"chords\":[]}");
+        require(!panel.loadBank(broken) && panel.padText(1).startsWith("C9\n"), "a bad file changes nothing");
+        folder.deleteRecursively();
+    }
     require(chord_pads::scaleFor({13, false, false, true, 0, 0}, {}) == ProjectMusicalScale({true, 0, ScaleType::naturalMinor}), "a chosen minor key");
     {   // REQ-34: the circle of fifths lights the key's chords and names the one clicked.
         CircleOfFifths circle({true, 0, ScaleType::major});

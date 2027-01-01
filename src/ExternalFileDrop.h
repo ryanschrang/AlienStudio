@@ -40,7 +40,8 @@ views::Id landingView(const juce::StringArray& paths, views::Id current, bool de
     if (anyWithExtension(paths, "mp4;mov;m4v")) return !devicesShown && current == views::song ? stay : views::song;   // PARITY-43
     if (anySample(paths)) return !devicesShown && (current == views::session || current == views::song) ? stay : views::session;
     if (anyMidi(paths)) {
-        if (!devicesShown && (current == views::pianoRoll || current == views::rack)) return stay;
+        // The Song timeline takes a MIDI file on its lanes, so a file on its way there does not switch views.
+        if (!devicesShown && (current == views::pianoRoll || current == views::rack || current == views::song)) return stay;
         return drums(juce::File(paths[0])) ? views::rack : views::pianoRoll;
     }
     return stay;

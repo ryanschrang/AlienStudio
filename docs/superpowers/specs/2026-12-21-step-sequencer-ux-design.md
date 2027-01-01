@@ -19,13 +19,13 @@ You want the step sequencer to be better to use, borrowing what similar software
 - No Euclidean or random generator (Euclidean exists only in the Piano Roll).
 
 ## What others do better
-| Idea | Seen in | Status |
-|---|---|---|
-| Per-step pitch drawn on a small keyboard/note grid | FL Studio keyboard editor | from my own knowledge |
-| Fill tool with Euclidean and randomise, on the channel | FL Studio | confirmed in its manual |
-| Step rate and length in view, playback direction, live record | Logic Step Sequencer | confirmed in search |
-| Hold a pad, then set velocity or choose steps; mute a step without deleting it | Ableton Push | confirmed in its manual |
-| Scale fold: only in-key notes shown | Ableton Live | from my own knowledge |
+| Idea | Status |
+|---|---|
+| Per-step pitch drawn on a small keyboard/note grid | from my own knowledge |
+| Fill tool with Euclidean and randomise, on the channel | confirmed in a product manual |
+| Step rate and length in view, playback direction, live record | confirmed in search |
+| Hold a pad, then set velocity or choose steps; mute a step without deleting it | confirmed in a product manual |
+| Scale fold: only in-key notes shown | from my own knowledge |
 
 Probability and trigger conditions, a common request elsewhere, already exist in the Rack.
 
