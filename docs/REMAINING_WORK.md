@@ -30,7 +30,6 @@ What the other documents are for:
 - **DDP export** for disc mastering.
 - **Modular patcher.** Parallel effect chains are built.
 - **Visual device SDK** (`EXT-01`). The Script Console and JavaScript scripts are built.
-- **Plug Studio device as one rack slot** (`REQ-21`; needs a project format change).
 - **AI clean-up filter** for samples (`REQ-20`). Needs a model with a suitable licence or a paid service. Offline and live denoise are built.
 
 ## Partly built

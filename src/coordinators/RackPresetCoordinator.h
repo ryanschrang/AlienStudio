@@ -82,7 +82,10 @@ public:
         juce::WeakReference<RackPresetCoordinator> safe(this);
         auto* view = new alien::PlugStudioView([safe](const alien::user_device::Device& device) -> juce::String {
             if (safe == nullptr) return {};
-            return safe->insertUserDevice(device);
+            return safe->insertUserDevice(device, false);
+        });
+        view->setInsertBlocks([safe](const alien::user_device::Device& device) -> juce::String {
+            return safe != nullptr ? safe->insertUserDevice(device, true) : juce::String{};
         });
         view->setAudition({[safe](const alien::user_device::Device& device, bool starting) {
                                return safe != nullptr ? safe->auditionDevice(device, starting) : juce::String("The project is closing.");
@@ -137,15 +140,19 @@ public:
         if (const auto why = alien::user_device::problem(device); why.isNotEmpty()) { pluginPanel.setStatus(why); return; }
         openPlugStudio(std::move(device));
     }
-    juce::String insertUserDevice(const alien::user_device::Device& device) {
+    juce::String insertUserDevice(const alien::user_device::Device& device, bool blocks = false) {
         if (projectBusy() || controller.isBusy()) return "Wait for the save, import or export to finish.";
         if (controller.isTrackFrozen(host.pluginTarget())) return "Unfreeze the track before changing its instrument or effects.";
         const auto [stage, rack] = host.pluginRackAddress();
-        const auto result = alien::user_device::insert(controller, stage, rack, device, [this]{host.capturePlugins();}, [this]{host.restorePlugins();});
+        const auto capture = [this] { host.capturePlugins(); };
+        const auto rebuild = [this] { host.restorePlugins(); };
+        const auto result = blocks ? alien::user_device::insert(controller, stage, rack, device, capture, rebuild)
+                                   : alien::user_device::insertSlot(controller, stage, rack, device, capture, rebuild);
         if (result.ok) host.applyMacros(false);
         host.refreshPlugins();
         const auto name = device.name.isEmpty() ? juce::String("the device") : device.name;
-        if (result.ok) pluginPanel.setStatus("Inserted " + name + " (" + juce::String(device.rack.effects.size()) + " effects). One Undo removes it.");
+        const auto shape = blocks ? " (" + juce::String(device.rack.effects.size()) + " effects)" : juce::String(" (one slot)");
+        if (result.ok) pluginPanel.setStatus("Inserted " + name + shape + ". One Undo removes it.");
         return result.ok ? "Inserted " + name + ". One Undo removes it." : result.error;
     }
     void saveRackPreset() {

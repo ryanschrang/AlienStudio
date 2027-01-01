@@ -12,6 +12,7 @@
 #include "HardwareIO.h"
 #include "devices/DeviceText.h"
 #include "PluginRuntime.h"
+#include "EffectSlotMix.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
@@ -2115,6 +2116,11 @@ private:
 #include "devices/Devices.h"
 
 namespace alien::stock {
+inline std::unique_ptr<Effect> create(const juce::String& id);
+}
+#include "UserDeviceEffect.h"
+
+namespace alien::stock {
 
 // ---- Catalogue and project-file identity -----------------------------------------
 
@@ -2154,6 +2160,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[32].id) return std::make_unique<LooperEffect>();
     if (id == catalog[33].id) return std::make_unique<VocoderEffect>();
     if (id == catalog[34].id) return std::make_unique<DenoiseEffect>();
+    if (id == userdevice::info.id) return std::make_unique<UserDeviceEffect>();   // REQ-21: not a catalog tool
     return createDevice(id);
 }
 
