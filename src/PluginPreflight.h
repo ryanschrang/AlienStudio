@@ -91,7 +91,9 @@ private:
         on = xml->getBoolAttribute("enabled", true);
         for (auto* e : xml->getChildWithTagNameIterator("Check")) {
             Entry entry; entry.fingerprint = {e->getStringAttribute("size").getLargeIntValue(), e->getStringAttribute("modified").getLargeIntValue()};
-            entry.allowed = e->getBoolAttribute("allowed", true); entry.why = e->getStringAttribute("why"); entry.checkedAt = e->getStringAttribute("at").getLargeIntValue();
+            entry.allowed = e->getBoolAttribute("allowed", true);
+            if (!entry.allowed && e->getStringAttribute("by") != scan::scannerVersion()) continue;   // refused by another build: check again
+            entry.why = e->getStringAttribute("why"); entry.checkedAt = e->getStringAttribute("at").getLargeIntValue();
             entries[e->getStringAttribute("path")] = entry;
         }
     }
@@ -101,7 +103,7 @@ private:
         for (const auto& [path, entry] : entries) {
             auto* e = root.createNewChildElement("Check");
             e->setAttribute("path", path); e->setAttribute("size", juce::String(entry.fingerprint.size)); e->setAttribute("modified", juce::String(entry.fingerprint.modified));
-            e->setAttribute("allowed", entry.allowed); e->setAttribute("why", entry.why); e->setAttribute("at", juce::String(entry.checkedAt));
+            e->setAttribute("allowed", entry.allowed); e->setAttribute("why", entry.why); e->setAttribute("by", scan::scannerVersion()); e->setAttribute("at", juce::String(entry.checkedAt));
         }
         file.getParentDirectory().createDirectory();
         root.writeTo(file);

@@ -273,6 +273,17 @@ static void preflight() {
         Preflight offAgain(cache, checker);
         test(!offAgain.enabled(), "switching it off is remembered");
     }
+    {   // A refusal is only held by the build that made it: a later one may load what the earlier could not.
+        cache.deleteFile(); bundle.replaceWithText("refused by an older build"); next = Outcome::crash;
+        { Preflight old(cache, checker); old.verify(description); }
+        const int before = calls;
+        auto xml = juce::parseXML(cache);
+        for (auto* e : xml->getChildWithTagNameIterator("Check")) e->removeAttribute("by");
+        xml->writeTo(cache);
+        next = Outcome::pass;
+        Preflight now(cache, checker);
+        test(now.verify(description).isEmpty() && calls == before + 1, "a plugin refused by an older build is checked again");
+    }
     {   // A damaged cache file is ignored.
         cache.replaceWithText("<<< not xml");
         Preflight pre(cache, checker);
