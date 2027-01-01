@@ -1288,10 +1288,11 @@ bool ProjectController::setTrackArmed(int track, bool armed) {
     return true;
 }
 
-bool ProjectController::setTrackInput(int track, int input, bool stereo) {
-    if (!recordingSetupOpen(track) || !validTrackInput(input, stereo, maxTrackInputs)) return false;
+bool ProjectController::setTrackInput(int track, int input, bool stereo, int recordMode) {
+    if (!recordingSetupOpen(track) || !validTrackInput(input, stereo, maxTrackInputs) || recordMode > static_cast<int>(TrackRecordMode::audio)) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     settings.input = input; settings.stereoInput = stereo;
+    if (recordMode >= 0) settings.recordMode = static_cast<TrackRecordMode>(recordMode);
     auto& controls = engine.tracks[static_cast<std::size_t>(track)];
     controls.input.store(input); controls.stereoInput.store(stereo);
     return true;
@@ -1914,7 +1915,8 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     next.loopEnd = doc.timeline.loopEnd;
     for (const int t : noted) {
         next.notes.emplace_back(t, SongMidiAssembler{});
-        next.notes.back().second.reset(next.loopEnd);
+        if (next.punch) next.notes.back().second.reset(next.loopEnd, next.punchIn, next.punchOut);
+        else next.notes.back().second.reset(next.loopEnd);
     }
     next.droppedAtStart = engine.recording.events.droppedCount();
     songTake = std::move(next);
@@ -1934,6 +1936,7 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     for (const int t : noted) engine.recording.songMidiTracks[static_cast<std::size_t>(t)].store(true);
     engine.recording.songMidi.store(!noted.empty());
     engine.recording.passes.store(0);
+    engine.recording.notePunchOut.store(songTake.punch ? songTake.punchOut : std::int64_t{-1});
     engine.recording.targetTrack.store(keys);
     engine.recording.targetScene.store(noted.empty() ? -1 : 0);
     engine.recording.take.store(songTake.id);
@@ -1947,6 +1950,7 @@ bool ProjectController::recordsSongNotes(int track, int deviceInputs) const {
     if (track < 0 || track >= doc.trackCount()) return false;
     const auto& entry = doc.tracks[static_cast<std::size_t>(track)];
     const auto& s = entry.settings;
+    if (s.recordMode != TrackRecordMode::automatic) return s.recordMode == TrackRecordMode::notes;   // the track's own switch
     if (!entry.plugins.instrument.descriptionXml.isEmpty()) return true;
     // What the user chose for the track comes first: a drum kit or a MIDI input, then an audio input of its own.
     if (s.instrument == 1 || s.midiInputSource >= 0 || s.midiInputChannel > 0) return true;
@@ -4519,6 +4523,8 @@ std::vector<std::vector<recorded_take::Take>> noteTakes(const std::vector<std::p
         std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;
         for (const auto& [cycle, pass] : notes.passes())
             for (const auto& note : pass) { first = std::min(first, note.start); last = std::max(last, note.start + note.length); }
+        for (const auto& [cycle, pass] : notes.controls())
+            for (const auto& point : pass) { first = std::min(first, point.tick); last = std::max(last, point.tick + 1); }
         // Passes of a loop all cover the loop, so they can be comped against each other.
         const bool looped = first >= loopStart && last <= loopEnd && loopEnd > loopStart;
         const auto start = looped ? loopStart : first / bar * bar;
@@ -4539,7 +4545,14 @@ std::vector<std::vector<recorded_take::Take>> noteTakes(const std::vector<std::p
                         outcome.noteLimitReached = true;
                     else ++outcome.notes;
                 }
+                // A controller never makes a take of its own: it would hide the notes under it with none.
                 if (pattern.notes.size() == 0) continue;
+                if (const auto found = notes.controls().find(cycle); found != notes.controls().end())
+                    for (const auto& point : found->second) {
+                        if (point.tick < from || point.tick >= from + length) continue;
+                        if (!pattern.setControllerPoint({static_cast<int>(point.tick - from), point.controller, point.value}))
+                            outcome.noteLimitReached = true;
+                    }
                 TakePlacement placement;
                 placement.start = from; placement.length = length; placement.valid = true;
                 piece.passes.push_back(placement);

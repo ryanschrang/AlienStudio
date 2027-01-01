@@ -436,7 +436,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) { object->setProperty("track", c->track); object->setProperty("armed", c->armed); return result; }
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) { object->setProperty("track", c->track); return result; }
     if (const auto* c = std::get_if<FlattenTrack>(&command)) { object->setProperty("track", c->track); return result; }
-    if (const auto* c = std::get_if<SetTrackInput>(&command)) { object->setProperty("track", c->track); object->setProperty("input", c->input); object->setProperty("stereo", c->stereo); return result; }
+    if (const auto* c = std::get_if<SetTrackInput>(&command)) { object->setProperty("track", c->track); object->setProperty("input", c->input); object->setProperty("stereo", c->stereo); if (c->record >= 0) object->setProperty("record", c->record); return result; }
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) { object->setProperty("track", c->track); object->setProperty("mode", c->mode); return result; }
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) {
         object->setProperty("tune", c->tune); object->setProperty("decay", c->decay); object->setProperty("punch", c->punch);
@@ -692,7 +692,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
         juce::StringArray{"step", "on"}, juce::StringArray{"step", "pitch"}, juce::StringArray{"step", "velocity"},
         juce::StringArray{"track", "preset", "drumKit"}, juce::StringArray{},
-        juce::StringArray{"track", "armed"}, juce::StringArray{"track", "input", "stereo"}, juce::StringArray{"track", "mode"},
+        juce::StringArray{"track", "armed"}, juce::StringArray{"track", "input", "stereo", "record"}, juce::StringArray{"track", "mode"},
         juce::StringArray{"row", "start"}, juce::StringArray{"clip"},
         juce::StringArray{"root", "type"}, juce::StringArray{"metronome", "metronomeVolume", "countInBars", "latencyOffsetMs", "replace", "audioLatencyOffsetMs", "punch"},
         juce::StringArray{"track", "pad"}, juce::StringArray{"track", "pad", "start", "end"}, juce::StringArray{}, juce::StringArray{"track", "pad", "bounds"},
@@ -1673,7 +1673,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 147: { const int row = integer("row"); command = NewSongClip{row, wide("start")}; break; }
         case 148: command = MakeSongClipUnique{marker("clip")}; break;
         case 144: { const int track = integer("track"); command = SetTrackArmed{track, boolean("armed")}; break; }
-        case 145: { const int track = integer("track"); const int input = integer("input"); command = SetTrackInput{track, input, boolean("stereo")}; break; }
+        case 145: { const int track = integer("track"); const int input = integer("input"); const bool stereo = boolean("stereo"); const int record = object != nullptr && object->hasProperty("record") ? integer("record") : -1; command = SetTrackInput{track, input, stereo, record}; break; }
         case 146: { const int track = integer("track"); command = SetTrackMonitor{track, integer("mode")}; break; }
         case 142: { const int track = integer("track"); const int preset = integer("preset"); command = SetTrackSound{track, preset, boolean("drumKit")}; break; }
         case 26: { const int t = integer("track"), r = integer("return"); command = SetTrackSend{t, r, number("level")}; break; }
