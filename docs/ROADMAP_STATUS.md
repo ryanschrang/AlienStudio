@@ -2,7 +2,7 @@
 
 *Generated 2027-01-01 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 17 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 18 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
 | Tier 2 workstreams (5) | 5 | 0 | 0 |
-| Feature checklist (116) | 108 | 6 | 2 |
-| Workflow parity backlog (43) | 43 | 0 | 0 |
+| Feature checklist (116) | 105 | 10 | 1 |
+| Workflow parity backlog (43) | 42 | 1 | 0 |
 
 ## Tier 1: DAW foundation
 
@@ -96,7 +96,7 @@
 | PARITY-40 | Customizable Keymaps, Themes / Skins & Interface Scaling | Low | Medium | #731 |
 | PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | Key pressure (poly aftertouch) points in a clip's controller lanes, one controller number per key (format 156): they play to plug-in instruments and track MIDI output, let go when a clip stops, and round-trip through MIDI files and project save (PianoRollSequenceTests, SessionProjectTests, MidiClipExportTests). SysEx librarian and MIDI 2.0 transport are in. A Piano Roll lane per key draws it and the built-in synth follows it (SynthEngineTests, PianoRollPitchViewTests). Windows hand check pending. |
 | PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | Compare and Merge in Tools > Script Console: project diff (ProjectDiffTests), three-way merge with mine/theirs choices, copying of the other copy's audio into a new project, and a list of files that cannot be found (src/ProjectMerge.h, src/ProjectMergeFiles.h, src/ProjectMergeView.h, ProjectMergeTests). Live co-editing is REQ-32. Not tried on real projects from two computers. |
-| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview window and muxed export; PR 1253 runs Windows decode and export on a generated H.264 file (TimecodeTests, VideoDecoderTests, VideoMediaTests, ProjectControllerTests). Owner checks: camera and phone files, the preview window and picture/sound sync. |
+| PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | PR 1071 adds SMPTE timecode, locked hit points, a video reference with preview and muxed export (TimecodeTests, VideoDecoderTests, ProjectControllerTests); PR 1253 runs Windows decode and export on a generated H.264 file (VideoMediaTests) and crops decoder padding it found; camera and phone files, the preview window and A/V sync have not been checked |
 
 The parity table's own Status column is maintained by hand and can lag behind merged work; check the pull request list before trusting an *Open* row.
 
@@ -147,21 +147,22 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 
 ## Open pull requests
 
+- #1301 Docs: roadmap status review, four items are finished in code
 - #1300 AI-01: offline melody, bass, sound and arrangement help
 - #1299 LIVE-04: raise the Session track limit to 512
 - #1298 Docs: take the fixed frozen-track problem off the remaining-work list
 - #1258 MIDI-10: MIDI 2.0 in shipped builds (Windows, macOS, Linux)
 
-## AI assistant (AI-01, not scheduled)
+## AI assistant (AI-01)
 
-Status in the checklist: Planned (plan in AI_ASSISTANT_PLAN.md, Milestone J, after Tier 1). The assistant itself is not built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
+Status in the checklist: PR 1300: offline melody, bass line, synth sound and song layout help in the chord assistant (AssistantSketch tests); no general commands or questions, mixing help or preview before apply. Only parts of it are built; these are the four capability groups a DAW assistant is expected to cover, and what already exists underneath each.
 
 | Capability group | What it means | Already in code |
 | --- | --- | --- |
 | Natural-language and voice commands | Create tracks, rename or colour channels, mute and solo, set levels, move clips, add plug-ins or presets by typing or speaking. | The Command Engine (one named, undoable command per operation) and the script console are the surface an assistant would drive. |
 | Session awareness and questions | Answer what is in the project (track count, tempo, key, active plug-ins) and give workflow advice in context. | The project document, project key/scale and tempo map are queryable; nothing turns them into answers yet. |
-| MIDI, loops and arrangement generation | Chord progressions, basslines, drum patterns and multi-track starters from a prompt or from existing tracks. | Chord and scale tools (T2-04), drum and groove generators, Euclidean patterns and the Song structure already exist and produce undoable edits. |
-| Mixing, mastering and clean-up | Starting EQ, compression and mastering moves, stem separation, vocal tuning, noise and artifact clean-up. | Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist; stem separation and noise clean-up do not. |
+| MIDI, loops and arrangement generation | Chord progressions, basslines, drum patterns and multi-track starters from a prompt or from existing tracks. | The chord assistant, and its More help window for a melody, a bass line and a song layout from a few words (offline rules); Session Players, drum and groove generators and Euclidean patterns. No multi-track starter from a free prompt. |
+| Mixing, mastering and clean-up | Starting EQ, compression and mastering moves, stem separation, vocal tuning, noise and artifact clean-up. | The assistant changes or picks a built-in synth sound from words, and gives no mixing help. Mastering chain and reference track (T2-03), pitch correction, stem export and the mixer commands exist. |
 
 ## Competitive audit gaps (2026-12-06)
 
