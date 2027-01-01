@@ -62,7 +62,7 @@ static void assistantSketchTests() {
         require(c.document().trackCount() == tracksBefore, "suggesting changes nothing");
         require(sk::apply(c, proposal).isEmpty(), "the part is applied");
         require(c.document().trackCount() == tracksBefore + 1 && !c.timeline().regions.empty(), "a new track with a clip");
-        require(commands.undo().ok && c.document().trackCount() == tracksBefore && c.timeline().regions.empty(), "one Undo removes it");
+        require(commands.undo() && c.document().trackCount() == tracksBefore && c.timeline().regions.empty(), "one Undo removes it");
     }
 
     // Sound: a change to what the track plays, then a suggested preset.
@@ -73,7 +73,7 @@ static void assistantSketchTests() {
     auto proposal = sk::propose(c, query);
     require(proposal.ok() && proposal.text.contains("Cutoff") && sk::apply(c, proposal).isEmpty(), "the change is applied");
     require(c.document().tracks[0].settings.usesCustomPatch && c.document().tracks[0].settings.customPatch.cutoff > presets[5].cutoff, "brighter than the preset");
-    require(commands.undo().ok && !c.document().tracks[0].settings.usesCustomPatch, "undone in one step");
+    require(commands.undo() && !c.document().tracks[0].settings.usesCustomPatch, "undone in one step");
     query.request = "a deep bass";
     proposal = sk::propose(c, query);
     require(proposal.ok() && sk::apply(c, proposal).isEmpty() && named(c.document().tracks[0].settings.preset).contains("Bass"), "a bass is chosen");
@@ -96,7 +96,7 @@ static void assistantSketchTests() {
     require(std::any_of(band.timeline().regions.begin(), band.timeline().regions.end(), [&](const auto& r) { return r.start < 4 * bar && r.muted; }), "the intro mutes the drums");
     require(band.timeline().loopEnd == 16 * bar, "the loop covers the layout");
     require(!sk::propose(band, query).ok(), "a laid out song is not laid out again");
-    require(bandCommands.undo().ok && band.timeline().sections.empty() && band.timeline().regions.size() == regionsBefore && band.timeline().chords.size() == 4, "one Undo removes the layout");
+    require(bandCommands.undo() && band.timeline().sections.empty() && band.timeline().regions.size() == regionsBefore && band.timeline().chords.size() == 4, "one Undo removes the layout");
 
     // The window: nothing to apply until something was suggested, and Apply writes it.
     ProjectController shownOn(engine);
