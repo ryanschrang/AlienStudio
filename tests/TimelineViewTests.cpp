@@ -3605,6 +3605,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
     chordVoicingChecks();
+    chordProgressionSaveChecks();
     scoringViewChecks();
     chordSuggestionViewChecks();
     trackHeightChecks();

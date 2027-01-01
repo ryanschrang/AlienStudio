@@ -697,6 +697,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (std::size_t track = 0; track < blockTracks; ++track) {
         auto& fx = midiFx[track];
         const auto emit = [this, track](int n, float v, bool on) noexcept { sendPatternDirect(track, n, v, on); };
+        const int keyNow = projectKey.load(std::memory_order_relaxed);   // REQ-33
+        fx.setScale({true, keyNow / 16, static_cast<alien::ScaleType>(keyNow % 16)});
         if (const auto* chain = midiFxChains.ready(track).consume()) fx.adopt(*chain, emit);
         if (const auto* groove = trackGrooves.ready(track).consume()) rolls[track].trackGroove = *groove;   // MIDI-05
         // The Song's lanes for this track's effects, read where the song is at the start of the block (like plugin
@@ -2696,6 +2698,13 @@ bool ToneEngine::takeChordNote(int note, float velocity, int route, int source, 
     const alien::ProjectMusicalScale scale{true, key / 16, static_cast<alien::ScaleType>(key % 16)};
     auto settings = chordSettings();
     settings.followOctave = !pad;
+    if (pad && note < static_cast<int>(padChords.size())) {   // REQ-44: a chord bank's pad
+        const int chord = padChords[static_cast<std::size_t>(note)].load(std::memory_order_relaxed);
+        if (chord < 0) return true;
+        const alien::music::FixedChord fixed{chord / 64, static_cast<alien::ChordType>(chord % 64)};
+        liveChords->press(note, route, source, velocity, scale, settings, sampleRate, emit, &fixed);
+        return true;
+    }
     liveChords->press(note, route, source, velocity, scale, settings, sampleRate, emit);
     return true;
 }

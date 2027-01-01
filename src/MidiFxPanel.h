@@ -73,8 +73,8 @@ public:
         if (before == after) return;
         // Only numbers changed (a drag, or undo of one): move the sliders without replacing them.
         for (std::size_t i = 0; i < rows.size(); ++i)
-            for (std::size_t p = 0; p < rows[i]->sliders.size(); ++p)
-                rows[i]->sliders[p]->setValue(after.devices[i].param[p], juce::dontSendNotification);
+            for (std::size_t s = 0; s < rows[i]->sliders.size(); ++s)
+                rows[i]->sliders[s]->setValue(after.devices[i].param[static_cast<std::size_t>(rows[i]->params[s])], juce::dontSendNotification);
     }
 
     int shownTrack() const noexcept { return currentTrack; }
@@ -163,6 +163,7 @@ private:
         juce::ToggleButton on;
         juce::Label title;
         std::vector<std::unique_ptr<juce::Slider>> sliders;
+        std::vector<int> params;   // the number each slider sets
         juce::TextButton up, down, remove;
         int paramTotal{};
         void resized() override {
@@ -186,8 +187,21 @@ private:
             const auto& x = a.devices[static_cast<std::size_t>(i)];
             const auto& y = b.devices[static_cast<std::size_t>(i)];
             if (x.kind != y.kind || x.enabled != y.enabled) return false;
+            if (x.kind == midifx::Kind::chord && x.param[2] != y.param[2]) return false;   // the mode chooses the sliders
         }
         return true;
+    }
+    // The numbers a device's row offers. A Chord device shows what its mode uses, the mode first.
+    static std::vector<int> shownParams(const midifx::Device& device) {
+        if (device.kind == midifx::Kind::chord) {
+            const int mode = static_cast<int>(device.param[2]);
+            if (mode == midifx::chordCustom) return {2, 3, 4, 5, 1};
+            if (mode != midifx::chordShape) return {2, 1};
+            return {2, 0, 1};
+        }
+        std::vector<int> all;
+        for (int p = 0; p < midifx::info(device.kind).params; ++p) all.push_back(p);
+        return all;
     }
     template <typename F> void fromRow(F&& f) {
         ++rowCallbackDepth;
@@ -264,7 +278,7 @@ private:
             row->on.onClick = [this, i, r = row.get()] { fromRow([&] { setEnabled(i, r->on.getToggleState()); }); };
             row->title.setText(kind.title, juce::dontSendNotification);
             row->title.setColour(juce::Label::textColourId, device.enabled ? juce::Colour(0xffe6eef2) : juce::Colour(0xff7d8b93));
-            for (int p = 0; p < kind.params; ++p) {
+            for (const int p : shownParams(device)) {
                 const auto& info = kind.param[static_cast<std::size_t>(p)];
                 auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearBar, juce::Slider::NoTextBox);
                 slider->setName(juce::String(kind.title) + " " + info.name);
@@ -279,6 +293,7 @@ private:
                 slider->setEnabled(device.enabled);
                 row->addAndMakeVisible(*slider);
                 row->sliders.push_back(std::move(slider));
+                row->params.push_back(p);
             }
             row->up.setButtonText("Up"); row->up.setTooltip("Run this effect earlier in the chain");
             row->down.setButtonText("Dn"); row->down.setTooltip("Run this effect later in the chain");

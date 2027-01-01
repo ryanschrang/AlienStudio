@@ -3035,6 +3035,7 @@ private:
         alien::chord_pads::Panel::Host host;
         host.project = [safe] { return safe == nullptr ? alien::ProjectMusicalScale{} : safe->controller.document().musicalScale; };
         host.changed = [safe](const alien::chord_pads::State&) { if (safe != nullptr) safe->applyChordSettings(); };
+        host.bankFolder = alien::music::defaultChordBankFolder();
         host.pad = [safe](int note, float velocity) { if (safe != nullptr) safe->engine.chordPads.push(note, velocity, juce::Time::getMillisecondCounterHiRes()); };
         auto* panel = new alien::chord_pads::Panel(std::move(host), chordPadsState);
         juce::DialogWindow::LaunchOptions options;
@@ -3053,7 +3054,16 @@ private:
     }
     void applyChordSettings() {
         const auto& state = chordPadsState;
-        engine.chordKey.store(ToneEngine::chordKeyValue(alien::chord_pads::scaleFor(state, controller.document().musicalScale)));
+        const auto padScale = alien::chord_pads::scaleFor(state, controller.document().musicalScale);
+        engine.chordKey.store(ToneEngine::chordKeyValue(padScale));
+        for (std::size_t i = 0; i < engine.padChords.size(); ++i) {   // REQ-44
+            int chord = -1;
+            if (state.bank) {
+                const auto fixed = alien::music::bankInKey(*state.bank, padScale).chords[i];
+                chord = fixed.root * 64 + static_cast<int>(fixed.quality);
+            }
+            engine.padChords[i].store(chord);
+        }
         engine.chordSevenths.store(state.sevenths);
         engine.chordSmooth.store(state.smooth);
         engine.chordStrumMs.store(state.strumMs);
