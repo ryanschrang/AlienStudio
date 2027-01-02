@@ -5,6 +5,9 @@ Severity: **High** loses work or crashes; **Medium** a feature gives a wrong res
 
 ## Bugs
 
+QA-2 has a fix in draft pull request 1319 (not merged on 2027-01-02). The review of that pull request found a second loader
+crash, a meter change with denominator 0, which the damaged-input test here had not found.
+
 ### QA-2 (High): A project with a wrong `synthPreset` value crashes Alien Studio's project loader
 
 - **Found by:** the damaged-input test (reproduced in the loader; not tried through the app window).
@@ -36,6 +39,8 @@ Severity: **High** loses work or crashes; **Medium** a feature gives a wrong res
 - Export audio with a bar range outside the Song closes the dialog after the message, so the range is typed again.
 - One test copy of the app was gone after about 40 idle minutes. Windows logged no crash and it did not happen again, so
   there is nothing to act on.
+- `PluginScanTests` fails 3 checks in the memory-checked build only. The memory checker turns a deliberate crash into
+  exit code 1, and the helper program starts slowly enough under it to miss the 2 second limit the test gives it.
 
 ## Checked and passed
 
@@ -64,10 +69,19 @@ Checked without running:
 | 1316 (file split) | Holds documents only so far |
 | JSON and XML nesting in damaged files | JUCE stops at 256 levels |
 
+Run as tests, as of 2027-01-02:
+
+| Check | Result |
+|---|---|
+| `QaDamagedInputTests` through CTest, Release (100 damaged copies per file) | Passed. It skips out-of-range `synthPreset` values until QA-2 is fixed. |
+| The same, 1500 copies per file, Release | No further bug |
+| The same, 250 copies per file, memory-checked build | No further bug |
+| `SessionProjectTests`, `ClapHostTests`, memory-checked build | Passed |
+| `SessionProjectTests`, `ProjectControllerTests`, `ProjectChangesTests`, `CommandEngineTests`, Release | Passed |
+
 ## Not tested, or not finished
 
-- The automated suites (Release, then Debug), the damaged-input run and the memory-checked build were still building or
-  waiting in the shared queue when this was written. No results yet.
+- The rest of the Release suite and of the memory-checked tests was still running. The Debug suite is not started.
 - Opening a project through the app: the test tool cannot type into Alien Studio's own Open dialog.
 - The app built from the newest `main`.
 - Export of MIDI, stems, DAWproject and DDP; file import; most menus; detached views and multiple monitors.

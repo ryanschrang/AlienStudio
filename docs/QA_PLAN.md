@@ -32,11 +32,11 @@ Status: **done**, **partly**, **running**, **not started**. "Done" means done as
 | Risk | Area | How | Status | Notes |
 |---|---|---|---|---|
 | 1 | Project save, reopen, autosave, crash recovery | App, tests, damaged input | partly | App: save, crash recovery, save on close |
-| 2 | Damaged project files | Damaged input, memory check | running | |
-| 3 | Damaged MIDI, audio, preset, foreign project files | Damaged input, memory check | running | |
-| 4 | Release suite, 512 tracks | CTest | running | |
+| 2 | Damaged project files | Damaged input, memory check | partly | Done for projects; QA-2 |
+| 3 | Damaged MIDI, audio, preset, foreign project files | Damaged input, memory check | partly | MIDI, FLP and WAV done; presets, audio other than WAV not done |
+| 4 | Release suite, 512 tracks | CTest | running | First 4 tests pass |
 | 5 | Debug suite | CTest | not started | |
-| 6 | Memory errors and leaks | AddressSanitizer, long-use run | running | |
+| 6 | Memory errors and leaks | AddressSanitizer, long-use run | running | Loader, project and CLAP tests done |
 | 7 | Undo and redo | App, tests | partly | Piano Roll example load |
 | 8 | Views and window sizes | App | partly | Piano Roll, Session, Song, Mixer, Rack at default and minimum size (QA-1) |
 | 9 | Menus and dialogs | App | partly | File menu; Save, Save-changes and Export audio dialogs |
