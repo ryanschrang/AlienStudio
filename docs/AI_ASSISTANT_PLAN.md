@@ -1,7 +1,7 @@
 # AI composition assistant (AI-01, Milestone J): plan
 
 Status: **partly built.** The chord assistant, its optional Claude or OpenAI request and key storage exist;
-J7 to J9 exist as offline rules (chord assistant > More help); the general assistant does not. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
+J7 to J9, requests in plain words, mixing advice and audition exist as offline rules (Tools > Ask the assistant); no online general assistant. What is left: [REMAINING_WORK.md](REMAINING_WORK.md).
 
 ## Goal
 

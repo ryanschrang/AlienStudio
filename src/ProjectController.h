@@ -142,6 +142,12 @@ public:
     // Last word on a song before it is published to the engine (the ARA inserts take their regions out of it).
     std::function<void(ArrangementPlayback&)> decorateSong;
     void republishSong() { published.known = false; publishArrangement(); }
+    // AI-01: the engine plays `proposed` instead of the project, until endAudition or the next full push. The project, its
+    // Undo history and what Save writes stay as they are. False when it cannot be heard this way: busy, recording, or a
+    // Song with audio that has to be rendered first.
+    bool audition(const ProjectDocument& proposed);
+    void endAudition();
+    bool auditioning() const noexcept { return auditionActive; }
     // Autosave runs unattended while the user may be playing, so it gets its own
     // hook: the owner can decline to interrupt audio to capture plugin state.
     std::function<void()> onBeforeAutosaveSnapshot;
@@ -450,7 +456,7 @@ public:
     // Live sides of SetTrackArmed, SetTrackInput and SetTrackMonitor: the engine hears the change at once.
     // CommandEngine owns the history entry.
     bool setTrackArmed(int track, bool armed);
-    bool setTrackInput(int track, int input, bool stereo);
+    bool setTrackInput(int track, int input, bool stereo, int recordMode = -1);   // -1 leaves what the track records
     bool setTrackMonitor(int track, int mode);
     bool recordingSetupOpen(int track) const;
     // The loudest input on `track` since the last call (0 when it is neither armed nor monitoring).
@@ -806,6 +812,7 @@ public:
         std::vector<chord_follow::Written> follow;   // REQ-41: by track; chord edits republish while a track follows
     };
     bool songDiffersFromPublished() const;
+    bool auditionActive{};
     void rememberPublishedSong();
     void publishArrangement();
     // Finds transients in a warped clip's audio in the background. `found` gets the new marker list on the
