@@ -2067,6 +2067,9 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.tuning = std::move(tuning);
     }
     parsed.synthPreset = static_cast<int>(synthPreset);
+    if (parsed.synthPreset < 0 || parsed.synthPreset >= presetCount) {   // before it indexes the presets
+        error = "Project settings are outside the supported range."; return false;
+    }
     parsed.synthPatch = presets[static_cast<std::size_t>(parsed.synthPreset)];
     if (rootObject->hasProperty("synthPatch")) {
         if (formatVersion < 119) { error = "A live synth custom patch requires format 119."; return false; }
@@ -2555,7 +2558,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const int startBar = static_cast<int>(r->getProperty("startBar")), lengthBars = static_cast<int>(r->getProperty("lengthBars"));
             // The old format kept every region inside the song and none overlapping; anything else is damage.
             if (track < 0 || track >= trackCount || scene < 0 || scene >= sceneCount || startBar < 0 || lengthBars < 1
-                || startBar + lengthBars > bars
+                || startBar > bars - lengthBars
                 || std::any_of(parsed.timeline.regions.begin(), parsed.timeline.regions.end(), [&](const timeline::Region& other) {
                        return other.row == track && other.start < static_cast<std::int64_t>(startBar + lengthBars) * timeline::ticksPerBar
                            && other.end() > static_cast<std::int64_t>(startBar) * timeline::ticksPerBar; })
