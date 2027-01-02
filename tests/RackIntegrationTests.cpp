@@ -1,6 +1,7 @@
 // The Channel Rack inside the real ToneEngine audio callback, rendered offline:
 // pattern mode, the other modes staying silent, stopping, track routing through
 // the Session mixer strip, previews, live snapshot swaps, and no heap use.
+#include "CallbackStages.h"
 #include "CapacityWorkloads.h"
 #include "StockEffects.h"
 #include "ToneEngine.h"
@@ -1112,6 +1113,99 @@ static void baselineCapacityRows() {
     }
 }
 
+// LIVE-04: where the callback's time goes, stage by stage. `--capacity-report --stages`, built by the
+// RackStageReport target, which compiles the engine with ALIEN_STAGE_TIMING (CallbackStages.h).
+#if defined(ALIEN_STAGE_TIMING)
+static const char* addStock(alien::capacity::Rig& rig, int rackIndex, std::initializer_list<int> devices) {
+    auto& plugins = *rig.engine.plugins;
+    auto& rack = plugins.racks[static_cast<std::size_t>(rackIndex)];
+    for (const int device : devices) {
+        const int at = rack.effectCount;
+        auto& slot = rack.effects[static_cast<std::size_t>(at)];
+        slot.processor = alien::stock::create(alien::stock::catalog[static_cast<std::size_t>(device)].id);
+        slot.name = alien::stock::catalog[static_cast<std::size_t>(device)].name;
+        plugins.prepareSlot(slot, rackIndex, at);
+        if (!slot.prepared) return "stage report stock effect";
+        ++rack.effectCount;
+    }
+    return nullptr;
+}
+
+// Eight buses with a compressor each (tracks shared between them), four returns with a reverb or a delay
+// (every track sends to all four) and an EQ, compressor and limiter on the master.
+static const char* addRouting(alien::capacity::Rig& rig, int tracks) {
+    using Runtime = alien::PluginRuntime;
+    auto& engine = rig.engine;
+    for (int b = 0; b < alien::maxBuses; ++b) {
+        engine.buses[static_cast<std::size_t>(b)].active.store(true);
+        if (const char* failed = addStock(rig, Runtime::busIndex(b), {1})) return failed;
+    }
+    for (int r = 0; r < 4; ++r) {
+        engine.returns[static_cast<std::size_t>(r)].active.store(true);
+        if (const char* failed = addStock(rig, Runtime::returnIndex(r), {r % 2 ? 3 : 2})) return failed;
+    }
+    for (int t = 0; t < tracks; ++t) {
+        auto& track = engine.tracks[static_cast<std::size_t>(t)];
+        track.output.store(t % alien::maxBuses);
+        for (int r = 0; r < 4; ++r) track.send[static_cast<std::size_t>(r)].store(0.5f);
+    }
+    if (const char* failed = addStock(rig, Runtime::masterIndex, {0, 1, 4})) return failed;
+    engine.plugins->reserveAlignment();
+    return nullptr;
+}
+
+static void stageReport() {
+    namespace stages = alien::stages;
+    struct Workload { const char* name; int kind; bool routing; };
+    const Workload workloads[]{{"Transport, no clips", 0, false}, {"MIDI, built-in synth", 4, false}, {"Audio clips", 6, false},
+        {"Drum tracks", 8, false}, {"MIDI + stock EQ and compressor per track", 7, false},
+        {"MIDI, plug-in instrument (near-free stand-in)", 14, false},
+        {"MIDI + inserts + 8 buses, 4 returns, master FX", 7, true}};
+    alien::capacity::Media media;
+    require(media.valid(), "capacity audio clip and drum hit");
+    media.instrumentName = "Stand-in instrument";
+    media.makeInstrument = []() -> std::unique_ptr<juce::AudioProcessor> { return std::make_unique<StandInInstrument>(); };
+    constexpr int rounds = 3, warmUp = 32, blocks = 256;
+    std::cout << "# Callback time by stage\n\n48 kHz, mean microseconds per callback over " << blocks << " callbacks, the median of "
+        << rounds << " rounds. No device, no disk I/O.\n\n"
+        << "| Workload | Tracks | Block | setup | sources | modulation | instruments | pads+clips | track FX | mixer | buses | returns | master | total | % of block |\n"
+        << "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n" << std::fixed;
+    for (const int frames : {64, 256}) for (const int tracks : {32, 64, 128}) for (const auto& w : workloads) {
+        if (tracks > alien::maxSessionTracks) continue;
+        std::array<std::vector<double>, stages::count> means;
+        std::vector<double> totals;
+        for (int round = 0; round < rounds; ++round) {
+            auto rig = std::make_unique<alien::capacity::Rig>();
+            const alien::capacity::Case c{w.name, w.kind, tracks, w.kind == 0 ? 0 : tracks};
+            if (const char* failed = alien::capacity::configure(*rig, c, media)) require(false, failed);
+            if (w.routing) if (const char* failed = addRouting(*rig, tracks)) require(false, failed);
+            alien::capacity::begin(*rig, c);
+            std::array<float, 1024> left{}, right{}; float* outputs[]{left.data(), right.data()};
+            const auto callback = [&] { rig->engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, frames, {}); };
+            for (int n = 0; n < warmUp; ++n) callback();
+            stages::totals.microseconds.fill(0.0);
+            double energy = 0;
+            for (int n = 0; n < blocks; ++n) {
+                callback();
+                for (int i = 0; i < frames; ++i) energy += left[i] * left[i] + right[i] * right[i];
+            }
+            require(w.kind == 0 || energy > 0, "stage workload is audible");
+            if (const char* failed = alien::capacity::stillPlaying(*rig, c)) require(false, failed);
+            double total = 0;
+            for (std::size_t s = 0; s < stages::count; ++s) {
+                means[s].push_back(stages::totals.microseconds[s] / blocks);
+                total += stages::totals.microseconds[s] / blocks;
+            }
+            totals.push_back(total);
+        }
+        std::cout << "| " << w.name << " | " << tracks << " | " << frames << " |" << std::setprecision(0);
+        for (const auto& stage : means) std::cout << ' ' << medianOf(stage) << " |";
+        std::cout << ' ' << medianOf(totals) << " | " << std::setprecision(1) << medianOf(totals) / (frames * 1.0e6 / 48000.0) * 100.0
+            << " |" << std::endl;
+    }
+}
+#endif
+
 static void capacityReport(int rounds) {
     const int full = alien::maxSessionTracks;
     // LIVE-04: ALIEN_CAPACITY_HEAP_ONLY prints the engine's heap at 4, 32, 128 and every track in use, and stops.
@@ -1264,6 +1358,13 @@ static void capacityReport(int rounds) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--capacity-report" && std::string_view(argv[2]) == "--stages") {
+#if defined(ALIEN_STAGE_TIMING)
+        stageReport(); return 0;
+#else
+        std::cerr << "the stage table needs the timing build: build and run RackStageReport\n"; return 2;
+#endif
+    }
     if (const int rounds = capacityReportRounds(argc, argv); rounds != 0) {
         if (rounds < 0) { std::cerr << "usage: RackIntegrationTests --capacity-report [--repeat 1-50]\n"; return 2; }
         capacityReport(rounds); return 0;

@@ -14,6 +14,7 @@
 // (drums, Channel Rack, effects, routing, automation, tempo, warping, launching, stems, freeze, other rates).
 //
 // `--print <examples>` prints the fingerprints, to update the tables after an intended change of sound.
+// ReferenceDeterminismChecks.h (LIVE-04) requires bit-for-bit repeats, and can record and compare renders.
 #include "CommandEngine.h"
 #include "PluginHost.h"
 #include "ProjectController.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <string_view>
@@ -319,11 +321,18 @@ void longPlayback(Session& session, const juce::String& name, const Audio& expor
 }   // namespace
 
 #include "ReferenceFeatureChecks.h"
+#include "ReferenceDeterminismChecks.h"
 
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     const bool print = argc == 3 && std::string_view(argv[1]) == "--print";
-    require(argc == 2 || print, "arguments: [--print] <examples directory>");
+    const bool record = argc == 4 && std::string_view(argv[1]) == "--record";
+    const bool compare = argc == 4 && std::string_view(argv[1]) == "--compare";
+    require(argc == 2 || print || record || compare, "arguments: [--print | --record <folder> | --compare <folder>] <examples directory>");
+    if (record || compare) {
+        captures = {record ? Capture::record : Capture::compare, juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[2]))};
+        require(captures.folder.createDirectory().wasOk(), "the folder for the renders");
+    }
     const auto examples = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[argc - 1]));
     const auto work = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienReferenceRegression", "", false);
     require(work.createDirectory().wasOk(), "work folder");
@@ -353,7 +362,10 @@ int main(int argc, char** argv) {
         longPlayback(session, name, exported);
         std::cout << "PASS: " << name << " plays on in a loop and stops to silence\n";
     }
-    if (!print) featureChecks(examples, work);
+    if (!print) {
+        featureChecks(examples, work);
+        determinismChecks(examples, work);
+    }
     work.deleteRecursively();
     return 0;
 }

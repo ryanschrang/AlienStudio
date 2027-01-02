@@ -549,6 +549,13 @@ if(BUILD_TESTING)
     target_link_libraries(RackIntegrationTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
     add_test(NAME RackIntegrationTests COMMAND RackIntegrationTests)
     set_tests_properties(RackIntegrationTests PROPERTIES TIMEOUT 180)   # Debug CI runs on main took up to 49 s of the old 60 s
+    # LIVE-04: the same program with the engine's stage timers compiled in, for `--capacity-report --stages`.
+    # Its own copy of the engine, so no other target is built with the timers. Not a test; build it by name.
+    add_executable(RackStageReport EXCLUDE_FROM_ALL tests/RackIntegrationTests.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp)
+    target_include_directories(RackStageReport PRIVATE src)
+    target_compile_definitions(RackStageReport PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ALIEN_STAGE_TIMING=1)
+    target_link_libraries(RackStageReport PRIVATE Ableton::Link juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
+    target_link_options(RackStageReport PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_executable(TrackCapacityTests tests/TrackCapacityTests.cpp)
     target_include_directories(TrackCapacityTests PRIVATE src)
     target_compile_definitions(TrackCapacityTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
