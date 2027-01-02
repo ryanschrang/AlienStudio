@@ -23,7 +23,7 @@ What the other documents are for:
 
 ## Not built
 
-- **General AI assistant** (`AI-01` partly done, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)): chords, and offline melody, bass line, synth sound and song layout help, are built. Not built: commands and questions in plain language for the rest of the app, mixing help, auditioning a suggestion before applying it, and an online model beyond the chord request.
+- **General AI assistant** (`AI-01` partly done, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)): the chord assistant and the offline helpers are built. Not built: an online model beyond the chord request, which needs the owner to choose a service.
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Score / notation view.** MusicXML export of a clip exists.
