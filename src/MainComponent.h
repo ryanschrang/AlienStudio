@@ -988,6 +988,7 @@ private:
                 case Menu::audioSettings:showAudioSettings();break;
                 case Menu::oscSettings:showOscSettings();break;
                 case Menu::chordAssistant:showChordAssistant();break;
+                case Menu::askAssistant:showAssistantHelp(alien::sketch::What::ask);break;
                 case Menu::sessionPlayers:showSessionPlayers();break;
                 case Menu::chordPads:showChordPads();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
@@ -3020,7 +3021,7 @@ private:
         juce::Component::SafePointer<MainComponent> safe(this);
         auto host = alien::assistant::projectHost(controller, engine, [safe] { if (safe != nullptr) safe->timelineView.refresh(); },
             [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; });
-        host.more = [safe] { if (safe != nullptr) safe->showAssistantHelp(); };
+        host.more = [safe] { if (safe != nullptr) safe->showAssistantHelp(alien::sketch::What::melody); };
         auto* panel = new alien::assistant::Panel(std::move(host),
             juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("Assistant.json"));
         juce::DialogWindow::LaunchOptions options;
@@ -3033,19 +3034,47 @@ private:
         chordAssistantWindow = alien::ui::launchThemedDialog(options);
     }
 
-    // AI-01: melody, bass line, synth sound and song layout help, opened from the chord assistant.
-    void showAssistantHelp() {
-        if (projectBusy || activeCapture) return;
-        if (assistantHelpWindow != nullptr) { assistantHelpWindow->toFront(true); return; }
+    // AI-01: the assistant's offline window, from Tools > Ask the assistant or the chord assistant's More help.
+    void showAssistantHelp(alien::sketch::What what) {
         juce::Component::SafePointer<MainComponent> safe(this);
+        if (assistantHelpWindow != nullptr) {
+            if (auto* open = dynamic_cast<alien::sketch::Panel*>(assistantHelpWindow->getContentComponent())) open->choose(what);
+            assistantHelpWindow->toFront(true);
+            return;
+        }
+        alien::sketch::App app;
+        app.commands = [safe] {
+            return safe == nullptr ? std::vector<alien::palette::Entry>{} : safe->applicationToolbar.paletteEntries();
+        };
+        app.run = [safe](int number) { return safe != nullptr && safe->applicationToolbar.commandRegistry().runNumber(number); };
+        // Hear it: the Song from `from` in Song mode, then the transport as it was.
+        const auto before = std::make_shared<std::pair<int, std::int64_t>>();
+        app.play = [safe, before](std::int64_t from) {
+            if (safe == nullptr) return;
+            *before = {safe->engine.patternMode.load(), safe->timelineView.timelineCanvas().cursorTick()};
+            if (safe->engine.playing.load() || safe->engine.arrangementPreparing.load()) return;
+            safe->releaseNotes();
+            safe->engine.patternMode.store(alien::songMode);
+            safe->engine.timelineSeek.store(from);
+            safe->engine.playing.store(true);
+        };
+        app.stop = [safe, before] {
+            if (safe == nullptr) return;
+            safe->engine.playing.store(false);
+            safe->engine.patternMode.store(before->first);
+            safe->engine.timelineSeek.store(before->second);
+        };
+        app.playing = [safe] { return safe != nullptr && safe->engine.playing.load(); };
+        app.note = [safe](int row, int note, float velocity) {
+            if (safe != nullptr) safe->engine.trackAuditions.push(ToneEngine::trackAuditionEvent(row, note), velocity);
+        };
+        auto* panel = new alien::sketch::Panel(controller, [safe] { if (safe != nullptr) safe->refreshAll(); },
+            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }, std::move(app));
+        panel->choose(what);
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(new alien::sketch::Panel(controller, [safe] { if (safe != nullptr) safe->refreshAll(); },
-            [safe] { return safe == nullptr || safe->exportCancellation || safe->projectBusy || safe->activeCapture != nullptr; }));
+        options.content.setOwned(panel);
         options.dialogTitle = alien::locale::tr(alien::locale::Id::sketchTitle);
         options.dialogBackgroundColour = alien::ui::colours::surface;
-        options.componentToCentreAround = this;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
         assistantHelpWindow = alien::ui::launchThemedDialog(options);
     }
 
@@ -4249,6 +4278,7 @@ private:
         setProjectBusy(true); timelineView.setExporting(true);
         realtimeExport = true;
         rackPresets.stopAudition();   // the export records the project, not the device being tried
+        controller.endAudition();     // nor a suggestion being heard
         // Set the engine to play the range and hear it. The song is the Arrangement's, with its loop off; it is put back after.
         releaseNotes();
         const auto previousMode = engine.patternMode.load();

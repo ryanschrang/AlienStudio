@@ -48,6 +48,7 @@ bool ProjectController::applyProjectTuning(const ProjectTuning& tuning) {
 }
 
 void ProjectController::commit(const juce::String& label, int focusTrack, int focusScene, const juce::String& coalesceKey, bool continuous, int undoTrack, int undoScene) {
+    endAudition();   // AI-01: an edit is heard as the project now is
     for(int t=0;t<doc.trackCount();++t)engine.tracks[static_cast<std::size_t>(t)].freezeScene.store(doc.tracks[static_cast<std::size_t>(t)].settings.freezeScene);
     doc.synchronizeTrackRegistry();
     const auto previous = history.currentId();
@@ -723,7 +724,29 @@ void ProjectController::recoverSession() {
     openProject(recoveryFile(), true);
 }
 
+bool ProjectController::audition(const ProjectDocument& proposed) {
+    if (busy || warpWorkActive || isRecording() || engine.recording.phase.load() != RecordControls::idle) return false;
+    for (const auto* d : {&std::as_const(doc), &proposed})
+        for (const auto& region : d->timeline.regions)
+            if (region.needsWarpCache()) return false;
+    if (proposed.trackCount() > doc.trackCount() && !prepareEngineTracks(proposed.trackCount(), "Could not audition")) return false;
+    auto project = std::move(doc);
+    doc = proposed;
+    published.known = false;
+    pushDocumentToEngine();
+    doc = std::move(project);
+    auditionActive = true;
+    return true;
+}
+
+void ProjectController::endAudition() {
+    if (!auditionActive) return;
+    published.known = false;
+    pushDocumentToEngine();
+}
+
 void ProjectController::pushDocumentToEngine() {
+    auditionActive = false;
     doc.synchronizeTrackRegistry();
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
@@ -1634,6 +1657,7 @@ void ProjectController::publishClip(int track, int scene) {
 }
 
 ProjectController::RecordStart ProjectController::startRecording() {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (take.active || songTake.active) return {false, "Already recording."};
     if (busy) return {false, "Wait for the current operation to finish."};
     if (!recordMidiNotes) return {false, "MIDI recording commands are not connected."};
@@ -1677,6 +1701,7 @@ ProjectController::RecordStart ProjectController::startRecording() {
 }
 
 ProjectController::RecordStart ProjectController::startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (loopCapture) return {false, "An audio loop is already being recorded."};
     if (take.active || songTake.active || engine.recording.active()) return {false, "Finish the current take first."};
     if (busy) return {false, "Wait for the current operation to finish."};
@@ -1730,6 +1755,7 @@ juce::String ProjectController::audioOverdubRefusal(int track, int scene) const 
 
 ProjectController::RecordStart ProjectController::startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs,
                                                                     bool continuous) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (const auto why = audioOverdubRefusal(track, scene); why.isNotEmpty()) return {false, why};
     if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
     const auto source = doc.clip(track, scene).audio;
@@ -1850,6 +1876,7 @@ void ProjectController::pollRecording() {
 }
 
 ProjectController::RecordStart ProjectController::startSongTake(const juce::File& folder, double sampleRate, int deviceInputs) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (take.active || songTake.active) return {false, "Already recording."};
     if (busy) return {false, "Wait for the current operation to finish."};
     if (!recordAudioTakes) return {false, "Audio recording commands are not connected."};

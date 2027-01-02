@@ -41,6 +41,7 @@ The **Tools** menu opens windows that help you write, perform and edit. Each ope
 | --- | --- |
 | **Script Console...** | Change many things in one step, or compare and merge two versions of a project (Chapter 14) |
 | **Chord assistant...** | Get ideas for chord progressions and add them to the song (Section 9.10) |
+| **Ask the assistant...** | Ask about the project, make changes in your own words, get mixing help, or a melody, bass line, sound or song layout (Section 9.10) |
 | **Chord pads...** | Play whole chords with one click or one key (Section 9.11) |
 | **Session players...** | Add drum, bass and keyboard parts that follow your chords (Section 9.12) |
 | **DJ module...** | Mix complete tracks on two decks (Chapter 15). It is shown only when the DJ module is installed. |

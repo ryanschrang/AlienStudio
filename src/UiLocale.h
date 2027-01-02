@@ -766,6 +766,7 @@ enum class Id {
     // AI-01: the assistant's melody, bass, sound and song layout help (src/AssistantSketchHost.h)
     sketchOpen, sketchOpenTip, sketchTitle, sketchWhat, sketchMelody, sketchBass, sketchSound, sketchSong, sketchAsk, sketchHint,
     sketchSuggest, sketchAnother, sketchApply, sketchLoop, sketchRange, sketchTrack, sketchApplied,
+    sketchCommand, sketchMix, sketchCommandHint, sketchAudition, sketchStop, sketchAuditioning, askAssistant,
     count
 };
 
@@ -1753,6 +1754,13 @@ inline constexpr Wording wordings[] = {
     {Id::sketchRange, "Write it in", "Escribir en"},
     {Id::sketchTrack, "Track", "Pista"},
     {Id::sketchApplied, "Done. One Undo removes it.", "Hecho. Un solo Deshacer lo quita."},
+    {Id::sketchCommand, "Ask or do something", "Preguntar o hacer algo"},
+    {Id::sketchMix, "Mixing help", "Ayuda de mezcla"},
+    {Id::sketchCommandHint, "mute the drums, set the tempo to 96, how do I export", "mute the drums, set the tempo to 96 (en inglés)"},
+    {Id::sketchAudition, "Hear it", "Escucharlo"},
+    {Id::sketchStop, "Stop", "Parar"},
+    {Id::sketchAuditioning, "Playing the suggestion. Nothing changes until you press Apply.", "Sonando la sugerencia. Nada cambia hasta pulsar Aplicar."},
+    {Id::askAssistant, "Ask the assistant...", "Preguntar al asistente..."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);
