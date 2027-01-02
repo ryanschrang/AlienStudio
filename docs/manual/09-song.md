@@ -21,6 +21,12 @@ Enable **Song mode** to make **Play** play the arrangement from any workspace. W
 | `Ctrl+0`, or **Fit** | Shows the whole song |
 | **Height** | Sets the height of the track rows. Click to cycle through Small, Normal and Large. |
 
+### Muting and soloing tracks
+
+Each track header has an **M** (mute) and an **S** (solo) button, the same two controls as the track's strip in the [Mixer](12-mixer.md). For example, click **M** on the **Vocals** track to hear the other stems without it. The header and the Mixer always show the same state, also after a change from a MIDI controller or OSC, and **Undo** reverses a click.
+
+On the row of a closed track folder, **M** and **S** act on every track in the folder. Pattern lanes have no buttons; mute a clip or use the Channel Rack.
+
 ## Placing patterns and clips
 
 1. Select a Channel Rack pattern or a Session clip in the placement browser.
