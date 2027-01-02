@@ -1,3 +1,4 @@
+#include "StemFileExport.h"
 #include "PlaceSongClipFixture.h"
 #include "CommandEngine.h"
 
@@ -1277,6 +1278,61 @@ static void stereoSplitTests() {
     c.splitStereoClip(c.timeline().regions.back().id, root.getChildFile("takes"), [&](const juce::String& e) { result = e; });
     require(result.isNotEmpty(), "a mono clip is refused");
     require(c.undo() && c.document().trackCount() == 4 && c.timeline().regions.size() == 1 && !c.timeline().regions[0].muted, "one Undo step");
+
+    // PARITY-35: separating the same clip, with a stand-in model that gives every stem a quarter of the mix.
+    const auto quarter = [](const std::vector<float>&, const std::vector<float>&, std::vector<float>& masks) {
+        using namespace alien::stem_separation;
+        masks.assign(maskValues, 0.0f);
+        std::fill_n(masks.begin(), maskValues / 2, 0.25f);   // the real halves
+        return true;
+    };
+    std::vector<std::pair<juce::File, int>> written;   // the four stem files and a track for each
+    result = "pending";
+    c.separateStemsClip(original.id, [&](const juce::File& file) {
+        alien::ProjectController::StemFiles made;
+        const auto folder = root.getChildFile("takes");
+        folder.createDirectory();
+        const auto done = alien::stem_separation::exportFiles(file, folder, quarter, {});
+        made.error = done.error;
+        for (std::size_t stem = 0; stem < made.files.size(); ++stem)
+            made.files[stem] = done.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
+        for (std::size_t stem = 0; stem < made.files.size(); ++stem) written.emplace_back(made.files[stem], 4 + static_cast<int>(stem));
+        return made;
+    }, [&](const juce::String& e) { result = e; });
+    // The spectrograms of even one chunk take several seconds in a Debug build on a slow computer.
+    for (int i = 0; i < 12000 && c.isBusy(); ++i) pump(10);
+    waitIdle();
+    require(result.isEmpty(), "the separation succeeds");
+    require(d.trackCount() == 8 && d.tracks[4].name.endsWith(" Drums") && d.tracks[5].name.endsWith(" Bass")
+            && d.tracks[6].name.endsWith(" Other") && d.tracks[7].name.endsWith(" Vocals"), "four named tracks");
+    require(c.timeline().regions.size() == 5 && c.timeline().find(original.id)->muted, "the original clip is muted");
+    for (const auto& region : c.timeline().regions) if (region.row >= 4)
+        require(!region.muted && region.start == original.start && region.length == original.length && region.audioOffset == original.audioOffset,
+                "each stem is lined up with the clip");
+    const auto stems = render();
+    // The stems are made at 44.1 kHz from a 48 kHz clip, so the samples next to the clip's abrupt end ring a little.
+    for (std::size_t i = 8 * 512; i < stems.size(); ++i) {
+        const std::size_t frame = i / 512 * 256 + i % 256;   // each block is 256 left samples, then 256 right
+        if (frame + 64 >= source->frames && frame < source->frames + 64) continue;
+        require(std::abs(stems[i] - before[i]) < 5.0e-3f, "the four stems together sound like the original");
+    }
+    require(c.undo() && c.document().trackCount() == 4 && c.timeline().regions.size() == 1 && !c.timeline().regions[0].muted,
+            "one Undo removes all four tracks and unmutes the clip");
+
+    result = "pending";
+    c.separateStemsClip(original.id, [](const juce::File&) { alien::ProjectController::StemFiles made; made.cancelled = true; return made; },
+                        [&](const juce::String& e) { result = e; });
+    waitIdle();
+    require(result.containsIgnoreCase("cancelled") && d.trackCount() == 4 && !c.timeline().regions[0].muted, "cancelling changes nothing");
+
+    // A folder of stems goes onto four tracks; the files load one after another, and every one of them has to land.
+    for (int track = 0; track < 4; ++track) alien::command::CommandEngine(c).execute(alien::command::CreateTrack{});
+    alien::command::importSamplesToSong(c, written, 0);
+    for (int i = 0; i < 2000 && c.isBusy(); ++i) pump(10);
+    waitIdle();
+    for (int row = 4; row < 8; ++row)
+        require(std::any_of(c.timeline().regions.begin(), c.timeline().regions.end(), [row](const auto& r) { return r.row == row; }),
+                "each stem file is on its track");
     root.deleteRecursively();
 }
 

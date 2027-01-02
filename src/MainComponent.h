@@ -76,9 +76,11 @@
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
+#include "StemModelStore.h"
 #endif
 #include "StemImportPlan.h"
 #include "ExportRange.h"
+#include "DdpExport.h"
 #include "PluginHost.h"
 #include "PluginMidiLearn.h"
 #include "HoverMidiMap.h"
@@ -965,6 +967,7 @@ private:
                 case Menu::addStemsFromFolder:chooseStemFolder();break;
                 case Menu::exportSong:showView(alien::views::song);chooseWavExport();break;
                 case Menu::exportLoop:showView(alien::views::song);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
+                case Menu::exportDdp:showView(alien::views::song);chooseDdpExport();break;
                 case Menu::exportMidi:showView(alien::views::song);chooseMidiSongExport();break;
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
                 case Menu::undo:undo();break;
@@ -1298,6 +1301,7 @@ private:
         };
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
         canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
+        canvas.onSeparateClip = [this](std::uint32_t id) { separateClip(id); };
 #endif
         canvas.canEditInPlugin = [this](int row) {
             const auto inserts = pluginHost.araInserts();
@@ -3537,6 +3541,88 @@ private:
                     safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings, {}, delivery, realtime);
             });
     }
+    // C5: File > Export CD image (DDP). The Song's markers start the CD tracks; the mix is rendered at 44.1 kHz, 16-bit
+    // dithered, and written as a DDP 2.00 folder. What was typed is kept for the next time in this run.
+    void chooseDdpExport() {
+        if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
+        if (const auto blocked = alien::externalDeviceBlockingRender(alien::toProjectData(controller.document()), -1); blocked.isNotEmpty()) {
+            timelineView.setStatus(blocked);   // a CD image renders offline only
+            return;
+        }
+        const auto& timeline = controller.timeline();
+        const auto tracks = alien::ddp::trackTicks(timeline, 0, timeline.length()).size();
+        const juce::String about = "The Song markers start the CD tracks: this Song makes " + juce::String(static_cast<int>(tracks))
+            + (tracks == 1 ? " track" : " tracks") + ". The audio is rendered at 44.1 kHz, 16-bit, dithered, with Master FX. "
+              "No replication plant or DDP checker has verified these images.";
+        auto* window = new juce::AlertWindow("Export CD image (DDP)", about, juce::MessageBoxIconType::NoIcon, this);
+        window->addComboBox("pause", {"No pause (the Song plays through)", "1 second", "2 seconds", "3 seconds", "4 seconds"},
+                            "Silence between tracks");
+        juce::StringArray levelling{"No normalizing", "Normalize to -1 dBTP"};
+        for (const int lufs : alien::ExportFileSettings::loudnessTargets) levelling.add("Normalize to " + juce::String(lufs) + " LUFS (peaks under -1 dBTP)");
+        window->addComboBox("normalize", levelling, "Normalize");
+        window->addTextEditor("upc", cdUpc, "UPC/EAN (optional)");
+        window->addTextEditor("isrcs", cdIsrcs, "ISRC codes in track order, separated by commas (optional)");
+        window->addTextEditor("master", cdMasterId, "Master ID (optional, 48 characters)");
+        window->getTextEditor("master")->setInputRestrictions(alien::ddp::maxMasterIdLength);
+        window->getComboBoxComponent("pause")->setSelectedItemIndex(cdPauseSeconds, juce::dontSendNotification);
+        window->getComboBoxComponent("normalize")->setSelectedItemIndex(0, juce::dontSendNotification);
+        window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result) {
+            if (safe == nullptr || result != 1) return;
+            safe->cdUpc = window->getTextEditorContents("upc").trim();
+            safe->cdIsrcs = window->getTextEditorContents("isrcs").trim();
+            safe->cdMasterId = window->getTextEditorContents("master").trim();
+            safe->cdPauseSeconds = std::clamp(window->getComboBoxComponent("pause")->getSelectedItemIndex(), 0, 4);
+            alien::ExportFileSettings settings{alien::ExportFormat::wav, 16, true, alien::ddp::sampleRate};
+            const int levelling = window->getComboBoxComponent("normalize")->getSelectedItemIndex();
+            settings.normalize = levelling >= 1;
+            if (levelling >= 2 && levelling - 2 < static_cast<int>(alien::ExportFileSettings::loudnessTargets.size()))
+                settings.loudnessTarget = alien::ExportFileSettings::loudnessTargets[static_cast<std::size_t>(levelling - 2)];
+            if (!safe->cdDisc()) return;   // it says why
+            safe->chooseDdpFolder(settings);
+        }), true);
+    }
+    // The disc the Song and the dialog's last choices make, or nothing after saying why it cannot be a CD.
+    std::optional<alien::ddp::Disc> cdDisc() {
+        const auto refuse = [this](const juce::String& why) {
+            timelineView.setStatus(why);
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export CD image (DDP)", why, "OK", this);
+            return std::optional<alien::ddp::Disc>();
+        };
+        const auto& timeline = controller.timeline();
+        const auto tempo = timeline.tempoMap();
+        const auto frames = [&tempo](std::int64_t tick) { return alien::exportFrameCount(tempo, 0, tick, alien::ddp::sampleRate); };
+        alien::ddp::Disc disc;
+        for (const auto tick : alien::ddp::trackTicks(timeline, 0, timeline.length()))
+            disc.trackStarts.push_back(tick > 0 ? frames(tick) : 0);
+        disc.pauseSeconds = cdPauseSeconds;
+        disc.upc = cdUpc;
+        disc.masterId = cdMasterId;
+        juce::String why;
+        const auto isrcs = alien::ddp::parseIsrcList(cdIsrcs, why);
+        if (!isrcs) return refuse(why);
+        disc.isrcs = *isrcs;
+        if (!alien::ddp::plan(disc, frames(timeline.length()), why)) return refuse(why);
+        return disc;
+    }
+    void chooseDdpFolder(alien::ExportFileSettings settings) {
+        const auto name = alien::file_naming::fileName(controller.document().fileNaming.exportName, "{project}",
+                                                       exportNamingValues()).substring(0, 64).trim() + " DDP";
+        exportFileChooser = std::make_unique<juce::FileChooser>("Choose where to make the CD image folder");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [safe, settings, name](const juce::FileChooser& chooser) {
+                if (!safe || !chooser.getResult().isDirectory()) return;
+                const auto disc = safe->cdDisc();   // from the Song as it is now
+                if (!disc) return;
+                const auto folder = chooser.getResult().getNonexistentChildFile(name, {}, false);
+                safe->exportWav(juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                    .getNonexistentChildFile("alien-ddp-mix", ".wav"),
+                                0, -1, false, false, settings, {}, {}, false, CdImage{folder, *disc});
+            });
+    }
     void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
         if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
         if (!alien::midi_export::songHasExportableMidi(controller.document(), from, to)) {
@@ -3633,52 +3719,125 @@ private:
     }
 
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-    void chooseAudioForSeparation(const juce::File& source = {}, const juce::File& manifest = {}) {
+    // PARITY-35: File > Separate audio into stems: a file, then a folder for the four WAVs.
+    void chooseAudioForSeparation(const juce::File& source = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
         const bool chooseSource = source == juce::File{};
         if (chooseSource) stemRange.reset();   // a whole-file separation, not a selected range
-        const bool chooseManifest = !chooseSource && manifest == juce::File{};
-        const bool chooseFolder = !chooseSource && !chooseManifest;
-        const auto* title = chooseSource ? "Choose audio to separate"
-            : chooseManifest ? "Choose the stem model JSON manifest" : "Choose where to write the four stems";
-        const auto* filter = chooseSource ? "*" : chooseManifest ? "*.json" : "*";
-        stemFileChooser = std::make_unique<juce::FileChooser>(title, source.getParentDirectory(), filter);
+        const auto* title = chooseSource ? "Choose audio to separate" : "Choose where to write the four stems";
+        stemFileChooser = std::make_unique<juce::FileChooser>(title, source.getParentDirectory(), "*");
         juce::Component::SafePointer<MainComponent> safe(this);
         stemFileChooser->launchAsync(juce::FileBrowserComponent::openMode
-            | (chooseFolder ? juce::FileBrowserComponent::canSelectDirectories : juce::FileBrowserComponent::canSelectFiles),
-            [safe, source, manifest, chooseSource, chooseManifest](const juce::FileChooser& chooser) {
+            | (chooseSource ? juce::FileBrowserComponent::canSelectFiles : juce::FileBrowserComponent::canSelectDirectories),
+            [safe, source, chooseSource](const juce::FileChooser& chooser) {
                 const auto selected = chooser.getResult();
-                juce::MessageManager::callAsync([safe, source, manifest, selected, chooseSource, chooseManifest] {
+                juce::MessageManager::callAsync([safe, source, selected, chooseSource] {
                     if (!safe) return;
                     safe->stemFileChooser.reset();
                     if (selected == juce::File{}) { safe->stemRange.reset(); return; }
-                    if (chooseSource) safe->chooseAudioForSeparation(selected);
-                    else if (chooseManifest) safe->chooseAudioForSeparation(source, selected);
-                    else safe->separateAudioFile(source, manifest, selected, std::exchange(safe->stemRange, std::nullopt));
+                    if (chooseSource) { safe->chooseAudioForSeparation(selected); return; }
+                    const auto range = std::exchange(safe->stemRange, std::nullopt);
+                    safe->withStemModel([safe, source, selected, range] { if (safe) safe->separateAudioFile(source, selected, range); });
                 });
             });
     }
 
-    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output,
-                           std::optional<alien::stem_import::RangePlan> range = {}) {
-        if (projectBusy || controller.isBusy() || exportCancellation) return;
+    // The model is not shipped with the app: asks before the one-time download, then runs `then`.
+    void withStemModel(std::function<void()> then) {
+        namespace model = alien::stem_separation::model;
+        if (model::present(model::defaultFolder())) { then(); return; }
+        const auto options = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle("Download the stem model?")
+            .withMessage("Separating stems needs a model that is downloaded once: "
+                + juce::String((model::totalBytes() + 500000) / 1000000) + " MB from " + model::source + ".\n\n"
+                "It is Meta's Stem Fission v1-Small (MIT licence), converted to ONNX. Your audio stays on this computer.\n\n"
+                "Separating needs several gigabytes of free memory. With a graphics card a song takes minutes; "
+                "without one it can take far longer than the song.")
+            .withAssociatedComponent(this).withButton("Download", 1)
+            .withButton(juce::MessageBoxButtonOptions("Cancel", 0).withRole(juce::MessageBoxButtonRole::cancel));
+        juce::AlertWindow::showAsync(options, [then = std::move(then)](int result) { if (result == 1) then(); });
+    }
+
+    std::shared_ptr<std::atomic<bool>> beginStemJob() {
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         exportCancellation = cancel;
         showView(alien::views::song);
         setProjectBusy(true);
         timelineView.setExporting(true);
-        timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
+        timelineView.setStatus("Separating into stems. Click Cancel export to stop.");
+        return cancel;
+    }
+    void endStemJob() {
+        exportCancellation.reset();
+        setProjectBusy(false);
+        timelineView.setExporting(false);
+    }
+
+    // Worker thread: downloads the model if it is missing, then separates `source` into a new folder in `parent`.
+    static alien::stem_separation::FileResult runStemJob(juce::Component::SafePointer<MainComponent> safe, const juce::File& source,
+            const juce::File& parent, const std::atomic<bool>& cancel, std::optional<alien::stem_separation::FrameRange> range) {
+        namespace model = alien::stem_separation::model;
+        const auto report = [&safe](const char* what) {
+            auto shown = std::make_shared<int>(-1);
+            return alien::stem_separation::Progress([safe, what, shown](double fraction) {
+                const int percent = static_cast<int>(fraction * 100.0);
+                if (percent == *shown) return;
+                *shown = percent;
+                juce::MessageManager::callAsync([safe, text = juce::String(what) + " " + juce::String(percent) + "%. Click Cancel export to stop."] {
+                    if (safe && safe->exportCancellation) safe->timelineView.setStatus(text);
+                });
+            });
+        };
+        const auto folder = model::defaultFolder();
+        if (!model::present(folder) || model::verify(folder).isNotEmpty()) {
+            const auto got = model::download(folder, model::openFromWeb, [&cancel] { return cancel.load(); }, report("Downloading the stem model:"));
+            if (got.cancelled) return {{}, "Stem separation cancelled.", true};
+            if (!got) return {{}, got.error};
+        }
+        return alien::stem_separation::separateWithModel(source, folder, parent, cancel, range, report("Separating into stems:"));
+    }
+
+    // The Song clip menu's "Separate stems into tracks": the stems are written to the project's takes folder and go on
+    // four new tracks in one Undo step, lined up with the clip.
+    void separateClip(std::uint32_t id) {
+        if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
+        if (const auto why = alien::stem_tracks::refusal(controller.document(), id); why.isNotEmpty()) { timelineView.setStatus(why); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel, range] {
-            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel,
-                                                                           range ? std::optional(range->frames) : std::nullopt);
-            juce::MessageManager::callAsync([safe, source, range, status = done.status, directory = done.directory] {
+        withStemModel([safe, id] {
+            if (!safe || safe->projectBusy || safe->controller.isBusy() || safe->exportCancellation) return;
+            const auto folder = safe->songTakeFolder();
+            const auto cancel = safe->beginStemJob();
+            safe->controller.separateStemsClip(id, [safe, folder, cancel](const juce::File& source) {
+                alien::ProjectController::StemFiles made;
+                if (const auto created = folder.createDirectory(); created.failed()) { made.error = created.getErrorMessage(); return made; }
+                const auto result = runStemJob(safe, source, folder, *cancel, {});
+                made.cancelled = result.cancelled;
+                made.error = result.error;
+                if (result.directory != juce::File{})
+                    for (std::size_t stem = 0; stem < made.files.size(); ++stem)
+                        made.files[stem] = result.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
+                return made;
+            }, [safe](const juce::String& error) {
                 if (!safe) return;
-                safe->exportCancellation.reset();
-                safe->setProjectBusy(false);
-                safe->timelineView.setExporting(false);
-                safe->timelineView.setStatus(status);
-                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source, range);   // PARITY-35
+                safe->endStemJob();
+                safe->refreshExtraViews();
+                safe->timelineView.setStatus(error.isNotEmpty() ? error : juce::String("Added four stem tracks and muted the original clip."));
+            });
+        });
+    }
+
+    void separateAudioFile(const juce::File& source, const juce::File& output, std::optional<alien::stem_import::RangePlan> range = {}) {
+        if (projectBusy || controller.isBusy() || exportCancellation) return;
+        const auto cancel = beginStemJob();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, output, cancel, range] {
+            const auto done = runStemJob(safe, source, output, *cancel, range ? std::optional(range->frames) : std::nullopt);
+            juce::MessageManager::callAsync([safe, source, range, done] {
+                if (!safe) return;
+                safe->endStemJob();
+                safe->timelineView.setStatus(done.error.isNotEmpty() ? done.error
+                                             : "Separated four stems into " + done.directory.getFullPathName());
+                if (done.directory != juce::File{}) safe->offerStemsOnSong(done.directory, source, range);
             });
             return juce::ThreadPoolJob::jobHasFinished;
         };
@@ -3811,7 +3970,9 @@ private:
         const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
         if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
         refreshExtraViews();
-        for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), placement.tick, true);
+        std::vector<std::pair<juce::File, int>> samples;
+        for (std::size_t i = 0; i < stems.size(); ++i) samples.emplace_back(stems[i].file, first + static_cast<int>(i));
+        importSamplesToSong(controller, std::move(samples), placement.tick);
         timelineView.setStatus(placement.mute.empty() ? "Added four stem tracks; the audio loads onto them now."
                                : placement.remove ? "Added four stem tracks in place of the original clip; the audio loads onto them now."
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
@@ -3999,9 +4160,14 @@ private:
         audioWorkPool.addJob(std::move(work));
     }
 
+    // C5: the render goes to a temporary WAV, then becomes this CD image folder.
+    struct CdImage { juce::File folder; alien::ddp::Disc disc; };
+    juce::String cdUpc, cdIsrcs, cdMasterId;
+    int cdPauseSeconds{};
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
                    alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {},
-                   const alien::SongExportDelivery& delivery = {}, bool realtime = false) {
+                   const alien::SongExportDelivery& delivery = {}, bool realtime = false,
+                   std::optional<CdImage> cd = {}) {
         if (projectBusy || controller.isBusy()) return;
         if (realtime) { exportWavRealtime(std::move(file), from, to, fileSettings, delivery); return; }
         snapshotPlugins();
@@ -4066,11 +4232,12 @@ private:
         timelineView.setStatus(consolidate ? "Consolidating Song selection. Click Cancel export to stop."
                                : analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
                                : stems ? "Exporting stems. Click Cancel export to stop."
+                               : cd ? "Exporting the CD image. Click Cancel export to stop."
                                : "Exporting " + (delivery.hasCopies() ? delivery.formats(fileSettings) : fileSettings.describe())
                                     + (delivery.mono ? " mono" : "") + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, renderAra, options, keepAlive, analyse, scope]() mutable {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, renderAra, options, keepAlive, analyse, scope, cd]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
             bool ok = false;
@@ -4078,12 +4245,14 @@ private:
             try {
                 ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options,
                                                 options.consolidate ? nullptr : &levels);
+                if (cd && ok) ok = alien::ddp::writeImage(file, cd->disc, cd->folder, *cancel, error);
                 if (options.consolidate && ok && !cancel->load()) bounced = alien::importSessionAudioClip(file);
             } catch (const std::exception& e) {
                 ok = false;
                 error = "Could not finish rendering the Song. " + juce::String(e.what());
             }
-            if (analyse) file.deleteFile();   // only its measurements were wanted
+            if (analyse || cd) file.deleteFile();   // only its measurements, or the CD image made from it, were wanted
+            if (cd) file = cd->folder;   // what the messages name
             juce::MessageManager::callAsync([safe, file, ok, error, levels, analyse, options, scope, cancel, bounced = std::move(bounced),
                                              engine = std::move(renderEngine), host = std::move(renderHost)] {
                 if (options.consolidate) {

@@ -2845,6 +2845,57 @@ juce::String ProjectController::commitStereoSplit(const stereo_split::Request& r
     return {};
 }
 
+void ProjectController::separateStemsClip(std::uint32_t id, std::function<StemFiles(const juce::File&)> separate,
+                                          std::function<void(const juce::String&)> done) {
+    if (busy || isRecording() || engine.recording.phase.load() != RecordControls::idle) { done("Stop recording before separating a clip."); return; }
+    if (const auto why = stem_tracks::refusal(doc, id); why.isNotEmpty()) { done(why); return; }
+    const juce::File source(doc.placementContent(*doc.timeline.find(id)).audioFilePath);
+    setBusy(true);
+    std::weak_ptr<int> token = alive;
+    pool.addJob([this, token, id, source, separate = std::move(separate), done = std::move(done)] {
+        auto made = separate(source);
+        auto request = std::make_shared<stem_tracks::Request>();
+        request->region = id;
+        request->files = made.files;
+        juce::String error = made.error;
+        for (std::size_t stem = 0; stem < request->files.size() && error.isEmpty() && !made.cancelled; ++stem) {
+            auto loaded = importSessionAudioClip(request->files[stem]);
+            request->clips[stem] = loaded.clip;
+            if (!loaded.clip) error = loaded.error;
+        }
+        juce::MessageManager::callAsync([this, token, done, request, error, cancelled = made.cancelled] {
+            if (!token.lock()) return;
+            setBusy(false);
+            if (cancelled) done("Stem separation cancelled.");
+            else done(error.isNotEmpty() ? error : commitStemTracks(*request));
+        });
+    });
+}
+
+juce::String ProjectController::commitStemTracks(const stem_tracks::Request& request) {
+    {
+        object_ids::PreviewScope identities;
+        auto trial = doc;
+        if (const auto why = stem_tracks::apply(trial, request); why.isNotEmpty()) return why;
+    }
+    std::size_t needed = 0;
+    for (const auto& clip : request.clips) needed += clip->decodedBytes();
+    if (needed > availableAudioBytes()) return "Session audio storage is full (512 MiB limit)";
+    const int added = static_cast<int>(request.clips.size());
+    if (!prepareEngineTracks(doc.trackCount() + added, "Could not add the stem tracks")) return "Could not add the stem tracks.";
+    if (beforeStructureEdit) beforeStructureEdit();
+    auto next = doc;
+    if (const auto why = stem_tracks::apply(next, request); why.isNotEmpty()) return why;
+    for (const auto& clip : request.clips)
+        if (!retain(clip)) return "Session audio storage is full (512 MiB limit)";
+    doc = std::move(next);
+    for (int side = 1; side <= added; ++side) publishStop(static_cast<std::size_t>(doc.trackCount() - side));
+    pushDocumentToEngine();
+    commit("Separate stems into tracks");
+    notifyDocumentRestored();
+    return {};
+}
+
 bool ProjectController::applySongAudioImport(const song_audio_import::Request& request) {
     if (busy || isRecording() || engine.recording.phase.load() != RecordControls::idle) return false;
     auto candidate = doc;

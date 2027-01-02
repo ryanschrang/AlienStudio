@@ -184,11 +184,21 @@ The original file does not change, and one Undo restores the earlier timing.
 
 Select a stereo audio clip and choose **Split stereo into two mono tracks** from its menu. Alien Studio places the left and right channels on two new mono tracks, panned hard left and hard right, and mutes the original clip. Effects and automation are not copied to the new tracks. Listen to the result before you delete the original.
 
+### Separating a song into stems
+
+Stem separation splits a mix into four parts: drums, bass, vocals and everything else. Right-click a Song audio clip and choose **Separate stems into tracks**. Alien Studio adds four tracks, named after the clip's track, each with one stem lined up with the clip, and mutes the original. One Undo removes all four and unmutes it. The new clips keep the original clip's trim, warp, transpose, fades and envelopes. The stem files are written to the project's takes folder.
+
+The first time, Alien Studio asks before it downloads the separation model (about 890 MB, from huggingface.co). A stopped download carries on where it left off. The download is checked before it is used, and it is needed only once. Your audio is processed on your computer and is not sent anywhere. Separating needs several gigabytes of free memory. A graphics card is used when it can be; otherwise the processor does the work, which can take far longer than the song. As a guide, a three-minute song took about five minutes on a recent laptop graphics chip, and can take well over an hour on the processor alone. **Cancel export** stops the download or the separation. Up to 30 minutes of audio can be separated at a time.
+
+Separation is an estimate. Expect some bleed between the parts. The four stems played together are close to the original but not exactly equal to it. This feature is in the 64-bit Windows version.
+
+A clip with pitch edits in the audio editor must be bounced first.
+
 ### More audio tools
 
 - **REX import** loads sliced REX loops.
 - **Audio to MIDI** and **Detect chords** create notes, and chords on the chord track, from audio. Check and correct the generated notes.
-- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** asks for an audio file and a folder, and writes four WAV files into it (see *Separating a song into stems* below).
 - **Separate time selection into stems...** processes only a part of the song. `Shift`-drag across the ruler to select a time range, then right-click the ruler and choose the command. Choose **At the selected range** to place the stems exactly under that part.
 
 ## The chord track
@@ -676,6 +686,27 @@ When you add compressed copies, Alien Studio renders the song once and writes al
 The export menu in Song exports each track and return as a separate file. Choose **Track and return stems** for the whole song, the loop range or a section. In the **Export stems** dialog, choose whether to add compressed copies, then choose a folder. Each stem is a 24-bit WAV file at the sample rate that the project last used in **Export song** (48 kHz if you have not chosen one). To change it, export the song once with the rate that you want. A frozen track keeps the rate that was chosen when you froze it. After you change the rate, unfreeze the track and freeze it again.
 
 To change how exported files and folders are named, see Section 14.7.
+
+### Making a CD image (DDP)
+
+Choose **File > Export CD image (DDP)...** to make the folder that a CD replication plant presses discs from (DDP 2.00).
+
+1. Put a marker in the Song at the start of each CD track (see the ruler's marker commands). Each marker inside the Song starts a track, and the Song's start is track 1. A Song without markers is a one-track disc.
+2. Choose the command. In the dialog, set:
+
+| Option | Meaning |
+| --- | --- |
+| Silence between tracks | **No pause** keeps the Song continuous; 1 to 4 seconds of silence can be put before every track after the first. The 2 seconds before track 1, which every CD has, are always added. |
+| Normalize | Off, a -1 dBTP true peak, or a loudness target, as in **Export song** |
+| UPC/EAN | Optional, 12 or 13 digits ending in the check digit |
+| ISRC codes | Optional, one per track in order, separated by commas. Leave a place empty for a track without one. |
+| Master ID | Optional text for the plant, up to 48 plain characters. It is not written to the disc. |
+
+3. Click **Choose destination...** and choose a folder. Alien Studio renders the whole Song once, at 44.1 kHz, 16-bit, with dither and Master FX, and makes a new folder inside it with `DDPID`, `DDPMS`, `PQDESCR`, `IMAGE.DAT` and `CHECKSUM.MD5`. Send the whole folder to the plant.
+
+A CD track lasts at least 4 seconds, and a disc holds at most 99 tracks and 80 minutes. A track starts on the CD frame (1/75 second) at or before its marker. CD-Text (titles on the disc) is not written, and digital copying is marked as not permitted. A Song that uses external hardware cannot be exported this way, because the image is rendered offline.
+
+> **Important:** No replication plant or DDP checker has verified images made by Alien Studio. Ask the plant to check the folder, or check it with a DDP player, before you order discs.
 
 ### Render behaviour
 

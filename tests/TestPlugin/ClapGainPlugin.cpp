@@ -99,6 +99,37 @@ bool paramFromText(const clap_plugin_t*, clap_id id, const char* text, double* o
     *out = std::atof(text);
     return true;
 }
+// What the last process() call was told about the transport.
+clap_event_transport_t lastTransport{};
+bool hasTransport = false;
+// Set by alien_test_emit(): on its next block the effect reports a knob move to the host, as if made in its own window.
+int emitMoves = 0;
+double emitValue = 0.0;
+
+void emitParameterEvents(Gain& g, const clap_output_events_t* out) {
+    if (emitMoves == 0 || out == nullptr) return;
+    const auto gesture = [out](uint16_t type, clap_id id) {
+        clap_event_param_gesture_t e{};
+        e.header = {sizeof e, 0, CLAP_CORE_EVENT_SPACE_ID, type, 0};
+        e.param_id = id;
+        out->try_push(out, &e.header);
+    };
+    const auto value = [out](clap_id id, double v) {
+        clap_event_param_value_t e{};
+        e.header = {sizeof e, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        e.param_id = id;
+        e.note_id = -1; e.port_index = -1; e.channel = -1; e.key = -1;
+        e.value = v;
+        out->try_push(out, &e.header);
+    };
+    value(gainId + 1000, 0.25);   // a parameter the host does not have
+    gesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, gainId);
+    for (int i = 1; i <= emitMoves; ++i) value(gainId, emitValue * i / emitMoves);
+    gesture(CLAP_EVENT_PARAM_GESTURE_END, gainId);
+    g.value = emitValue;
+    emitMoves = 0;
+}
+
 void paramFlush(const clap_plugin_t*, const clap_input_events_t*, const clap_output_events_t*) {}
 const clap_plugin_params_t params = {paramCount, paramInfo, paramValue, paramText, paramFromText, paramFlush};
 
@@ -173,6 +204,8 @@ clap_process_status synthProcess(Gain& g, const clap_process_t* process) {
 
 clap_process_status pProcess(const clap_plugin_t* p, const clap_process_t* process) {
     auto& g = self(p);
+    hasTransport = process->transport != nullptr;
+    if (hasTransport) lastTransport = *process->transport;
     if (g.synth) return synthProcess(g, process);
     // Parameter events arrive before the audio, at their frame; this plugin applies them to the whole block.
     for (uint32_t i = 0; i < process->in_events->size(process->in_events); ++i) {
@@ -186,6 +219,7 @@ clap_process_status pProcess(const clap_plugin_t* p, const clap_process_t* proce
     const auto& out = process->audio_outputs[0];
     for (uint32_t c = 0; c < out.channel_count && c < in.channel_count; ++c)
         for (uint32_t i = 0; i < process->frames_count; ++i) out.data32[c][i] = in.data32[c][i] * static_cast<float>(g.value);
+    emitParameterEvents(g, process->out_events);   // after the audio: this block still used the old value
     return CLAP_PROCESS_CONTINUE;
 }
 
@@ -347,5 +381,19 @@ extern "C" CLAP_EXPORT int alien_test_panel_request(int width, int height) {
     panelFit();
     return 1;
 }
+
+// The transport the plugin was last given: -1 for none, else 0 flags, 1 tempo, 2 position in beats, 3 position in seconds,
+// 4 numerator, 5 denominator, 6 bar start in beats, 7 loop start in beats, 8 loop end in beats.
+extern "C" CLAP_EXPORT double alien_test_transport(int index) {
+    if (!hasTransport) return -1.0;
+    const auto& t = lastTransport;
+    const auto beats = [](clap_beattime v) { return static_cast<double>(v) / static_cast<double>(CLAP_BEATTIME_FACTOR); };
+    const double values[] = {static_cast<double>(t.flags), t.tempo, beats(t.song_pos_beats),
+                             static_cast<double>(t.song_pos_seconds) / static_cast<double>(CLAP_SECTIME_FACTOR),
+                             static_cast<double>(t.tsig_num), static_cast<double>(t.tsig_denom), beats(t.bar_start),
+                             beats(t.loop_start_beats), beats(t.loop_end_beats)};
+    return index >= 0 && index < 9 ? values[index] : -1.0;
+}
+extern "C" CLAP_EXPORT void alien_test_emit(double value, int moves) { emitValue = value; emitMoves = moves; }
 
 extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {CLAP_VERSION_INIT, entryInit, entryDeinit, entryFactory};
