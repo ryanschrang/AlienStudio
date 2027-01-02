@@ -154,6 +154,7 @@ public:
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onSeparateRange;
     std::function<bool(std::uint32_t)> canSplitStereo;
     std::function<void(std::uint32_t)> onSplitStereo;
+    std::function<void(std::uint32_t)> onSeparateClip;   // PARITY-35 (set only when stem separation is built in)
     std::function<void()> onPlayToggle;                        // Space
     std::function<void(int row, int source)> onOpenSource;     // double-click on a region: edit what it plays
     std::function<void(std::uint32_t region)> onOpenPlacement; // Open the notes with this occurrence as context.
@@ -2685,7 +2686,7 @@ public:
                 item(cmdQuickSliceBase);   // T2-01: two or more selected audio clips become one multisample
                 for (const int id : {cmdClipPitch, cmdStretch, cmdStretchHalf, cmdWarp}) item(id);
                 juce::PopupMenu warpMode;
-                for (const int id : {cmdCachedWarp, cmdLiveRepitch, cmdLiveStretch, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex}) addCommand(warpMode, id);
+                for (const int id : {cmdCachedWarp, cmdLiveRepitch, cmdLiveStretch, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex, cmdLiveSlices, cmdLiveCycles}) addCommand(warpMode, id);
                 menu.addSubMenu("Warp mode", warpMode);
                 for (const int id : {cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio}) item(id);
                 {   // PARITY-29: a Groove Pool groove applied through the warp markers. The pool's grooves are rows, not commands.
@@ -2712,7 +2713,7 @@ public:
             }
         }
         menu.addSeparator();
-        for (const int id : {cmdConsolidate, cmdSplitStereo, cmdDuplicate, cmdCopy, cmdCut, cmdDelete}) item(id);
+        for (const int id : {cmdConsolidate, cmdSplitStereo, cmdSeparateClip, cmdDuplicate, cmdCopy, cmdCut, cmdDelete}) item(id);
         menu.addSeparator();
         item(cmdGroup); item(cmdUngroup);
         menu.addSeparator();
@@ -2942,11 +2943,12 @@ private:
             const auto source = doc.placementContent(*r);
             return shownItem(source.audio != nullptr, r->liveRepitch());
         }
-        case cmdLiveStretch: case cmdLiveBeats: case cmdLiveTexture: case cmdLiveComplex: {
+        case cmdLiveStretch: case cmdLiveBeats: case cmdLiveTexture: case cmdLiveComplex: case cmdLiveSlices: case cmdLiveCycles: {
             if (!(audioClip && one)) return notShown();
             const auto source = doc.placementContent(*r);
-            const auto mode = id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveComplex ? timeline::WarpMode::complex : timeline::WarpMode::texture;
-            return shownItem(source.audio != nullptr, r->liveStretch() && r->warpMode == mode);
+            const auto mode = id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveComplex ? timeline::WarpMode::complex
+                : id == cmdLiveSlices ? timeline::WarpMode::slices : id == cmdLiveCycles ? timeline::WarpMode::cycles : timeline::WarpMode::texture;
+            return shownItem(source.audio != nullptr, r->liveWarp() && r->warpMode == mode);
         }
         case cmdAddWarp: return when(audioClip && t.clicked, audioClip && !r->warp.empty());   // "here" is where the pointer was
         case cmdRemoveWarp: return when(audioClip && t.clicked, audioClip && t.warp > 0 && t.warp + 1 < static_cast<int>(r->warp.size()));
@@ -2962,6 +2964,8 @@ private:
         case cmdRemoveFades: return when(audioClip, selectionHasFades());
         case cmdConsolidate: return shownItem(onConsolidate != nullptr);
         case cmdSplitStereo: return shownItem(onSplitStereo != nullptr && selected.size() == 1 && canSplitStereo && canSplitStereo(*selected.begin()));
+        case cmdSeparateClip:
+            return shownItem(onSeparateClip != nullptr && audioClip && one && doc.placementContent(*r).isAudioClip());
         case cmdDuplicate: case cmdCopy: case cmdCut: case cmdDelete: return shownItem(any);
         case cmdGroup: return shownItem(selected.size() > 1);
         case cmdUngroup:
@@ -3067,8 +3071,10 @@ private:
         case cmdLiveBeats:
         case cmdLiveTexture:
         case cmdLiveComplex:
+        case cmdLiveSlices:
+        case cmdLiveCycles:
             if (const auto* r = committed().find(region)) {
-                const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveTexture ? timeline::WarpMode::texture : id == cmdLiveComplex ? timeline::WarpMode::complex : timeline::WarpMode::pitchPreserving;
+                const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : id == cmdLiveStretch ? timeline::WarpMode::stretch : id == cmdLiveBeats ? timeline::WarpMode::beats : id == cmdLiveTexture ? timeline::WarpMode::texture : id == cmdLiveComplex ? timeline::WarpMode::complex : id == cmdLiveSlices ? timeline::WarpMode::slices : id == cmdLiveCycles ? timeline::WarpMode::cycles : timeline::WarpMode::pitchPreserving;
                 auto markers = r->warp.empty() ? controller.fittedWarp(region) : std::optional{r->warp};
                 if (markers) clipCommand(command::SetSongClipWarp{region, std::move(*markers), mode}, "Change warp mode");
             }
@@ -3144,6 +3150,7 @@ private:
             break;
         case cmdConsolidate: consolidateSelection(); break;
         case cmdSplitStereo: if (onSplitStereo && selected.size() == 1) onSplitStereo(*selected.begin()); break;
+        case cmdSeparateClip: if (onSeparateClip && selected.size() == 1) onSeparateClip(*selected.begin()); break;
         case cmdDuplicate: duplicateSelection(); break; case cmdCopy: copySelection(); break;
         case cmdCut: cutSelection(); break; case cmdDelete: deleteSelection(); break;
         case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;
@@ -3801,6 +3808,15 @@ public:
         repaint(0, topHeight, headerWidth, getHeight() - topHeight);
         return done;
     }
+    bool setTrackRecordMode(int track, int mode) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount()) return false;
+        const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;
+        const auto result = command::CommandEngine(controller).execute(command::SetTrackInput{track, s.input, s.stereoInput, mode});
+        const bool done = result.ok && result.changed;
+        if (!result.ok && result.error.isNotEmpty()) say(result.error);
+        return done;
+    }
     bool setTrackMonitor(int track, InputMonitor mode) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackMonitor{track, static_cast<int>(mode)});
         const bool done = result.ok && result.changed;
@@ -3855,7 +3871,9 @@ private:
     juce::PopupMenu recordingMenu(int track) const {
         const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
         const auto names = inputNames ? inputNames() : juce::StringArray();
-        juce::PopupMenu menu, inputs, monitor, midiSource, midiChannel;
+        juce::PopupMenu menu, inputs, monitor, midiSource, midiChannel, records;
+        const char* recordNames[] = {"Automatic (from the track's setup)", "Notes", "Audio"};
+        for (int mode = 0; mode < 3; ++mode) records.addItem(cmdRecordModeBase + mode, recordNames[mode], true, static_cast<int>(s.recordMode) == mode);
         if (names.isEmpty()) inputs.addItem(cmdInputMonoBase, "No inputs are enabled (Audio settings)", false);
         for (int i = 0; i < names.size() && i < maxTrackInputs; ++i)
             inputs.addItem(cmdInputMonoBase + i, "Mono: " + juce::String(i + 1) + "  " + names[i], true, !s.stereoInput && s.input == i);
@@ -3888,6 +3906,7 @@ private:
         for (int source = 0; source <= commands::songMidiPorts; ++source) addCommand(midiSource, cmdMidiSourceBase + source);
         for (int channel = 0; channel <= 16; ++channel) addCommand(midiChannel, cmdMidiChannelBase + channel);
         item(cmdArm); item(cmdFreeze); item(cmdUnfreeze); item(cmdFlatten);
+        menu.addSubMenu("Records on the Song", records, !s.frozen());
         menu.addSubMenu("Input (" + inputText(track) + ")", inputs,!s.frozen());
         menu.addSubMenu("Audio from (resample)", internal, !s.frozen());
         menu.addSubMenu("Monitor input", monitor,!s.frozen());
@@ -3921,6 +3940,7 @@ private:
                 say("Frozen audio is now editable in Song.");
         }
         else if (id == cmdArm) toggleArm(track);
+        else if (id >= cmdRecordModeBase && id <= cmdRecordModeBase + 2) setTrackRecordMode(track, id - cmdRecordModeBase);
         else if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) setTrackMonitor(track, static_cast<InputMonitor>(id - cmdMonitorBase));
         else if (id >= cmdInternalBase && id < cmdInternalBase + internalTapCount) setTrackInput(track, internalInputForTap(id - cmdInternalBase), true);
         else if (id >= cmdInputMonoBase && id < cmdInputMonoBase + maxTrackInputs) setTrackInput(track, id - cmdInputMonoBase, false);
@@ -4094,7 +4114,7 @@ private:
             if (box.getWidth() > 24.0f) {
                 g.setColour(col::text.withAlpha(r.muted ? 0.5f : 0.95f));
                 g.setFont(ui::font(11.0f, true));
-                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? (r.warpMode == timeline::WarpMode::beats ? "Beats: " : r.warpMode == timeline::WarpMode::texture ? "Texture: " : r.warpMode == timeline::WarpMode::complex ? "Complex: " : "Stretch: ") : r.liveRepitch() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                g.drawText(r.warp.empty() ? regionName(r) : (r.liveStretch() ? (r.warpMode == timeline::WarpMode::beats ? "Beats: " : r.warpMode == timeline::WarpMode::texture ? "Texture: " : r.warpMode == timeline::WarpMode::complex ? "Complex: " : "Stretch: ") : r.liveRepitch() ? "Re-Pitch: " : r.liveSlice() ? (r.warpMode == timeline::WarpMode::slices ? "Slices: " : "Cycles: ") : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
             }
             if (r.group != 0 && box.getWidth() > 16.0f) {
                 g.setColour(col::text.withAlpha(0.8f));

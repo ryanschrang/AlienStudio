@@ -41,6 +41,7 @@
 #include "SessionAudioImportPlan.h"
 #include "SongAudioImport.h"
 #include "StereoSplit.h"
+#include "StemTracks.h"
 #include "SongPlacementEdit.h"
 #include "DrumPadEdit.h"
 #include "ArrangementWarp.h"
@@ -142,6 +143,12 @@ public:
     // Last word on a song before it is published to the engine (the ARA inserts take their regions out of it).
     std::function<void(ArrangementPlayback&)> decorateSong;
     void republishSong() { published.known = false; publishArrangement(); }
+    // AI-01: the engine plays `proposed` instead of the project, until endAudition or the next full push. The project, its
+    // Undo history and what Save writes stay as they are. False when it cannot be heard this way: busy, recording, or a
+    // Song with audio that has to be rendered first.
+    bool audition(const ProjectDocument& proposed);
+    void endAudition();
+    bool auditioning() const noexcept { return auditionActive; }
     // Autosave runs unattended while the user may be playing, so it gets its own
     // hook: the owner can decline to interrupt audio to capture plugin state.
     std::function<void()> onBeforeAutosaveSnapshot;
@@ -450,7 +457,7 @@ public:
     // Live sides of SetTrackArmed, SetTrackInput and SetTrackMonitor: the engine hears the change at once.
     // CommandEngine owns the history entry.
     bool setTrackArmed(int track, bool armed);
-    bool setTrackInput(int track, int input, bool stereo);
+    bool setTrackInput(int track, int input, bool stereo, int recordMode = -1);   // -1 leaves what the track records
     bool setTrackMonitor(int track, int mode);
     bool recordingSetupOpen(int track) const;
     // The loudest input on `track` since the last call (0 when it is neither armed nor monitoring).
@@ -781,6 +788,11 @@ public:
     // the audio to `done`, which runs ImportSongAudio. A sample for a Session cell takes command::importSampleToCell.
     // REQ-03: writes the clip's channels to two mono WAVs in `folder` on a worker, then adds two tracks in one Undo step.
     void splitStereoClip(std::uint32_t region, const juce::File& folder, std::function<void(const juce::String&)> done);
+    // PARITY-35: `separate` runs on a worker, writes the four stem WAVs of `source` (Drums, Bass, Other, Vocals) and
+    // returns them, or says why not (an empty reason means it was cancelled). They go on four new tracks in one Undo step.
+    struct StemFiles { std::array<juce::File, 4> files; juce::String error; bool cancelled{}; };
+    void separateStemsClip(std::uint32_t region, std::function<StemFiles(const juce::File& source)> separate,
+                           std::function<void(const juce::String&)> done);
     void decodeSongSample(const juce::File& file, int track, std::function<void(std::shared_ptr<SessionAudioClip>)> done);
     // Live side of ImportSongAudio. CommandEngine owns the history entry.
     bool applySongAudioImport(const song_audio_import::Request& request);
@@ -806,6 +818,7 @@ public:
         std::vector<chord_follow::Written> follow;   // REQ-41: by track; chord edits republish while a track follows
     };
     bool songDiffersFromPublished() const;
+    bool auditionActive{};
     void rememberPublishedSong();
     void publishArrangement();
     // Finds transients in a warped clip's audio in the background. `found` gets the new marker list on the
@@ -986,6 +999,7 @@ private:
     std::shared_ptr<const SessionAudioClip> stretchedPad(const std::shared_ptr<const SessionAudioClip>& input, const DrumPadSettings& sound);
     drum_stretch::Cache stretchedPads;
     juce::String commitStereoSplit(const stereo_split::Request& request);
+    juce::String commitStemTracks(const stem_tracks::Request& request);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's
     // lifetime, so every open over an open project grew memory until maxSessionAudioBytes refused the next.
     // Called once the new project, its history and its published Song are in place: a clip that only

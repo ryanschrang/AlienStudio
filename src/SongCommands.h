@@ -24,7 +24,7 @@ struct SongIds {
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdNotesFromPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdToggleLoop = 39,   // UISCALE-10: the loop strip's "Loop on / Loop off", which used to borrow cmdJump
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLoopParts = 90,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLiveSlices = 61, cmdLiveCycles = 62, cmdLoopParts = 90, cmdSeparateClip = 91,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207, cmdFollowChords = 208,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -32,6 +32,7 @@ struct SongIds {
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
                    cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000, cmdLockMarker = 59 /* UISCALE-12: was 291, the same as cmdMarkerNote */, cmdShowTimecode = 292, cmdStartTimecode, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdRemoveVideo, cmdExportVideo, cmdAddHitPoint, cmdFrameRateBase = 310,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
+                   cmdRecordModeBase = 213,   // three menu rows: automatic, notes, audio (MIDI-02)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
                    cmdRampShapeBase = 11000,   // PARITY-24 part 3: one per tempo_ramp::Shape
@@ -151,6 +152,8 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
     add("warp.beats", N::cmdLiveBeats, "Live Stretch: Beats (keeps attacks sharp)", warpMode);
     add("warp.texture", N::cmdLiveTexture, "Live Stretch: Texture (smooth, for pads and ambience)", warpMode);
     add("warp.complex", N::cmdLiveComplex, "Live Stretch: Complex (full mixes, keeps voices natural)", warpMode);
+    add("warp.slices", N::cmdLiveSlices, "Live Slices (drums: every attack left untouched)", warpMode);
+    add("warp.cycles", N::cmdLiveCycles, "Live Cycles (the grainy stretch of a hardware sampler)", warpMode);
     add("warp.addMarker", N::cmdAddWarp, "Add warp marker here", clip);
     add("warp.removeMarker", N::cmdRemoveWarp, "Remove warp marker", clip);
     add("warp.detectTransients", N::cmdDetectTransients, "Detect transients as warp markers", clip);
@@ -176,6 +179,7 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
                 clip + " > " + songFadeShapeMenus[static_cast<std::size_t>(edge)]);
     add("consolidate", N::cmdConsolidate, "Consolidate clips (Ctrl+J)", clip);
     add("splitStereo", N::cmdSplitStereo, "Split stereo into two mono tracks", clip);
+    add("separateStems", N::cmdSeparateClip, "Separate stems into tracks", clip);
     add("duplicate", N::cmdDuplicate, "Duplicate", clip, {ctrl('D')});
     add("copy", N::cmdCopy, "Copy", clip, {ctrl('C')});
     add("cut", N::cmdCut, "Cut", clip, {ctrl('X')});

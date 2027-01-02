@@ -850,6 +850,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("freezeScene",track.freezeScene);
         object->setProperty("armed", track.armed); object->setProperty("input", track.input);
         object->setProperty("stereoInput", track.stereoInput); object->setProperty("monitor", track.monitor);
+        if (track.recordMode != TrackRecordMode::automatic) object->setProperty("recordMode", static_cast<int>(track.recordMode));
         object->setProperty("midiInputSource", track.midiInputSource);
         object->setProperty("midiInputChannel", track.midiInputChannel);
         if (track.auxInput.source) {
@@ -1027,6 +1028,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 else if (r.warpMode == timeline::WarpMode::beats) object->setProperty("warpMode", "beats");   // format 151
                 else if (r.warpMode == timeline::WarpMode::texture) object->setProperty("warpMode", "texture");
                 else if (r.warpMode == timeline::WarpMode::complex) object->setProperty("warpMode", "complex");   // format 166
+                else if (r.warpMode == timeline::WarpMode::slices) object->setProperty("warpMode", "slices");   // format 168
+                else if (r.warpMode == timeline::WarpMode::cycles) object->setProperty("warpMode", "cycles");
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -1453,12 +1456,13 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture" && mode.toString() != "complex") || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch" && mode.toString() != "beats" && mode.toString() != "texture" && mode.toString() != "complex" && mode.toString() != "slices" && mode.toString() != "cycles") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
             region.warpMode = mode.toString() == "stretch" ? timeline::WarpMode::stretch : mode.toString() == "beats" ? timeline::WarpMode::beats
-                : mode.toString() == "texture" ? timeline::WarpMode::texture : mode.toString() == "complex" ? timeline::WarpMode::complex : timeline::WarpMode::repitch;
+                : mode.toString() == "texture" ? timeline::WarpMode::texture : mode.toString() == "complex" ? timeline::WarpMode::complex
+                : mode.toString() == "slices" ? timeline::WarpMode::slices : mode.toString() == "cycles" ? timeline::WarpMode::cycles : timeline::WarpMode::repitch;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
@@ -2230,6 +2234,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (formatVersion < 87 && isInternalInput(track.input)) { error = "Invalid track recording settings."; return false; }   // internal audio inputs arrived in format 86
             if (stereoInput.isBool()) track.stereoInput = static_cast<bool>(stereoInput);
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
+            if (object->hasProperty("recordMode")) {
+                const auto mode = object->getProperty("recordMode");
+                if (formatVersion < 170 || !mode.isInt() || static_cast<int>(mode) < 1 || static_cast<int>(mode) > static_cast<int>(TrackRecordMode::audio)) {
+                    error = "Invalid track recording settings."; return false;
+                }
+                track.recordMode = static_cast<TrackRecordMode>(static_cast<int>(mode));
+            }
             if (formatVersion >= 74) {
                 const auto midiInputSource = object->getProperty("midiInputSource");
                 const auto midiInputChannel = object->getProperty("midiInputChannel");

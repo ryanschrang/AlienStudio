@@ -213,6 +213,7 @@ public:
                 menu.addSeparator();
                 item(exportSong);
                 item(exportLoop);
+                item(exportDdp);
                 item(exportMidi);
                 item(exportForeignProject);
                 item(savePreview);
@@ -261,6 +262,7 @@ public:
             case 6:
                 item(scriptConsole);
                 item(chordAssistant);
+                item(askAssistant);
                 item(chordPads);
                 item(sessionPlayers);
                 item(djModule);

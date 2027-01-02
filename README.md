@@ -25,14 +25,14 @@ Open **Assets** on the release and choose the file for your system. Each file is
 
 Back up projects before using a nightly. Windows builds are unsigned and macOS nightlies are ad-hoc signed. Your system may block them.
 
-## User documentation — December 18, 2026
+## User documentation — December 31, 2026
 
 - [Alien Studio User Manual (PDF)](docs/Alien_Studio_User_Manual.pdf) — installation, a quick-start tutorial, every workspace, recording, MIDI controllers, mixing and effects, plugins, keyboard shortcuts, troubleshooting, specifications, glossary and index.
 - [What's New / PDF README](docs/Alien_Studio_README.pdf) — illustrated release highlights and current verification status.
 - [Editable manual sources and regeneration](docs/manual/README.md) • [Release highlights source](docs/RELEASE_HIGHLIGHTS.md).
 - [Historical feature summary (October 2026)](docs/Alien_Studio_Feature_Summary.pdf).
 
-Those PDFs were written from main commit 5ffeb3fe, when the supported Session profile was 32 tracks / 64 scenes; it is now 32 tracks / 128 scenes, with 4,096 notes a clip.
+Those PDFs were written from main commit d045401b. The manual PDF still gives 32 Session tracks; a project now holds up to 512 tracks and 128 scenes, with 4,096 notes a clip. How many tracks play in real time depends on the CPU.
 
 ## Product vision: three connected workspaces
 
@@ -138,7 +138,7 @@ This browser lists synth presets only: the factory sounds and your own saved one
 - [x] Versioned project save/open and portable project copies with collected audio.
 - [x] Project-wide undo/redo, unsaved-changes prompts, one-minute autosave and crash recovery.
 - [x] MIDI recording into Session clips (computer keyboard or USB MIDI keyboard) with count-in, metronome, overdub/replace and latency compensation.
-- [x] Stock effects: EQ, compressor, reverb, tempo-synced delay and look-ahead limiter in every track and master FX rack, with custom panels.
+- [x] 40 stock effects, among them EQ, compressor, reverb, tempo-synced delay and look-ahead limiter, for track, bus, return and master FX racks, with their own panels.
 - [x] Channel Rack: drum step sequencer (64 channels, 16/32/64/128 steps, pattern bank, per-step velocity/pan/pitch/chance/gate/nudge/ratchet, swing) routed to the master or a Session track.
 - [x] Arrangement timeline: place MIDI clips, audio clips and Channel Rack patterns on a zoomable, scrollable timeline with snap, marquee selection, copy/paste/duplicate/group/split, loop range, named markers, playback from any position and WAV export of the whole song or the loop.
 - [x] Song view in the main top bar, and a **Song mode** switch that plays the whole song (drums, synths, audio) from Steps, Piano Roll, Session, Song or Rack.
@@ -687,7 +687,7 @@ save them. Saving, Don't Save on exit, New and Open remove the autosave.
 
 ### Session mixer
 
-Open **Mixer** to choose one of 12 factory sounds separately for each track (the strip row scrolls when there are many tracks).
+Open **Mixer** to choose one of 75 factory synth sounds separately for each track (the strip row scrolls when there are many tracks).
 Each track has 16 voices; a busy track cannot steal another track's voices.
 Volume is 0–200%, with 100% preserving the previous level. Balance ranges from
 left to right, with the centre preserving both stereo channels. Mute overrides
@@ -706,7 +706,7 @@ nothing. A return's own strip has pan, mute, a volume fader (0-200 %, like a
 track) and a meter; track solo never silences a return, so a soloed track is
 still heard through its reverb. Put effects on a return in **Plugins** by
 choosing **Return A FX** (and so on for each return, up to eight) as the destination: any stock effect or VST3
-effect works there, with up to eight per return and no instrument slot. Sends,
+effect works there, with up to 32 per return and no instrument slot. Sends,
 return strips and return FX are saved with the project (format v15; older
 projects open with every send off and the returns at 0 dB with no effects),
 are undoable, and are included in WAV export.
@@ -841,10 +841,12 @@ FX slots and is refused while recording.
 
 Open **More... > Plugins**, pick a destination (a track or **Master FX**), choose one of the
 **[stock FX]** entries at the top of the list and press **Add FX**. They need no scanning and
-work in the same eight FX slots per track and on Master as VST3 effects, so everything
+work in the same FX slots per track and on Master (up to 32 each) as VST3 effects, so everything
 described under *Integrated workspaces and VST3 hosting* applies to them: order (Move FX
 up/down), **Bypass / enable**, **Remove**, undo/redo, saving, Save portable, and WAV export
 (which renders them like any other effect). **Open editor** shows the effect's panel.
+
+There are 40 stock effects in all; the [manual](docs/manual/12-mixer.md) lists them. The table covers some of the first ones.
 
 | Effect | Controls | Notes |
 | --- | --- | --- |
@@ -887,7 +889,7 @@ left to right:
   channel menu (rename, choose a built-in sound or **Load sample file...**, **Silent**, output,
   choke group, mute, solo, clear this channel's steps, move up/down, delete). Hover it to see
   what the channel plays (a built-in drum, or the sample file);
-- **S** (solo) and an **output** chip: **M** sends the channel to the master, **T1** to **T16**
+- **S** (solo) and an **output** chip: **M** sends the channel to the master, **T1**, **T2** and so on
   into that Session track's mixer strip, so its volume/pan/mute/solo, effects and meter apply.
   A channel routed to a track that is later deleted falls back to the master;
 - a small **selection lamp**, lit for the selected channels. Clicking it selects the channel
@@ -1102,7 +1104,7 @@ unless you change them), including the Channel Rack patterns.
 - Audio plays at its original speed unless you warp it (see **Song warp markers** above).
 - Fades and crossfades have a choice of shape. A crossfade needs the clips to touch; the
   outgoing clip is silent in it if its file ends at the join.
-- At most 1,024 clips, 128 markers, 16,384 bars (18 h 12 min at 60 BPM) and four pattern lanes. A Session clip lives on its
+- At most 4,096 clips, 128 markers, 16,384 bars (18 h 12 min at 60 BPM) and four pattern lanes. A Session clip lives on its
   own track's lane; to move music to another track, copy it there from the Session grid.
 - There is one loop range.
 - The timeline is controlled with the mouse and keyboard only: no MIDI-controller mapping.
@@ -1112,8 +1114,8 @@ unless you change them), including the Channel Rack patterns.
 Use **More...** in the top bar for **Drums**, **Audio lab** and **Plugins**. The Piano Roll,
 Session, Song, Mixer and Rack views have buttons of their own.
 
-- Drums: load WAV/MP3 samples into eight pads per track, audition and sequence MIDI
-  notes 36–43. Select **Drum kit** in Mixer. The MIDI routing selector in Drums
+- Drums: load WAV/MP3 samples into up to 128 pads per track, one per MIDI note, and audition
+  and sequence them. Select **Drum kit** in Mixer. The MIDI routing selector in Drums
   also routes external MIDI to a track's VST3 instrument; typing/mouse piano
   and the legacy step sequencer continue to use the live synth.
 - Audio lab: configure device inputs and record mono/stereo takes to a new WAV;
@@ -1173,7 +1175,7 @@ Plugin crash containment, from the point of view of a user:
   verified yet).
 
 Each Session track has one instrument slot (replacing its built-in synth/kit)
-plus eight ordered FX slots. Master has eight FX slots. Select a target, choose
+plus up to 32 ordered FX slots. Master also has up to 32. Select a target, choose
 an installed plugin (or a stock effect), and use **Use instrument** or **Add FX**. Select a rack slot
 for **Open editor**, **Bypass / enable**, **Move FX up/down**, or **Remove**.
 Bypassed instruments are silent; bypassed effects pass audio through. Native
@@ -1239,7 +1241,7 @@ Projects with melodic rack rows use format 13; older projects still load as step
 
 ### Channel Rack built-in synth instruments
 
-Use **+ Channel > Built-in synth** and choose one of Alien Studio's 12 factory sounds (Lead, Bass, Pluck, Sub Bass, Acid Bass, Soft Pad, Strings, Brass, Square Lead, Organ, Electric Keys or Bell). A new instrument opens its empty piano roll. Draw long notes or chords; the synth sustains and uses its preset's release envelope when each note ends. Overlapping notes of the same pitch release independently. The rack has a shared 64-voice pool across samples and synths.
+Use **+ Channel > Built-in synth** and choose one of Alien Studio's 75 factory synth sounds (Lead, Soft Pad, Electric Keys and Bell among them). A new instrument opens its empty piano roll. Draw long notes or chords; the synth sustains and uses its preset's release envelope when each note ends. Overlapping notes of the same pitch release independently. The rack has a shared 64-voice pool across samples and synths.
 
 Change the preset with **channel menu > Sound > Built-in synth**. Pan, volume, mute/solo and Output routing use the rack's existing controls. Choosing a drum, loading a sample, or choosing Silent switches the sound source; the channel's note data stays intact. Instrument selection, duplication and edits support undo/redo. Project format 14 saves the preset; older channels load as sample channels. Song playback and WAV export use the same synth path.
 

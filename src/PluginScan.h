@@ -16,11 +16,17 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <ctime>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <thread>
 #include <vector>
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -349,11 +355,88 @@ inline unsigned quietSystemErrorDialogs() {
    #endif
 }
 
+// Processor time this process has used so far, in milliseconds.
+inline juce::int64 processCpuMilliseconds() {
+   #if JUCE_WINDOWS
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0;
+    const auto ticks = [](const FILETIME& t) { return (static_cast<juce::int64>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) / 10000;
+   #else
+    return static_cast<juce::int64>(std::clock()) * 1000 / CLOCKS_PER_SEC;
+   #endif
+}
+
+// Writes the child's processor time to "<result>.cpu" four times a second, so that the parent can tell a plugin
+// that is still working at the time limit (a collection of hundreds) from one that is only waiting.
+class CpuHeartbeat {
+public:
+    explicit CpuHeartbeat(const juce::File& output)
+        : thread([this, file = siblingOf(output, ".cpu")] {
+              std::unique_lock<std::mutex> lock(mutex);
+              do file.replaceWithText(juce::String(processCpuMilliseconds()));
+              while (!wake.wait_for(lock, std::chrono::milliseconds(250), [this] { return quit; }));
+          }) {}
+    ~CpuHeartbeat() {
+        { const std::lock_guard<std::mutex> lock(mutex); quit = true; }
+        wake.notify_all();
+        thread.join();
+    }
+private:
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool quit{false};
+    std::thread thread;   // last: it uses the members above
+};
+
+#if JUCE_WINDOWS
+// The libraries a plugin file names as needed that Windows cannot find. The file is mapped without running
+// any of its code; only for the helper process.
+inline juce::StringArray missingLibraries(const juce::File& binary) {
+    juce::StringArray missing;
+    const auto module = LoadLibraryExW(binary.getFullPathName().toWideCharPointer(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (module == nullptr) return missing;
+    const auto* base = reinterpret_cast<const char*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const auto& table = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (table.VirtualAddress != 0)
+        for (auto* entry = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + table.VirtualAddress); entry->Name != 0; ++entry) {
+            const juce::String name(base + entry->Name);
+            if (name.startsWithIgnoreCase("api-ms-") || name.startsWithIgnoreCase("ext-ms-")) continue;   // Windows' own aliases
+            if (const auto found = LoadLibraryExW(name.toWideCharPointer(), nullptr, LOAD_LIBRARY_AS_DATAFILE)) FreeLibrary(found);
+            else missing.add(name);
+        }
+    FreeLibrary(module);
+    return missing;
+}
+
+// Empty when the library loads; otherwise why it does not. The folder is made current first, as JUCE does,
+// so dependencies next to it resolve. A library that loads is never closed: unloading a plugin library is
+// itself a place plugins crash.
+inline juce::String libraryProblem(const juce::File& binary) {
+    const auto previous = juce::File::getCurrentWorkingDirectory();
+    binary.getParentDirectory().setAsCurrentWorkingDirectory();
+    juce::DynamicLibrary library;
+    juce::String why;
+    if (library.open(binary.getFullPathName())) (void) new juce::DynamicLibrary(std::move(library));
+    else {
+        why = lastSystemError();
+        if (const auto missing = missingLibraries(binary); !missing.isEmpty())
+            why = "it needs " + missing.joinIntoString(", ") + ", which Windows cannot find. The plugin may only work inside "
+                  "its maker's own program, or need to be installed again. (" + why + ")";
+    }
+    previous.setAsCurrentWorkingDirectory();
+    return why;
+}
+#endif
+
 // What "--scan-plugin <bundle> <result.xml>" (or "--scan-vst3") does. Returns the process exit code.
 inline int scanBundleInChild(const juce::String& bundlePath, const juce::File& output) {
     quietSystemErrorDialogs();
     redirectOutputToFile(output);
     writeStage(output, "start");
+    const CpuHeartbeat heartbeat(output);
     const juce::File bundle(bundlePath);
     const auto info = inspectBundle(bundle);
     if (info.problem.isNotEmpty()) { std::fprintf(stderr, "%s\n", info.problem.toRawUTF8()); return exitLibraryFailed; }
@@ -370,19 +453,15 @@ inline int scanBundleInChild(const juce::String& bundlePath, const juce::File& o
         // or it loads and offers nothing. The folder is made current first, as JUCE does, so dependencies next to it resolve.
         writeStage(output, "diagnose");
         if (info.binary != juce::File{}) {
-            const auto previous = juce::File::getCurrentWorkingDirectory();
-            info.binary.getParentDirectory().setAsCurrentWorkingDirectory();
-            juce::DynamicLibrary library;
-            const bool loaded = library.open(info.binary.getFullPathName());
            #if JUCE_WINDOWS
-            const auto reason = loaded ? juce::String() : lastSystemError();
+            const auto why = libraryProblem(info.binary);
            #else
-            const auto reason = loaded ? juce::String() : juce::String("dlopen failed");
+            juce::DynamicLibrary library;
+            juce::String why;
+            if (library.open(info.binary.getFullPathName())) (void) new juce::DynamicLibrary(std::move(library));   // never closed
+            else why = "dlopen failed";
            #endif
-            previous.setAsCurrentWorkingDirectory();
-            if (!loaded) { std::fprintf(stderr, "The plugin library could not be loaded: %s\n", reason.toRawUTF8()); return exitLibraryFailed; }
-            // Deliberately never closed: unloading a plugin library is itself a place plugins crash.
-            (void) new juce::DynamicLibrary(std::move(library));
+            if (why.isNotEmpty()) { std::fprintf(stderr, "The plugin library could not be loaded: %s\n", why.toRawUTF8()); return exitLibraryFailed; }
         }
         return exitNoPlugins;
     }
@@ -410,8 +489,8 @@ using ChildRunner = std::function<ChildResult(const ChildRequest&)>;
 
 inline ChildResult runChildProcess(const ChildRequest& request) {
     ChildResult result;
-    const auto stageFile = siblingOf(request.output, ".stage"), logFile = siblingOf(request.output, ".log");
-    for (const auto& f : {request.output, stageFile, logFile}) f.deleteFile();
+    const auto stageFile = siblingOf(request.output, ".stage"), logFile = siblingOf(request.output, ".log"), cpuFile = siblingOf(request.output, ".cpu");
+    for (const auto& f : {request.output, stageFile, logFile, cpuFile}) f.deleteFile();
     const auto started = juce::Time::getMillisecondCounter();
     juce::ChildProcess child;
     if (!request.executable.existsAsFile()) {
@@ -421,10 +500,20 @@ inline ChildResult runChildProcess(const ChildRequest& request) {
     } else {
         // Waits in short slices so that a cancelled scan does not have to wait out a plugin that is stuck.
         bool finished = false, cancelled = false;
+        // At the time limit a helper that used processor time lately is given longer, up to five times the limit.
+        const juce::int64 limit = std::max(0, request.timeoutMs), longest = limit * 5, window = std::min<juce::int64>(limit, 10000);
+        std::deque<std::pair<juce::int64, juce::int64>> cpu;   // (milliseconds since the start, processor time by then)
         for (;;) {
             if (child.waitForProcessToFinish(100)) { finished = true; break; }
             if (request.cancel != nullptr && request.cancel->load()) { cancelled = true; break; }
-            if (juce::Time::getMillisecondCounter() - started >= static_cast<juce::uint32>(std::max(0, request.timeoutMs))) break;
+            const juce::int64 elapsed = juce::Time::getMillisecondCounter() - started;
+            if (const auto used = cpuFile.loadFileAsString(); used.isNotEmpty() && (cpu.empty() || elapsed - cpu.back().first >= 250))
+                cpu.emplace_back(elapsed, used.getLargeIntValue());
+            while (cpu.size() > 1 && cpu[1].first <= elapsed - window) cpu.pop_front();
+            if (elapsed < limit) continue;
+            const bool working = !cpu.empty() && cpu.back().first >= elapsed - 2000
+                                 && (cpu.back().second - cpu.front().second) * 100 >= window * 15;
+            if (!working || elapsed >= longest) break;
         }
         if (finished) result.exitCode = child.getExitCode();   // note: JUCE reports 0 on POSIX when the child died of a signal
         else {
@@ -436,7 +525,7 @@ inline ChildResult runChildProcess(const ChildRequest& request) {
     result.stage = stageFile.loadFileAsString().trim();
     result.printed = logFile.loadFileAsString().substring(0, 4000).trim();
     if (request.output.existsAsFile()) result.xml = request.output.loadFileAsString();
-    for (const auto& f : {request.output, stageFile, logFile}) f.deleteFile();
+    for (const auto& f : {request.output, stageFile, logFile, cpuFile}) f.deleteFile();
     return result;
 }
 
@@ -496,6 +585,9 @@ inline Verdict classify(const ChildResult& r, int pluginsInResult, int timeoutMs
     const auto seconds = [](juce::int64 ms) { return juce::String(static_cast<double>(ms) / 1000.0, 1) + " s"; };
     if (r.outcome == O::couldNotStart) return {Status::couldNotStart, "The scanner process could not be started."};
     if (r.outcome == O::cancelled) return {Status::failed, "Cancelled before it finished."};
+    if (r.outcome == O::timedOut && r.milliseconds >= static_cast<juce::int64>(timeoutMs) * 2)
+        return {Status::timedOut, "Was still working after " + juce::String(r.milliseconds / 1000) + " s while " + describeStage(r.stage)
+                + ", so it was stopped. It may be stuck in a loop."};
     if (r.outcome == O::timedOut)
         return {Status::timedOut, "Did not finish within " + juce::String(timeoutMs / 1000) + " s while " + describeStage(r.stage)
                 + ". It may be waiting on a licence check, update prompt or other dialog."};
@@ -516,7 +608,8 @@ inline Verdict classify(const ChildResult& r, int pluginsInResult, int timeoutMs
         const auto why = r.printed.isNotEmpty() ? r.printed.upToFirstOccurrenceOf("\n", false, false).trim() : juce::String("The operating system could not load it.");
         return {Status::incompatible, why};
     }
-    if (r.exitCode == exitNoPlugins) return {Status::noPlugins, "The file loads, but it does not contain a plugin this host can load."};
+    if (r.exitCode == exitNoPlugins) return {Status::noPlugins, "The file loads, but it offers no plugin to this app. Some sets, such as the ones that come with "
+                                   "Cubase and WaveLab, only work inside their maker's own program."};
     if (r.exitCode != exitOk) return {Status::failed, "The scanner exited with code " + juce::String(static_cast<int>(r.exitCode)) + " while " + describeStage(r.stage) + "."};
     // Exit code 0. Only a finished protocol counts: POSIX reports a signal death as exit code 0.
     if (r.stage != "done")
@@ -537,7 +630,7 @@ inline Fingerprint fingerprintOf(const juce::File& bundle) {
 
 // What scanned a file. A failure recorded by another build of JUCE, or before a change here that can load
 // more files, is retried once: raise scannerRevision with such a change.
-inline constexpr int scannerRevision = 1;
+inline constexpr int scannerRevision = 2;
 inline juce::String scannerVersion() { return juce::SystemStats::getJUCEVersion() + " r" + juce::String(scannerRevision); }
 
 class ScanDatabase {

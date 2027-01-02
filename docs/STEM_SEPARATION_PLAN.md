@@ -1,6 +1,6 @@
 # Stem separation, and the 2026-12-20 wish-list triage
 
-Status: plan only. No source or build files change in this document's PR.
+Status: the stem separation design below is built (PARITY-35). The wish list is still a plan.
 
 ## Why
 
@@ -8,7 +8,7 @@ The owner asked for Alien Studio to split an audio file into stems, and quoted t
 users say other DAWs lack. This page records what already exists, the design for turnkey stem
 separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 
-## What exists
+## What existed before PARITY-35
 
 - `src/StemSeparation.h`: bounded chunk and overlap-add pipeline with injectable `Infer`.
 - `src/OnnxStemModel.h`, `src/OnnxStemExport.h`, `src/StemFileExport.h`: ONNX Runtime adapter and a
@@ -20,21 +20,21 @@ separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 
 ## Design
 
-1. **Model.** HT-Demucs, MIT licence, as an ONNX export. First candidate:
-   `StemSplitio/htdemucs-onnx` on Hugging Face (`htdemucs_fp16weights.onnx`, about 166 MB, four stems).
-   Optional six-stem export (about 136 MB, adds guitar and piano; upstream calls the piano stem weak).
-   C++ reference code for the STFT step: `sevagh/demucs.onnx` and `HRSadeghi/demucs-onnx`, both MIT.
-   First spike: check whether the chosen export includes STFT/iSTFT or expects spectrograms.
+1. **Model.** Meta's Stem Fission v1-Small (code and weights MIT), chosen by the owner on 2027-01-01. The app uses
+   the 16-bit ONNX conversion `johannhartmann/stem-fission-onnx` (about 890 MB, MIT; encoder and separator). The
+   official weights are PyTorch files (1.8 GB). HT-Demucs was the first choice and was dropped: this plan called it
+   MIT, which is true of its code only. Its authors say the licence of the weights is not clear (demucs README) and
+   that the MIT licence does not cover them (facebookresearch/demucs#327).
 2. **Delivery.** Download on first use, only after a click, to the user data folder. Check size
-   and SHA-256, then write the manifest. Installer stays small. Attribution in THIRD_PARTY_NOTICES.md.
+   and SHA-256 against values built into the app. The model is not in the installer. Attribution in THIRD_PARTY_NOTICES.md.
 3. **Runtime.** ONNX Runtime with the DirectML provider where available, CPU otherwise
-   (about 5x realtime on a recent CPU in the published numbers). Release builds turn the option on.
-4. **Front end.** Resample to 44.1 kHz, mono to stereo, STFT/iSTFT around the graph if needed.
+   (on an Intel Arc 140V an 8 s piece takes about 5 s, and one to four minutes on the processor alone). On the graphics card the separator runs with ONNX Runtime graph optimisation off: with it on, DirectML returns wrong masks (about 3 dB from Meta's output, against 43 dB with it off). The DirectML is the copy that comes with Windows. Release builds turn the option on.
+4. **Front end.** Resample to 44.1 kHz, mono to stereo, the mel and complex spectrograms, complex masks, iSTFT and chunk cross-fades around the model, as in the reference code. The separator takes the spectrum planes as left real, left imaginary, right real, right imaginary, which is Meta's order; the converted model's card lists another, which is wrong.
 5. **UI.** Song clip menu "Separate stems into tracks": one worker, progress, Cancel, then four
    tracks aligned to the clip's start and warp, in one Undo step through the Command Engine.
    File > Separate audio into stems keeps writing WAVs to a folder.
 6. **Tests.** Mock `Infer`: four aligned tracks and one Undo step; cancel cleans up; bad hash,
-   missing model and bad manifest give clear messages. Sound quality and DirectML on other GPUs are
+   missing and damaged model give clear messages. Sound quality and DirectML on other GPUs are
    listening and hardware checks for the owner.
 
 ## Feasibility of the twelve wishes (easiest first)

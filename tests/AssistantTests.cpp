@@ -1,5 +1,8 @@
 // INTEL-01: the optional assistant's requests, replies and edit plan, from recorded responses. No network, no keys.
 #include "Assistant.h"
+#include "AssistantAsk.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -144,6 +147,7 @@ void planTests() {
     require(!assistant::planChords(t, 15, reply.chords).ok, "chords past the end of the Song are refused");
     require(!assistant::planChords(t, -1, reply.chords).ok, "a start before the Song is refused");
 }
+#include "AssistantAskTests.h"
 } // namespace
 
 int main() {
@@ -153,6 +157,8 @@ int main() {
     keepTests();
     errorTests();
     planTests();
+    askTests();
+    mixTests();
     std::cout << "AssistantTests passed\n";
     return 0;
 }

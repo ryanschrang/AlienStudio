@@ -6,7 +6,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 
 | Item | Limit |
 | --- | --- |
-| Session tracks | 32 |
+| Session tracks | 512 (a limit on what a project holds, not on what plays in real time) |
 | Session scenes | 128 |
 | MIDI notes per clip | 4,096 |
 | Return tracks | 8 (a new project starts with 4) |
@@ -66,14 +66,14 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The audio clip editor, its spectrogram edits, operator FM sounds, and the mute, bypass and Channel Rack automation lanes have passed automated tests but have not been checked by ear.
 - The chord assistant's own ideas have passed automated tests but have not been judged by ear. Its online part has not yet been used with a live request to either provider.
 - The parts that session players write have passed automated tests but have not been judged by ear.
-- The chord pads, chord voicings and the newer chord qualities, **Follow the chord track**, backings made from an audio loop, the genre templates, the drum kits, the factory presets and **Live Stretch: Complex** have passed automated tests but have not been judged by ear. The step grid of the Piano Roll has not been tried by hand.
+- The chord pads, chord voicings and the newer chord qualities, **Follow the chord track**, backings made from an audio loop, the genre templates, the drum kits, the factory presets and **Live Stretch: Complex**, **Live Slices** and **Live Cycles** have passed automated tests but have not been judged by ear. The step grid of the Piano Roll has not been tried by hand.
 - Alien Denoise, formant moves in note-pitch editing, the audio-rate LFO, the Walking bass style and its fills, and the Alien Echo's start on its settings have passed automated tests but have not been checked by ear.
 - The backup folder has not been tried with a synced folder, a network share or a USB drive. The Merge window has not been tried on real projects from two computers.
 - Plugin version warnings have not been checked with real plugins. Switching to a second pair of speakers has not been tried on an interface with four outputs.
 - Crossfades between clips that an ARA plugin renders have been tested with the ARA test plugin only.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
-- A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.
+- A project can hold 512 tracks, but a computer cannot necessarily play that many. Offline measurements on the development computer, with a 256-sample buffer, fitted about 64 to 100 playing MIDI tracks in real time, and 512 tracks did not fit even with no clips. The audio engine uses one processor core. Some automated checks use a build limited to 32 tracks.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.
-- Stem separation needs a separate model and runtime and is not part of the standard installation.
+- Stem separation downloads its model on first use, and is in the 64-bit Windows version only. Its sound quality has not been judged by ear.
 
 If you find a problem with any feature, please report it as described in Section B.5.

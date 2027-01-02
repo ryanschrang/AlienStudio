@@ -121,7 +121,11 @@ inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state
             && supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), true);
     };
     const auto stereo = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(), none = juce::AudioChannelSet::disabled();
-    const bool accepted = instrument ? (keepAux && (withAux(none) || withAux(stereo)))
+    // Steinberg's multi-output instruments (HALion Sonic, Groove Agent SE) write into outputs that are switched off,
+    // for which JUCE passes no memory, so they crash: they keep their outputs on and are heard on the first two.
+    const auto* hosted = dynamic_cast<const juce::AudioPluginInstance*>(&plugin);
+    const bool needsOutputs = instrument && ! keepAux && hosted && hosted->getPluginDescription().manufacturerName.startsWith("Steinberg");
+    const bool accepted = instrument ? ((keepAux || needsOutputs) && (withAux(none) || withAux(stereo)))
                                         || accepts(none, stereo) || accepts(stereo, stereo) || asItIs()
                                      : accepts(stereo, stereo) || accepts(mono, mono) || accepts(mono, stereo);
     if (!accepted) { error=unsupportedLayout; return false; }

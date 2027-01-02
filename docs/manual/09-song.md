@@ -147,7 +147,7 @@ Track playlists store complete alternative versions of a track. Switch playlists
 
 To make an audio loop follow the project tempo, first set the loop's original tempo. Then warp it in the Song workspace, or render a tempo-matched copy in **Audio lab** with **Render tempo match**. Warp markers fix points in the audio to positions on the grid. Always check the result by listening. Detected tempos and transients are estimates.
 
-### Live Stretch and Live Re-Pitch
+### Live warp modes
 
 In the menu of an audio clip, open **Warp mode** to choose how the clip follows the tempo:
 
@@ -156,9 +156,11 @@ In the menu of an audio clip, open **Warp mode** to choose how the clip follows 
 - **Live Stretch: Beats** does the same but keeps attacks sharp. Use it for drums and percussion.
 - **Live Stretch: Texture** gives a smoother result for pads and ambience.
 - **Live Stretch: Complex** is for full mixes and voices. It takes more processing power than the others. When you transpose the clip, voices keep their natural colour.
+- **Live Slices** cuts the clip into sixteenth notes. Each plays at the clip's own speed from its start, so every attack stays as it was recorded. Slower than the original, the second half of a slice plays back and forth until the next one starts. Use it for drums whose hits fall on sixteenth notes.
+- **Live Cycles** rebuilds the sound from overlapping grains of about 40 milliseconds, like the time stretch of a hardware sampler. The further the tempo is from the original, the more you hear its grain. Use it as an effect.
 - **Pitch-preserving** renders the stretched audio in advance.
 
-The Live Stretch modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They also work on reversed, transposed and detuned clips. Live Re-Pitch and the Live Stretch modes both work on long files that stream from disk. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
+The live modes follow tempo changes and marker edits as you make them, and there is no cache to prepare. They work on reversed clips and on long files that stream from disk. The Live Stretch, Slices and Cycles modes also apply a clip's transpose and detune. A track plays one Live Stretch region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
 
 ### Looping and reversing audio
 
@@ -182,11 +184,21 @@ The original file does not change, and one Undo restores the earlier timing.
 
 Select a stereo audio clip and choose **Split stereo into two mono tracks** from its menu. Alien Studio places the left and right channels on two new mono tracks, panned hard left and hard right, and mutes the original clip. Effects and automation are not copied to the new tracks. Listen to the result before you delete the original.
 
+### Separating a song into stems
+
+Stem separation splits a mix into four parts: drums, bass, vocals and everything else. Right-click a Song audio clip and choose **Separate stems into tracks**. Alien Studio adds four tracks, named after the clip's track, each with one stem lined up with the clip, and mutes the original. One Undo removes all four and unmutes it. The new clips keep the original clip's trim, warp, transpose, fades and envelopes. The stem files are written to the project's takes folder.
+
+The first time, Alien Studio asks before it downloads the separation model (about 890 MB, from huggingface.co). A stopped download carries on where it left off. The download is checked before it is used, and it is needed only once. Your audio is processed on your computer and is not sent anywhere. Separating needs several gigabytes of free memory. A graphics card is used when it can be; otherwise the processor does the work, which can take far longer than the song. As a guide, a three-minute song took about five minutes on a recent laptop graphics chip, and can take well over an hour on the processor alone. **Cancel export** stops the download or the separation. Up to 30 minutes of audio can be separated at a time.
+
+Separation is an estimate. Expect some bleed between the parts. The four stems played together are close to the original but not exactly equal to it. This feature is in the 64-bit Windows version.
+
+A clip with pitch edits in the audio editor must be bounced first.
+
 ### More audio tools
 
 - **REX import** loads sliced REX loops.
 - **Audio to MIDI** and **Detect chords** create notes, and chords on the chord track, from audio. Check and correct the generated notes.
-- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** asks for an audio file and a folder, and writes four WAV files into it (see *Separating a song into stems* below).
 - **Separate time selection into stems...** processes only a part of the song. `Shift`-drag across the ruler to select a time range, then right-click the ruler and choose the command. Choose **At the selected range** to place the stems exactly under that part.
 
 ## The chord track
@@ -334,9 +346,11 @@ You can also save straight from the chord track: right-click the chord track and
 5. Click each chord that does not suit the melody and read the line below the rows. Click **Swap** and choose one that holds more of its notes.
 6. Click **Add to song**.
 
-### Melody, bass, synth sounds and song layout
+### The offline assistant
 
-Click **More help...** at the top of the chord assistant. The window works these out on your computer from built-in rules; nothing is sent anywhere. Pick what you want under **Help with**, say it in your own words (in English), and click **Suggest**. The window says what would change. Nothing changes until you click **Apply**, and one Undo removes it. **Another idea** offers a different one.
+Choose **Tools › Ask the assistant...**, or click **More help...** at the top of the chord assistant. The window works these out on your computer from built-in rules; nothing is sent anywhere. Pick what you want under **Help with**, say it in your own words (in English), and click **Suggest**. The window says what would change. Nothing changes until you click **Apply**, and one Undo removes it. **Another idea** offers a different one.
+
+**Hear it** plays a suggestion before you apply it. The Song plays its loop with the change in it; if the Song is already playing, you hear the change in place. The project is not changed and stays as saved. Click **Stop**, or change anything in the window, to go back. A synth sound on an empty Song plays one note. Hear it is not available while you record, or when the Song holds warped or stretched audio that has to be rendered first.
 
 | Help with | What it does | Words it understands |
 | --- | --- | --- |
@@ -345,7 +359,24 @@ Click **More help...** at the top of the chord assistant. The window works these
 | **Synth sound** | Changes the sound of the track under **Track**, or picks a built-in sound for it | brighter, darker, warmer, pluckier, softer, punchier, longer, shorter, wider, dirtier, cleaner, resonant; or a description such as a dark slow pad |
 | **Song layout** | Builds sections from the Song loop: intro, verse, chorus and so on, with some parts left out in each | dance, or short |
 
-Melody and bass need chords on the chord track. A synth sound cannot be changed on a drum kit, a frozen track or a track with an instrument plug-in, and you hear it after you apply it. A song layout starts from a loop of whole bars with nothing arranged after it. It tells the parts apart by their instrument and notes, so check the list before you apply. The parts that the first section leaves out are muted there, not deleted. Audio clips play as another part, and automation is not copied to the new sections.
+Melody and bass need chords on the chord track. A synth sound cannot be changed on a drum kit, a frozen track or a track with an instrument plug-in. A song layout starts from a loop of whole bars with nothing arranged after it. It tells the parts apart by their instrument and notes, so check the list before you apply. The parts that the first section leaves out are muted there, not deleted. Audio clips play as another part, and automation is not copied to the new sections.
+
+### Asking for something in your own words
+
+Choose **Ask or do something** under **Help with** (in English).
+
+| You can say | Examples |
+| --- | --- |
+| A question about the project | what is the tempo; what key is this in; how many tracks are there; how long is the song; which tracks are muted |
+| A tempo, key or loop | set the tempo to 96; set the key to D minor; loop bars 5 to 12; turn the loop off |
+| A track or the master | mute the drums; solo track 2; turn the bass up; set the pad volume to -6 dB; pan the keys 40 left; rename track 3 to Warm; add a track called Strings; delete the drums track |
+| A menu command | export the song; open the mixer; how do I freeze a track |
+
+A track is found by its name, its number, **this track** for the selected one, or by **drums** and **bass**. A change is described first and made when you click **Apply**. For a menu command the window says which menu holds it, and **Apply** runs it, the same as choosing it from the menu; **Another idea** shows the next match. The assistant knows these forms and the names in the menus. It is not a chat program and answers nothing else.
+
+### Mixing help
+
+Choose **Mixing help** under **Help with** and click **Suggest**. It reads the mixer, not the sound: it suggests lifting a solo that was left on, turning down a master or faders set above 0 dB, putting drums and bass in the middle, and spreading parts that are all panned to the centre. **Apply** makes all the listed changes as one Undo step. Your ears decide; use **Hear it** first.
 
 ### Example: a verse and a chorus that belong together
 
@@ -655,6 +686,27 @@ When you add compressed copies, Alien Studio renders the song once and writes al
 The export menu in Song exports each track and return as a separate file. Choose **Track and return stems** for the whole song, the loop range or a section. In the **Export stems** dialog, choose whether to add compressed copies, then choose a folder. Each stem is a 24-bit WAV file at the sample rate that the project last used in **Export song** (48 kHz if you have not chosen one). To change it, export the song once with the rate that you want. A frozen track keeps the rate that was chosen when you froze it. After you change the rate, unfreeze the track and freeze it again.
 
 To change how exported files and folders are named, see Section 14.7.
+
+### Making a CD image (DDP)
+
+Choose **File > Export CD image (DDP)...** to make the folder that a CD replication plant presses discs from (DDP 2.00).
+
+1. Put a marker in the Song at the start of each CD track (see the ruler's marker commands). Each marker inside the Song starts a track, and the Song's start is track 1. A Song without markers is a one-track disc.
+2. Choose the command. In the dialog, set:
+
+| Option | Meaning |
+| --- | --- |
+| Silence between tracks | **No pause** keeps the Song continuous; 1 to 4 seconds of silence can be put before every track after the first. The 2 seconds before track 1, which every CD has, are always added. |
+| Normalize | Off, a -1 dBTP true peak, or a loudness target, as in **Export song** |
+| UPC/EAN | Optional, 12 or 13 digits ending in the check digit |
+| ISRC codes | Optional, one per track in order, separated by commas. Leave a place empty for a track without one. |
+| Master ID | Optional text for the plant, up to 48 plain characters. It is not written to the disc. |
+
+3. Click **Choose destination...** and choose a folder. Alien Studio renders the whole Song once, at 44.1 kHz, 16-bit, with dither and Master FX, and makes a new folder inside it with `DDPID`, `DDPMS`, `PQDESCR`, `IMAGE.DAT` and `CHECKSUM.MD5`. Send the whole folder to the plant.
+
+A CD track lasts at least 4 seconds, and a disc holds at most 99 tracks and 80 minutes. A track starts on the CD frame (1/75 second) at or before its marker. CD-Text (titles on the disc) is not written, and digital copying is marked as not permitted. A Song that uses external hardware cannot be exported this way, because the image is rendered offline.
+
+> **Important:** No replication plant or DDP checker has verified images made by Alien Studio. Ask the plant to check the folder, or check it with a DDP player, before you order discs.
 
 ### Render behaviour
 

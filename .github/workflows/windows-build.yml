@@ -43,6 +43,9 @@ jobs:
           name: AlienStudio-Windows
           path: |
             build/AlienStudio_artefacts/Release/*.exe
+            build/AlienStudio_artefacts/Release/*.dll
+            build/AlienStudio_artefacts/Release/*-LICENSE.txt
+            build/AlienStudio_artefacts/Release/*-ThirdPartyNotices.txt
             build/AlienStudio_artefacts/Release/Starter Pack/
             build/AlienStudio_artefacts/Release/Documentation/
           if-no-files-found: error

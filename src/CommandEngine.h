@@ -104,7 +104,7 @@ struct RecordAudioTakes { std::shared_ptr<const recorded_take::Prepared> prepare
 using PlaceHarmonicMidi = song_placement::HarmonicMidi;
 using SetConvolutionResponse = device_edit::ConvolutionResponseEdit;
 struct RelinkAudio { std::shared_ptr<const ProjectController::PreparedRelink> prepared; };
-struct SetTrackInput { int track{-1}; int input{}; bool stereo{}; };
+struct SetTrackInput { int track{-1}; int input{}; bool stereo{}; int record{-1}; };   // record: TrackRecordMode, -1 leaves it
 struct SetTrackMonitor { int track{-1}; int mode{}; };   // InputMonitor: 0 automatic (while armed), 1 always, 2 off
 struct SetTrackMidiInput { int track{-1}; int source{-1}; int channel{}; }; // source -1 is any enabled port; channel 0 is any channel
 // Song edits that also touch the Session or the Channel Rack (see SongPlacementEdit.h). NewSongClip puts a new,
@@ -909,6 +909,10 @@ void importSampleToCell(ProjectController& controller, const juce::File& file, i
 // `imported` runs after the clip is in the Song.
 void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips = false,
                         std::function<void()> imported = {});
+// Several samples, one after another: the controller decodes one file at a time and ignores a request made meanwhile.
+// Each goes on its track at `tick`, keeping the clips there; a file that cannot be loaded stops the rest.
+void importSamplesToSong(ProjectController& controller, std::vector<std::pair<juce::File, int>> samples, std::int64_t tick,
+                         std::size_t next = 0);
 
 // Audio that was decoded elsewhere: a finished take or a tempo render.
 Result installDecodedAudio(ProjectController& controller, const juce::File& file, int track, int scene, std::shared_ptr<SessionAudioClip> clip);

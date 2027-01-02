@@ -706,9 +706,38 @@ static void versionTests() {
     file.deleteFile();
 }
 
+// Steinberg's multi-output instruments crash when an output is switched off, so theirs stay on. Others are stereo only.
+class ManyOutputs final : public juce::AudioPluginInstance {
+public:
+    explicit ManyOutputs(juce::String makerToUse)
+        : juce::AudioPluginInstance(BusesProperties().withOutput("Main", juce::AudioChannelSet::stereo()).withOutput("Out 2", juce::AudioChannelSet::stereo())
+                                                     .withOutput("Out 3", juce::AudioChannelSet::stereo())), maker(std::move(makerToUse)) {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Many"; d.manufacturerName = maker; }
+    const juce::String getName() const override { return "Many"; }
+    bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
+    void prepareToPlay(double, int) override {} void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; } bool producesMidi() const override { return false; }
+    bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
+    juce::String maker;
+};
+static void outputBusTests() {
+    const auto channelsAfter = [](const char* maker) {
+        ManyOutputs plugin(maker); juce::String error;
+        check(detail::configureVst3(plugin, PluginState{}, true, error), "a multi-output instrument is accepted");
+        return plugin.getTotalNumOutputChannels();
+    };
+    check(channelsAfter("Steinberg Media Technologies") == 6, "a Steinberg instrument keeps all its outputs");
+    check(channelsAfter("Someone Else") == 2, "another maker's instrument has its extra outputs switched off");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
-    queueTests(); runtimeTests(); hostTests(); versionTests();
+    queueTests(); runtimeTests(); hostTests(); versionTests(); outputBusTests();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "PASS: plugin crashes, exceptions and NaN are contained; failed plugins are parked, reported and logged; state and editors are protected\n";
     return 0;

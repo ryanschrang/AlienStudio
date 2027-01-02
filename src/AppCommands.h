@@ -35,10 +35,12 @@ struct AppIds {
         chordAssistant = 1073,                   // Tools > Chord assistant..., INTEL-01
         sessionPlayers = 1074,                   // Tools > Session players..., PLAYER-01
         chordPads = 1075,                        // Tools > Chord pads..., REQ-40
+        askAssistant = 1076,                     // Tools > Ask the assistant..., AI-01
         djModule = 1090,                         // Tools > DJ module... (DJ-01), shown only when a DJ module file exists
         userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
+        exportDdp = 1051,                        // File > Export CD image (DDP)..., C5
         savePreview = 1110,                      // File > Save preview for the Open dialog, REQ-25
         undoHistory,                             // Edit > Undo history..., REQ-26
         fileNaming,                              // File > File naming..., REQ-24
@@ -180,6 +182,7 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const Test withSong = [](const AppState& s) { return appIdle(s) && s.hasSong; };
     add("exportSong", N::exportSong, tr(L::exportSong), file, withSong);
     add("exportLoop", N::exportLoop, tr(L::exportLoop), file, [](const AppState& s) { return appIdle(s) && s.hasSong && s.hasLoop; });
+    add("exportDdp", N::exportDdp, tr(L::exportDdp), file, withSong);
     add("exportMidi", N::exportMidi, tr(L::exportMidi), file, withSong);
     add("exportForeignProject", N::exportForeignProject, tr(L::exportForeignProject), file);
     add("savePreview", N::savePreview, plain("Save preview for the Open dialog"), file, withSong);
@@ -251,6 +254,7 @@ inline void registerAppCommands(Registry& registry, AppContext context) {
     const auto tools = tr(L::menuTools);
     add("scriptConsole", N::scriptConsole, tr(L::scriptConsole), tools);
     add("chordAssistant", N::chordAssistant, plain("Chord assistant..."), tools);
+    add("askAssistant", N::askAssistant, tr(L::askAssistant), tools);
     add("chordPads", N::chordPads, tr(L::menuChordPads), tools);
     add("sessionPlayers", N::sessionPlayers, plain("Session players..."), tools);
     shownWhen(make("djModule", N::djModule, tr(L::djModule), tools, appAlways), [state] { return state().djModuleFound; });

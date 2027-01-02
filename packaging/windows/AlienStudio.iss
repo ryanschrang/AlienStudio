@@ -67,6 +67,11 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 ; the Starter Pack folder and the Documentation folder (the User Manual and What's New PDFs that Help opens).
 ; Test programs and build leftovers are not in this folder.
 Source: "{#SourceDir}\*.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Stem separation's runtime (x64 builds) and its licence texts. A build without it has none of these.
+; The MIDI 2.0 DLL is left out here: its own line below installs it only where its terms allow.
+Source: "{#SourceDir}\*.dll"; DestDir: "{app}"; Excludes: "Windows.Devices.Midi2.dll"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\*-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\*-ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\Starter Pack\*"; DestDir: "{app}\Starter Pack"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; A build from a checkout without the PDFs still packages; Help then opens them on GitHub.
 Source: "{#SourceDir}\Documentation\*.pdf"; DestDir: "{app}\Documentation"; Flags: ignoreversion skipifsourcedoesntexist

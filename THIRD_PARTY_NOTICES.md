@@ -130,3 +130,42 @@ Alien Studio imports REX1 (`.rex`) as AIFF PCM and an open uncompressed REX2 fix
 REX2 files that use Propellerhead/Reason Studios' proprietary lossless codec require the separate
 **REX Shared Library**, which is **not** included in this repository or in Alien Studio builds. See
 `docs/AUDIO_REX.md`. REX technology and the REX Shared Library are trademarks/products of Reason Studios.
+
+## ONNX Runtime (x64 Windows builds)
+
+Stem separation runs on ONNX Runtime 1.24.4, Copyright (c) Microsoft Corporation, MIT License
+(<https://github.com/microsoft/onnxruntime>). Its `onnxruntime.dll` and `onnxruntime_providers_shared.dll` are
+shipped beside the app with `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`. They are fetched from
+nuget.org at configure time and are not in this repository. The graphics-card path uses the DirectML that comes with
+Windows; none is shipped. `-DALIEN_ENABLE_ONNX_STEM_SEPARATION=OFF` builds without any of this.
+
+## Stem Fission model (downloaded on request, not bundled)
+
+The app does not ship model weights. When the user agrees, it downloads the v1-Small model from
+<https://huggingface.co/johannhartmann/stem-fission-onnx> at a fixed revision and checks the size and SHA-256 of
+every file.
+
+The model is Stem Fission by Meta (<https://github.com/facebookresearch/stem-fission>), code and weights under the
+MIT License, Copyright (c) Meta Platforms, Inc. and affiliates. The weights of its audio encoder are derived from
+PupuM2D (<https://github.com/sizigi/PupuM2D>) and are also covered by its MIT License, Copyright (c) 2026 PupuM2D
+contributors. The 16-bit ONNX conversion is by johannhartmann, under the same licences. The app's processing around
+the model follows Meta's reference code (MIT), and its resampler follows torchaudio's (BSD 2-Clause).
+
+> R. Dunn, L. Polisi, Z. Qian, J. Cheng and G.-P. Yang, "Stem Fission: Source Separation Using Pre-learned
+> Embeddings", arXiv:2612.27694, 2026.
+
+Both MIT notices:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+> the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+> THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+> CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+> IN THE SOFTWARE.

@@ -83,6 +83,7 @@ enum class Id {
     exportSong,
     exportLoop,
     exportMidi,
+    exportDdp,
     separateAudioStems,
     addStemsFromFolder,
     exitApp,
@@ -765,6 +766,7 @@ enum class Id {
     // AI-01: the assistant's melody, bass, sound and song layout help (src/AssistantSketchHost.h)
     sketchOpen, sketchOpenTip, sketchTitle, sketchWhat, sketchMelody, sketchBass, sketchSound, sketchSong, sketchAsk, sketchHint,
     sketchSuggest, sketchAnother, sketchApply, sketchLoop, sketchRange, sketchTrack, sketchApplied,
+    sketchCommand, sketchMix, sketchCommandHint, sketchAudition, sketchStop, sketchAuditioning, askAssistant,
     count
 };
 
@@ -1752,6 +1754,13 @@ inline constexpr Wording wordings[] = {
     {Id::sketchRange, "Write it in", "Escribir en"},
     {Id::sketchTrack, "Track", "Pista"},
     {Id::sketchApplied, "Done. One Undo removes it.", "Hecho. Un solo Deshacer lo quita."},
+    {Id::sketchCommand, "Ask or do something", "Preguntar o hacer algo"},
+    {Id::sketchMix, "Mixing help", "Ayuda de mezcla"},
+    {Id::sketchCommandHint, "mute the drums, set the tempo to 96, how do I export", "mute the drums, set the tempo to 96 (en inglés)"},
+    {Id::sketchAudition, "Hear it", "Escucharlo"},
+    {Id::sketchStop, "Stop", "Parar"},
+    {Id::sketchAuditioning, "Playing the suggestion. Nothing changes until you press Apply.", "Sonando la sugerencia. Nada cambia hasta pulsar Aplicar."},
+    {Id::askAssistant, "Ask the assistant...", "Preguntar al asistente..."},
 };
 
 inline constexpr int firstWording = static_cast<int>(Id::rollSnap);
@@ -1811,6 +1820,7 @@ inline const char* english(Id id) {
         case Id::exportSong: return "Export song...";
         case Id::exportLoop: return "Export loop...";
         case Id::exportMidi: return "Export MIDI...";
+        case Id::exportDdp: return "Export CD image (DDP)...";
         case Id::separateAudioStems: return "Separate audio into stems...";
         case Id::addStemsFromFolder: return "Add stems from a folder...";
         case Id::exitApp: return "Exit Alien Studio";
@@ -2332,6 +2342,7 @@ inline const char* spanish(Id id) {
         case Id::exportSong: return "Exportar canción...";
         case Id::exportLoop: return "Exportar bucle...";
         case Id::exportMidi: return "Exportar MIDI...";
+        case Id::exportDdp: return "Exportar imagen de CD (DDP)...";
         case Id::separateAudioStems: return "Separar audio en pistas...";
         case Id::addStemsFromFolder: return "Añadir pistas desde una carpeta...";
         case Id::exitApp: return "Salir de Alien Studio";
