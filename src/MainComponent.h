@@ -2115,7 +2115,7 @@ private:
             else if (outcome.ended == alien::SongTakeCapture::jumped) message += " (stopped where the playhead jumped)";
             message += ".";
         }
-        if (outcome.noteLimitReached) message += " Some notes did not fit in a clip.";
+        if (outcome.noteLimitReached) message += " Some notes or controller moves did not fit in a clip.";
         if (outcome.droppedEvents > 0) message += " Some played notes could not be captured.";
         if (outcome.problems.isNotEmpty()) message += " " + outcome.problems.trim();
         juce::String detail = message;

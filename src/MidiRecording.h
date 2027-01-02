@@ -84,7 +84,9 @@ inline RecordSettings apply(RecordSettings settings, int id) noexcept {
 // after latency compensation moves a note before the first downbeat).
 // MIDI-08 part 2: `expression` is a snapshot of one MIDI channel's MPE bend, pressure and slide (sent at most once a
 // block per channel, while live MPE is on); notes keep the snapshots of their channel while they are held.
-enum class RecordEventKind : std::uint8_t { noteOn, noteOff, end, refused, expression };
+// `controller` (a Song take only) is a controller move: `pitch` is its number as in a clip's lanes (CC 0..127, 128
+// pitch bend, 129 channel pressure) and `bendCents` its value.
+enum class RecordEventKind : std::uint8_t { noteOn, noteOff, end, refused, expression, controller };
 struct RecordEvent {
     RecordEventKind kind{RecordEventKind::end};
     std::uint8_t pitch{};
@@ -153,6 +155,8 @@ struct RecordControls {
     // (`firstCycle`, set by the engine; -1 until then); notes after them are not kept.
     std::atomic<int> passes{0};
     std::atomic<int> firstCycle{-1};
+    // A Song take of notes alone ends by itself at this tick (punch), as an audio take does; -1: it does not.
+    std::atomic<std::int64_t> notePunchOut{-1};
     RecordEventRing events;
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<int>::is_always_lock_free
                   && std::atomic<std::uint32_t>::is_always_lock_free);
@@ -237,6 +241,8 @@ public:
             break;
         case RecordEventKind::refused: // the take never started; nothing to assemble
             finished = true;
+            break;
+        case RecordEventKind::controller: // Song takes only (SongMidiAssembler)
             break;
         }
     }
