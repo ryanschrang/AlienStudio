@@ -208,7 +208,11 @@ static void tempoWheel() {
         juce::ModifierKeys::currentModifiers = before;
         return bar.tempoValue();
     };
-    const auto from = [&](double bpm) { bar.setTempo(bpm); changes = 0; };
+    const auto leave = [&] {
+        field->mouseExit(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {-5.0f, 12.0f}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          field, field, now, {-5.0f, 12.0f}, now, 1, false));
+    };
+    const auto from = [&](double bpm) { leave(); bar.setTempo(bpm); changes = 0; };   // leaving drops any part of a notch
     const auto closeTo = [](double a, double b) { return std::abs(a - b) < 0.0001; };
 
     from(120.0);
@@ -245,7 +249,24 @@ static void tempoWheel() {
     for (const double reached : smooth) std::cout << ' ' << reached;
     std::cout << ", back " << turnedBack << '\n';
     require(smooth[2] == 120.0 && smooth[3] == 121.0 && smooth[4] == 121.0 && turnedBack == 121.0, "four quarter steps make one step");
+    from(120.0);
+    double pixels = 0.0;
+    for (int i = 0; i < 40; ++i) pixels = turn(0, 0.5f / 256.0f, false, true);   // not exact in binary, so the parts fall just short of one
+    for (int i = 0; i < 3; ++i) turn(0, 5.0f / 256.0f, true, true);
+    const double ctrlLetGo = turn(0, 5.0f / 256.0f, false, true);
+    for (int i = 0; i < 2; ++i) turn(0, 5.0f / 256.0f, false, true);
+    leave();
+    const double cameBack = turn(0, 5.0f / 256.0f, false, true);
+    std::cout << "tempo wheel, forty pixels " << pixels << ", Ctrl let go part way " << ctrlLetGo << ", left and came back " << cameBack << '\n';
+    require(pixels == 121.0, "forty pixels of scrolling make one step");
+    require(ctrlLetGo == 121.0, "part of a step with Ctrl held is not carried into a whole BPM");
+    require(cameBack == 121.0, "and leaving the field drops it");
 #if JUCE_WINDOWS
+    from(120.0);
+    double twelfths = 0.0;
+    for (int i = 0; i < 12; ++i) twelfths = turn(0, 5.0f / 256.0f);
+    std::cout << "tempo wheel, twelve twelfths of a notch " << twelfths << '\n';
+    require(twelfths == 121.0, "a notch sent in twelve parts is one BPM");
     // A wheel that reports parts of a notch, and two notches that arrive as one event.
     from(120.0);
     double quarters = 0.0;

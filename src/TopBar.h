@@ -56,12 +56,14 @@ struct TempoSlider final : juce::Slider {
         if (e.mods.isAnyMouseButtonDown()) return;
         // Every event counts, also one with the time stamp of the last: juce::Slider skips those, and quick notches can share one.
         const float turned = (std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY) * (wheel.isReversed ? -1.0f : 1.0f);
-        if (turned * partOfNotch < 0.0f) partOfNotch = 0.0f;   // turning back starts afresh
+        if (turned * partOfNotch < 0.0f || fine() != partIsFine) partOfNotch = 0.0f;   // turning back, or Ctrl changing, starts afresh
+        partIsFine = fine();
         partOfNotch += notches(turned, wheel.isSmooth);
-        const float whole = std::trunc(partOfNotch);
+        const float whole = std::trunc(partOfNotch + std::copysign(0.001f, partOfNotch));   // twelve twelfths add up to just under one
         partOfNotch -= whole;
         if (whole != 0.0f) setValue(getValue() + static_cast<double>(whole) * (fine() ? 0.01 : 1.0), juce::sendNotificationSync);
     }
+    void mouseExit(const juce::MouseEvent& e) override { partOfNotch = 0.0f; juce::Slider::mouseExit(e); }
     // Only between these is it a drag: an Alt+click resets to 120 without starting one.
     void startedDragging() override { dragging = true; }
     void stoppedDragging() override { dragging = false; }
@@ -79,7 +81,7 @@ private:
     }
     double pressedValue = 0.0, reached = 0.0;
     float lastY = 0.0f, partOfNotch = 0.0f;
-    bool dragging = false, wasFine = false;
+    bool dragging = false, wasFine = false, partIsFine = false;
 };
 
 class TopBar final : public juce::Component {
