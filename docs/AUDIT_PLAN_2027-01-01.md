@@ -127,7 +127,7 @@ task only if the measurement shows a problem. (S to measure)
 
 ### B4. Plug-in compatibility
 
-1. Fixes 4 to 6, then CLAP note output and MIDI output from sandboxed instruments. (M)
+1. Fixes 4 to 6, then CLAP note output. (M) MIDI and extra outputs from sandboxed instruments **already exist**, unpushed, on local branch `claude/t1-09-sandbox-midi-outputs`: review and publish that work instead of writing it again. It has not been checked here.
 2. Run plug-ins that hang while loading in a separate process automatically. This depends on sandbox reliability
    (B2.4). (L)
 3. An automated check of open-source plug-ins in CI, so the list does not rest only on our own test plug-ins. (M)
@@ -160,7 +160,7 @@ The rule is one writer per file.
 | Session | Work | Files it owns |
 |---|---|---|
 | A | Fixes 4, 5, 6 (in that order) | `ClapHost.h`, CLAP tests and test plug-in |
-| B | Fix 7 | `PluginRuntime.h` and its test |
+| B | Fix 7 (an earlier, unpushed fix was found and reused, pull request 1312) | `PluginRuntime.h` and its test |
 | C | B1 phase 0 (measure) and phase 1 (fingerprints) | Test and measurement files only |
 | D | Documentation truth pass (B5 step 1). Open pull requests also edit manual chapters 9 and 13 | `README.md`, `docs/manual/` |
 
