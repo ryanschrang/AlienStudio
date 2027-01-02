@@ -5,11 +5,12 @@ Severity: **High** loses work or crashes; **Medium** a feature gives a wrong res
 
 ## Bugs
 
-QA-2 has a fix in draft pull request 1319 (not merged on 2027-01-02). The review of that pull request found a second loader
-crash, a meter change with denominator 0, which the damaged-input test here had not found.
-
 ### QA-2 (High): A project with a wrong `synthPreset` value crashes Alien Studio's project loader
 
+- **Status: fixed** by pull request 1319, merged as `12e27c87` on 2027-01-02. Checked on 2027-01-02: the damaged-input
+  test passes with out-of-range values included, also at 1500 copies per file with the two saved crash files added.
+  The review of that pull request found a second loader crash (a meter change with denominator 0, fixed there too),
+  which the damaged-input test here had not found. The description below is from before the fix.
 - **Found by:** the damaged-input test (reproduced in the loader; not tried through the app window).
 - **Steps:** in `examples/live/LivePerformance.alienstudio` change `"synthPreset": 0` to `65536` or `5000000` and
   load it with `parseSessionProject`.
@@ -73,7 +74,7 @@ Run as tests, as of 2027-01-02:
 
 | Check | Result |
 |---|---|
-| `QaDamagedInputTests` through CTest, Release (100 damaged copies per file) | Passed. It skips out-of-range `synthPreset` values until QA-2 is fixed. |
+| `QaDamagedInputTests` through CTest, Release (100 damaged copies per file) | Passed, before and after the QA-2 fix |
 | The same, 1500 copies per file, Release | No further bug |
 | The same, 250 copies per file, memory-checked build | No further bug |
 | `SessionProjectTests`, `ClapHostTests`, `RackIntegrationTests`, memory-checked build | Passed |
@@ -82,7 +83,7 @@ Run as tests, as of 2027-01-02:
 
 ## Not tested, or not finished
 
-- The rest of the Release suite was still running (12 tests passed, none failed). The Debug suite is not started.
+- The rest of the Release suite was still running (15 tests passed, none failed, on `main` before the QA-2 fix was merged in). The Debug suite is not started.
 - Only the nine tests named above ran memory-checked. Leaks were not checked: MSVC's memory checker does not report them.
 - Opening a project through the app: the test tool cannot type into Alien Studio's own Open dialog.
 - The app built from the newest `main`.
