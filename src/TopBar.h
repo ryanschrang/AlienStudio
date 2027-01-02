@@ -43,7 +43,9 @@ struct TempoSlider final : juce::Slider {
         lastY = e.position.y;
         const bool back = std::abs(reached - pressedValue) < 1.0e-6;   // keeps a typed fraction
         setValue(back ? pressedValue : fine() ? reached : std::round(reached), juce::sendNotificationSync);
-        e.source.enableUnboundedMouseMovement(true, true);   // the bar sits at the top of the screen, so a drag up needs more room
+        // The bar sits at the top of the screen, so a drag up needs more room. Mouse only: a finger or pen does not follow
+        // the moved pointer, and the tempo would run away.
+        if (e.source.isMouse()) e.source.enableUnboundedMouseMovement(true, true);
     }
     void mouseUp(const juce::MouseEvent& e) override {
         e.source.enableUnboundedMouseMovement(false, true);   // before juce::Slider does, which would always move the pointer back to the field

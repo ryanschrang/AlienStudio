@@ -174,6 +174,19 @@ static void tempoDrag() {
         require(bar.tempoValue() == 120.0, "an Alt+click resets to 120 and a small movement after it does not undo that");
         require(floorReached == 20.0 && leftFloor == 30.0, "a drag past the end of the range turns back at once");
     }
+    {   // The field's other gestures still work.
+        bar.setTempo(150.0);
+        field->mouseDoubleClick(event(12.0f, 12.0f, false));
+        require(bar.tempoValue() == 120.0, "a double-click resets the tempo to 120");
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent over(juce::Desktop::getInstance().getMainMouseSource(), {5.0f, 12.0f}, juce::ModifierKeys(),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, field, field, now, {5.0f, 12.0f}, now, 1, false);
+        bar.setTempo(174.5);
+        field->mouseWheelMove(over, {0.0f, 0.1f, false, false, false});
+        const double wheeled = bar.tempoValue();
+        std::cout << "tempo wheel from 174.5: " << wheeled << '\n';
+        require(wheeled > 174.5 && wheeled == std::round(wheeled), "the wheel raises the tempo to a whole BPM");
+    }
     std::cout << "PASS: tempo drag\n";
 }
 static void tempoControls() {
