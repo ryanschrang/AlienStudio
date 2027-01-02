@@ -3,7 +3,7 @@ title: CLAP host bugs (note-off loss, transport, output parameter events)
 agent: claude
 branch: claude/parity-38-clap-host-bugs
 status: in-progress
-pr: 
+pr: 1313
 cloud-agent: 
 files: src/ClapHost.h, tests/ClapHostTests.cpp, tests/TestPlugin/ClapGainPlugin.cpp
 format-bump: none
