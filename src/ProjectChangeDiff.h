@@ -13,7 +13,7 @@ namespace alien::project_changes {
 inline bool sameMix(const TrackSettings& x, const TrackSettings& y) {
     return x.gain == y.gain && x.pan == y.pan && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity
         && x.splitPan == y.splitPan && x.delayMs == y.delayMs && x.crossfade == y.crossfade && x.mute == y.mute && x.solo == y.solo
-        && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
+        && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor && x.recordMode == y.recordMode
         && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
         && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output && x.vca == y.vca;
 }

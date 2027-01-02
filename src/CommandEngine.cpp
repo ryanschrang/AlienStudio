@@ -526,6 +526,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) return (c->text.isEmpty() ? "Clear the notes on " : "Write notes on ") + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArticulations>(&command)) return "Edit articulations on " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return (c->armed ? "Arm " : "Disarm ") + detail::trackTitle(d, c->track) + (c->armed ? " for recording" : "");
+    if (const auto* c = std::get_if<SetTrackInput>(&command); c != nullptr && c->record >= 0)
+        return "Set " + detail::trackTitle(d, c->track) + " to record " + (c->record == 1 ? "notes" : c->record == 2 ? "audio" : "what its setup says") + " on the Song";
     if (const auto* c = std::get_if<SetTrackInput>(&command))
         return "Record " + detail::trackTitle(d, c->track) + (c->stereo ? " from inputs " + juce::String(c->input + 1) + " and " + juce::String(c->input + 2) : " from input " + juce::String(c->input + 1));
     if (const auto* c = std::get_if<SetTrackMonitor>(&command))
@@ -786,7 +788,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetStepPitch>(&command)) { d.steps.pitch[static_cast<std::size_t>(c->step)] = c->pitch; return {}; }
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) { d.steps.velocity[static_cast<std::size_t>(c->step)] = c->velocity; return {}; }
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.armed = c->armed; return {}; }
-    if (const auto* c = std::get_if<SetTrackInput>(&command)) { auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings; settings.input = c->input; settings.stereoInput = c->stereo; return {}; }
+    if (const auto* c = std::get_if<SetTrackInput>(&command)) { auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings; settings.input = c->input; settings.stereoInput = c->stereo; if (c->record >= 0) settings.recordMode = static_cast<TrackRecordMode>(c->record); return {}; }
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.monitor = c->mode; return {}; }
     if (const auto* c = std::get_if<SetTrackDrum>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.drum = drumOf(*c); return {}; }
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) { d.liveDrum = drumOf(*c); return {}; }
@@ -1018,6 +1020,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (const auto* c = std::get_if<SetTrackArmed>(&command)) return recordingTrack(c->track);
         if (const auto* c = std::get_if<SetTrackInput>(&command)) {
             if (const auto why = recordingTrack(c->track); why.isNotEmpty()) return why;
+            if (c->record < -1 || c->record > static_cast<int>(TrackRecordMode::audio)) return "A track records 0 (automatic), 1 (notes) or 2 (audio).";
             if (isInternalInput(c->input))
                 return validTrackInput(c->input, c->stereo, maxTrackInputs) ? juce::String{}
                     : juce::String(c->stereo ? "That is not an internal audio source." : "An internal audio source (Resampling, a track or a bus) is always stereo.");
@@ -1400,7 +1403,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetStepPitch>(&command)) return controller.setStepPitch(c->step, c->pitch);
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) return controller.setStepVelocity(c->step, c->velocity);
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return controller.setTrackArmed(c->track, c->armed);
-    if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
+    if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo, c->record);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return controller.document().sync == c->settings || controller.applySyncSettings(c->settings);

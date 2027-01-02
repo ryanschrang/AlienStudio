@@ -3804,6 +3804,15 @@ public:
         repaint(0, topHeight, headerWidth, getHeight() - topHeight);
         return done;
     }
+    bool setTrackRecordMode(int track, int mode) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount()) return false;
+        const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;
+        const auto result = command::CommandEngine(controller).execute(command::SetTrackInput{track, s.input, s.stereoInput, mode});
+        const bool done = result.ok && result.changed;
+        if (!result.ok && result.error.isNotEmpty()) say(result.error);
+        return done;
+    }
     bool setTrackMonitor(int track, InputMonitor mode) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackMonitor{track, static_cast<int>(mode)});
         const bool done = result.ok && result.changed;
@@ -3858,7 +3867,9 @@ private:
     juce::PopupMenu recordingMenu(int track) const {
         const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
         const auto names = inputNames ? inputNames() : juce::StringArray();
-        juce::PopupMenu menu, inputs, monitor, midiSource, midiChannel;
+        juce::PopupMenu menu, inputs, monitor, midiSource, midiChannel, records;
+        const char* recordNames[] = {"Automatic (from the track's setup)", "Notes", "Audio"};
+        for (int mode = 0; mode < 3; ++mode) records.addItem(cmdRecordModeBase + mode, recordNames[mode], true, static_cast<int>(s.recordMode) == mode);
         if (names.isEmpty()) inputs.addItem(cmdInputMonoBase, "No inputs are enabled (Audio settings)", false);
         for (int i = 0; i < names.size() && i < maxTrackInputs; ++i)
             inputs.addItem(cmdInputMonoBase + i, "Mono: " + juce::String(i + 1) + "  " + names[i], true, !s.stereoInput && s.input == i);
@@ -3891,6 +3902,7 @@ private:
         for (int source = 0; source <= commands::songMidiPorts; ++source) addCommand(midiSource, cmdMidiSourceBase + source);
         for (int channel = 0; channel <= 16; ++channel) addCommand(midiChannel, cmdMidiChannelBase + channel);
         item(cmdArm); item(cmdFreeze); item(cmdUnfreeze); item(cmdFlatten);
+        menu.addSubMenu("Records on the Song", records, !s.frozen());
         menu.addSubMenu("Input (" + inputText(track) + ")", inputs,!s.frozen());
         menu.addSubMenu("Audio from (resample)", internal, !s.frozen());
         menu.addSubMenu("Monitor input", monitor,!s.frozen());
@@ -3924,6 +3936,7 @@ private:
                 say("Frozen audio is now editable in Song.");
         }
         else if (id == cmdArm) toggleArm(track);
+        else if (id >= cmdRecordModeBase && id <= cmdRecordModeBase + 2) setTrackRecordMode(track, id - cmdRecordModeBase);
         else if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) setTrackMonitor(track, static_cast<InputMonitor>(id - cmdMonitorBase));
         else if (id >= cmdInternalBase && id < cmdInternalBase + internalTapCount) setTrackInput(track, internalInputForTap(id - cmdInternalBase), true);
         else if (id >= cmdInputMonoBase && id < cmdInputMonoBase + maxTrackInputs) setTrackInput(track, id - cmdInputMonoBase, false);
