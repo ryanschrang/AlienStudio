@@ -116,7 +116,7 @@ open-source positioning. Most competitors have none of the first three.
 | C2 | No video or timecode sync | no `video` symbols; SMPTE appears only to reject SMPTE-timed MIDI files (`src/MidiClipImport.h:75`) | 🟡 partial: SMPTE scoring, hit points, a video reference with preview and muxed export (PARITY-43); not run on Windows |
 | C3 | No surround or Atmos | no `surround` or `Atmos` symbols in `src/` | 🟡 partial: discrete channel layouts and surround monitor; Atmos deferred |
 | C4 | No per-note pitch/time editing, spectral repair, audio quantise or drum replacement | not present in the audio tooling headers | ✅ done in code: note-level pitch and timing editor, spectral editor (PARITY-39) and audio quantise from transients; drum replacement not found |
-| C5 | No AAF/OMF/DDP interchange | no matching symbols in `src/` | ⬜ open: no AAF/OMF/DDP |
+| C5 | No AAF/OMF/DDP interchange | no matching symbols in `src/` | 🟡 partial: DDP 2.00 CD image export (unverified by a replication plant); no AAF/OMF |
 | C6 | Limited accessibility, localisation, custom keymaps and themes | hard-coded shortcuts and layout, per the source audit | ✅ done: keymaps, themes, scaling, localisation (PARITY-40, #731) |
 | C7 | No user-facing scripting UI (the command engine is internal) | `src/CommandEngine.h` is not exposed as a scripting surface | 🟡 partial: Script Console and MIDI SDK (PARITY-42, #760, #761) |
 | C8 | No AI assistance, collaboration or cloud sync | not present; `docs/AI_ASSISTANT_PLAN.md` is a plan, not code | 🟡 partial: chord assistant with an optional online part, off by default, and project compare/merge (PARITY-42); the general assistant (AI-01) and cloud collaboration are not built |

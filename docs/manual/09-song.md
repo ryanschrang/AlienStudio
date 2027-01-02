@@ -677,6 +677,27 @@ The export menu in Song exports each track and return as a separate file. Choose
 
 To change how exported files and folders are named, see Section 14.7.
 
+### Making a CD image (DDP)
+
+Choose **File > Export CD image (DDP)...** to make the folder that a CD replication plant presses discs from (DDP 2.00).
+
+1. Put a marker in the Song at the start of each CD track (see the ruler's marker commands). Each marker inside the Song starts a track, and the Song's start is track 1. A Song without markers is a one-track disc.
+2. Choose the command. In the dialog, set:
+
+| Option | Meaning |
+| --- | --- |
+| Silence between tracks | **No pause** keeps the Song continuous; 1 to 4 seconds of silence can be put before every track after the first. The 2 seconds before track 1, which every CD has, are always added. |
+| Normalize | Off, a -1 dBTP true peak, or a loudness target, as in **Export song** |
+| UPC/EAN | Optional, 12 or 13 digits ending in the check digit |
+| ISRC codes | Optional, one per track in order, separated by commas. Leave a place empty for a track without one. |
+| Master ID | Optional text for the plant, up to 48 plain characters. It is not written to the disc. |
+
+3. Click **Choose destination...** and choose a folder. Alien Studio renders the whole Song once, at 44.1 kHz, 16-bit, with dither and Master FX, and makes a new folder inside it with `DDPID`, `DDPMS`, `PQDESCR`, `IMAGE.DAT` and `CHECKSUM.MD5`. Send the whole folder to the plant.
+
+A CD track lasts at least 4 seconds, and a disc holds at most 99 tracks and 80 minutes. A track starts on the CD frame (1/75 second) at or before its marker. CD-Text (titles on the disc) is not written, and digital copying is marked as not permitted. A Song that uses external hardware cannot be exported this way, because the image is rendered offline.
+
+> **Important:** No replication plant or DDP checker has verified images made by Alien Studio. Ask the plant to check the folder, or check it with a DDP player, before you order discs.
+
 ### Render behaviour
 
 A cancelled or failed export leaves existing files and folders unchanged. Stems, freezes and consolidation render offline. Realtime export records the song through the audio device, which is useful when the song uses external hardware.
