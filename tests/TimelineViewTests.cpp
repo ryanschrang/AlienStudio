@@ -1159,6 +1159,13 @@ static void headerMuteSoloChecks() {
     }
     c.setRowHeight(TimelineCanvas::rowHeight);
 
+    // A window so low that the second row is cut through its buttons: nothing sticks out of the header.
+    const auto size = c.getBounds();
+    c.setSize(size.getWidth(), c.muteRect(c.displayRowOf(1)).getCentreY());
+    const auto* cut = button("mute", 1);
+    require(cut != nullptr && cut->getParentComponent()->getLocalBounds().contains(cut->getBounds()), "a cut row's button is cut with it");
+    c.setBounds(size);
+
     const auto tip = [&](juce::Button& b) { auto* t = dynamic_cast<juce::TooltipClient*>(&b); return t != nullptr ? t->getTooltip() : juce::String(); };
     require(tip(*button("mute", 0)) == "Mute" && tip(*button("solo", 0)) == "Solo", "tooltips");
     require(button("mute", 0)->getTitle().startsWith("Mute ") && button("solo", 0)->getTitle().startsWith("Solo "), "accessible names");

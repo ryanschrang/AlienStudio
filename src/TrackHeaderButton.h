@@ -17,6 +17,15 @@ public:
     std::function<void()> onPress;
     std::function<void(const juce::MouseEvent&)> onMenu;   // a right-click belongs to the header under the button
     juce::String getTooltip() override { return locale::tr(solo ? locale::Id::mixSolo : locale::Id::mixMute); }
+    // Puts the button at `full`, cut to `visible` (both in the parent): a half-scrolled row shows half a button.
+    bool place(juce::Rectangle<int> full, juce::Rectangle<int> visible) {
+        const auto cut = full.getIntersection(visible);
+        if (cut.isEmpty()) return false;
+        face = full - cut.getPosition();
+        setBounds(cut);
+        repaint();
+        return true;
+    }
     void mouseDown(const juce::MouseEvent& e) override {
         if (e.mods.isPopupMenu()) { if (onMenu) onMenu(e); return; }
         if (onPress) onPress();
@@ -30,14 +39,15 @@ private:
         auto fill = on ? (solo ? col::solo : col::mute) : col::control;
         if (down) fill = fill.brighter(0.14f);
         else if (over) fill = fill.brighter(0.07f);
-        const auto box = getLocalBounds().toFloat().reduced(0.5f);
+        const auto box = face.toFloat().reduced(0.5f);
         g.setColour(fill); g.fillRoundedRectangle(box, 3.5f);
         g.setColour(on ? fill.darker(0.2f) : col::lineStrong); g.drawRoundedRectangle(box, 3.5f, 1.0f);
         g.setColour(on ? col::accentInk : col::text);
         g.setFont(ui::font(ui::type::caption, true));
-        g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+        g.drawText(getButtonText(), face, juce::Justification::centred, false);
     }
     const bool solo;
+    juce::Rectangle<int> face;   // the whole button, in its own coordinates
 };
 
 } // namespace alien

@@ -174,8 +174,7 @@ public:
                 button->setComponentID((solo ? "solo:" : "mute:") + juce::String(row));
                 button->setTitle(button->getTooltip() + name);
                 button->setToggleState(headerOn(tracks, solo), juce::dontSendNotification);
-                button->setBounds((solo ? soloRect(i) : muteRect(i)).translated(0, -topHeight));
-                button->setVisible(true);
+                button->setVisible(button->place((solo ? soloRect(i) : muteRect(i)).translated(0, -topHeight), headerButtons.getLocalBounds()));
             }
         }
         for (; used < headerPairs.size(); ++used) {
