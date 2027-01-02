@@ -3695,7 +3695,7 @@ private:
             const auto folder = safe->songTakeFolder();
             const auto cancel = safe->beginStemJob();
             safe->controller.separateStemsClip(id, [safe, folder, cancel](const juce::File& source) {
-                ProjectController::StemFiles made;
+                alien::ProjectController::StemFiles made;
                 if (const auto created = folder.createDirectory(); created.failed()) { made.error = created.getErrorMessage(); return made; }
                 const auto result = runStemJob(safe, source, folder, *cancel, {});
                 made.cancelled = result.cancelled;

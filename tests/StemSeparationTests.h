@@ -98,6 +98,28 @@ inline void stemPipelineTests() {
         }
     }
 
+    {   // The model takes [left real, right real, left imaginary, right imaginary]: audio on the right only fills planes 1 and 3.
+        bool ordered = false;
+        const auto look = [&](const std::vector<float>&, const std::vector<float>& spectrum, std::vector<float>& masks) {
+            std::array<float, 4> loudest{};
+            const std::size_t plane = chunkFrames * spectrumBins;
+            for (std::size_t p = 0; p < 4; ++p)
+                for (std::size_t i = 0; i < plane; ++i) loudest[p] = std::max(loudest[p], std::abs(spectrum[p * plane + i]));
+            ordered = loudest[0] == 0.0f && loudest[2] == 0.0f && loudest[1] > 1.0f && loudest[3] > 1.0f;
+            masks.assign(maskValues, 0.0f);
+            return true;
+        };
+        const auto rightOnly = [](std::size_t start, std::size_t count, float* left, float* right) {
+            for (std::size_t i = 0; i < count; ++i) {
+                left[i] = 0.0f;
+                right[i] = 0.5f * std::sin(0.031f * static_cast<float>(start + i));
+            }
+            return true;
+        };
+        StemCollector ignored;
+        requireStem(separate(44100, rightOnly, look, ignored.writer()) && ordered, "the spectrum is in the model's plane order");
+    }
+
     {   // The resampler: a tone keeps its pitch, level and time.
         const Resampler down(44100, 24000, 6, 0.99);
         std::vector<float> in(44100), out;

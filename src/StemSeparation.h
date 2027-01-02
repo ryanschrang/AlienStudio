@@ -50,7 +50,7 @@ inline constexpr float melDeviation = 2.0242277159094813f;
 
 // [frame][band]
 inline constexpr std::size_t melValues = melFrames * melBands;
-// [left real, left imaginary, right real, right imaginary][frame][bin]
+// [left real, right real, left imaginary, right imaginary][frame][bin], the order the converted model takes
 inline constexpr std::size_t spectrumValues = 2 * channelCount * chunkFrames * spectrumBins;
 // [real, imaginary][stem][channel][frame][bin]
 inline constexpr std::size_t maskValues = 2 * stemCount * channelCount * chunkFrames * spectrumBins;
@@ -154,8 +154,8 @@ public:
     // Writes one channel into its real and imaginary planes of `spectrum`.
     void forward(const std::vector<float>& chunk, std::size_t channel, std::vector<float>& spectrum) {
         constexpr auto half = static_cast<std::ptrdiff_t>(fftSize / 2);
-        float* real = spectrum.data() + (2 * channel) * chunkFrames * spectrumBins;
-        float* imaginary = spectrum.data() + (2 * channel + 1) * chunkFrames * spectrumBins;
+        float* real = spectrum.data() + channel * chunkFrames * spectrumBins;
+        float* imaginary = spectrum.data() + (channelCount + channel) * chunkFrames * spectrumBins;
         for (std::size_t frame = 0; frame < chunkFrames; ++frame) {
             std::fill(scratch.begin(), scratch.end(), 0.0f);
             for (std::size_t i = 0; i < fftSize; ++i)
@@ -172,8 +172,8 @@ public:
     void masked(const std::vector<float>& spectrum, const std::vector<float>& masks, std::size_t stem, std::size_t channel,
                 std::vector<float>& audio) {
         constexpr std::size_t plane = chunkFrames * spectrumBins;
-        const float* real = spectrum.data() + (2 * channel) * plane;
-        const float* imaginary = spectrum.data() + (2 * channel + 1) * plane;
+        const float* real = spectrum.data() + channel * plane;
+        const float* imaginary = spectrum.data() + (channelCount + channel) * plane;
         const float* maskReal = masks.data() + (stem * channelCount + channel) * plane;
         const float* maskImaginary = masks.data() + (stemCount * channelCount + stem * channelCount + channel) * plane;
         std::vector<float> sum(chunkSamples + fftSize, 0.0f);
