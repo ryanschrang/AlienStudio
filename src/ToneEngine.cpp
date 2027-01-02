@@ -5,6 +5,7 @@
 #include "UserSynthPatchControls.h"
 #include "MtcSync.h"
 #include "LiveSlices.h"
+#include "CallbackStages.h"
 
 bool ToneEngine::prepareTracks(int tracks) noexcept {
     const auto count = static_cast<std::size_t>(std::clamp(tracks, 1, static_cast<int>(sessionTracks)));
@@ -270,6 +271,7 @@ void ToneEngine::setLiveArrival(double arrivalMs, int sliceOffset) noexcept {
 }
 
 void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, int outputOffset) {
+    ALIEN_STAGE_BEGIN();
     // Read before this block takes anything from its mailboxes: whatever the controller published before
     // asking is then what this block adopts (T1-04 D5).
     const auto releaseAsked = audioReleaseRequest.load(std::memory_order_acquire);
@@ -801,6 +803,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 for (std::size_t t = 0; t < blockTracks; ++t)
                     if (blockSettings[t].midiOut.sendTimecode) midiOutputs[t].pushMtc(bytes, size);
             });
+    ALIEN_STAGE(setup);
     for (int i = 0; i < samples; ++i) {
         plugins->sampleOffset = i;
         automationTicks[static_cast<std::size_t>(i)] = -1.0;
@@ -994,6 +997,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     for (int i = 0; i < samples; ++i)
         tickHistory[(tickClock + static_cast<std::uint64_t>(i)) % tickHistorySize] = automationTicks[static_cast<std::size_t>(i)];
+    ALIEN_STAGE(sources);
     // Delay compensation: everything past a latent plugin works on audio from that much earlier, and reads its lanes there.
     const auto tempoMap = songTempo();
     const auto stages = modeNow == 2 ? plugins->stageLatency(busPlan) : alien::PluginRuntime::StageLatency{};
@@ -1058,7 +1062,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
         plugins->sampleOffset = restoreOffset;
     }
+    ALIEN_STAGE(modulation);
     plugins->instruments(samples);
+    ALIEN_STAGE(instruments);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
     for (auto& chain : plugins->padChains) {
@@ -1123,7 +1129,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     applyChannelAutomation(modeNow == 2 && playNow && samples > 0 ? automationTicks[0] : -1.0);
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTap(static_cast<int>(t)), plugins->tracks[t], samples);
+    ALIEN_STAGE(padsAndClips);
     plugins->effectsAndAlign(samples);
+    ALIEN_STAGE(trackEffects);
     for (std::size_t t = 0; t < blockTracks; ++t) tracks[t].load.store(plugins->trackLoad[t].load(std::memory_order_relaxed), std::memory_order_relaxed);
     alien::forEachSet(pflTracks, [&](std::size_t track) {
         if (track >= inUse) return;
@@ -1261,7 +1269,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
         plugins->master.setSample(0,i,left); plugins->master.setSample(1,i,right);
     }
+    ALIEN_STAGE(mixer);
     mixBuses(samples);
+    ALIEN_STAGE(buses);
     plugins->processReturns(samples);
     std::array<float, alien::maxReturns> returnPeaks{};
     for (int i = 0; i < samples; ++i)
@@ -1281,6 +1291,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         returns[k].peak.store(returnPeaks[k], std::memory_order_relaxed);
         lastTrackPeaks[static_cast<std::size_t>(alien::maxSessionTracks) + k] = returnPeaks[k];   // PARITY-34 part 5
     }
+    ALIEN_STAGE(returns);
     if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
     masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
     plugins->processMaster(samples);
@@ -1465,6 +1476,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     for (auto& output : midiOutputs) output.endBlock();
     tapPosition += static_cast<std::uint64_t>(samples);
+    ALIEN_STAGE(master);
 }
 
 double ToneEngine::automationTickAt(int sample, int lag, const alien::timeline::TempoMap& tempo) const noexcept {

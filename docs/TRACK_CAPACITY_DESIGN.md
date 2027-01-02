@@ -101,3 +101,88 @@ No allocation happened in the callback. 512 is therefore how many tracks a proje
 how many this PC can play: the engine runs on one core, and about 64 to 100 playing MIDI tracks
 fit in a block. A project file is limited to 128 MiB, so a large project with every clip dense
 cannot be saved.
+
+## Where the callback time goes (2027-01-02, LIVE-04)
+
+`RackStageReport` is `RackIntegrationTests` with timers compiled into `ToneEngine::renderBlock`
+(`ALIEN_STAGE_TIMING`; nothing else is built with them). Release build on the development PC, 48 kHz,
+offline, no device, no disk I/O, no third-party plug-ins. Mean microseconds per callback over 256
+callbacks, median of three rounds. These are means, so they do not compare with the p95 figures above.
+
+```
+bash tools/agent_build.sh build RackStageReport
+bash tools/agent_build.sh run build-rel/Release/RackStageReport.exe --capacity-report --stages
+```
+
+128 tracks, 256 frames (the block is 5,333 microseconds):
+
+| Stage | MIDI, built-in synth | + stock EQ and compressor | + 8 buses, 4 returns, master FX | Transport, no clips |
+| --- | --- | --- | --- | --- |
+| Setup before the sample loop | 498 | 514 | 527 | 423 |
+| Sample loop (sequencing, synths, clips) | 2,685 | 2,833 | 2,825 | 461 |
+| Plug-in instruments and modulation | 1 | 1 | 1 | 1 |
+| Pads and clip lanes | 107 | 115 | 109 | 85 |
+| Track effects (`effectsAndAlign`) | 27 | 1,192 | 1,236 | 22 |
+| Mixer (faders, pan, meters, sends) | 1,636 | 1,671 | 2,126 | 38 |
+| Buses | 7 | 8 | 72 | 5 |
+| Returns | 10 | 11 | 51 | 9 |
+| Master | 17 | 18 | 31 | 12 |
+| Total | 4,988 | 6,343 | 7,014 | 1,055 |
+| Share of the block | 94 % | 119 % | 132 % | 20 % |
+
+Other workloads at 128 tracks and 256 frames, as a total and share of the block: audio clips 3,129
+(59 %), drum tracks 2,259 (42 %), MIDI into a plug-in instrument that does almost nothing 2,911 (55 %).
+At 64 frames (1,333 microseconds) the same 128 tracks take 567 (43 %) with no clips and 1,616 (121 %)
+with the built-in synth.
+
+What the numbers show:
+
+- The built-in synth is the largest single cost. It adds about 2,200 microseconds to the sample loop,
+  17 per track per 256 frames, which is 0.33 % of one core per track.
+- The mixer is the second: 26 to 33 % of the callback, serial and per sample. Neither phase 2 nor
+  phase 3 as first written covers it.
+- Stock effects are 18 to 19 % of the callback where every track has two.
+- Buses, returns and master together are at most 154 microseconds (3 % of the block). Running them in
+  parallel is not worth doing first.
+- Setup costs about 3 microseconds per track on every callback, whatever the block size and whether
+  or not anything plays. At 64 frames that is most of the 43 % an idle 128-track project uses.
+- The host's own cost for a plug-in instrument is small (44 microseconds for 128 stand-ins).
+
+Not measured: real third-party plug-ins, sidechains, warped clips, a live device.
+
+### Recommendation
+
+Track chains first (phase 2), for lower risk and for projects that use plug-ins, **not** because these
+measurements show it pays more for built-in sounds. They show the opposite:
+
+- With built-in sounds only, sharing the track effects between cores can save at most 19 % of the
+  callback. The 128-track stock-effect case would still use 97 % of a block even if the effects were
+  free. Only phase 3 reaches the sample loop.
+- With third-party plug-ins, their own processing is in `PluginRuntime::instruments` and
+  `effectsAndAlign`, which already work a block at a time per track. A track whose plug-ins use more
+  than 0.33 % of one core costs more there than the built-in synth does, so phase 2 pays more.
+
+Phase 2 also builds the worker threads, the sidechain and bus ordering and the one-core switch that
+phase 3 needs. Phase 3 should then take the mixer's per-track work with it (producing each track's
+faded audio as a block), leaving only the sums serial. If the projects that must play are mainly
+built-in sounds, do phase 3 first instead.
+
+### Same bits twice (phase 1)
+
+`ReferenceProjectRegressionTests` now compares raw 32-bit float renders bit for bit: the three reference
+projects (exported from two separately opened sessions and, where they have a Song, played on two fresh
+engines), a project with inserts, a sidechain, a bus feeding a bus, a return and master effects, and the
+39 stock effects that can export offline. The External Audio Effect is left out, because it needs
+hardware and the export refuses it.
+
+On 2027-01-02 every render was the same bits, within one run and between two runs of the Release test on
+the development PC. Nothing was found that does not repeat. Plug-ins, live input and recording are not
+covered.
+
+To check an engine change, record before it and compare after it, with the same build configuration on
+the same PC. Nothing recorded is stored in the repository.
+
+```
+bash tools/agent_build.sh run build-rel/Release/ReferenceProjectRegressionTests.exe --record <folder> examples
+bash tools/agent_build.sh run build-rel/Release/ReferenceProjectRegressionTests.exe --compare <folder> examples
+```
