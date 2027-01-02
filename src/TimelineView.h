@@ -154,6 +154,7 @@ public:
     std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onSeparateRange;
     std::function<bool(std::uint32_t)> canSplitStereo;
     std::function<void(std::uint32_t)> onSplitStereo;
+    std::function<void(std::uint32_t)> onSeparateClip;   // PARITY-35 (set only when stem separation is built in)
     std::function<void()> onPlayToggle;                        // Space
     std::function<void(int row, int source)> onOpenSource;     // double-click on a region: edit what it plays
     std::function<void(std::uint32_t region)> onOpenPlacement; // Open the notes with this occurrence as context.
@@ -2712,7 +2713,7 @@ public:
             }
         }
         menu.addSeparator();
-        for (const int id : {cmdConsolidate, cmdSplitStereo, cmdDuplicate, cmdCopy, cmdCut, cmdDelete}) item(id);
+        for (const int id : {cmdConsolidate, cmdSplitStereo, cmdSeparateClip, cmdDuplicate, cmdCopy, cmdCut, cmdDelete}) item(id);
         menu.addSeparator();
         item(cmdGroup); item(cmdUngroup);
         menu.addSeparator();
@@ -2963,6 +2964,8 @@ private:
         case cmdRemoveFades: return when(audioClip, selectionHasFades());
         case cmdConsolidate: return shownItem(onConsolidate != nullptr);
         case cmdSplitStereo: return shownItem(onSplitStereo != nullptr && selected.size() == 1 && canSplitStereo && canSplitStereo(*selected.begin()));
+        case cmdSeparateClip:
+            return shownItem(onSeparateClip != nullptr && audioClip && one && doc.placementContent(*r).isAudioClip());
         case cmdDuplicate: case cmdCopy: case cmdCut: case cmdDelete: return shownItem(any);
         case cmdGroup: return shownItem(selected.size() > 1);
         case cmdUngroup:
@@ -3147,6 +3150,7 @@ private:
             break;
         case cmdConsolidate: consolidateSelection(); break;
         case cmdSplitStereo: if (onSplitStereo && selected.size() == 1) onSplitStereo(*selected.begin()); break;
+        case cmdSeparateClip: if (onSeparateClip && selected.size() == 1) onSeparateClip(*selected.begin()); break;
         case cmdDuplicate: duplicateSelection(); break; case cmdCopy: copySelection(); break;
         case cmdCut: cutSelection(); break; case cmdDelete: deleteSelection(); break;
         case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;

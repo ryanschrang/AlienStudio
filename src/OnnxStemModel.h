@@ -1,151 +1,132 @@
 #pragma once
-// Optional CONV-02 ONNX Runtime adapter. This runs only when a caller invokes it from an offline worker; it is never
-// connected to ToneEngine's callback. The user supplies the local model and sidecar manifest.
-#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-#include "StemModelManifest.h"
+// PARITY-35: ONNX Runtime sessions for the two Stem Fission networks (an audio encoder and a separator, 16-bit).
+// Used only on a worker thread, never from the audio callback. Runs on the graphics card through DirectML where that
+// works, otherwise on the CPU. The DirectML used is the copy that comes with Windows.
+#include "StemModelStore.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace alien::stem_separation::model {
 
-class OnnxStemModel {
+class StemFissionModel {
 public:
-    OnnxStemModel() : environment(ORT_LOGGING_LEVEL_WARNING, "AlienStudio.StemSeparation") {}
+    StemFissionModel() : environment(ORT_LOGGING_LEVEL_WARNING, "AlienStudio.StemSeparation") {}
 
-    bool open(const juce::File& manifestFile, juce::String& error) {
-        session.reset();
-        inputTensor.clear();
-        const auto loaded = load(manifestFile);
-        if (!loaded) { error = loaded.error; return false; }
-        const auto modelFile = manifestFile.getSiblingFile(loaded.manifest.modelFile);
-        try {
-            Ort::SessionOptions options;
-            options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-            options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-            options.SetIntraOpNumThreads(1);
-            options.SetInterOpNumThreads(1);
-#if JUCE_WINDOWS
-            auto candidate = std::make_unique<Ort::Session>(environment, modelFile.getFullPathName().toWideCharPointer(), options);
-#else
-            const auto path = modelFile.getFullPathName().toStdString();
-            auto candidate = std::make_unique<Ort::Session>(environment, path.c_str(), options);
-#endif
-            Ort::AllocatorWithDefaultOptions allocator;
-            std::string inputName = loaded.manifest.inputName.toStdString();
-            std::string outputName = loaded.manifest.outputName.toStdString();
-            if (!hasTensor(*candidate, allocator, true, inputName,
-                           {1, 2, static_cast<std::int64_t>(loaded.manifest.windowFrames)})) {
-                error = "The ONNX model input name or fixed [1,2,window] float tensor does not match its manifest.";
-                return false;
-            }
-            if (!hasTensor(*candidate, allocator, false, outputName,
-                           {1, 4, 2, static_cast<std::int64_t>(loaded.manifest.windowFrames)})) {
-                error = "The ONNX model output name or fixed [1,4,2,window] float tensor does not match its manifest.";
-                return false;
-            }
-            const auto count = loaded.manifest.windowFrames;
-            std::vector<float> preparedInput(count * 2, 0.0f);
-            manifest = loaded.manifest;
-            inputTensor = std::move(preparedInput);
-            session = std::move(candidate);
-            inputNode = std::move(inputName);
-            outputNode = std::move(outputName);
-            error.clear();
-            return true;
-        } catch (const Ort::Exception& e) {
-            error = "Could not open the ONNX model: " + juce::String(e.what());
-        } catch (const std::exception& e) {
-            error = "Could not prepare the ONNX model: " + juce::String(e.what());
-        }
-        session.reset();
-        inputTensor.clear();
+    // `folder` holds the files of StemModelStore.h.
+    bool open(const juce::File& folder, juce::String& error) {
+        error = verify(folder);
+        if (error.isNotEmpty()) return false;
+        modelFolder = folder;
+        if (load(true, error) || load(false, error)) { error.clear(); return true; }
         return false;
     }
 
-    std::size_t windowFrames() const noexcept { return manifest.windowFrames; }
-    std::size_t overlapFrames() const noexcept { return manifest.overlapFrames; }
-    int sampleRate() const noexcept { return manifest.sampleRate; }
-    bool ready() const noexcept { return session != nullptr; }
+    bool usingGpu() const noexcept { return gpu; }
 
-    bool infer(const StereoBuffer& input, StemBuffer& output, juce::String& error) {
-        if (session == nullptr || input[0].size() != manifest.windowFrames || input[1].size() != manifest.windowFrames) {
-            error = "The ONNX model is not open or the input window has the wrong size.";
-            return false;
-        }
-        for (auto& stem : output)
-            for (auto& channel : stem)
-                if (channel.size() != manifest.windowFrames) {
-                    error = "The output buffers do not match the model window size.";
-                    return false;
-                }
-        try {
-            const auto count = manifest.windowFrames;
-            for (std::size_t frame = 0; frame < count; ++frame) {
-                inputTensor[frame] = input[0][frame];
-                inputTensor[count + frame] = input[1][frame];
-            }
-            const std::array<std::int64_t, 3> dimensions{1, 2, static_cast<std::int64_t>(count)};
-            const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-            auto tensor = Ort::Value::CreateTensor<float>(memory, inputTensor.data(), inputTensor.size(),
-                                                           dimensions.data(), dimensions.size());
-            const char* inputNames[] = {inputNode.c_str()};
-            const char* outputNames[] = {outputNode.c_str()};
-            Ort::RunOptions options;
-            auto values = session->Run(options, inputNames, &tensor, 1, outputNames, 1);
-            if (values.size() != 1 || !values[0].IsTensor()) {
-                error = "The ONNX model did not return one tensor for its declared output.";
-                return false;
-            }
-            const auto info = values[0].GetTensorTypeAndShapeInfo();
-            const auto shape = info.GetShape();
-            if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
-                || shape != std::vector<std::int64_t>{1, 4, 2, static_cast<std::int64_t>(count)}) {
-                error = "The ONNX output changed shape or is not float32.";
-                return false;
-            }
-            const float* separated = values[0].GetTensorData<float>();
-            for (std::size_t source = 0; source < stemCount; ++source) {
-                const auto destination = static_cast<std::size_t>(manifest.outputOrder[source]);
-                for (std::size_t channel = 0; channel < 2; ++channel) {
-                    const auto offset = (source * 2 + channel) * count;
-                    std::copy_n(separated + offset, count, output[destination][channel].begin());
-                }
-            }
-            error.clear();
-            return true;
-        } catch (const Ort::Exception& e) {
-            error = "ONNX inference failed: " + juce::String(e.what());
-        } catch (const std::exception& e) {
-            error = "ONNX inference failed: " + juce::String(e.what());
-        }
+    bool infer(const std::vector<float>& mel, const std::vector<float>& spectrum, std::vector<float>& masks, juce::String& error) {
+        if (run(mel, spectrum, masks, error)) return true;
+        // A graphics driver can fail part way through: finish the song on the CPU.
+        if (!gpu) return false;
+        juce::Logger::writeToLog("The graphics card failed part way: " + error);
+        if (load(false, error) && run(mel, spectrum, masks, error)) return true;
         return false;
     }
 
 private:
-    static bool hasTensor(Ort::Session& candidate, Ort::AllocatorWithDefaultOptions& allocator, bool input,
-                          const std::string& name, const std::vector<std::int64_t>& expected) {
-        const auto count = input ? candidate.GetInputCount() : candidate.GetOutputCount();
-        for (std::size_t i = 0; i < count; ++i) {
-            auto nodeName = input ? candidate.GetInputNameAllocated(i, allocator)
-                                  : candidate.GetOutputNameAllocated(i, allocator);
-            if (nodeName.get() == nullptr || name != nodeName.get()) continue;
-            const auto type = input ? candidate.GetInputTypeInfo(i) : candidate.GetOutputTypeInfo(i);
-            const auto tensor = type.GetTensorTypeAndShapeInfo();
-            return tensor.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && tensor.GetShape() == expected;
+    std::unique_ptr<Ort::Session> openSession(const char* name, const Ort::SessionOptions& options) {
+        const auto path = modelFolder.getChildFile(name).getFullPathName();
+#if JUCE_WINDOWS
+        return std::make_unique<Ort::Session>(environment, path.toWideCharPointer(), options);
+#else
+        return std::make_unique<Ort::Session>(environment, path.toRawUTF8(), options);
+#endif
+    }
+
+    bool load(bool useGpu, juce::String& error) {
+        encoder.reset();
+        separator.reset();
+        gpu = false;
+        try {
+            Ort::SessionOptions options;
+            options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+            options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+            // Half the cores, so playback and the interface keep theirs.
+            options.SetIntraOpNumThreads(static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2)));
+            options.SetInterOpNumThreads(1);
+            if (useGpu) {
+                options.DisableMemPattern();   // DirectML requires this
+                options.AppendExecutionProvider("DML");   // throws where DirectML cannot be used
+            }
+            encoder = openSession("encoder.onnx", options);
+            // DirectML computes the separator wrongly when ONNX Runtime rewrites its graph (about 3 dB from Meta's
+            // output; 43 dB without the rewrite), so it is run as written there. The encoder is not affected.
+            if (useGpu) options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_DISABLE_ALL);
+            separator = openSession("separator.onnx", options);
+            gpu = useGpu;
+            juce::Logger::writeToLog(juce::String("Stem separation runs on the ") + (gpu ? "graphics card (DirectML)." : "processor."));
+            return true;
+        } catch (const std::exception& exception) {
+            error = "Could not open the stem model: " + juce::String(exception.what());
+            juce::Logger::writeToLog(error);
         }
+        encoder.reset();
+        separator.reset();
         return false;
     }
 
+    static std::vector<Ort::Float16_t> half(const std::vector<float>& values) {
+        std::vector<Ort::Float16_t> out;
+        out.reserve(values.size());
+        for (const float value : values) out.emplace_back(value);
+        return out;
+    }
+
+    bool run(const std::vector<float>& mel, const std::vector<float>& spectrum, std::vector<float>& masks, juce::String& error) {
+        if (!encoder || !separator) { error = "The stem model is not open."; return false; }
+        const std::array<std::int64_t, 4> melShape{1, 1, static_cast<std::int64_t>(melFrames), static_cast<std::int64_t>(melBands)};
+        const std::array<std::int64_t, 4> spectrumShape{1, static_cast<std::int64_t>(2 * channelCount),
+                                                        static_cast<std::int64_t>(chunkFrames), static_cast<std::int64_t>(spectrumBins)};
+        try {
+            const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+            auto melHalf = half(mel);
+            auto spectrumHalf = half(spectrum);
+            auto melInput = Ort::Value::CreateTensor<Ort::Float16_t>(memory, melHalf.data(), melHalf.size(), melShape.data(), melShape.size());
+            const char* encoderInputs[] = {"mel"};
+            const char* encoderOutputs[] = {"features"};
+            auto features = encoder->Run(Ort::RunOptions{}, encoderInputs, &melInput, 1, encoderOutputs, 1);
+            if (features.size() != 1 || !features[0].IsTensor()) { error = "The stem model returned an unexpected result."; return false; }
+
+            std::array<Ort::Value, 2> inputs{
+                Ort::Value::CreateTensor<Ort::Float16_t>(memory, spectrumHalf.data(), spectrumHalf.size(), spectrumShape.data(), spectrumShape.size()),
+                std::move(features[0])};
+            const char* separatorInputs[] = {"spec_in", "features"};
+            const char* separatorOutputs[] = {"masks"};
+            auto result = separator->Run(Ort::RunOptions{}, separatorInputs, inputs.data(), inputs.size(), separatorOutputs, 1);
+            if (result.size() != 1 || !result[0].IsTensor()
+                || result[0].GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16
+                || result[0].GetTensorTypeAndShapeInfo().GetElementCount() != maskValues) {
+                error = "The stem model returned an unexpected result.";
+                return false;
+            }
+            const auto* data = result[0].GetTensorData<Ort::Float16_t>();
+            masks.resize(maskValues);
+            for (std::size_t i = 0; i < maskValues; ++i) masks[i] = data[i].ToFloat();
+            return true;
+        } catch (const std::exception& exception) {
+            error = "Stem separation failed: " + juce::String(exception.what());
+            return false;
+        }
+    }
+
     Ort::Env environment;
-    std::unique_ptr<Ort::Session> session;
-    Manifest manifest;
-    std::string inputNode, outputNode;
-    std::vector<float> inputTensor;
+    std::unique_ptr<Ort::Session> encoder, separator;
+    juce::File modelFolder;
+    bool gpu{};
 };
 
 } // namespace alien::stem_separation::model
-#endif

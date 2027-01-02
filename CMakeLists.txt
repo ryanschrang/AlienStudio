@@ -50,22 +50,31 @@ if(WIN32 AND ALIEN_WINDOWS_MIDI_SERVICES)
     find_package(microsoft-windows-devices-midi2 CONFIG REQUIRED)
     set(ALIEN_WINDOWS_MIDI_SERVICES_TARGET Microsoft::Windows::Devices::Midi2)
 endif()
-# CONV-02's optional ONNX adapter uses a user-installed ONNX Runtime. The default
-# build stays dependency-free; no runtime or model weights are downloaded or shipped.
-option(ALIEN_ENABLE_ONNX_STEM_SEPARATION "Compile the optional user-supplied ONNX stem model adapter" OFF)
+# PARITY-35: stem separation runs a downloaded model (never shipped, fetched by the app when the user asks) in ONNX
+# Runtime with DirectML. On for x64 Windows builds: configuring fetches Microsoft's pinned NuGet package, and its
+# DLLs go beside AlienStudio.exe. DirectML itself is the copy that comes with Windows. See THIRD_PARTY_NOTICES.md.
+set(ALIEN_STEMS_DEFAULT OFF)
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
+    set(ALIEN_STEMS_DEFAULT ON)
+endif()
+option(ALIEN_ENABLE_ONNX_STEM_SEPARATION "Stem separation with ONNX Runtime and DirectML (x64 Windows)" ${ALIEN_STEMS_DEFAULT})
+set(ALIEN_STEM_RUNTIME_DLLS "")
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-    set(ONNXRUNTIME_ROOT "" CACHE PATH "Root of a local ONNX Runtime installation")
-    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
-        HINTS "${ONNXRUNTIME_ROOT}/include" "${ONNXRUNTIME_ROOT}/include/onnxruntime/core/session")
-    find_library(ONNXRUNTIME_LIBRARY NAMES onnxruntime
-        HINTS "${ONNXRUNTIME_ROOT}/lib" "${ONNXRUNTIME_ROOT}/lib64")
-    if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
-        message(FATAL_ERROR "ALIEN_ENABLE_ONNX_STEM_SEPARATION requires ONNXRUNTIME_ROOT with headers and the onnxruntime library")
-    endif()
-    add_library(AlienOnnxRuntime UNKNOWN IMPORTED)
+    include(FetchContent)
+    FetchContent_Declare(alien_onnxruntime
+        URL https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.24.4
+        URL_HASH SHA512=6633b2bf8f79be17d55e84c9a76bad4729fc8abd53148bc28f407d24ff106460574b4a05c7e958ed9099a927675528505fa12dc588b64f754eb585dc9814d5e0
+        DOWNLOAD_NAME onnxruntime-directml.zip)
+    FetchContent_MakeAvailable(alien_onnxruntime)
+    set(ALIEN_ORT_NATIVE "${alien_onnxruntime_SOURCE_DIR}/runtimes/win-x64/native")
+    add_library(AlienOnnxRuntime SHARED IMPORTED)
     set_target_properties(AlienOnnxRuntime PROPERTIES
-        IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
-        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
+        IMPORTED_LOCATION "${ALIEN_ORT_NATIVE}/onnxruntime.dll"
+        IMPORTED_IMPLIB "${ALIEN_ORT_NATIVE}/onnxruntime.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${alien_onnxruntime_SOURCE_DIR}/build/native/include")
+    set(ALIEN_STEM_RUNTIME_DLLS
+        "${ALIEN_ORT_NATIVE}/onnxruntime.dll"
+        "${ALIEN_ORT_NATIVE}/onnxruntime_providers_shared.dll")
 endif()
 # The Command Engine's compiled code. Command's copy, move, destructor and converting constructor are in files of their own (see Command in
 # CommandEngine.h): together they are the largest compile in the project, so they are compiled once and split up.
@@ -123,9 +132,14 @@ if(WIN32)
 endif()
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-    target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
+    target_sources(AlienStudio PRIVATE src/OnnxStemExport.cpp)
     target_compile_definitions(AlienStudio PRIVATE ALIEN_ENABLE_ONNX_STEM_SEPARATION=1)
     target_link_libraries(AlienStudio PRIVATE AlienOnnxRuntime)
+    add_custom_command(TARGET AlienStudio POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ALIEN_STEM_RUNTIME_DLLS} $<TARGET_FILE_DIR:AlienStudio>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${alien_onnxruntime_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:AlienStudio>/ONNXRuntime-LICENSE.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${alien_onnxruntime_SOURCE_DIR}/ThirdPartyNotices.txt" "$<TARGET_FILE_DIR:AlienStudio>/ONNXRuntime-ThirdPartyNotices.txt"
+        VERBATIM)
 endif()
 # Branding artwork embedded for the splash screen and in-app logo (the Windows
 # executable icon is embedded separately from the ICO below).
@@ -580,6 +594,20 @@ if(BUILD_TESTING)
     # Debug takes about 5 minutes on a quiet dev machine (34 s when the grid was 16 by 32) and more on a CI runner,
     # so the 600 s ctest default timed out; the per-test value overrides ctest --timeout. CI's test step allows 45 minutes.
     set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 1800)
+    # Runs the real model on one file (docs/OWNER_TESTING.md). Not part of the default build.
+    if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+        add_executable(AlienStemRun EXCLUDE_FROM_ALL tests/StemRealRun.cpp src/OnnxStemExport.cpp)
+        target_include_directories(AlienStemRun PRIVATE src)
+        target_compile_definitions(AlienStemRun PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        target_link_libraries(AlienStemRun PRIVATE AlienOnnxRuntime juce::juce_audio_formats juce::juce_cryptography juce::juce_dsp)
+        add_custom_command(TARGET AlienStemRun POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ALIEN_STEM_RUNTIME_DLLS} $<TARGET_FILE_DIR:AlienStemRun>)
+    endif()
+    add_executable(StemSeparationTests tests/StemSeparationTests.cpp)
+    target_include_directories(StemSeparationTests PRIVATE src tests)
+    target_compile_definitions(StemSeparationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(StemSeparationTests PRIVATE juce::juce_audio_formats juce::juce_cryptography juce::juce_dsp)
+    add_test(NAME StemSeparationTests COMMAND StemSeparationTests)
     add_executable(CommandEngineTests tests/CommandEngineTests.cpp)
     target_include_directories(CommandEngineTests PRIVATE src tests)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)

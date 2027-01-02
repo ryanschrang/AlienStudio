@@ -4,7 +4,6 @@
 #include "ControllerDispatcher.h"
 #include "PlaceSongClipFixture.h"
 #include "RackPreset.h"
-#include "StemSeparationTests.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -1757,7 +1756,6 @@ static void scoringCommandScriptChecks() {
 }
 
 int main() {
-    stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     importTrackChecks();
     articulationChecks();

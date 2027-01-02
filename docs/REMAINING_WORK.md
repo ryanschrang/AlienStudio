@@ -35,7 +35,7 @@ What the other documents are for:
 - **Visual device SDK** (`EXT-01`): Plug Studio wires stock effects into audio effect devices. Not built: MIDI tool blocks, instrument blocks, LFO or envelope blocks, and a panel you lay out yourself ([DEVICE_BUILDER_DESIGN.md](DEVICE_BUILDER_DESIGN.md)).
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
 - **MPE in Song takes**: notes played onto the Song timeline keep no per-note bend, pressure or slide, and a take of controller moves alone (no notes) is not kept (`MIDI-02`).
-- **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.
+- **Stem separation** has not been judged by ear, has been timed on one graphics chip and not on the processor alone over a whole song, and is in x64 Windows builds only ([STEM_SEPARATION_PLAN.md](STEM_SEPARATION_PLAN.md), `PARITY-35`).
 - **MIDI 2.0**: no device can be used in a released build. Pull request 1258 (draft, open) adds it. MIDI-CI and per-note controllers are not in it (`MIDI-10`).
 - **More tracks, playing**: a project can hold 512 tracks, but the engine runs on one core, so on the development PC only about 64 to 100 playing MIDI tracks fit in real time. Left: multi-core processing, less CPU for idle tracks and less memory per used track ([TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md), `LIVE-04`).
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.

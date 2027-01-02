@@ -24,7 +24,7 @@ struct SongIds {
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdSeparateRange, cmdEditInPlugin, cmdNotesFromPlugin, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdToggleLoop = 39,   // UISCALE-10: the loop strip's "Loop on / Loop off", which used to borrow cmdJump
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLiveSlices = 61, cmdLiveCycles = 62, cmdLoopParts = 90,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdLiveStretch, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove, cmdLiveBeats, cmdLiveTexture, cmdLiveComplex = 60 /* WARP-04: 59 is cmdLockMarker */, cmdLiveSlices = 61, cmdLiveCycles = 62, cmdLoopParts = 90, cmdSeparateClip = 91,
                    cmdQuickSliceBase = 6000, cmdGrooveAudioBase = 9000, cmdGrooveStrengthBase = 9100, cmdGrooveHumanizeBase = 9200,   // PARITY-29: one item per Groove Pool entry
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207, cmdFollowChords = 208,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -179,6 +179,7 @@ inline void registerSongCommands(Registry& registry, SongHost songHost = {}, int
                 clip + " > " + songFadeShapeMenus[static_cast<std::size_t>(edge)]);
     add("consolidate", N::cmdConsolidate, "Consolidate clips (Ctrl+J)", clip);
     add("splitStereo", N::cmdSplitStereo, "Split stereo into two mono tracks", clip);
+    add("separateStems", N::cmdSeparateClip, "Separate stems into tracks", clip);
     add("duplicate", N::cmdDuplicate, "Duplicate", clip, {ctrl('D')});
     add("copy", N::cmdCopy, "Copy", clip, {ctrl('C')});
     add("cut", N::cmdCut, "Cut", clip, {ctrl('X')});

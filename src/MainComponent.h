@@ -76,6 +76,7 @@
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
+#include "StemModelStore.h"
 #endif
 #include "StemImportPlan.h"
 #include "ExportRange.h"
@@ -1300,6 +1301,7 @@ private:
         };
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
         canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
+        canvas.onSeparateClip = [this](std::uint32_t id) { separateClip(id); };
 #endif
         canvas.canEditInPlugin = [this](int row) {
             const auto inserts = pluginHost.araInserts();
@@ -3717,52 +3719,125 @@ private:
     }
 
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
-    void chooseAudioForSeparation(const juce::File& source = {}, const juce::File& manifest = {}) {
+    // PARITY-35: File > Separate audio into stems: a file, then a folder for the four WAVs.
+    void chooseAudioForSeparation(const juce::File& source = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
         const bool chooseSource = source == juce::File{};
         if (chooseSource) stemRange.reset();   // a whole-file separation, not a selected range
-        const bool chooseManifest = !chooseSource && manifest == juce::File{};
-        const bool chooseFolder = !chooseSource && !chooseManifest;
-        const auto* title = chooseSource ? "Choose audio to separate"
-            : chooseManifest ? "Choose the stem model JSON manifest" : "Choose where to write the four stems";
-        const auto* filter = chooseSource ? "*" : chooseManifest ? "*.json" : "*";
-        stemFileChooser = std::make_unique<juce::FileChooser>(title, source.getParentDirectory(), filter);
+        const auto* title = chooseSource ? "Choose audio to separate" : "Choose where to write the four stems";
+        stemFileChooser = std::make_unique<juce::FileChooser>(title, source.getParentDirectory(), "*");
         juce::Component::SafePointer<MainComponent> safe(this);
         stemFileChooser->launchAsync(juce::FileBrowserComponent::openMode
-            | (chooseFolder ? juce::FileBrowserComponent::canSelectDirectories : juce::FileBrowserComponent::canSelectFiles),
-            [safe, source, manifest, chooseSource, chooseManifest](const juce::FileChooser& chooser) {
+            | (chooseSource ? juce::FileBrowserComponent::canSelectFiles : juce::FileBrowserComponent::canSelectDirectories),
+            [safe, source, chooseSource](const juce::FileChooser& chooser) {
                 const auto selected = chooser.getResult();
-                juce::MessageManager::callAsync([safe, source, manifest, selected, chooseSource, chooseManifest] {
+                juce::MessageManager::callAsync([safe, source, selected, chooseSource] {
                     if (!safe) return;
                     safe->stemFileChooser.reset();
                     if (selected == juce::File{}) { safe->stemRange.reset(); return; }
-                    if (chooseSource) safe->chooseAudioForSeparation(selected);
-                    else if (chooseManifest) safe->chooseAudioForSeparation(source, selected);
-                    else safe->separateAudioFile(source, manifest, selected, std::exchange(safe->stemRange, std::nullopt));
+                    if (chooseSource) { safe->chooseAudioForSeparation(selected); return; }
+                    const auto range = std::exchange(safe->stemRange, std::nullopt);
+                    safe->withStemModel([safe, source, selected, range] { if (safe) safe->separateAudioFile(source, selected, range); });
                 });
             });
     }
 
-    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output,
-                           std::optional<alien::stem_import::RangePlan> range = {}) {
-        if (projectBusy || controller.isBusy() || exportCancellation) return;
+    // The model is not shipped with the app: asks before the one-time download, then runs `then`.
+    void withStemModel(std::function<void()> then) {
+        namespace model = alien::stem_separation::model;
+        if (model::present(model::defaultFolder())) { then(); return; }
+        const auto options = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle("Download the stem model?")
+            .withMessage("Separating stems needs a model that is downloaded once: "
+                + juce::String((model::totalBytes() + 500000) / 1000000) + " MB from " + model::source + ".\n\n"
+                "It is Meta's Stem Fission v1-Small (MIT licence), converted to ONNX. Your audio stays on this computer.\n\n"
+                "Separating needs several gigabytes of free memory. With a graphics card a song takes minutes; "
+                "without one it can take far longer than the song.")
+            .withAssociatedComponent(this).withButton("Download", 1)
+            .withButton(juce::MessageBoxButtonOptions("Cancel", 0).withRole(juce::MessageBoxButtonRole::cancel));
+        juce::AlertWindow::showAsync(options, [then = std::move(then)](int result) { if (result == 1) then(); });
+    }
+
+    std::shared_ptr<std::atomic<bool>> beginStemJob() {
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         exportCancellation = cancel;
         showView(alien::views::song);
         setProjectBusy(true);
         timelineView.setExporting(true);
-        timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
+        timelineView.setStatus("Separating into stems. Click Cancel export to stop.");
+        return cancel;
+    }
+    void endStemJob() {
+        exportCancellation.reset();
+        setProjectBusy(false);
+        timelineView.setExporting(false);
+    }
+
+    // Worker thread: downloads the model if it is missing, then separates `source` into a new folder in `parent`.
+    static alien::stem_separation::FileResult runStemJob(juce::Component::SafePointer<MainComponent> safe, const juce::File& source,
+            const juce::File& parent, const std::atomic<bool>& cancel, std::optional<alien::stem_separation::FrameRange> range) {
+        namespace model = alien::stem_separation::model;
+        const auto report = [&safe](const char* what) {
+            auto shown = std::make_shared<int>(-1);
+            return alien::stem_separation::Progress([safe, what, shown](double fraction) {
+                const int percent = static_cast<int>(fraction * 100.0);
+                if (percent == *shown) return;
+                *shown = percent;
+                juce::MessageManager::callAsync([safe, text = juce::String(what) + " " + juce::String(percent) + "%. Click Cancel export to stop."] {
+                    if (safe && safe->exportCancellation) safe->timelineView.setStatus(text);
+                });
+            });
+        };
+        const auto folder = model::defaultFolder();
+        if (!model::present(folder) || model::verify(folder).isNotEmpty()) {
+            const auto got = model::download(folder, model::openFromWeb, [&cancel] { return cancel.load(); }, report("Downloading the stem model:"));
+            if (got.cancelled) return {{}, "Stem separation cancelled.", true};
+            if (!got) return {{}, got.error};
+        }
+        return alien::stem_separation::separateWithModel(source, folder, parent, cancel, range, report("Separating into stems:"));
+    }
+
+    // The Song clip menu's "Separate stems into tracks": the stems are written to the project's takes folder and go on
+    // four new tracks in one Undo step, lined up with the clip.
+    void separateClip(std::uint32_t id) {
+        if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
+        if (const auto why = alien::stem_tracks::refusal(controller.document(), id); why.isNotEmpty()) { timelineView.setStatus(why); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel, range] {
-            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel,
-                                                                           range ? std::optional(range->frames) : std::nullopt);
-            juce::MessageManager::callAsync([safe, source, range, status = done.status, directory = done.directory] {
+        withStemModel([safe, id] {
+            if (!safe || safe->projectBusy || safe->controller.isBusy() || safe->exportCancellation) return;
+            const auto folder = safe->songTakeFolder();
+            const auto cancel = safe->beginStemJob();
+            safe->controller.separateStemsClip(id, [safe, folder, cancel](const juce::File& source) {
+                alien::ProjectController::StemFiles made;
+                if (const auto created = folder.createDirectory(); created.failed()) { made.error = created.getErrorMessage(); return made; }
+                const auto result = runStemJob(safe, source, folder, *cancel, {});
+                made.cancelled = result.cancelled;
+                made.error = result.error;
+                if (result.directory != juce::File{})
+                    for (std::size_t stem = 0; stem < made.files.size(); ++stem)
+                        made.files[stem] = result.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
+                return made;
+            }, [safe](const juce::String& error) {
                 if (!safe) return;
-                safe->exportCancellation.reset();
-                safe->setProjectBusy(false);
-                safe->timelineView.setExporting(false);
-                safe->timelineView.setStatus(status);
-                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source, range);   // PARITY-35
+                safe->endStemJob();
+                safe->refreshExtraViews();
+                safe->timelineView.setStatus(error.isNotEmpty() ? error : juce::String("Added four stem tracks and muted the original clip."));
+            });
+        });
+    }
+
+    void separateAudioFile(const juce::File& source, const juce::File& output, std::optional<alien::stem_import::RangePlan> range = {}) {
+        if (projectBusy || controller.isBusy() || exportCancellation) return;
+        const auto cancel = beginStemJob();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, output, cancel, range] {
+            const auto done = runStemJob(safe, source, output, *cancel, range ? std::optional(range->frames) : std::nullopt);
+            juce::MessageManager::callAsync([safe, source, range, done] {
+                if (!safe) return;
+                safe->endStemJob();
+                safe->timelineView.setStatus(done.error.isNotEmpty() ? done.error
+                                             : "Separated four stems into " + done.directory.getFullPathName());
+                if (done.directory != juce::File{}) safe->offerStemsOnSong(done.directory, source, range);
             });
             return juce::ThreadPoolJob::jobHasFinished;
         };
@@ -3895,7 +3970,9 @@ private:
         const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
         if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
         refreshExtraViews();
-        for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), placement.tick, true);
+        std::vector<std::pair<juce::File, int>> samples;
+        for (std::size_t i = 0; i < stems.size(); ++i) samples.emplace_back(stems[i].file, first + static_cast<int>(i));
+        importSamplesToSong(controller, std::move(samples), placement.tick);
         timelineView.setStatus(placement.mute.empty() ? "Added four stem tracks; the audio loads onto them now."
                                : placement.remove ? "Added four stem tracks in place of the original clip; the audio loads onto them now."
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
