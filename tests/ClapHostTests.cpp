@@ -7,6 +7,7 @@
 #include "PluginScan.h"
 
 #include <iostream>
+#include <thread>
 
 #if JUCE_WINDOWS
 #include <windows.h>
@@ -20,6 +21,23 @@ static void check(bool ok, const juce::String& message) {
 }
 
 static float firstSample(const juce::AudioBuffer<float>& b, int channel = 0) { return b.getSample(channel, 0); }
+
+struct TestPlayHead final : juce::AudioPlayHead {
+    juce::Optional<PositionInfo> getPosition() const override { return info; }
+    PositionInfo info;
+};
+
+// What the app's own listener would hear from a parameter, and on which thread.
+struct Heard final : juce::AudioProcessorParameter::Listener {
+    void parameterValueChanged(int, float value) override { note("value " + juce::String(value, 3)); }
+    void parameterGestureChanged(int, bool starting) override { note(starting ? "begin" : "end"); }
+    void note(const juce::String& what) {
+        events.add(what);
+        offMessageThread = offMessageThread || !juce::MessageManager::existsAndIsCurrentThread();
+    }
+    juce::StringArray events;
+    bool offMessageThread = false;
+};
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << "usage: ClapHostTests <plugin.clap>\n"; return 2; }
@@ -175,11 +193,126 @@ int main(int argc, char** argv) {
         run(notes);
         check(std::abs(std::abs(out.getSample(0, 5)) - 0.2f * velocity) < 1e-5f, "the level parameter reaches the instrument");
 
+        // A block with more events than the host reserves room for must not lose a note-off.
+        notes.addEvent(juce::MidiMessage::allSoundOff(1), 0);
+        run(notes);
+        const auto flood = [&](int count) { for (int i = 0; i < count; ++i) notes.addEvent(juce::MidiMessage::controllerEvent(1, 1, i % 128), 50); };
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 0);
+        run(notes);
+        flood(3000);
+        notes.addEvent(juce::MidiMessage::noteOff(1, 69), 200);
+        run(notes);
+        check(out.getSample(0, 199) != 0.0f && out.getSample(0, 200) == 0.0f, "a note-off in an overfull block still releases its key");
+        run(notes);
+        check(out.getSample(0, 0) == 0.0f, "and the key stays released");
+
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 0);
+        run(notes);
+        flood(3000);
+        notes.addEvent(juce::MidiMessage::allNotesOff(1), 200);
+        run(notes);
+        check(out.getSample(0, 199) != 0.0f && out.getSample(0, 200) == 0.0f, "all-notes-off in an overfull block still releases held keys");
+
+        // Even more releases than the reserve holds: what did not fit goes out on the next block.
+        notes.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 0);
+        run(notes);
+        for (int i = 0; i < 8000; ++i) notes.addEvent(juce::MidiMessage::noteOff(1, 1), 50);
+        notes.addEvent(juce::MidiMessage::noteOff(1, 69), 200);
+        run(notes);
+        run(notes);
+        check(out.getSample(0, 0) == 0.0f, "a note-off that did not fit is sent at the start of the next block");
+
         // An instrument that is not prepared is silent, not passed through.
         synth->releaseResources();
         run(notes);
         check(out.getSample(0, 5) == 0.0f, "an instrument that is not running is silent");
         synth.reset();
+    }
+
+    // The host's playhead reaches the plugin as the CLAP transport.
+    {
+        juce::DynamicLibrary library(file.getFullPathName());
+        const auto told = reinterpret_cast<double (*)(int)>(library.getFunction("alien_test_transport"));
+        juce::String why;
+        auto effect = format->createInstanceFromDescription(description, 48000.0, 256, why);
+        check(told != nullptr && effect != nullptr, "the test plugin reports its transport");
+        if (told != nullptr && effect != nullptr) {
+            effect->prepareToPlay(48000.0, 256);
+            juce::AudioBuffer<float> audio(2, 256);
+            juce::MidiBuffer none;
+            audio.clear();
+            effect->processBlock(audio, none);
+            check(told(0) == -1.0, "without a playhead there is no transport");
+
+            TestPlayHead head;
+            head.info.setBpm(93.5);
+            head.info.setPpqPosition(17.25);
+            head.info.setTimeInSeconds(11.5);
+            head.info.setTimeSignature(juce::AudioPlayHead::TimeSignature{7, 8});
+            head.info.setPpqPositionOfLastBarStart(14.0);
+            head.info.setIsPlaying(true);
+            head.info.setIsRecording(true);
+            head.info.setIsLooping(true);
+            head.info.setLoopPoints(juce::AudioPlayHead::LoopPoints{8.0, 24.0});
+            effect->setPlayHead(&head);
+            effect->processBlock(audio, none);
+            const auto flags = static_cast<uint32_t>(juce::jmax(0.0, told(0)));
+            const uint32_t expected = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE
+                | CLAP_TRANSPORT_HAS_TIME_SIGNATURE | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_RECORDING | CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+            check(told(0) >= 0.0 && flags == expected, "the transport says what it knows (flags " + juce::String(told(0)) + ")");
+            check(told(1) == 93.5 && told(2) == 17.25 && told(3) == 11.5, "tempo and position arrive");
+            check(told(4) == 7.0 && told(5) == 8.0 && told(6) == 14.0, "the time signature and bar start arrive");
+            check(told(7) == 8.0 && told(8) == 24.0, "the loop range arrives");
+
+            head.info.setIsPlaying(false);
+            head.info.setIsRecording(false);
+            head.info.setIsLooping(false);
+            effect->processBlock(audio, none);
+            check(told(0) >= 0.0 && (static_cast<uint32_t>(told(0)) & (CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_RECORDING | CLAP_TRANSPORT_IS_LOOP_ACTIVE)) == 0,
+                  "a stopped transport is reported as stopped");
+            effect->setPlayHead(nullptr);
+        }
+    }
+
+    // A knob moved in the plugin's own window reaches the host parameter, and its listeners hear it on the message thread.
+    {
+        juce::DynamicLibrary library(file.getFullPathName());
+        const auto emit = reinterpret_cast<void (*)(double, int)>(library.getFunction("alien_test_emit"));
+        juce::String why;
+        auto effect = format->createInstanceFromDescription(description, 48000.0, 256, why);
+        check(emit != nullptr && effect != nullptr, "the test plugin can report a knob move");
+        if (emit != nullptr && effect != nullptr) {
+            effect->prepareToPlay(48000.0, 256);
+            auto* gain = effect->getParameters()[0];
+            auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(gain);
+            check(hosted != nullptr && hosted->getParameterID() == "7", "the parameter has the id that automation is recorded against");
+            Heard heard;
+            gain->addListener(&heard);
+            juce::AudioBuffer<float> audio(2, 256);
+            juce::MidiBuffer none;
+            const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(200); };
+            const auto process = [&] { for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) audio.setSample(c, i, 0.25f); effect->processBlock(audio, none); };
+
+            emit(1.5, 1);
+            std::thread(process).join();   // as the audio device does, off the message thread
+            check(heard.events.isEmpty(), "no listener is called from the audio callback");
+            check(std::abs(gain->getValue() - 0.75f) < 1e-6f, "the parameter has the new value at once");
+            pump();
+            check(heard.events.joinIntoString(", ") == "begin, value 0.750, end",
+                  "listeners hear the gesture and the value in order (heard " + heard.events.joinIntoString(", ") + ")");
+            check(!heard.offMessageThread, "on the message thread");
+            std::thread(process).join();
+            check(std::abs(firstSample(audio) - 0.375f) < 1e-6f, "the host does not send an old value back");
+
+            // More moves in one block than the host queues: the last value and a closed gesture still arrive.
+            heard.events.clear();
+            emit(0.5, 5000);
+            std::thread(process).join();
+            pump();
+            check(heard.events.contains("begin") && heard.events[heard.events.size() - 1] == "end", "a burst leaves no gesture open");
+            check(heard.events.contains("value 0.250") && std::abs(gain->getValue() - 0.25f) < 1e-6f, "and the last value is heard");
+            gain->removeListener(&heard);
+        }
     }
 
     // What is not hosted is refused with a reason.

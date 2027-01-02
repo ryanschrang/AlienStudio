@@ -11,15 +11,19 @@
 // instrument does (Channel Rack plugin channels, track instruments). Editor (PARITY-38): a plugin that
 // can embed its GUI (the CLAP gui extension, set_parent) gets an editor holding a native child window at the plugin's
 // size, resized from either side; one that can only open a floating window of its own gets a small panel that opens,
-// shows and hides it. The host offers only the gui host extension. What it does not do yet: other host extensions, note
-// output, parameter output events and sample-accurate parameter timing, 64-bit audio.
+// shows and hides it. The plugin is told the host's tempo and transport, and parameter values and gestures it sends back
+// (a knob moved in its own window) reach the parameter's listeners on the message thread. The host offers only the gui
+// host extension. What it does not do yet: other host extensions (params.request_flush included, so a plugin that is not
+// processing cannot report a change), note output, sample-accurate parameter timing, 64-bit audio.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <clap/clap.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -213,22 +217,32 @@ struct Core {
 };
 
 // A CLAP parameter as a JUCE parameter. The value is normalised 0..1 over the plugin's own range.
-class Param final : public juce::AudioProcessorParameter {
+// It carries the plugin's parameter id, which is what automation and touched-control features are recorded against.
+class Param final : public juce::HostedAudioProcessorParameter {
 public:
     Param(std::shared_ptr<Core> c, const clap_param_info_t& info)
         : core(std::move(c)), id(info.id), minimum(info.min_value), maximum(info.max_value), defaultValue(info.default_value),
-          stepped((info.flags & CLAP_PARAM_IS_STEPPED) != 0), name(juce::String::fromUTF8(info.name)) {
+          stepped((info.flags & CLAP_PARAM_IS_STEPPED) != 0), automatable((info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0),
+          name(juce::String::fromUTF8(info.name)) {
         double current = defaultValue;
         if (const auto* params = core->extension<clap_plugin_params_t>(CLAP_EXT_PARAMS))
             if (params->get_value != nullptr) params->get_value(core->plugin, id, &current);
         norm.store(toNorm(current));
     }
 
+    bool inGesture{false};   // message thread: a gesture the plugin began and has not ended
+
     clap_id clapId() const noexcept { return id; }
     double plainValue() const noexcept { return minimum + norm.load() * (maximum - minimum); }
     bool takeDirty() noexcept { return dirty.exchange(false); }
-    // The plugin changed this value itself (a state load): follow it without queueing a change back to the plugin.
-    void followPlugin(double plain) noexcept { norm.store(toNorm(plain)); }
+    // The plugin changed this value itself (a state load, a knob in its window): follow it without queueing a change back.
+    // Returns whether the value is a different one.
+    bool followPlugin(double plain) noexcept { const float value = toNorm(plain); return norm.exchange(value) != value; }
+    // A change the host made that the plugin has not had yet: it wins over what the plugin reports meanwhile.
+    bool isDirty() const noexcept { return dirty.load(); }
+
+    juce::String getParameterID() const override { return juce::String(id); }
+    bool isAutomatable() const override { return automatable; }
 
     float getValue() const override { return norm.load(); }
     void setValue(float newValue) override {
@@ -265,7 +279,7 @@ private:
     std::shared_ptr<Core> core;
     clap_id id;
     double minimum, maximum, defaultValue;
-    bool stepped;
+    bool stepped, automatable;
     juce::String name;
     std::atomic<float> norm{0.0f};
     std::atomic<bool> dirty{false};
@@ -502,7 +516,7 @@ private:
     std::unique_ptr<Watcher> watcher;
 };
 
-class Instance final : public juce::AudioPluginInstance {
+class Instance final : public juce::AudioPluginInstance, private juce::Timer {
 public:
     // Builds the plugin, or returns null with the reason in `error`.
     static std::unique_ptr<Instance> create(const juce::PluginDescription& description, juce::String& error) {
@@ -557,6 +571,11 @@ public:
         return std::unique_ptr<Instance>(new Instance(std::move(core), description, inputs, outputs, instrument, notes));
     }
 
+    ~Instance() override {
+        stopTimer();
+        for (auto* p : params) endGesture(*p);
+    }
+
     const juce::String getName() const override { return description.name; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = description; }
     // REQ-30: the plugin's own id, which the description keeps only as a hash.
@@ -603,7 +622,7 @@ public:
         if (const auto* latency = core->extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY))
             if (latency->get != nullptr) setLatencySamples(static_cast<int>(latency->get(plugin)));
         scratch.setSize(inputChannels, static_cast<int>(frames), false, false, true);
-        events.reserve(params.size() + maxNoteEvents);
+        events.reserve(params.size() + maxNoteEvents + releaseRoom);
         held.fill(0);
     }
 
@@ -651,8 +670,11 @@ public:
             return i < v.size() ? &v[i].header : nullptr;
         };
         clap_output_events_t out{};
-        out.ctx = nullptr;
-        out.try_push = [](const clap_output_events_t*, const clap_event_header_t*) { return true; };   // plugin output events are ignored
+        out.ctx = this;
+        out.try_push = [](const clap_output_events_t* l, const clap_event_header_t* event) {
+            if (event != nullptr) static_cast<Instance*>(l->ctx)->takeOutput(*event);
+            return true;   // note and other output is not used
+        };
 
         clap_audio_buffer_t inBuffer{};
         inBuffer.data32 = inPointers;
@@ -670,6 +692,8 @@ public:
         process.audio_outputs_count = 1;
         process.in_events = &in;
         process.out_events = &out;
+        clap_event_transport_t transport{};
+        process.transport = readTransport(transport) ? &transport : nullptr;
         const auto status = core->plugin->process(core->plugin, &process);
         steadyTime += frames;
         if (status == CLAP_PROCESS_ERROR) buffer.clear();
@@ -713,8 +737,113 @@ public:
     }
 
 private:
-    // Most events a block can carry besides parameter changes; a burst beyond it drops the excess notes.
+    // Most events a block can carry besides parameter changes; a burst beyond it drops the excess notes and controllers.
     static constexpr size_t maxNoteEvents = 2048;
+    // Room kept on top of that for releases only (one for every key of every channel). A release that still does not fit
+    // is sent at the start of the next block.
+    static constexpr size_t releaseRoom = 16 * 128;
+    enum KeyState : uint8_t { keyUp, keyDown, releaseWaiting };
+
+    // What the plugin reported from the audio thread, for the message thread to pass on.
+    struct Report {
+        enum Kind : uint8_t { value, gestureBegin, gestureEnd };
+        int parameter{};
+        float normalised{};
+        Kind kind{value};
+    };
+    static constexpr int reportRoom = 1024;
+
+    // The host's playhead as the CLAP transport. False without one: the plugin then runs free.
+    bool readTransport(clap_event_transport_t& t) const {
+        auto* head = getPlayHead();
+        if (head == nullptr) return false;
+        const auto position = head->getPosition();
+        if (!position.hasValue()) return false;
+        const auto beats = [](double v) { return static_cast<clap_beattime>(std::llround(v * static_cast<double>(CLAP_BEATTIME_FACTOR))); };
+        const auto time = [](double v) { return static_cast<clap_sectime>(std::llround(v * static_cast<double>(CLAP_SECTIME_FACTOR))); };
+        t.header.size = sizeof t;
+        t.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        t.header.type = CLAP_EVENT_TRANSPORT;
+        const auto bpm = position->getBpm();
+        const auto ppq = position->getPpqPosition();
+        const auto seconds = position->getTimeInSeconds();
+        if (bpm.hasValue()) { t.flags |= CLAP_TRANSPORT_HAS_TEMPO; t.tempo = *bpm; }
+        if (ppq.hasValue()) { t.flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE; t.song_pos_beats = beats(*ppq); }
+        if (seconds.hasValue()) { t.flags |= CLAP_TRANSPORT_HAS_SECONDS_TIMELINE; t.song_pos_seconds = time(*seconds); }
+        if (const auto meter = position->getTimeSignature()) {
+            t.flags |= CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+            t.tsig_num = static_cast<uint16_t>(meter->numerator);
+            t.tsig_denom = static_cast<uint16_t>(meter->denominator);
+        }
+        if (const auto bar = position->getPpqPositionOfLastBarStart()) t.bar_start = beats(*bar);
+        if (const auto number = position->getBarCount()) t.bar_number = static_cast<int32_t>(*number);
+        if (position->getIsPlaying()) t.flags |= CLAP_TRANSPORT_IS_PLAYING;
+        if (position->getIsRecording()) t.flags |= CLAP_TRANSPORT_IS_RECORDING;
+        if (const auto loop = position->getLoopPoints(); loop.hasValue() && position->getIsLooping()) {
+            t.flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+            t.loop_start_beats = beats(loop->ppqStart);
+            t.loop_end_beats = beats(loop->ppqEnd);
+            // The playhead gives the loop in beats only; seconds are counted from here at this tempo.
+            if (seconds.hasValue() && ppq.hasValue() && bpm.hasValue() && *bpm > 0.0) {
+                t.loop_start_seconds = time(*seconds + (loop->ppqStart - *ppq) * 60.0 / *bpm);
+                t.loop_end_seconds = time(*seconds + (loop->ppqEnd - *ppq) * 60.0 / *bpm);
+            }
+        }
+        return true;
+    }
+
+    // Audio thread: no allocation, no lock, no listener.
+    void takeOutput(const clap_event_header_t& event) noexcept {
+        if (event.space_id != CLAP_CORE_EVENT_SPACE_ID) return;
+        Report report;
+        clap_id id{};
+        double plain = 0.0;
+        if (event.type == CLAP_EVENT_PARAM_VALUE && event.size >= sizeof(clap_event_param_value_t)) {
+            const auto& e = reinterpret_cast<const clap_event_param_value_t&>(event);
+            id = e.param_id; plain = e.value;
+        } else if ((event.type == CLAP_EVENT_PARAM_GESTURE_BEGIN || event.type == CLAP_EVENT_PARAM_GESTURE_END)
+                   && event.size >= sizeof(clap_event_param_gesture_t)) {
+            id = reinterpret_cast<const clap_event_param_gesture_t&>(event).param_id;
+            report.kind = event.type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? Report::gestureBegin : Report::gestureEnd;
+        } else return;
+        const auto found = std::lower_bound(byId.begin(), byId.end(), id, [](const auto& entry, clap_id wanted) { return entry.first < wanted; });
+        if (found == byId.end() || found->first != id) return;
+        report.parameter = found->second;
+        auto& param = *params[static_cast<size_t>(report.parameter)];
+        if (report.kind == Report::value) {
+            if (param.isDirty() || !param.followPlugin(plain)) return;
+            report.normalised = param.getValue();
+        }
+        const auto write = reportFifo.write(1);
+        if (write.blockSize1 > 0) reports[static_cast<size_t>(write.startIndex1)] = report;
+        else { missed[static_cast<size_t>(report.parameter)].store(true); anyMissed.store(true); }
+    }
+
+    // Message thread.
+    static void endGesture(Param& p) {
+        if (p.inGesture) { p.inGesture = false; p.endChangeGesture(); }
+    }
+    void timerCallback() override {
+        for (int waiting = reportFifo.getNumReady(); waiting > 0; --waiting) {
+            Report report;
+            {
+                const auto read = reportFifo.read(1);
+                if (read.blockSize1 == 0) break;
+                report = reports[static_cast<size_t>(read.startIndex1)];
+            }
+            auto& param = *params[static_cast<size_t>(report.parameter)];
+            if (report.kind == Report::value) param.sendValueChangedMessageToListeners(report.normalised);
+            else if (report.kind == Report::gestureEnd) endGesture(param);
+            else if (!param.inGesture) { param.inGesture = true; param.beginChangeGesture(); }
+        }
+        // More than the queue holds: pass on where each parameter ended up, and close its gesture (its end may be lost).
+        if (!anyMissed.exchange(false)) return;
+        for (size_t i = 0; i < params.size(); ++i) {
+            if (!missed[i].exchange(false)) continue;
+            params[i]->sendValueChangedMessageToListeners(params[i]->getValue());
+            endGesture(*params[i]);
+        }
+    }
 
     static BusesProperties busesFor(int inputs, int outputs) {
         BusesProperties buses;
@@ -722,11 +851,14 @@ private:
         return buses.withOutput("Output", outputs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(), true);
     }
 
-    void push(const Event& e) {
-        if (events.size() < events.capacity()) events.push_back(e);   // never grows the vector on the audio thread
+    // False when there is no room. Never grows the vector on the audio thread.
+    bool push(const Event& e, bool release = false) {
+        if (events.size() >= params.size() + maxNoteEvents + (release ? releaseRoom : 0)) return false;
+        events.push_back(e);
+        return true;
     }
 
-    void pushNote(uint16_t type, int sample, int channel, int key, double velocity) {
+    bool pushNote(uint16_t type, int sample, int channel, int key, double velocity) {
         Event e{};
         e.note.header.size = sizeof e.note;
         e.note.header.time = static_cast<uint32_t>(sample);
@@ -738,11 +870,11 @@ private:
         e.note.channel = static_cast<int16_t>(channel);
         e.note.key = static_cast<int16_t>(key);
         e.note.velocity = velocity;
-        push(e);
+        return push(e, type == CLAP_EVENT_NOTE_OFF);
     }
 
-    void pushMidi(const juce::MidiMessage& m, int sample) {
-        if (m.getRawDataSize() > 3) return;   // sysex does not fit a CLAP MIDI event
+    bool pushMidi(const juce::MidiMessage& m, int sample, bool release = false) {
+        if (m.getRawDataSize() > 3) return false;   // sysex does not fit a CLAP MIDI event
         Event e{};
         e.midi.header.size = sizeof e.midi;
         e.midi.header.time = static_cast<uint32_t>(sample);
@@ -752,26 +884,43 @@ private:
         e.midi.port_index = 0;
         const auto* raw = m.getRawData();
         for (int i = 0; i < m.getRawDataSize(); ++i) e.midi.data[i] = raw[i];
-        push(e);
+        return push(e, release);
+    }
+
+    // Releases a held key. It stays held until the release is accepted.
+    void releaseKey(size_t index, int at) {
+        const int channel = static_cast<int>(index / 128), key = static_cast<int>(index % 128);
+        const bool sent = notePort.clapDialect ? pushNote(CLAP_EVENT_NOTE_OFF, at, channel, key, 0.0)
+                                               : pushMidi(juce::MidiMessage::noteOff(channel + 1, key), at, true);
+        held[index] = sent ? keyUp : releaseWaiting;
     }
 
     // The block's MIDI as CLAP events, in time order at their sample offsets.
     void addNoteEvents(const juce::MidiBuffer& midi, int frames) {
+        for (size_t i = 0; i < held.size(); ++i)
+            if (held[i] == releaseWaiting) releaseKey(i, 0);   // what did not fit the last block
         for (const auto meta : midi) {
             const auto m = meta.getMessage();
             const int at = juce::jlimit(0, juce::jmax(0, frames - 1), meta.samplePosition);
             if (m.isNoteOn() || m.isNoteOff()) {
-                const int channel = m.getChannel() - 1, key = m.getNoteNumber();
-                if (m.isNoteOn()) held[static_cast<size_t>(channel * 128 + key)] = 1;
-                else held[static_cast<size_t>(channel * 128 + key)] = 0;
-                if (notePort.clapDialect) pushNote(m.isNoteOn() ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF, at, channel, key, m.getFloatVelocity());
-                else pushMidi(m, at);
+                const auto index = static_cast<size_t>((m.getChannel() - 1) * 128 + m.getNoteNumber());
+                const bool sent = notePort.clapDialect
+                    ? pushNote(m.isNoteOn() ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF, at, m.getChannel() - 1, m.getNoteNumber(), m.getFloatVelocity())
+                    : pushMidi(m, at, m.isNoteOff());
+                if (m.isNoteOn()) { if (sent) held[index] = keyDown; }
+                else if (sent) held[index] = keyUp;
+                else if (held[index] == keyDown) held[index] = releaseWaiting;
             } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
                 if (notePort.clapDialect) {
                     // The CLAP dialect has no all-notes-off: release what is held, so a stop never leaves a stuck note.
                     for (size_t i = 0; i < held.size(); ++i)
-                        if (held[i] != 0) { pushNote(CLAP_EVENT_NOTE_OFF, at, static_cast<int>(i / 128), static_cast<int>(i % 128), 0.0); held[i] = 0; }
-                } else pushMidi(m, at);
+                        if (held[i] != keyUp) releaseKey(i, at);
+                } else {
+                    const bool sent = pushMidi(m, at, true);
+                    const auto first = static_cast<size_t>((m.getChannel() - 1) * 128);
+                    for (size_t i = first; i < first + 128; ++i)
+                        if (held[i] != keyUp) held[i] = sent ? keyUp : releaseWaiting;
+                }
             } else if (notePort.midiDialect) {
                 pushMidi(m, at);   // controllers, bend, aftertouch: only a plugin that takes MIDI gets them
             }
@@ -790,10 +939,16 @@ private:
                     if (!ext->get_info(core->plugin, i, &info)) continue;
                     if ((info.flags & (CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_READONLY)) != 0) continue;
                     auto* param = new Param(core, info);
+                    byId.emplace_back(info.id, static_cast<int>(params.size()));
                     params.push_back(param);
                     juce::AudioProcessor::addParameter(param);   // the processor owns it (AudioPluginInstance hides its own overload)
                 }
             }
+        }
+        if (!params.empty()) {
+            std::sort(byId.begin(), byId.end());
+            missed = std::make_unique<std::atomic<bool>[]>(params.size());
+            startTimerHz(30);
         }
     }
 
@@ -805,9 +960,14 @@ private:
     juce::AudioBuffer<float> scratch;
     std::vector<Param*> params;
     std::vector<Event> events;
+    std::vector<std::pair<clap_id, int>> byId;   // sorted: the plugin's parameter ids to `params` positions
+    juce::AbstractFifo reportFifo{reportRoom};
+    std::array<Report, reportRoom> reports{};
+    std::unique_ptr<std::atomic<bool>[]> missed;
+    std::atomic<bool> anyMissed{false};
     bool isInstrument;
     NotePort notePort;
-    std::array<uint8_t, 16 * 128> held{};   // keys the host has started and not stopped, per channel
+    std::array<uint8_t, 16 * 128> held{};   // per channel and key: KeyState as the plugin has been told
 };
 
 class PluginFormat final : public juce::AudioPluginFormat {

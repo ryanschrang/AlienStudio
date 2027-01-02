@@ -1139,12 +1139,20 @@ public:
         return {faders, faders + plan.masterLatency, faders + plan.masterLatency + returnLatency()};
     }
     // How late the audio reaching the device `target` drives is. 0 for instruments, which hear their notes at the
-    // song's position, and for a target that is not bound. A layer's own FX are not counted. Audio thread.
+    // song's position, and for a target that is not bound. A layer's own FX hear the audio the layer's instrument and the
+    // FX before them in that layer made late. Audio thread.
     int inputLatency(const automation::ParameterTarget& target, const bus_routing::Plan& plan, const StageLatency& stages) const noexcept {
         const auto* binding = automation::findSorted(target, automation::isBypass(target) ? bypassBindings : parameterBindings);
         if (binding == nullptr || binding->rack < 0 || binding->rack >= rackCount || isRackChannel(binding->rack)) return 0;
         const int index = binding->rack;
         const auto& rack = racks[static_cast<std::size_t>(index)];
+        if (index < maxSessionTracks && isLayerEffectSlot(binding->slot)) {
+            const int at = binding->slot - layerEffectSlotBase;
+            const auto layer = static_cast<std::size_t>(at / maxLayerEffects);
+            int ahead = slotLatency(rack.layers[layer]);
+            for (int i = 0; i < at % maxLayerEffects; ++i) ahead += slotLatency(rack.layerEffects[layer][static_cast<std::size_t>(i)]);
+            return ahead;
+        }
         int effect = 0;
         while (effect < rack.effectCount && fxSlot(effect) != binding->slot) ++effect;
         if (effect == rack.effectCount) return 0;

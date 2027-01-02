@@ -1018,6 +1018,102 @@ void songMultiTrackNoteTests() {
     std::cout << "PASS: notes on several Song tracks\n";
 }
 
+// MIDI-02: a track's Notes/Audio switch, controllers and pitch bend in Song takes, and punch on a take of notes.
+void songNoteTakeOptionTests() {
+    {
+        alien::SongMidiAssembler a;
+        a.reset(7680, 3840, 7680);   // punch over the second bar
+        auto event = [](RecordEventKind kind, int pitch, int tick, int value = 0) {
+            alien::RecordEvent e; e.kind = kind; e.pitch = static_cast<std::uint8_t>(pitch); e.velocity = 0.8f; e.tick = tick;
+            e.bendCents = static_cast<std::int16_t>(value); return e;
+        };
+        a.consume(event(RecordEventKind::noteOn, 60, 960));
+        a.consume(event(RecordEventKind::noteOff, 60, 1920));     // wholly before the punch-in
+        a.consume(event(RecordEventKind::controller, 64, 2000, 127));
+        a.consume(event(RecordEventKind::noteOn, 62, 3000));      // held across the punch-in
+        a.consume(event(RecordEventKind::noteOff, 62, 4800));
+        a.consume(event(RecordEventKind::controller, 128, 5000, 12000));
+        a.consume(event(RecordEventKind::noteOn, 65, 7200));      // held across the punch-out
+        a.consume(event(RecordEventKind::noteOff, 65, 8000));
+        a.consume(event(RecordEventKind::controller, 64, 7800, 0));
+        a.consume(event(RecordEventKind::noteOn, 67, 7700));      // wholly after it
+        a.consume(event(RecordEventKind::end, 0, 8100));
+        const auto& notes = a.passes().at(0);
+        require(notes.size() == 2 && notes[0].start == 3840 && notes[0].length == 960 && notes[1].start == 7200 && notes[1].length == 480,
+                "notes are cut to the punch range");
+        const auto& moved = a.controls().at(0);
+        require(moved.size() == 2 && moved[0].tick == 3840 && moved[0].value == 127 && moved[1].controller == 128 && moved[1].value == 12000,
+                "a controller held at the punch-in is kept there, and later moves only inside the range");
+    }
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        alien::command::routeAudioRecordingEdits(c);
+        rig.engine.patternMode.store(2);
+        require(!c.recordsSongNotes(0, 2), "a plain empty track records audio");
+        alien::command::CommandEngine commands(c);
+        require(commands.execute(alien::command::SetTrackInput{0, 0, false, 1}).changed && c.recordsSongNotes(0, 2), "switched to notes");
+        require(commands.execute(alien::command::InsertDevice{alien::RackStage::track, 1, -1,
+                    alien::PluginState{"<PLUGIN name=\"Synth\" format=\"VST3\" isInstrument=\"1\"/>", {}}}).ok, "an instrument on track 2");
+        require(commands.execute(alien::command::SetTrackInput{1, 0, false, 2}).changed && !c.recordsSongNotes(1, 2),
+                "the switch beats the instrument");
+        require(!commands.execute(alien::command::SetTrackInput{1, 0, false, 3}).ok, "only the three choices");
+        require(!commands.execute(alien::command::SetTrackInput{1, 0, false}).changed && !c.recordsSongNotes(1, 2),
+                "choosing an input leaves the switch alone");
+        auto saved = std::make_unique<alien::SessionProjectData>(); juce::String error;
+        require(alien::parseSessionProject(alien::serializeSessionProject(alien::toProjectData(c.document())), *saved, error)
+                && saved->trackSettings[0].recordMode == alien::TrackRecordMode::notes
+                && saved->trackSettings[1].recordMode == alien::TrackRecordMode::audio, "the switch saves and loads");
+        require(c.undo() && c.recordsSongNotes(1, 2), "undo restores it");
+        auto* args = new juce::DynamicObject;
+        args->setProperty("track", 0); args->setProperty("input", 0); args->setProperty("stereo", false); args->setProperty("record", 2);
+        const auto parsed = alien::command::parse("SetTrackInput", juce::var{args}, error);
+        require(parsed && std::get<alien::command::SetTrackInput>(*parsed).record == 2, "a script can set it");
+    }
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        alien::command::routeAudioRecordingEdits(c);
+        rig.engine.patternMode.store(2);
+        std::vector<alien::ProjectController::SongTakeOutcome> outcomes;
+        c.onSongTakeFinished = [&](const alien::ProjectController::SongTakeOutcome& o) { outcomes.push_back(o); };
+        auto settings = c.document().recording; settings.countInBars = 0; settings.punch = true;
+        require(c.applyRecordSettings(settings), "punch on, no count-in");
+        require(alien::command::CommandEngine(c).batch({alien::command::SetSongLoop{3840, 7680, false}}, "Loop").ok, "the punch range");
+        require(c.setTrackArmed(0, true), "arm");
+        require(c.startSongTake({}, 48000, 0).started, "start");
+        const auto device = rig.engine.midi.beginSession();
+        auto send = [&](int status, int data1, int data2) { rig.engine.midi.push(device, status, data1, data2); };
+        rig.render(72000);                       // three beats in, before the punch
+        send(0xb0, 64, 127); send(0x90, 62, 100);
+        rig.render(48000);                       // one beat into the range
+        send(0x80, 62, 0); send(0xe0, 0, 96); send(0x90, 64, 100);
+        rig.render(24000);
+        send(0x80, 64, 0);
+        rig.render(36000);
+        send(0x90, 65, 100);                     // still held at the punch-out
+        rig.render(48000);
+        require(!c.isRecording() && outcomes.size() == 1 && outcomes[0].notes == 3, "the take ends by itself at the punch-out");
+        const auto& timeline = c.document().timeline;
+        require(timeline.takes.size() == 1 && timeline.takes[0].start == 3840 && timeline.takes[0].length == 3840, "the take covers the range");
+        const auto content = c.document().contentOf(alien::library::ClipId{timeline.takes[0].clip});
+        const auto& pattern = content.notes();
+        require(pattern.notes.size() == 3, "three notes");
+        int firstStart = 3840, lastEnd = 0;
+        for (const auto& note : pattern.notes) {
+            const int start = alien::PianoRollPattern::toTicks(note.startStep), held = alien::PianoRollPattern::toTicks(note.lengthSteps);
+            firstStart = std::min(firstStart, start); lastEnd = std::max(lastEnd, start + held);
+        }
+        require(firstStart == 0 && lastEnd == 3840, "notes are cut at the punch-in and the punch-out");
+        const auto has = [&](int controller, int value) {
+            return std::any_of(pattern.controllers.begin(), pattern.controllers.end(),
+                               [&](const auto& p) { return p.controller == controller && p.value == value; });
+        };
+        require(has(64, 127) && has(128, 12288), "the take keeps the pedal and the pitch bend");
+    }
+    std::cout << "PASS: Song note take options\n";
+}
+
 void recordingAtTheLimitsTests() {
     ControllerRig rig;
     auto& c = rig.controller;
@@ -1845,6 +1941,7 @@ int main() {
     noteRepeatTests();
     arpeggiatorTests();
     songMidiTakeTests();
+    songNoteTakeOptionTests();
     songMultiTrackNoteTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();

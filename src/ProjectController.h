@@ -456,7 +456,7 @@ public:
     // Live sides of SetTrackArmed, SetTrackInput and SetTrackMonitor: the engine hears the change at once.
     // CommandEngine owns the history entry.
     bool setTrackArmed(int track, bool armed);
-    bool setTrackInput(int track, int input, bool stereo);
+    bool setTrackInput(int track, int input, bool stereo, int recordMode = -1);   // -1 leaves what the track records
     bool setTrackMonitor(int track, int mode);
     bool recordingSetupOpen(int track) const;
     // The loudest input on `track` since the last call (0 when it is neither armed nor monitoring).
