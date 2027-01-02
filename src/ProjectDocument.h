@@ -691,7 +691,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity && x.splitPan == y.splitPan && x.delayMs == y.delayMs
             && x.crossfade == y.crossfade
             && x.mute == y.mute && x.solo == y.solo && x.instrument == y.instrument
-            && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
+            && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor && x.recordMode == y.recordMode
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
             && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output
             && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca && x.sameGroove(y) && x.sameFollow(y)

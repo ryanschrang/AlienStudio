@@ -629,7 +629,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             playMidiInputNote(n, v, ch, source);
             liveAgeSamples = 0.0;
         },
-        [this](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
+        [this, outputOffset](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
             if (channel < 0) {
                 djMidi.reset();
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
@@ -669,11 +669,18 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
             if (!routed && !hasListeners) sendMidiControl(channel, controller, value);
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
+            bool mapped = false;
             if(controller<128) {
                 talkback.processMidi(channel, controller, value, false, false, deviceInputCount);
-                if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
+                mapped = controllerMappings.processCC(channel, controller, value);   // P0 WS-3: a mapped control moved
+                if (mapped)
                     controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value),
                                            source, token});
+            }
+            if (!mapped) {   // a knob that drives something else is not part of the performance
+                setLiveArrival(midi.eventArrivalMs(), outputOffset);
+                captureSongControl(channel + 1, controller, value, source);
+                liveAgeSamples = 0.0;
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
@@ -2383,7 +2390,7 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
         position = {songMidiPass, static_cast<std::int32_t>(std::clamp(std::llround(timelineTick - delaySamples * timelineRate),
                                                                        0ll, static_cast<long long>(std::numeric_limits<std::int32_t>::max())))};
     }
-    alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
+    alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, kind == alien::RecordEventKind::controller ? 129 : 127)), velocity, position.cycle, position.tick,
                              recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
     event.track = static_cast<std::int16_t>(track);
     if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
@@ -2437,6 +2444,26 @@ void ToneEngine::captureSongNote(int track, int note, float velocity, int channe
     pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel, nullptr, track);
 }
 
+// A Song take keeps the controller moves of each track that records its notes. With MPE on, bend, pressure and slide
+// belong to single notes, so they are not written into a lane.
+void ToneEngine::captureSongControl(int channel, int controller, int value, std::uint8_t source) noexcept {
+    if (!recording.songMidi.load(std::memory_order_relaxed)
+        || recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::recording) return;
+    if (controller < 0 || controller > alien::MidiControllerPoint::channelPressure || (controller >= 120 && controller < 128)) return;
+    if (mpeMode.load(std::memory_order_relaxed)
+        && (controller == 74 || controller == alien::MidiControllerPoint::pitchBend || controller == alien::MidiControllerPoint::channelPressure)) return;
+    alien::RecordEvent moved;
+    moved.bendCents = static_cast<std::int16_t>(std::clamp(value, 0, alien::MidiControllerPoint::maxValue(controller)));
+    for (std::size_t t = 0; t < readySlots() && t < recording.songMidiTracks.size(); ++t) {
+        const auto& controls = tracks[t];
+        if (!controls.armed.load(std::memory_order_relaxed) || !recording.songMidiTracks[t].load(std::memory_order_relaxed)) continue;
+        const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
+        const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
+        if ((selectedSource >= 0 && selectedSource != source) || (selectedChannel != 0 && selectedChannel != channel)) continue;
+        pushRecordEvent(alien::RecordEventKind::controller, controller, 0.0f, channel, &moved, static_cast<int>(t));
+    }
+}
+
 void ToneEngine::endRecording() noexcept {
     if (recording.audioTake.load(std::memory_order_relaxed)
         && songTake->ended.load(std::memory_order_relaxed) == alien::SongTakeCapture::notEnded)
@@ -2485,7 +2512,7 @@ void ToneEngine::beginRecording() noexcept {
         recording.targetScene.store(-1, std::memory_order_relaxed);
         return;
     }
-    songMidiPass = 0; songMidiLastTick = 0.0;
+    songMidiPass = 0; songMidiLastTick = 0.0; songNotesBeforePunchOut = false;
     const int bars = std::clamp(recording.countInBars.load(), 0, alien::RecordSettings::maxCountInBars);
     if (playing.load()) {
         recording.phase.store(alien::RecordControls::recording);
@@ -2604,6 +2631,14 @@ void ToneEngine::handleRecording() noexcept {
     } else if (phase == alien::RecordControls::recording && recording.songMidi.load(std::memory_order_relaxed)) {
         if (timelineTick < songMidiLastTick) ++songMidiPass;   // the Song looped (or was moved back)
         songMidiLastTick = timelineTick;
+        // Punch: a take of notes alone ends once the punch-out has been heard (with audio, the audio capture ends it).
+        const auto punchOut = recording.notePunchOut.load(std::memory_order_relaxed);
+        if (punchOut >= 0 && !recording.audioTake.load(std::memory_order_relaxed)) {
+            const double delaySamples = deviceLatencySamples.load(std::memory_order_relaxed)
+                + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0;
+            if (timelineTick - delaySamples * timelineRate < static_cast<double>(punchOut)) songNotesBeforePunchOut = true;
+            else if (songNotesBeforePunchOut) endRecording();
+        }
     } else if (phase == alien::RecordControls::recording && !recording.audioTake.load(std::memory_order_relaxed)) {
         loopRecordingPass();
     }
