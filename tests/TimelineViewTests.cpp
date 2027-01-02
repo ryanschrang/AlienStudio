@@ -1130,6 +1130,7 @@ static void headerMuteSoloChecks() {
     };
     for (int track = 0; track < 3; ++track)
         require(button("mute", track) != nullptr && button("solo", track) != nullptr, "every track header has M and S");
+    require(button("mute", 0)->isToggleable() && button("solo", 0)->isToggleable(), "a screen reader can tell whether they are on");
 
     clickButton(*button("mute", 1));
     require(settings(1).mute && rig.engine.tracks[1].mute.load() && button("mute", 1)->getToggleState(), "M mutes the track and lights up");
@@ -1154,7 +1155,7 @@ static void headerMuteSoloChecks() {
         require(!m.intersects(s) && !m.intersects(c.armRect(row)) && !s.intersects(c.armRect(row))
                 && !m.intersects(c.folderToggleRect(row)) && !s.intersects(c.folderToggleRect(row)), "they overlap nothing");
         require(m.getWidth() >= 16 && m.getHeight() >= 16 && m.getX() >= 12 + 108, "big enough to read, and the name keeps its width");
-        require(!m.intersects({12, c.rowTop(row) + 24, TimelineCanvas::headerWidth - 48, 14}), "and the input text is not covered");
+        require(!m.intersects(juce::Rectangle<int>(12, c.rowTop(row) + 24, TimelineCanvas::headerWidth - 48, 14)), "and the input text is not covered");
     }
     c.setRowHeight(TimelineCanvas::rowHeight);
 
