@@ -26,6 +26,7 @@
 #include "Keymap.h"
 #include "SongCommands.h"
 #include "NoteBox.h"
+#include "TrackHeaderButton.h"
 #include "NotesList.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
@@ -91,10 +92,10 @@ constexpr bool menuNumbersDiffer(std::initializer_list<int> numbers) noexcept {
         for (auto b = a + 1; b != numbers.end(); ++b) if (*a == *b) return false;
     return true;
 }
-class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient, public ui::AccessibleCanvas,
+class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient, public ui::AccessibleCanvas, public ProjectChangeListener, private juce::AsyncUpdater,
                              public commands::SongIds {   // the menu item numbers (cmdSplit, ...), UISCALE-10
 public:
-    static constexpr int headerWidth = 156, markerStripHeight = 20, loopStripHeight = 16, rulerHeight = 24;
+    static constexpr int headerWidth = 196, markerStripHeight = 20, loopStripHeight = 16, rulerHeight = 24;
     static constexpr int sectionStripHeight = 20, sectionTop = markerStripHeight + loopStripHeight + rulerHeight;
     static constexpr int chordStripHeight = 20, chordTop = sectionTop + sectionStripHeight;
     static constexpr int topHeight = chordTop + chordStripHeight;
@@ -139,6 +140,47 @@ public:
                     "Right-click Chords to create a chord range from the loop or change its root and quality. Chords describe harmony; they do not retune or play notes.");
         setWantsKeyboardFocus(true);
         setMouseClickGrabsKeyboardFocus(true);
+        headerButtons.setInterceptsMouseClicks(false, true);   // only the buttons take clicks
+        addAndMakeVisible(headerButtons);
+        controller.addChangeListener(this);
+    }
+    ~TimelineCanvas() override { controller.removeChangeListener(this); cancelPendingUpdate(); }
+
+    // ---- Mute and Solo on the track headers ---------------------------------------------------------------------
+    // A mute or solo from the Mixer, a controller or OSC arrives here; the owner does not call refresh() for it.
+    void projectChanged(ChangeSet changes) override {
+        if (changes.any(Change::mixer | Change::tracks | Change::restored | Change::projectLoaded)) syncHeaderButtons();
+    }
+    juce::Rectangle<int> muteRect(int displayRow) const { return {headerWidth - 68, rowTop(displayRow) + 5, 18, 18}; }
+    juce::Rectangle<int> soloRect(int displayRow) const { return {headerWidth - 48, rowTop(displayRow) + 5, 18, 18}; }
+    // Puts an M and an S on every track header in view and lights them from the document.
+    void syncHeaderButtons() {
+        headerButtons.setBounds(0, topHeight, headerWidth, std::max(0, getHeight() - topHeight));
+        std::size_t used = 0;
+        for (int i = 0; i < displayRowCount(); ++i) {
+            const int row = timelineRow(i);
+            if (timeline::isPatternRow(row) || rowHidden(i)) continue;
+            const int top = rowTop(i);
+            if (top >= getHeight()) break;   // rows only go down from here
+            if (top + rowHeightAt(i) <= topHeight) continue;
+            if (used == headerPairs.size()) addHeaderPair();
+            auto& pair = *headerPairs[used++];
+            pair.track = row;
+            pair.shown = controller.document().trackId(TrackRole::session, row);
+            const auto tracks = headerTracks(row);
+            const auto name = " " + headerName(row);
+            for (auto* button : {&pair.mute, &pair.solo}) {
+                const bool solo = button == &pair.solo;
+                button->setComponentID((solo ? "solo:" : "mute:") + juce::String(row));
+                button->setTitle(button->getTooltip() + name);
+                button->setToggleState(headerOn(tracks, solo), juce::dontSendNotification);
+                button->setVisible(button->place((solo ? soloRect(i) : muteRect(i)).translated(0, -topHeight), headerButtons.getLocalBounds()));
+            }
+        }
+        for (; used < headerPairs.size(); ++used) {
+            headerPairs[used]->mute.setVisible(false);
+            headerPairs[used]->solo.setVisible(false);
+        }
     }
 
     // ---- what the owner hears about ---------------------------------------------------------------
@@ -1907,6 +1949,8 @@ public:
             g.reduceClipRegion(lanes);
             paintLanes(g, t, lanes);
         }
+        // A repaint of the headers may follow a row change no other path reports; the buttons are moved after it.
+        if (g.getClipBounds().getX() < headerWidth) triggerAsyncUpdate();
         paintHeader(g);
         paintTop(g, t);
     }
@@ -2548,6 +2592,59 @@ private:
         return found;
     }
     void say(const juce::String& text) { if (onMessage) onMessage(text); }
+    struct HeaderPair {
+        TrackHeaderButton mute{false}, solo{true};
+        int track{-1};
+        TrackId shown{}, pressed{};   // the track the pair stands for now, and when the mouse went down on it
+    };
+    // The tracks a header's M and S act on: the track, or every member when the row stands for a closed folder.
+    std::vector<int> headerTracks(int row) const {
+        const auto& d = controller.document();
+        const auto id = d.trackId(TrackRole::session, row);
+        const auto* folder = d.trackFolders.folderOf(id);
+        if (folder == nullptr || !folder->collapsed || folder->members.front() != id) return {row};
+        std::vector<int> tracks;
+        for (const auto member : folder->members)
+            if (const int slot = d.trackSlot(member, TrackRole::session); slot >= 0) tracks.push_back(slot);
+        return tracks;
+    }
+    bool headerOn(const std::vector<int>& tracks, bool solo) const {
+        return std::all_of(tracks.begin(), tracks.end(), [&](int track) {
+            const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
+            return solo ? s.solo : s.mute;
+        });
+    }
+    void toggleHeaderButton(int row, bool solo) {
+        const auto tracks = headerTracks(row);
+        const bool on = !headerOn(tracks, solo);
+        std::vector<command::Command> edits;
+        for (const int track : tracks)
+            if (solo) edits.push_back(command::SetTrackSolo{track, on});
+            else edits.push_back(command::SetTrackMute{track, on});
+        command::CommandEngine commands(controller);
+        const auto result = edits.size() == 1 ? commands.execute(edits.front())
+            : commands.batch(edits, juce::String(solo ? (on ? "Solo " : "Unsolo ") : (on ? "Mute " : "Unmute ")) + "folder");
+        if (!result.ok && result.error.isNotEmpty()) say(result.error);
+        syncHeaderButtons();
+    }
+    void addHeaderPair() {
+        auto pair = std::make_unique<HeaderPair>();
+        for (auto* button : {&pair->mute, &pair->solo}) {
+            const bool solo = button == &pair->solo;
+            button->onPress = [p = pair.get()] { p->pressed = p->shown; };
+            button->onClick = [this, p = pair.get(), solo] {
+                // The rows may have moved under a held button (the wheel, a controller): then the click is nobody's.
+                const auto pressed = std::exchange(p->pressed, TrackId{});
+                if (pressed == TrackId{} || pressed == p->shown) toggleHeaderButton(p->track, solo);
+            };
+            button->onMenu = [this](const juce::MouseEvent& e) { mouseDown(e.getEventRelativeTo(this)); };
+            headerButtons.addChildComponent(button);
+        }
+        headerPairs.push_back(std::move(pair));
+    }
+    void handleAsyncUpdate() override { syncHeaderButtons(); }
+    juce::Component headerButtons;   // clips the buttons to the header, below the rulers
+    std::vector<std::unique_ptr<HeaderPair>> headerPairs;
     void stateChanged() { repaint(); summaryMayHaveChanged(*this); if (onStateChanged) onStateChanged(); }
 public:
     // ---- screen readers (UISCALE-03) ----
@@ -2564,7 +2661,7 @@ public:
         return playhead >= 0 ? "Playing at bar " + barBeat(playhead) : juce::String();
     }
 private:
-    void notifyView() { if (onViewChanged) onViewChanged(); }
+    void notifyView() { syncHeaderButtons(); if (onViewChanged) onViewChanged(); }
     const timeline::Marker* markerById(std::uint32_t id) const {
         for (const auto& m : committed().markers) if (m.id == id) return &m;
         return nullptr;
@@ -3703,7 +3800,7 @@ public:
     // Enabled audio inputs of the current device, in the order the audio callback receives them. Set by the owner.
     std::function<juce::StringArray()> inputNames;
     // ---- track folders (PARITY-32) ---------------------------------------------------------------------------
-    juce::Rectangle<int> folderToggleRect(int displayRow) const { return {headerWidth - 50, rowTop(displayRow) + 8, 16, 16}; }
+    juce::Rectangle<int> folderToggleRect(int displayRow) const { return {headerWidth - 88, rowTop(displayRow) + 8, 16, 16}; }
     bool isFolderLead(int track) const {
         const auto& d = controller.document();
         const auto id = d.trackId(TrackRole::session, track);
@@ -4501,7 +4598,7 @@ private:
             const auto* folder = isLane ? nullptr : d.trackFolders.folderOf(d.trackId(TrackRole::session, row));
             const bool folderLead = folder != nullptr && folder->members.front() == d.trackId(TrackRole::session, row);
             const juce::String name = headerName(row);
-            const int textWidth = headerWidth - (isLane ? 20 : 48) - (folderLead ? 22 : 0);
+            const int textWidth = headerWidth - (isLane ? 20 : 88) - (folderLead ? 22 : 0);
             if (folder != nullptr) {   // a rail down the left edge marks every row of a folder; the first row also holds the fold arrow
                 g.setColour(col::accent.withAlpha(0.8f)); g.fillRect(4, y, 2, rowHeightAt(i));
                 if (folderLead) {

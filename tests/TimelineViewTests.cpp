@@ -10,6 +10,7 @@ namespace rack_cmd = alien::command;
 // like. No audio device or window is needed: pop-up menus and the rename box go
 // through test seams.
 #include "TimelineView.h"
+#include "UiLocale.h"
 #include "StudioTheme.h"
 #include <algorithm>
 #include <array>
@@ -1109,6 +1110,72 @@ static void dragChecks() {
     require(copy != nullptr && copy->source == 0 && copy->id != id.a && rig.selectionIs({copy->id}), "the copy is where it was dropped and is selected");
     require(rig.oneUndoRestores(before), "copying is one undo step");
     std::cout << "PASS: moving, trimming and copying by dragging\n";
+}
+
+// ---- Mute and Solo on the track headers -----------------------------------------------------------
+static juce::Component* descendant(juce::Component& parent, const juce::String& componentId) {
+    for (auto* child : parent.getChildren()) {
+        if (child->getComponentID() == componentId && child->isVisible()) return child;
+        if (auto* found = descendant(*child, componentId)) return found;
+    }
+    return nullptr;
+}
+
+static void headerMuteSoloChecks() {
+    Rig rig(800, 500); rig.song();
+    auto& c = rig.c;
+    const auto settings = [&](int track) { return rig.controller.document().tracks[static_cast<std::size_t>(track)].settings; };
+    const auto button = [&](const char* kind, int track) {
+        return dynamic_cast<juce::Button*>(descendant(c, juce::String(kind) + ":" + juce::String(track)));
+    };
+    for (int track = 0; track < 3; ++track)
+        require(button("mute", track) != nullptr && button("solo", track) != nullptr, "every track header has M and S");
+    require(button("mute", 0)->isToggleable() && button("solo", 0)->isToggleable(), "a screen reader can tell whether they are on");
+
+    clickButton(*button("mute", 1));
+    require(settings(1).mute && rig.engine.tracks[1].mute.load() && button("mute", 1)->getToggleState(), "M mutes the track and lights up");
+    require(!settings(0).mute && !settings(2).mute, "only that track");
+    require(rig.controller.undo() && !settings(1).mute && !button("mute", 1)->getToggleState(), "muting is one undo step and the button follows");
+    clickButton(*button("solo", 2));
+    require(settings(2).solo && button("solo", 2)->getToggleState(), "S solos the track");
+    clickButton(*button("solo", 2));
+    require(!settings(2).solo && !button("solo", 2)->getToggleState(), "a second click ends the solo");
+
+    // A MIDI controller, OSC or the Mixer: a command the view is not told about by its owner.
+    require(rack_cmd::CommandEngine(rig.controller).execute(rack_cmd::SetTrackMute{0, true}).changed, "mute from elsewhere");
+    require(button("mute", 0)->getToggleState(), "the header follows a mute made elsewhere");
+
+    const auto boundsInCanvas = [&](juce::Component& b) { return c.getLocalArea(&b, b.getLocalBounds()); };
+    for (const int height : {TimelineCanvas::minRowHeight, TimelineCanvas::rowHeight, TimelineCanvas::maxRowHeight}) {
+        c.setRowHeight(height);
+        const int row = c.displayRowOf(0);
+        const auto m = boundsInCanvas(*button("mute", 0)), s = boundsInCanvas(*button("solo", 0));
+        const juce::Rectangle<int> rowArea(0, c.rowTop(row), TimelineCanvas::headerWidth, height);
+        require(rowArea.contains(m) && rowArea.contains(s), "M and S sit inside their track's header at every height");
+        require(!m.intersects(s) && !m.intersects(c.armRect(row)) && !s.intersects(c.armRect(row))
+                && !m.intersects(c.folderToggleRect(row)) && !s.intersects(c.folderToggleRect(row)), "they overlap nothing");
+        require(m.getWidth() >= 16 && m.getHeight() >= 16 && m.getX() >= 12 + 108, "big enough to read, and the name keeps its width");
+        require(!m.intersects(juce::Rectangle<int>(12, c.rowTop(row) + 24, TimelineCanvas::headerWidth - 48, 14)), "and the input text is not covered");
+    }
+    c.setRowHeight(TimelineCanvas::rowHeight);
+
+    // A window so low that the second row is cut through its buttons: nothing sticks out of the header.
+    const auto size = c.getBounds();
+    c.setSize(size.getWidth(), c.muteRect(c.displayRowOf(1)).getCentreY());
+    const auto* cut = button("mute", 1);
+    require(cut != nullptr && cut->getParentComponent()->getLocalBounds().contains(cut->getBounds()), "a cut row's button is cut with it");
+    c.setBounds(size);
+
+    const auto tip = [&](juce::Button& b) { auto* t = dynamic_cast<juce::TooltipClient*>(&b); return t != nullptr ? t->getTooltip() : juce::String(); };
+    require(tip(*button("mute", 0)) == "Mute" && tip(*button("solo", 0)) == "Solo", "tooltips");
+    require(button("mute", 0)->getTitle().startsWith("Mute ") && button("solo", 0)->getTitle().startsWith("Solo "), "accessible names");
+    locale::setLanguage(locale::Language::spanish);
+    c.refresh();
+    require(tip(*button("mute", 0)) == "Silenciar" && button("mute", 0)->getTitle().startsWith("Silenciar "), "in Spanish too");
+    locale::setLanguage(locale::Language::english);
+    c.refresh();
+    (void)c.createComponentSnapshot(c.getLocalBounds(), true, 1.0f);
+    std::cout << "PASS: Mute and Solo on the track headers\n";
 }
 
 // ---- arming tracks and choosing their input ------------------------------------------------------
@@ -3603,6 +3670,7 @@ static void inlineAutomationAlignment() {
 
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    headerMuteSoloChecks();
     chordViewChecks();
     chordVoicingChecks();
     chordProgressionSaveChecks();

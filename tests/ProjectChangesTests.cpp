@@ -272,6 +272,17 @@ void viewsFollow() {
         require(std::abs(strip->sendKnob(0).getValue() - sendBefore) < 0.01 && std::abs(sendBefore - 50.0) > 1.0,
                 "and the knob shows the level that was put back");
 
+        // A mute or solo made elsewhere (the Song view, a MIDI controller, OSC) lights the strip's button.
+        const auto named = [](juce::Component& parent, const juce::String& ending) -> juce::Button* {
+            for (auto* child : parent.getChildren())
+                if (auto* b = dynamic_cast<juce::Button*>(child); b != nullptr && b->getName().endsWith(ending)) return b;
+            return nullptr;
+        };
+        require(run(c, command::SetTrackMute{0, true}).changed && run(c, command::SetTrackSolo{0, true}).changed, "mute and solo by command");
+        require(named(*strip, " mute") != nullptr && named(*strip, " mute")->getToggleState()
+                && named(*strip, " solo") != nullptr && named(*strip, " solo")->getToggleState(),
+                "the Mixer strip shows a mute and solo made elsewhere");
+
         // A note edit rebuilds neither.
         const auto* tile = session.clipSlot(0, 0);
         require(test::setNotes(c, 0, 0, oneNote(67)), "edit notes");

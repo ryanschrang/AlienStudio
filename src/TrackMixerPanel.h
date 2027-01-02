@@ -344,6 +344,13 @@ public:
         repaint();
     }
 
+    // The Song view, a controller or OSC can mute or solo a track too.
+    void refreshMuteSolo() {
+        const auto s = controls.snapshot();
+        mute.setToggleState(s.mute, juce::dontSendNotification);
+        solo.setToggleState(s.solo, juce::dontSendNotification);
+    }
+
     void refreshSettings() {
         const auto s = controls.snapshot();
         preset.setSelectedId(s.instrument == 1 ? 100 : s.preset + 1, juce::dontSendNotification);
@@ -362,8 +369,7 @@ public:
         width.setValue(s.stereoWidth * 100, juce::dontSendNotification);
         delay.setValue(s.delayMs, juce::dontSendNotification);
         polarity.setToggleState(s.invertPolarity, juce::dontSendNotification);
-        mute.setToggleState(s.mute, juce::dontSendNotification);
-        solo.setToggleState(s.solo, juce::dontSendNotification);
+        refreshMuteSolo();
         for (std::size_t r = 0; r < sends.size(); ++r) {
             sends[r].setValue(s.send[r] * 100, juce::dontSendNotification);
             sendModes[r].setToggleState(s.sendPre[r], juce::dontSendNotification);
@@ -1526,6 +1532,8 @@ public:
         if (changes.has(Change::projectLoaded) || builtTracks != trackIds()) { rebuild(); return; }
         const bool put = changes.has(Change::restored) && changes.any(Change::mixer | Change::devices | Change::settings);
         if (put || changes.has(Change::tracks)) refreshSettings();
+        else if (changes.has(Change::mixer))
+            for (auto& strip : strips) if (strip) strip->refreshMuteSolo();
     }
     // True when the strips were recreated for the latest notification; a caller about to rebuild can skip it.
     bool builtForLatestChange() const noexcept { return builtAt == controller.changeSerial(); }
