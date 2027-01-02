@@ -54,8 +54,9 @@ ctest --test-dir build -C Release --output-on-failure --no-tests=error
   (`src/SessionProject.h`) is the save model; `toProjectData`/`fromProjectData`
   convert between them.
 - `src/CommandEngine.h` - named, undoable commands. Variant at `:357`,
-  names/labels at `:371-372`. Implementation in `src/CommandEngine.cpp`
-  (`describe` `:43`, `applyTo` `:464`, `refusal` `:551`, `run` `:889`).
+  names/labels at `:371-372`. Implementation: `describe` in
+  `src/CommandDescribe.cpp`, `applyTo` in `src/CommandApply.cpp`, `refusal` in
+  `src/CommandRefusal.cpp`, `run` in `src/CommandEngine.cpp`.
 - `src/PluginHost.h` / `src/PluginRuntime.h` - VST3 hosting, stereo-only bus
   layouts, plugin parameter automation.
 - `src/WavExport.h` - export path (48 kHz stereo today).
@@ -72,10 +73,10 @@ Every command needs all nine, or it will parse and do nothing:
 2. Append to the `Command` variant (`:357`). Never reorder or remove.
 3. Append to `detail::names` and `detail::labels` and bump both sizes
    (currently 196).
-4. `describe` branch in `src/CommandEngine.cpp:43`.
-5. `applyTo` branch (`:464`).
-6. `refusal` branch (`:551`).
-7. Controller adapter in `run` (`:889`).
+4. `describe` branch in `src/CommandDescribe.cpp`.
+5. `applyTo` branch in `src/CommandApply.cpp`.
+6. `refusal` branch in `src/CommandRefusal.cpp`.
+7. Controller adapter in `run` in `src/CommandEngine.cpp`.
 8. `CommandScript.cpp` argument row in `allowed` (currently 196, `:452`) and a
    parse case in the index switch (`:757`).
 9. Tests: name stability, arguments round trip, refusal, `preview() ==

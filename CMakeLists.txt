@@ -69,7 +69,8 @@ if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 endif()
 # The Command Engine's compiled code. Command's copy, move, destructor and converting constructor are in files of their own (see Command in
 # CommandEngine.h): together they are the largest compile in the project, so they are compiled once and split up.
-set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
+set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandDescribe.cpp src/CommandRefusal.cpp src/CommandApply.cpp src/CommandEdits.cpp
+    src/CommandWorkflows.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw"
     MICROPHONE_PERMISSION_ENABLED TRUE
