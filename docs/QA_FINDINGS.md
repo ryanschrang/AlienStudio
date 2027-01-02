@@ -10,7 +10,8 @@ Severity: **High** loses work or crashes; **Medium** a feature gives a wrong res
 - **Found by:** the damaged-input test (reproduced in the loader; not tried through the app window).
 - **Steps:** in `examples/live/LivePerformance.alienstudio` change `"synthPreset": 0` to `65536` or `5000000` and
   load it with `parseSessionProject`.
-- **What happens:** access violation (the test process ends with a segmentation fault).
+- **What happens:** access violation (the test process ends with a segmentation fault). The memory-checked build reports
+  a read of 920 bytes outside the preset table, also for `-1`, which the ordinary build happens to refuse.
 - **Expected:** the project is refused with a message.
 - **File:** `src/SessionProject.cpp`, `parseSessionProject`: `presets[parsed.synthPreset]` is read at about line 2070
   before anything checks the number. `validate` checks the range later, which is too late.
