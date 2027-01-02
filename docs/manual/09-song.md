@@ -184,11 +184,21 @@ The original file does not change, and one Undo restores the earlier timing.
 
 Select a stereo audio clip and choose **Split stereo into two mono tracks** from its menu. Alien Studio places the left and right channels on two new mono tracks, panned hard left and hard right, and mutes the original clip. Effects and automation are not copied to the new tracks. Listen to the result before you delete the original.
 
+### Separating a song into stems
+
+Stem separation splits a mix into four parts: drums, bass, vocals and everything else. Right-click a Song audio clip and choose **Separate stems into tracks**. Alien Studio adds four tracks, named after the clip's track, each with one stem lined up with the clip, and mutes the original. One Undo removes all four and unmutes it. The new clips keep the original clip's trim, warp, transpose, fades and envelopes. The stem files are written to the project's takes folder.
+
+The first time, Alien Studio asks before it downloads the separation model (about 79 MB, from huggingface.co). The download is checked before it is used, and it is needed only once. Your audio is processed on your computer and is not sent anywhere. A graphics card is used when it can be; otherwise the processor does the work, which takes longer. **Cancel export** stops the download or the separation.
+
+Separation is an estimate. Expect some bleed between the parts, and some loss in the highest frequencies of the separated parts. The four stems played together sound like the original. This feature is in the 64-bit Windows version.
+
+A clip with pitch edits in the audio editor must be bounced first.
+
 ### More audio tools
 
 - **REX import** loads sliced REX loops.
 - **Audio to MIDI** and **Detect chords** create notes, and chords on the chord track, from audio. Check and correct the generated notes.
-- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, or **Replace the original clip**, which deletes the clip instead. Each choice is one undo step. **Separate audio into stems...** asks for an audio file and a folder, and writes four WAV files into it (see *Separating a song into stems* below).
 - **Separate time selection into stems...** processes only a part of the song. `Shift`-drag across the ruler to select a time range, then right-click the ruler and choose the command. Choose **At the selected range** to place the stems exactly under that part.
 
 ## The chord track

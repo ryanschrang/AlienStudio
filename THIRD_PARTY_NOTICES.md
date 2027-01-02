@@ -102,3 +102,26 @@ Alien Studio imports REX1 (`.rex`) as AIFF PCM and an open uncompressed REX2 fix
 REX2 files that use Propellerhead/Reason Studios' proprietary lossless codec require the separate
 **REX Shared Library**, which is **not** included in this repository or in Alien Studio builds. See
 `docs/AUDIO_REX.md`. REX technology and the REX Shared Library are trademarks/products of Reason Studios.
+
+## ONNX Runtime and DirectML (x64 Windows builds)
+
+Stem separation runs on ONNX Runtime 1.24.4, Copyright (c) Microsoft Corporation, MIT License
+(<https://github.com/microsoft/onnxruntime>). Its `onnxruntime.dll` and `onnxruntime_providers_shared.dll` are
+shipped beside the app with `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`.
+
+The graphics-card path uses DirectML 1.15.4, `DirectML.dll`, distributed by Microsoft under its own licence terms
+(not an open-source licence), shipped beside the app as `DirectML-LICENSE.txt`. Both are fetched from nuget.org at
+configure time and are not in this repository. `-DALIEN_ENABLE_ONNX_STEM_SEPARATION=OFF` builds without either.
+
+## Spleeter stem model (downloaded on request, not bundled)
+
+The app does not ship model weights. When the user agrees, it downloads four files from
+<https://huggingface.co/Best-Practice/spleeter-4stems-onnx> at a fixed revision and checks their size and SHA-256.
+
+They are the Spleeter 4stems pre-trained models by Deezer, Copyright (c) 2019-present Deezer SA, MIT License
+(<https://github.com/deezer/spleeter>; the project's paper states that the source code and the pre-trained models are
+distributed under the MIT license). The ONNX conversion is distributed under the Apache License 2.0 and is derived
+from the conversion in sherpa-onnx (Apache-2.0, <https://github.com/k2-fsa/sherpa-onnx>).
+
+> R. Hennequin, A. Khlif, F. Voituret and M. Moussallam, "Spleeter: a fast and efficient music source separation tool
+> with pre-trained models", Journal of Open Source Software 5(50), 2154, 2020.

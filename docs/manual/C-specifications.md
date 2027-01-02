@@ -74,6 +74,6 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
 - A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.
-- Stem separation needs a separate model and runtime and is not part of the standard installation.
+- Stem separation downloads its model on first use, and is in the 64-bit Windows version only. Its sound quality has not been judged by ear.
 
 If you find a problem with any feature, please report it as described in Section B.5.

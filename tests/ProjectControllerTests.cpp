@@ -1,3 +1,4 @@
+#include "StemFileExport.h"
 #include "PlaceSongClipFixture.h"
 #include "CommandEngine.h"
 
@@ -1277,6 +1278,41 @@ static void stereoSplitTests() {
     c.splitStereoClip(c.timeline().regions.back().id, root.getChildFile("takes"), [&](const juce::String& e) { result = e; });
     require(result.isNotEmpty(), "a mono clip is refused");
     require(c.undo() && c.document().trackCount() == 4 && c.timeline().regions.size() == 1 && !c.timeline().regions[0].muted, "one Undo step");
+
+    // PARITY-35: separating the same clip, with a stand-in model that gives every stem a quarter of the mix.
+    const auto quarter = [](const alien::stem_separation::Magnitude& mix, alien::stem_separation::Estimates& out) {
+        for (auto& stem : out) stem = mix;
+        return true;
+    };
+    result = "pending";
+    c.separateStemsClip(original.id, [&](const juce::File& file) {
+        alien::ProjectController::StemFiles made;
+        const auto folder = root.getChildFile("takes");
+        folder.createDirectory();
+        const auto done = alien::stem_separation::exportFiles(file, folder, quarter, {});
+        made.error = done.error;
+        for (std::size_t stem = 0; stem < made.files.size(); ++stem)
+            made.files[stem] = done.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
+        return made;
+    }, [&](const juce::String& e) { result = e; });
+    waitIdle();
+    require(result.isEmpty(), "the separation succeeds");
+    require(d.trackCount() == 8 && d.tracks[4].name.endsWith(" Drums") && d.tracks[5].name.endsWith(" Bass")
+            && d.tracks[6].name.endsWith(" Other") && d.tracks[7].name.endsWith(" Vocals"), "four named tracks");
+    require(c.timeline().regions.size() == 5 && c.timeline().find(original.id)->muted, "the original clip is muted");
+    for (const auto& region : c.timeline().regions) if (region.row >= 4)
+        require(!region.muted && region.start == original.start && region.length == original.length && region.audioOffset == original.audioOffset,
+                "each stem is lined up with the clip");
+    const auto stems = render();
+    for (std::size_t i = 8 * 512; i < stems.size(); ++i) require(std::abs(stems[i] - before[i]) < 5.0e-3f, "the four stems together sound like the original");
+    require(c.undo() && c.document().trackCount() == 4 && c.timeline().regions.size() == 1 && !c.timeline().regions[0].muted,
+            "one Undo removes all four tracks and unmutes the clip");
+
+    result = "pending";
+    c.separateStemsClip(original.id, [](const juce::File&) { alien::ProjectController::StemFiles made; made.cancelled = true; return made; },
+                        [&](const juce::String& e) { result = e; });
+    waitIdle();
+    require(result.containsIgnoreCase("cancelled") && d.trackCount() == 4 && !c.timeline().regions[0].muted, "cancelling changes nothing");
     root.deleteRecursively();
 }
 

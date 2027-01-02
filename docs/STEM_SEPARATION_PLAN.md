@@ -20,21 +20,20 @@ separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 
 ## Design
 
-1. **Model.** HT-Demucs, MIT licence, as an ONNX export. First candidate:
-   `StemSplitio/htdemucs-onnx` on Hugging Face (`htdemucs_fp16weights.onnx`, about 166 MB, four stems).
-   Optional six-stem export (about 136 MB, adds guitar and piano; upstream calls the piano stem weak).
-   C++ reference code for the STFT step: `sevagh/demucs.onnx` and `HRSadeghi/demucs-onnx`, both MIT.
-   First spike: check whether the chosen export includes STFT/iSTFT or expects spectrograms.
+1. **Model.** Spleeter 4stems (Deezer, MIT), ONNX export `Best-Practice/spleeter-4stems-onnx`, four fp16 files,
+   79 MB, spectrogram in and out. HT-Demucs was the first choice and was dropped on 2027-01-01: its authors say
+   the licence of the weights is not clear (demucs README) and that the MIT licence does not cover them
+   (facebookresearch/demucs#327).
 2. **Delivery.** Download on first use, only after a click, to the user data folder. Check size
-   and SHA-256, then write the manifest. Installer stays small. Attribution in THIRD_PARTY_NOTICES.md.
+   and SHA-256 against values built into the app. The model is not in the installer. Attribution in THIRD_PARTY_NOTICES.md.
 3. **Runtime.** ONNX Runtime with the DirectML provider where available, CPU otherwise
-   (about 5x realtime on a recent CPU in the published numbers). Release builds turn the option on.
-4. **Front end.** Resample to 44.1 kHz, mono to stereo, STFT/iSTFT around the graph if needed.
+   (speed not measured yet). Release builds turn the option on.
+4. **Front end.** Resample to 44.1 kHz, mono to stereo, STFT, soft masks and iSTFT around the model.
 5. **UI.** Song clip menu "Separate stems into tracks": one worker, progress, Cancel, then four
    tracks aligned to the clip's start and warp, in one Undo step through the Command Engine.
    File > Separate audio into stems keeps writing WAVs to a folder.
 6. **Tests.** Mock `Infer`: four aligned tracks and one Undo step; cancel cleans up; bad hash,
-   missing model and bad manifest give clear messages. Sound quality and DirectML on other GPUs are
+   missing and damaged model give clear messages. Sound quality and DirectML on other GPUs are
    listening and hardware checks for the owner.
 
 ## Feasibility of the twelve wishes (easiest first)

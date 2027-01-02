@@ -1,2 +1,2 @@
 status-state: done
-status-evidence: stems to aligned tracks, under the original clip, for a selected range (#962) or replacing it (#952); StemSeparationTests. Not run with a real model.
+status-evidence: Separate stems into tracks (Spleeter 4-stem, model downloaded on request, ONNX Runtime with DirectML or CPU, x64 Windows); StemSeparationTests with a stand-in model. Not judged by ear.

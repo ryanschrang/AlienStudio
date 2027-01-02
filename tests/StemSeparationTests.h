@@ -1,154 +1,232 @@
 #pragma once
 #include "StemFileExport.h"
-#include "StemSeparation.h"
-#include "StemModelManifest.h"
 #include "StemImportPlan.h"
+#include "StemModelStore.h"
+#include "StemSeparation.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 
 inline void requireStem(bool condition, const char* message) {
     if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
 }
 
-inline void stemSeparationTests() {
+// A stand-in for the model: every stem's estimate is the mix scaled by that stem's weight, so each stem comes out as
+// the mix times weight squared over the sum of the squares.
+inline alien::stem_separation::Infer weightedModel(std::array<float, 4> weights) {
+    return [weights](const alien::stem_separation::Magnitude& mix, alien::stem_separation::Estimates& out) {
+        for (std::size_t stem = 0; stem < out.size(); ++stem)
+            for (std::size_t i = 0; i < mix.size(); ++i) out[stem][i] = mix[i] * weights[stem];
+        return true;
+    };
+}
+
+struct StemCollector {
+    std::array<std::array<std::vector<float>, 2>, 4> audio;
+    alien::stem_separation::Write writer() {
+        return [this](alien::stem_separation::Stem stem, const float* left, const float* right, std::size_t count) {
+            auto& out = audio[static_cast<std::size_t>(stem)];
+            out[0].insert(out[0].end(), left, left + count);
+            out[1].insert(out[1].end(), right, right + count);
+            return true;
+        };
+    }
+};
+
+inline void stemPipelineTests() {
     using namespace alien::stem_separation;
-    constexpr std::size_t frames = 11, window = 8, overlap = 2;
-    std::array<std::array<std::vector<float>, 2>, stemCount> rendered;
-    const auto read = [](std::size_t start, std::size_t valid, StereoBuffer& audio) {
-        for (std::size_t i = 0; i < valid; ++i) {
-            audio[0][i] = static_cast<float>(start + i) * 0.1f;
-            audio[1][i] = -audio[0][i];
-        }
+    juce::Random random(35);
+    const std::size_t frames = blockSamples + 30000;   // two model blocks
+    std::array<std::vector<float>, 2> mix;
+    for (auto& channel : mix) {
+        channel.resize(frames);
+        for (auto& sample : channel) sample = random.nextFloat() - 0.5f;
+    }
+    std::size_t expectedStart = 0;
+    const auto read = [&](std::size_t start, std::size_t count, float* left, float* right) {
+        requireStem(start == expectedStart && start + count <= frames, "the source is read once, front to back");
+        expectedStart += count;
+        std::copy_n(mix[0].data() + start, count, left);
+        std::copy_n(mix[1].data() + start, count, right);
         return true;
     };
-    const auto identity = [](const StereoBuffer& input, StemBuffer& stems) {
-        for (auto& stem : stems)
-            for (std::size_t channel = 0; channel < 2; ++channel)
-                std::copy(input[channel].begin(), input[channel].end(), stem[channel].begin());
-        return true;
-    };
-    const auto write = [&](Stem stem, std::size_t start, StereoView audio) {
-        const auto index = static_cast<std::size_t>(stem);
-        requireStem(start == rendered[index][0].size() && start == rendered[index][1].size(), "stem chunks arrive in order");
-        rendered[index][0].insert(rendered[index][0].end(), audio.left, audio.left + audio.frames);
-        rendered[index][1].insert(rendered[index][1].end(), audio.right, audio.right + audio.frames);
-        return true;
-    };
-    const auto result = process(frames, window, overlap, read, identity, write);
-    requireStem(result && result.framesWritten == frames, "stem pipeline streams every source frame");
+    StemCollector stems;
+    double progress = 0.0;
+    const std::array<float, 4> weights{1.0f, 2.0f, 3.0f, 4.0f};
+    const auto result = separate(frames, read, weightedModel(weights), stems.writer(), {}, [&](double p) { progress = p; });
+    requireStem(result && result.framesWritten == frames && progress == 1.0, "every frame is separated and progress ends at 1");
     for (std::size_t stem = 0; stem < stemCount; ++stem) {
-        requireStem(rendered[stem][0].size() == frames && rendered[stem][1].size() == frames, "each stem has the exact source length");
-        for (std::size_t i = 0; i < frames; ++i) {
-            const float expected = static_cast<float>(i) * 0.1f;
-            requireStem(std::abs(rendered[stem][0][i] - expected) < 1e-6f
-                        && std::abs(rendered[stem][1][i] + expected) < 1e-6f,
-                    "overlap-add preserves identity audio and its tail");
+        const float share = weights[stem] * weights[stem] / 30.0f;
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            requireStem(stems.audio[stem][channel].size() == frames, "each stem is as long as the source");
+            float worst = 0.0f;
+            for (std::size_t i = 0; i < frames; ++i) worst = std::max(worst, std::abs(stems.audio[stem][channel][i] - share * mix[channel][i]));
+            requireStem(worst < 1.0e-4f, "each stem is its share of the mix, from the first sample to the last, across the block join");
         }
     }
 
-    // The final window may contain fewer frames than the overlap. Its edge still has normalized weight.
-    std::array<std::array<std::vector<float>, 2>, stemCount> shortTail;
-    const auto shortWrite = [&](Stem stem, std::size_t start, StereoView audio) {
-        const auto index = static_cast<std::size_t>(stem);
-        requireStem(start == shortTail[index][0].size(), "short-tail chunks stay ordered");
-        shortTail[index][0].insert(shortTail[index][0].end(), audio.left, audio.left + audio.frames);
-        shortTail[index][1].insert(shortTail[index][1].end(), audio.right, audio.right + audio.frames);
-        return true;
-    };
-    const auto shortResult = process(7, window, overlap, read, identity, shortWrite);
-    requireStem(shortResult && shortResult.framesWritten == 7, "a final partial window writes its exact frame count");
-    for (std::size_t stem = 0; stem < stemCount; ++stem)
-        for (std::size_t i = 0; i < 7; ++i)
-            requireStem(std::abs(shortTail[stem][0][i] - static_cast<float>(i) * 0.1f) < 1e-6f,
-                        "a final tail shorter than the overlap remains normalized");
-
-    int inferences = 0;
-    const auto cancel = [&] { return inferences > 0; };
-    const auto countInfer = [&](const StereoBuffer& input, StemBuffer& stems) {
-        ++inferences;
-        return identity(input, stems);
-    };
-    const auto cancelled = process(frames, window, overlap, read, countInfer,
-                                   [](Stem, std::size_t, StereoView) { return true; }, cancel);
-    requireStem(cancelled.status == Status::cancelled && cancelled.framesWritten == window - overlap,
-            "cancellation stops between chunks and reports the flushed prefix");
-
-    // Exercise the file workflow separately from the optional ONNX dependency.
-    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory)
-        .getChildFile("Alien Studio stem test " + juce::Uuid().toString());
-    requireStem(temp.createDirectory().wasOk(), "create the stem test folder");
-    const auto source = temp.getChildFile("Source.wav");
-    {
-        std::unique_ptr<juce::OutputStream> stream = source.createOutputStream();
-        auto writer = juce::WavAudioFormat().createWriterFor(stream,
-            juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(1).withBitsPerSample(16));
-        std::array<float, frames> signal{};
-        signal.fill(0.25f);
-        const float* channels[]{signal.data()};
-        requireStem(writer && writer->writeFromFloatArrays(channels, 1, static_cast<int>(frames)), "write mono source");
+    {   // The model's tensor is [channel][frame][bin]: drums takes the low bins, bass the rest.
+        const std::size_t length = 44100;
+        std::vector<float> low(length), high(length), both(length);
+        for (std::size_t i = 0; i < length; ++i) {
+            low[i] = 0.4f * std::sin(juce::MathConstants<float>::twoPi * 40.0f * static_cast<float>(i) / 4096.0f);
+            high[i] = 0.4f * std::sin(juce::MathConstants<float>::twoPi * 600.0f * static_cast<float>(i) / 4096.0f);
+            both[i] = low[i] + high[i];
+        }
+        const auto split = [](const Magnitude& in, Estimates& out) {
+            for (std::size_t i = 0; i < in.size(); ++i) {
+                const bool below = i % modelBins < 200;
+                out[0][i] = below ? in[i] : 0.0f;
+                out[1][i] = below ? 0.0f : in[i];
+                out[2][i] = out[3][i] = 0.0f;
+            }
+            return true;
+        };
+        const auto source = [&](std::size_t start, std::size_t count, float* left, float* right) {
+            std::copy_n(both.data() + start, count, left);
+            std::fill_n(right, count, 0.0f);
+            return true;
+        };
+        StemCollector separated;
+        requireStem(static_cast<bool>(separate(length, source, split, separated.writer())), "separate two tones");
+        for (std::size_t i = 4096; i < length - 4096; ++i) {
+            requireStem(std::abs(separated.audio[0][0][i] - low[i]) < 2.0e-3f && std::abs(separated.audio[1][0][i] - high[i]) < 2.0e-3f,
+                        "the low tone lands in the first stem and the high tone in the second");
+            requireStem(std::abs(separated.audio[0][1][i]) < 1.0e-4f, "a silent channel stays silent");
+        }
     }
-    inferences = 0;
-    const auto stopped = exportFiles(source, temp, 48000, window, overlap, countInfer, cancel);
-    requireStem(stopped.error.containsIgnoreCase("cancelled") &&
-        temp.getNumberOfChildFiles(juce::File::findDirectories) == 0, "a cancelled export leaves no partial output directory");
-    const auto exported = exportFiles(source, temp, 48000, window, overlap, identity, {});
-    requireStem(exported.error.isEmpty() && exported.directory.isDirectory(), "publish the full stem folder");
-    requireStem(exported.directory.getNumberOfChildFiles(juce::File::findFiles) == 4, "publish four WAV files together");
-    for (const auto* name : {"Drums.wav", "Bass.wav", "Other.wav", "Vocals.wav"}) {
-        const auto file = exported.directory.getChildFile(name);
-        std::unique_ptr<juce::AudioFormatReader> decoded(juce::WavAudioFormat().createReaderFor(file.createInputStream().release(), true));
-        requireStem(decoded && decoded->numChannels == 2 && decoded->lengthInSamples == frames && decoded->sampleRate == 48000,
-                    "each WAV has the expected stereo format and complete frame count");
-        std::array<float, frames> left{}, right{};
-        float* channels[]{left.data(), right.data()};
-        requireStem(decoded->read(channels, 2, 0, static_cast<int>(frames))
-                    && std::abs(left.back() - 0.25f) < 0.001f && left == right,
-                    "mono source is duplicated to both channels, including its tail");
-        decoded.reset();
-        file.deleteFile();
+
+    expectedStart = 0;
+    int runs = 0;
+    const auto counting = [&](const Magnitude& in, Estimates& out) { ++runs; return weightedModel(weights)(in, out); };
+    StemCollector partial;
+    const auto cancelled = separate(frames, read, counting, partial.writer(), [&] { return runs > 0; });
+    requireStem(cancelled.status == Status::cancelled && runs == 1, "cancelling stops before the next block");
+    expectedStart = 0;
+    requireStem(separate(frames, read, [](const Magnitude&, Estimates&) { return false; }, partial.writer()).status == Status::inferenceFailed,
+                "a model failure is reported");
+    requireStem(separate(100, [](std::size_t, std::size_t, float*, float*) { return false; }, weightedModel(weights), partial.writer()).status
+                    == Status::readFailed, "a read failure is reported");
+    expectedStart = 0;
+    requireStem(separate(100, read, weightedModel(weights), [](Stem, const float*, const float*, std::size_t) { return false; }).status
+                    == Status::writeFailed, "a write failure is reported");
+    requireStem(separate(0, read, weightedModel(weights), partial.writer()).status == Status::invalidInput, "no audio is refused");
+}
+
+inline void stemWriteWav(const juce::File& file, const std::vector<float>& left, double rate, int channels) {
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(rate)
+        .withNumChannels(channels).withBitsPerSample(32).withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    const float* data[]{left.data(), left.data()};
+    requireStem(writer && writer->writeFromFloatArrays(data, channels, static_cast<int>(left.size())), "write a source file");
+}
+
+inline std::array<std::vector<float>, 2> stemReadWav(const juce::File& file) {
+    std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(file.createInputStream().release(), true));
+    requireStem(reader && reader->numChannels == 2 && reader->sampleRate == 44100.0, "a stem is 44.1 kHz stereo");
+    std::array<std::vector<float>, 2> audio;
+    for (auto& channel : audio) channel.resize(static_cast<std::size_t>(reader->lengthInSamples));
+    float* data[]{audio[0].data(), audio[1].data()};
+    requireStem(reader->read(data, 2, 0, static_cast<int>(reader->lengthInSamples)), "read a stem");
+    return audio;
+}
+
+inline void stemExportTests() {
+    using namespace alien::stem_separation;
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemExport", "", false);
+    requireStem(temp.createDirectory().wasOk(), "create the export folder");
+    const auto model = weightedModel({1.0f, 0.0f, 0.0f, 0.0f});   // everything is drums
+    const auto peakOf = [](const std::vector<float>& audio) {
+        return static_cast<std::size_t>(std::max_element(audio.begin(), audio.end()) - audio.begin());
+    };
+    struct Case { double rate; int channels; std::size_t frames, impulse; };
+    for (const auto& c : {Case{44100.0, 2, 20000, 7000}, Case{48000.0, 1, 96000, 48000}, Case{96000.0, 2, 96000, 24000},
+                          Case{22050.0, 1, 22050, 11025}}) {
+        const auto source = temp.getChildFile("Source " + juce::String(c.rate) + ".wav");
+        std::vector<float> signal(c.frames, 0.0f);
+        signal[c.impulse] = 0.8f;
+        stemWriteWav(source, signal, c.rate, c.channels);
+        const auto done = exportFiles(source, temp, model, {});
+        requireStem(done.error.isEmpty() && done.directory.isDirectory(), "any sample rate and mono separate");
+        const auto drums = stemReadWav(done.directory.getChildFile("Drums.wav"));
+        const double ratio = 44100.0 / c.rate;
+        requireStem(std::abs(static_cast<double>(drums[0].size()) - static_cast<double>(c.frames) * ratio) <= 1.0,
+                    "the stems last as long as the source");
+        requireStem(std::abs(static_cast<double>(peakOf(drums[0])) - static_cast<double>(c.impulse) * ratio) <= 1.0,
+                    "a click stays where it was, so the stems line up with the source");
+        requireStem(drums[0] == drums[1], "a mono source is heard on both channels");
+        for (const auto* name : stemFileNames) requireStem(done.directory.getChildFile(name).existsAsFile(), "all four files are written");
+        done.directory.deleteRecursively();
+        source.deleteFile();
     }
-    exported.directory.deleteFile();
-    source.deleteFile();
-    temp.deleteFile();
 
-    const auto invalid = process(frames, window, window, read, identity, write);
-    requireStem(invalid.status == Status::invalidInput, "invalid overlap is refused before processing");
-    const auto failure = process(frames, window, overlap, read,
-                                 [](const StereoBuffer&, StemBuffer&) { return false; }, write);
-    requireStem(failure.status == Status::inferenceFailed && failure.framesWritten == 0,
-            "model inference failure is returned without claiming completed frames");
-    const auto readFailure = process(frames, window, overlap,
-                                     [](std::size_t, std::size_t, StereoBuffer&) { return false; }, identity, write);
-    requireStem(readFailure.status == Status::readFailed && readFailure.framesWritten == 0,
-                "source read failure is surfaced before output");
-    const auto writeFailure = process(frames, window, overlap, read, identity,
-                                      [](Stem, std::size_t, StereoView) { return false; });
-    requireStem(writeFailure.status == Status::writeFailed && writeFailure.framesWritten == 0,
-                "stem write failure is surfaced");
+    const auto ramp = temp.getChildFile("Ramp.wav");
+    std::vector<float> signal(44100);
+    for (std::size_t i = 0; i < signal.size(); ++i) signal[i] = static_cast<float>(i) / 88200.0f;
+    stemWriteWav(ramp, signal, 44100.0, 1);
+    const auto part = exportFiles(ramp, temp, model, {}, FrameRange{10000, 20000});
+    requireStem(part.error.isEmpty(), "a selected range separates");
+    const auto drums = stemReadWav(part.directory.getChildFile("Drums.wav"));
+    requireStem(drums[0].size() == 20000 && std::abs(drums[0][5000] - signal[15000]) < 1.0e-3f, "the stems hold the selected frames only");
+    part.directory.deleteRecursively();
+    for (const auto& bad : {FrameRange{-1, 5}, FrameRange{10, 0}, FrameRange{44000, 101}})
+        requireStem(exportFiles(ramp, temp, model, {}, bad).error.containsIgnoreCase("outside"), "a range outside the file is refused");
+    const auto stopped = exportFiles(ramp, temp, model, [] { return true; });
+    requireStem(stopped.cancelled && stopped.directory == juce::File{}, "a cancelled export says so");
+    requireStem(temp.getNumberOfChildFiles(juce::File::findDirectories) == 0, "cancelled and refused exports leave no folder");
+    requireStem(exportFiles(temp.getChildFile("missing.wav"), temp, model, {}).error.isNotEmpty(), "a missing file is refused");
+    temp.deleteRecursively();
+}
 
-    const auto manifestJson = juce::String(R"({
-        "schemaVersion": 1, "modelFile": "separator.onnx", "inputName": "mix", "outputName": "sources",
-        "license": "MIT", "licenseUrl": "https://example.test/license",
-        "sampleRate": 44100, "windowFrames": 8, "overlapFrames": 2,
-        "inputShape": [1, 2, 8], "outputShape": [1, 4, 2, 8],
-        "stems": ["vocals", "other", "bass", "drums"]
-    })");
-    const auto validManifest = model::parse(juce::JSON::parse(manifestJson));
-    requireStem(validManifest && validManifest.manifest.outputOrder[0] == Stem::vocals
-                    && validManifest.manifest.outputOrder[3] == Stem::drums
-                    && validManifest.manifest.sampleRate == 44100,
-                "user-supplied model manifest records tensor metadata and output stem order");
-    auto wrongShape = manifestJson.replace("[1, 4, 2, 8]", "[1, 4, 1, 8]");
-    requireStem(!model::parse(juce::JSON::parse(wrongShape)), "a mono or otherwise incompatible output tensor is refused");
-    auto duplicateStem = manifestJson.replace("[\"vocals\", \"other\", \"bass\", \"drums\"]",
-                                               "[\"vocals\", \"other\", \"bass\", \"bass\"]");
-    requireStem(!model::parse(juce::JSON::parse(duplicateStem)), "a duplicated output stem is refused");
-    auto unsafeModelPath = manifestJson.replace("separator.onnx", "../separator.onnx");
-    requireStem(!model::parse(juce::JSON::parse(unsafeModelPath)), "model paths cannot escape the manifest folder");
-    auto noLicense = manifestJson.replace("\"license\": \"MIT\",", "\"license\": \"\",");
-    requireStem(!model::parse(juce::JSON::parse(noLicense)), "a model must identify its license and terms URL");
+inline void stemModelStoreTests() {
+    namespace model = alien::stem_separation::model;
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemModel", "", false);
+    const std::array<juce::String, 4> contents{"drums model", "bass model", "other model", "vocals model"};
+    std::array<std::string, 4> hashes;
+    for (std::size_t i = 0; i < 4; ++i)
+        hashes[i] = juce::SHA256(contents[i].toRawUTF8(), contents[i].getNumBytesAsUTF8()).toHexString().toStdString();
+    const auto size = [&](std::size_t i) { return static_cast<juce::int64>(contents[i].getNumBytesAsUTF8()); };
+    const model::Files set{{{"d.onnx", size(0), hashes[0].c_str()}, {"b.onnx", size(1), hashes[1].c_str()},
+                            {"o.onnx", size(2), hashes[2].c_str()}, {"v.onnx", size(3), hashes[3].c_str()}}};
+    std::map<juce::String, juce::String> server{{"d.onnx", contents[0]}, {"b.onnx", contents[1]}, {"o.onnx", contents[2]}, {"v.onnx", contents[3]}};
+    int requests = 0;
+    const model::Open open = [&](const juce::String& name) -> std::unique_ptr<juce::InputStream> {
+        ++requests;
+        const auto found = server.find(name);
+        if (found == server.end()) return nullptr;
+        return std::make_unique<juce::MemoryInputStream>(found->second.toRawUTF8(), found->second.getNumBytesAsUTF8(), true);
+    };
+    requireStem(!model::present(temp, set) && model::verify(temp, set).contains("not downloaded"), "a missing model says it is not downloaded");
+
+    server["b.onnx"] = "bass m0del";   // same size, different bytes
+    auto failed = model::download(temp, open, {}, {}, set);
+    requireStem(failed.error.contains("checksum") && !temp.getChildFile("b.onnx").exists() && !temp.getChildFile("b.onnx.part").exists(),
+                "a file with the wrong hash is refused and removed");
+    server["b.onnx"] = "short";
+    requireStem(model::download(temp, open, {}, {}, set).error.contains("size"), "a file of the wrong size is refused");
+    server.erase("b.onnx");
+    requireStem(model::download(temp, open, {}, {}, set).error.contains("Could not download"), "an unreachable file is reported");
+    server["b.onnx"] = contents[1];
+    const auto stopped = model::download(temp, open, [] { return true; }, {}, set);
+    requireStem(stopped.cancelled && !temp.getChildFile("b.onnx").exists(), "a cancelled download keeps nothing");
+
+    requests = 0;
+    double progress = 0.0;
+    requireStem(static_cast<bool>(model::download(temp, open, {}, [&](double p) { progress = p; }, set)), "download the model");
+    requireStem(requests == 3 && progress > 0.99, "only the missing files are fetched, and progress reaches the end");
+    requireStem(model::present(temp, set) && model::verify(temp, set).isEmpty(), "the downloaded model verifies");
+    requireStem(temp.getChildFile("d.onnx").replaceWithText("drums modeL") && model::verify(temp, set).contains("damaged"),
+                "a changed file is found");
+    requireStem(model::files[0].bytes > 0 && model::totalBytes() == 78856560, "the shipped file list adds up to the size shown to the user");
+    temp.deleteRecursively();
+}
+
+inline void stemSeparationTests() {
+    stemPipelineTests();
+    stemExportTests();
+    stemModelStoreTests();
     {   // PARITY-35: the four stems go on four tracks, in order, only when all four files are there.
         const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemPlan", "", false);
         requireStem(folder.createDirectory().wasOk(), "create the stem plan folder");
@@ -183,42 +261,7 @@ inline void stemSeparationTests() {
         requireStem(!stems::replaceOriginal({}) && !stems::replaceOriginal({{7, 960, false, false}}), "nothing to replace when no clip is lined up");
         requireStem(!stems::atTick(0).remove, "the other placements never remove a clip");
     }
-    {   // PARITY-35 part 4: only a selected range of the file is separated, and the Song range maps to file frames.
-        const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemRange", "", false);
-        requireStem(temp.createDirectory().wasOk(), "create the stem range folder");
-        const auto ramp = temp.getChildFile("Ramp.wav");
-        constexpr int total = 40;
-        {
-            std::unique_ptr<juce::OutputStream> stream = ramp.createOutputStream();
-            auto writer = juce::WavAudioFormat().createWriterFor(stream,
-                juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(1).withBitsPerSample(16));
-            std::array<float, total> signal{};
-            for (int i = 0; i < total; ++i) signal[static_cast<std::size_t>(i)] = static_cast<float>(i) * 0.01f;
-            const float* channels[]{signal.data()};
-            requireStem(writer && writer->writeFromFloatArrays(channels, 1, total), "write the ramp source");
-        }
-        const auto identityInfer = [](const StereoBuffer& input, StemBuffer& stems) {
-            for (auto& stem : stems) stem = input;
-            return true;
-        };
-        const auto part = exportFiles(ramp, temp, 48000, window, overlap, identityInfer, {}, FrameRange{10, 20});
-        requireStem(part.error.isEmpty() && part.directory.isDirectory(), "a selected range separates");
-        for (const auto* name : {"Drums.wav", "Bass.wav", "Other.wav", "Vocals.wav"}) {
-            std::unique_ptr<juce::AudioFormatReader> decoded(juce::WavAudioFormat().createReaderFor(part.directory.getChildFile(name).createInputStream().release(), true));
-            requireStem(decoded && decoded->lengthInSamples == 20, "each stem is only as long as the selected range");
-            std::array<float, 20> left{}, right{};
-            float* channels[]{left.data(), right.data()};
-            requireStem(decoded->read(channels, 2, 0, 20) && std::abs(left.front() - 0.10f) < 0.001f && std::abs(left.back() - 0.29f) < 0.001f,
-                        "the stems hold the file's frames 10 to 29");
-        }
-        part.directory.deleteRecursively();
-        for (const auto& bad : {FrameRange{-1, 5}, FrameRange{10, 0}, FrameRange{30, 11}, FrameRange{40, 1}}) {
-            const auto refused = exportFiles(ramp, temp, 48000, window, overlap, identityInfer, {}, bad);
-            requireStem(refused.error.containsIgnoreCase("outside") && refused.directory == juce::File{}, "a range outside the file is refused");
-        }
-        requireStem(temp.getNumberOfChildFiles(juce::File::findDirectories) == 0, "a refused range leaves no folder");
-        temp.deleteRecursively();
-
+    {   // PARITY-35 part 4: a Song time range maps to file frames.
         namespace stems = alien::stem_import;
         const std::vector<alien::timeline::TempoChange> none;
         const alien::timeline::TempoMap flat{none, 120.0};   // 1920 ticks to the second

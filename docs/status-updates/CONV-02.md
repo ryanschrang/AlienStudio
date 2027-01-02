@@ -1,2 +1,2 @@
 status-state: done
-status-evidence: stem separation in optional ONNX builds; StemSeparationTests. Not run with a real model. Windows hand check pending.
+status-evidence: four-stem separation into vocals, drums, bass and other in x64 Windows builds; StemSeparationTests with a stand-in model. Windows hand check pending.
