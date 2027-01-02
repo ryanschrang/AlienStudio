@@ -23,8 +23,6 @@ struct RegionLevel { std::vector<LevelPoint> points; };
 // same for the crossfade tails, which are rendered apart and are silent outside their spans.
 struct DocumentMessage { Document document; std::vector<SourceFile> files; std::vector<RegionLevel> levels{}; float gain{1.0f}; std::vector<RegionLevel> tailLevels{}; };
 struct SlotState { std::vector<std::uint8_t> plugin, archive; };
-// The transport position of one block, carried with its audio.
-struct BlockPosition { std::int64_t samples{}; std::int64_t playing{}; };
 
 namespace wire {
 struct Writer {

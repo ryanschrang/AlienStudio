@@ -55,6 +55,7 @@ struct TestEffect final : juce::AudioProcessor {
             if (auto* head = getPlayHead()) if (const auto position = head->getPosition()) times[at] = position->getTimeInSamples().orFallback(-1);
         }
         ++seen;
+        if (auto* head = getPlayHead()) if (const auto position = head->getPosition()) told = *position;
         if (cutoff != nullptr) { lowest = std::min(lowest, cutoff->get()); highest = std::max(highest, cutoff->get()); } ++processed; }
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override { ++bypassed; }
     int processed{}, bypassed{};
@@ -76,6 +77,7 @@ float lowest{1.0f}, highest{0.0f};   // the cutoff values processBlock has seen
     int seen{}, frames{}, heard{}, heardAt{-1};   // and the MIDI it was given: how much, and where the first event fell
     std::array<int, 64> sizes{};
     std::array<juce::int64, 64> times{};
+    juce::AudioPlayHead::PositionInfo told;   // the playhead in the latest block
     juce::AudioParameterFloat* mix{};
 };
 
@@ -1272,9 +1274,76 @@ static void latencyTiming() {
     }
 }
 
+// PLUG-01: a plug-in is told that the Song loops, where the loop lies and that the app is recording.
+static void transportLoopAndRecording() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the test effect loads");
+    auto& plugin = effectAt(*engine->plugins, 0, 0);
+    constexpr auto beat = timeline::ticksPerBeat;
+    auto song = std::make_unique<ArrangementPlayback>();
+    song->timeline.loopEnabled = true; song->timeline.loopStart = beat; song->timeline.loopEnd = 2 * beat;
+    require(engine->arrangementMailbox.publish(*song), "the song is accepted");
+    engine->patternMode.store(2);
+    engine->bpm.store(120.0f);
+    std::array<float, 512> left{}, right{};
+    float* outputs[]{left.data(), right.data()};
+    // 500 samples a callback: 48 of them are exactly one beat at 120 bpm.
+    const auto render = [&](int blocks = 1) {
+        for (int b = 0; b < blocks; ++b) engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 500, {});
+    };
+    const auto closeTo = [](double a, double b) { return std::abs(a - b) < 0.01; };
+    const auto loops = [&] {
+        const auto points = plugin.told.getLoopPoints();
+        return points && closeTo(points->ppqStart, 1.0) && closeTo(points->ppqEnd, 2.0);
+    };
+    render(2);
+    require(plugin.told.getIsLooping() && loops(), "a stopped Song reports its loop");
+    require(!plugin.told.getIsRecording(), "and is not recording");
+    engine->playing.store(true);
+    render();
+    require(plugin.told.getIsPlaying() && plugin.told.getIsLooping() && loops(), "the first block of playback reports the loop");
+    render(95);   // blocks 2 to 96 end exactly on the loop's end
+    render();
+    const auto wrapped = plugin.told.getPpqPosition();
+    require(wrapped && closeTo(*wrapped, 1.0), "the block where the loop wraps starts at the loop's start, not its end");
+    require(plugin.told.getTimeInSamples().orFallback(-1) >= 23999 && plugin.told.getTimeInSamples().orFallback(-1) <= 24001, "in samples too");
+
+    engine->playing.store(false);
+    render();
+    engine->recording.songMidi.store(true);
+    engine->recording.targetTrack.store(0);
+    engine->recording.targetScene.store(0);
+    engine->recording.countInBars.store(1);
+    engine->recording.startRequested.store(true);
+    render();
+    require(engine->recording.phase.load() == RecordControls::countIn && !plugin.told.getIsRecording(), "a count-in is not recording yet");
+    render(200);   // one bar at 120 bpm is 192 blocks
+    require(plugin.told.getIsPlaying() && plugin.told.getIsRecording(), "recording is reported");
+    engine->recording.stopRequested.store(true);
+    render();
+    require(!plugin.told.getIsRecording(), "and its end");
+
+    auto off = std::make_unique<ArrangementPlayback>();
+    off->timeline.loopStart = beat; off->timeline.loopEnd = 2 * beat;
+    require(engine->arrangementMailbox.publish(*off), "the edited song is accepted");
+    render(2);
+    require(!plugin.told.getIsLooping() && !plugin.told.getLoopPoints(), "a loop switched off is gone");
+
+    require(engine->arrangementMailbox.publish(*song), "the looping song is accepted again");
+    engine->patternMode.store(1);
+    render(2);
+    require(!plugin.told.getIsLooping() && !plugin.told.getLoopPoints(), "the Song's loop is not the Session's");
+    std::puts("PASS: plug-ins are told the loop and the recording state");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     midiFxEditor();
+    transportLoopAndRecording();
     lookups();
     selfReports();
     runtime();

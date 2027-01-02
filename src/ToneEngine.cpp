@@ -311,9 +311,14 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     referenceMailbox.consume();
     referencePlayer.begin(referenceMailbox.current(), playNow, modeNow == 2 ? songTempo().secondsBetween(0.0, timelineTick) : -1.0, sampleRate);
     if (modeNow == 2) {
-        const auto bar = song->timeline.meterMap().barAt(timelineTick);
-        plugins->begin(samples, clockTempo(2), playNow, timelineTick / alien::timeline::ticksPerBeat,
-                       songTempo().secondsBetween(0.0, timelineTick), bar.meter.numerator, bar.meter.denominator,
+        // A loop wraps at the start of the next sample, so a block that starts on the loop's end is at its start.
+        double tick = timelineTick;
+        const auto& tl = song->timeline;
+        if (playNow && tl.loopEnabled && loopArmed && tick + tickEpsilon >= static_cast<double>(tl.loopEnd))
+            tick = static_cast<double>(tl.loopStart) + std::max(0.0, tick - static_cast<double>(tl.loopEnd));
+        const auto bar = tl.meterMap().barAt(tick);
+        plugins->begin(samples, clockTempo(2), playNow, tick / alien::timeline::ticksPerBeat,
+                       songTempo().secondsBetween(0.0, tick), bar.meter.numerator, bar.meter.denominator,
                        static_cast<double>(bar.start) / alien::timeline::ticksPerBeat);
     }
     else plugins->begin(samples, bpm.load(), playNow, transportBeat);
@@ -398,6 +403,20 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         else if (playNow && (request >= 0 || linked)) seekTimeline(target, true);
         else if (request >= 0) { setTimelineTick(timelineStart); stoppedLocate = true; }
         if (!playNow) loadAtPlayPosition(timelineStart);
+    }
+    {
+        // Plug-ins are told of the loop once this block's starts and jumps have armed it or not. A stopped Song
+        // reports the loop it has switched on.
+        bool looping = false;
+        juce::Optional<juce::AudioPlayHead::LoopPoints> loop;
+        if (modeNow == 2 && song->timeline.loopEnabled) {
+            looping = !playNow || loopArmed;
+            loop = juce::AudioPlayHead::LoopPoints{static_cast<double>(song->timeline.loopStart) / alien::timeline::ticksPerBeat,
+                                                   static_cast<double>(song->timeline.loopEnd) / alien::timeline::ticksPerBeat};
+        }
+        const bool recordingNow = recording.phase.load(std::memory_order_relaxed) == alien::RecordControls::recording
+            || (loopTake != nullptr && loopTake->state.load(std::memory_order_relaxed) == alien::SessionLoopCapture::recording);
+        plugins->loopAndRecording(looping, loop, recordingNow);
     }
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;

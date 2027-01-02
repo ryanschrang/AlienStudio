@@ -50,6 +50,10 @@ public:
 
     // Largest MIDI payload one block carries to the worker (see ChannelConfig::midiBytes).
     static constexpr std::uint32_t midiBytesPerBlock = 16 * 1024;
+    // The room an audio block needs beside its samples: the transport, and an instrument's MIDI.
+    static constexpr std::uint32_t frameExtraBytes(bool isInstrument) noexcept {
+        return static_cast<std::uint32_t>(sizeof(sandbox::proto::Transport)) + (isInstrument ? midiBytesPerBlock : 0u);
+    }
 
     SandboxedPlugin(std::unique_ptr<sandbox::Sandbox> owned,
                     juce::PluginDescription descriptionToKeep,
@@ -75,7 +79,7 @@ public:
           latency(latencySamples),
           tail(tailSeconds) {
         scratch.resize(static_cast<std::size_t>(2) * static_cast<std::size_t>(std::max(preparedBlock, 512)));
-        if (instrument) midiOut.resize(midiBytesPerBlock);   // allocated here, never on the audio thread
+        midiOut.resize(frameExtraBytes(instrument));   // allocated here, never on the audio thread
         setLatencySamples(latency);
         if (sandbox != nullptr) sandbox::proto::registerSandbox(sandbox.get());
     }
@@ -164,18 +168,13 @@ public:
             std::memcpy(scratchPtrs[c], ins[c], sizeof(float) * static_cast<std::size_t>(frames));
         std::uint32_t midiBytes = 0;
         if (instrument) midiBytes = packMidi(midi, frames, sandbox->hostPort()->midiCapacity());
+        const auto transport = readTransport();
+        std::memcpy(midiOut.data(), &transport, sizeof transport);
         midi.clear();   // nothing is passed back: an instrument's MIDI output is not carried over yet
-        // An ARA renderer works from the song position, not from its input: it rides where an instrument's MIDI would.
-        ara::BlockPosition position;
-        if (araBound) {
-            if (auto* head = getPlayHead())
-                if (const auto now = head->getPosition()) position = {now->getTimeInSamples().orFallback(0), now->getIsPlaying() ? 1 : 0};
-        }
-        const std::uint8_t* extra = araBound ? reinterpret_cast<const std::uint8_t*>(&position) : (midiBytes > 0 ? midiOut.data() : nullptr);
         const auto staleBefore = sandbox->hostPort()->stats().stale;
         const auto wait = live ? deadline->remaining(CallbackDeadline::nowMicros()) : offlineWaitMicros;
         const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, wait,
-                                                          extra, araBound ? static_cast<std::uint32_t>(sizeof position) : midiBytes);
+                                                          midiOut.data(), static_cast<std::uint32_t>(sizeof transport) + midiBytes);
         if (instrument) settleMidi(result);
         if (live) judge(result, frames, *deadline, sandbox->hostPort()->stats().stale != staleBefore);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
@@ -326,7 +325,9 @@ private:
     // Audio thread. Writes this block's MIDI into midiOut: a panic first if a replacement worker just started,
     // then note-offs carried over from a block that was not delivered, then the block's own events.
     std::uint32_t packMidi(const juce::MidiBuffer& midi, int frames, std::uint32_t capacityFromTransport) noexcept {
-        sandbox::proto::MidiWriter writer{midiOut.data(), std::min<std::uint32_t>(static_cast<std::uint32_t>(midiOut.size()), capacityFromTransport), 0};
+        constexpr auto ahead = static_cast<std::uint32_t>(sizeof(sandbox::proto::Transport));   // written before the MIDI
+        const auto room = std::min<std::uint32_t>(static_cast<std::uint32_t>(midiOut.size()), capacityFromTransport);
+        sandbox::proto::MidiWriter writer{midiOut.data() + ahead, room > ahead ? room - ahead : 0, 0};
         sentReleases.count = 0;
         unsentReleases.count = 0;
         if (panicNext.exchange(false, std::memory_order_acq_rel)) {
@@ -352,6 +353,25 @@ private:
             }
         }
         return writer.used;
+    }
+
+    // Audio thread. The host's playhead, as the worker gives it to the plug-in.
+    sandbox::proto::Transport readTransport() const noexcept {
+        using T = sandbox::proto::Transport;
+        T t;
+        auto* head = getPlayHead();
+        if (head == nullptr) return t;
+        const auto now = head->getPosition();
+        if (!now.hasValue()) return t;
+        t.flags = T::present | (now->getIsPlaying() ? T::playing : 0u) | (now->getIsRecording() ? T::recording : 0u)
+                | (now->getIsLooping() ? T::looping : 0u);
+        t.samples = now->getTimeInSamples().orFallback(0);
+        if (const auto tempo = now->getBpm()) { t.flags |= T::hasTempo; t.tempo = *tempo; }
+        if (const auto ppq = now->getPpqPosition()) { t.flags |= T::hasPpq; t.ppq = *ppq; }
+        if (const auto bar = now->getPpqPositionOfLastBarStart()) { t.flags |= T::hasBarStart; t.barStart = *bar; }
+        if (const auto signature = now->getTimeSignature()) { t.flags |= T::hasMeter; t.numerator = signature->numerator; t.denominator = signature->denominator; }
+        if (const auto loop = now->getLoopPoints()) { t.flags |= T::hasLoop; t.loopStart = loop->ppqStart; t.loopEnd = loop->ppqEnd; }
+        return t;
     }
 
     // Audio thread, after the exchange. A block the worker never received (queue full) takes its note-offs along
@@ -485,7 +505,7 @@ private:
     int latency{0};
     float tail{0.0f};
     std::vector<float> scratch;
-    std::vector<std::uint8_t> midiOut;                    // instruments: this block's MIDI payload
+    std::vector<std::uint8_t> midiOut;                    // this block's transport, then an instrument's MIDI
     ReleaseList carry, sentReleases, unsentReleases;      // audio thread only
     std::atomic<bool> panicNext{false};                   // send all-sound-off / all-notes-off at the start of the next block
     std::atomic<std::uint32_t> midiDropped{0};
@@ -527,8 +547,7 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     settings.channel.maxFrames = static_cast<std::uint32_t>(PluginRuntime::blockSize);
     settings.channel.audioBlocks = 4;
     settings.channel.eventBytes = eventBytes;
-    settings.channel.midiBytes = instrument ? SandboxedPlugin::midiBytesPerBlock
-                                             : (forAra ? static_cast<std::uint32_t>(sizeof(ara::BlockPosition)) : 0);
+    settings.channel.midiBytes = SandboxedPlugin::frameExtraBytes(instrument);
     settings.watchdog.startMillis = 15000;
     settings.watchdog.stallMillis = 2000;
     settings.executable = workerExecutable.getFullPathName().toStdString();

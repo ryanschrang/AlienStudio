@@ -596,9 +596,16 @@ public:
         playHead.info.setPpqPositionOfLastBarStart(barStartPpq >= 0.0 ? barStartPpq : std::floor(ppq / 4.0) * 4.0);
         playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature{numerator,denominator});
         playHead.info.setIsPlaying(playing);
+        loopAndRecording(false, {}, false);
         adoptAlignment(); shortBlock = false;
         if (panic.exchange(false)) for (std::size_t t = 0, n = reservedTracks(); t < n; ++t)
             for (int ch = 1; ch <= 16; ++ch) { midi[t].addEvent(juce::MidiMessage::allSoundOff(ch),0); midi[t].addEvent(juce::MidiMessage::allNotesOff(ch),0); }
+    }
+    // After begin(): whether the song is looping, where its loop lies, and whether the app is recording.
+    void loopAndRecording(bool looping, juce::Optional<juce::AudioPlayHead::LoopPoints> loop, bool recording) noexcept {
+        playHead.info.setIsLooping(looping);
+        playHead.info.setLoopPoints(loop);
+        playHead.info.setIsRecording(recording);
     }
     // A track with an instrument or instrument layers plays its notes through plugins; the built-in sound gives way.
     bool hasInstrument(std::size_t track) const noexcept { return racks[track].instrumentAssigned || racks[track].layerCount > 0; }

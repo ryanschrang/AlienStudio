@@ -25,6 +25,7 @@
 //   sidechain                                has a second, sidechain input bus
 //   instrument                               a synth: no input, plays a sine for each note
 //   silent                                   outputs nothing at all
+//   report-transport                         writes what its playhead says into the first samples of the left channel
 // Nothing here is ever installed: the VST3 is only built next to the tests.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
@@ -36,7 +37,7 @@ namespace alien::testplugin {
 
 struct Behaviour {
     bool crashLoad{}, throwLoad{}, hangLoad{}, crashPrepare{}, crashSave{}, crashRestore{}, fragileState{}, fragileTruncated{}, noState{}, forgetsState{};
-    bool crashEditor{}, throwEditor{}, crashUnload{}, sidechain{}, instrument{}, silent{};
+    bool crashEditor{}, throwEditor{}, crashUnload{}, sidechain{}, instrument{}, silent{}, reportTransport{};
     int crashProcessAt{-1}, nanProcessAt{-1}, hangProcessAt{-1}, crashThreadAt{-1};       // the block from which it misbehaves; -1 = never
     int slowProcessMs{}, slowSaveMs{};
     int latency{}, delay{-1};                        // reported; actual (-1 = same as reported)
@@ -75,6 +76,7 @@ struct Behaviour {
             else if (name == "sidechain") b.sidechain = true;
             else if (name == "instrument") b.instrument = true;
             else if (name == "silent") b.silent = true;
+            else if (name == "report-transport") b.reportTransport = true;
         }
         return b;
     }
@@ -146,6 +148,7 @@ public:
         }
         const int n = buffer.getNumSamples(), channels = std::min(2, buffer.getNumChannels());
         if (behaviour.silent) { buffer.clear(); return; }
+        if (behaviour.reportTransport) { reportTransport(buffer); return; }
         const float g = gain->get(), m = mix->get(), t = tone->get();
         const int delay = actualDelay();
         if (behaviour.instrument) {
@@ -218,6 +221,24 @@ private:
         return p.withOutput("Output", juce::AudioChannelSet::stereo(), true);
     }
     int actualDelay() const { return behaviour.delay >= 0 ? behaviour.delay : behaviour.latency; }
+    // Left channel: flags (1 playing, 2 recording, 4 looping, 8 has loop points), tempo, ppq, samples, loop start,
+    // loop end, numerator, denominator, bar start. Flags are -1 without a playhead.
+    void reportTransport(juce::AudioBuffer<float>& buffer) {
+        buffer.clear();
+        if (buffer.getNumSamples() < 9) return;
+        auto* out = buffer.getWritePointer(0);
+        const auto position = getPlayHead() != nullptr ? getPlayHead()->getPosition() : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
+        if (!position) { out[0] = -1.0f; return; }
+        const auto loop = position->getLoopPoints();
+        const auto meter = position->getTimeSignature().orFallback(juce::AudioPlayHead::TimeSignature{});
+        const double values[] = {
+            static_cast<double>((position->getIsPlaying() ? 1 : 0) | (position->getIsRecording() ? 2 : 0) | (position->getIsLooping() ? 4 : 0) | (loop ? 8 : 0)),
+            position->getBpm().orFallback(0.0), position->getPpqPosition().orFallback(0.0),
+            static_cast<double>(position->getTimeInSamples().orFallback(0)),
+            loop ? loop->ppqStart : 0.0, loop ? loop->ppqEnd : 0.0, static_cast<double>(meter.numerator),
+            static_cast<double>(meter.denominator), position->getPpqPositionOfLastBarStart().orFallback(0.0)};
+        for (int i = 0; i < 9; ++i) out[i] = static_cast<float>(values[i]);
+    }
 
     double sampleRate{48000.0};
     std::vector<float> line;

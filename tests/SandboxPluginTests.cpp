@@ -517,6 +517,70 @@ static void testMissingWorker() {
           "missing worker is reported: " + error);
 }
 
+// PLUG-01: a VST3 hears the host's transport (loop and recording included) the same in-process and sandboxed.
+static void testTransportReachesThePlugin(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+
+    struct Head final : juce::AudioPlayHead {
+        PositionInfo info;
+        juce::Optional<PositionInfo> getPosition() const override { return info; }
+    } head;
+    head.info.setBpm(93.5);
+    head.info.setPpqPosition(17.25);
+    head.info.setTimeInSamples(531000);
+    head.info.setTimeInSeconds(531000 / 48000.0);
+    head.info.setTimeSignature(juce::AudioPlayHead::TimeSignature{7, 8});
+    head.info.setPpqPositionOfLastBarStart(14.0);
+    head.info.setIsPlaying(true);
+    head.info.setIsRecording(true);
+    head.info.setIsLooping(true);
+    head.info.setLoopPoints(juce::AudioPlayHead::LoopPoints{8.0, 24.0});
+
+    setTestBehaviour("report-transport");
+    juce::String error;
+    fault::Fault fault;
+    auto sandboxedPlugin = instantiateSandboxedPlugin(stateFrom(description), false, 48000.0, worker, error);
+    check(sandboxedPlugin != nullptr, "transport test sandboxed load: " + error);
+    auto direct = instantiatePlugin(stateFrom(description), false, 48000.0, error, &createVst3Instance, &fault, false);
+    check(direct != nullptr, "transport test in-process load: " + error);
+    clearTestBehaviour();
+
+    auto* sandboxed = dynamic_cast<SandboxedPlugin*>(sandboxedPlugin.get());
+    if (sandboxed != nullptr) check(waitAvailable(*sandboxed), "transport worker serves audio");
+    for (auto* plugin : {direct.get(), sandboxedPlugin.get()}) {
+        if (plugin == nullptr) continue;
+        const juce::String where = plugin == direct.get() ? "in-process: " : "sandboxed: ";
+        plugin->setNonRealtime(true);
+        plugin->prepareToPlay(48000.0, PluginRuntime::blockSize);
+        plugin->setPlayHead(&head);
+        juce::AudioBuffer<float> buffer(2, PluginRuntime::blockSize);
+        juce::MidiBuffer midi;
+        const auto told = [&] {
+            std::array<float, 9> values{};
+            for (int block = 0; block < 3; ++block) { buffer.clear(); plugin->processBlock(buffer, midi); }
+            for (int i = 0; i < 9; ++i) values[static_cast<std::size_t>(i)] = buffer.getSample(0, i);
+            return values;
+        };
+        head.info.setIsPlaying(true);
+        head.info.setIsRecording(true);
+        head.info.setIsLooping(true);
+        auto got = told();
+        check(got[0] == 15.0f, where + "playing, recording and looping arrive (flags " + juce::String(got[0]) + ")");
+        check(got[1] == 93.5f && got[2] == 17.25f && got[3] == 531000.0f, where + "tempo and position arrive ("
+              + juce::String(got[1]) + ", " + juce::String(got[2]) + ", " + juce::String(got[3]) + ")");
+        check(got[4] == 8.0f && got[5] == 24.0f, where + "the loop range arrives (" + juce::String(got[4]) + " to " + juce::String(got[5]) + ")");
+        check(got[6] == 7.0f && got[7] == 8.0f && got[8] == 14.0f, where + "the time signature and bar start arrive");
+        head.info.setIsPlaying(false);
+        head.info.setIsRecording(false);
+        head.info.setIsLooping(false);
+        got = told();
+        check((static_cast<int>(got[0]) & 7) == 0, where + "a stopped transport is reported as stopped (flags " + juce::String(got[0]) + ")");
+        plugin->setPlayHead(nullptr);
+    }
+}
+
 int main(int argc, char* argv[]) {
     if (argc < 3) {
         std::cerr << "Usage: SandboxPluginTests <AlienPluginWorker> <AlienTestPlugin.vst3>\n";
@@ -540,6 +604,7 @@ int main(int argc, char* argv[]) {
     testInstrumentMidi(worker, bundle);
     testInstrumentCrashLeavesNoStuckNote(worker, bundle);
     testEditorWindow(worker, bundle);
+    testTransportReachesThePlugin(worker, bundle);
 
     if (failures == 0) std::cout << "SandboxPluginTests: all passed\n";
     else std::cerr << "SandboxPluginTests: " << failures << " failure(s)\n";
