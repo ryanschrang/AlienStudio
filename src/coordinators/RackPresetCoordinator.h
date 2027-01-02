@@ -113,17 +113,30 @@ public:
             if (stage != RackStage::track || rack < 0 || rack >= d.trackCount()) return "Show a track in the Plugins workspace to audition on it.";
             auditionTrack = d.trackId(TrackRole::session, rack);
             auditionChain.reset();
+            auditionedDevice = {};
         }
+        // EXT-01: a wired device is heard as the one slot Insert would make; a chain as its effects.
+        if (!device.wired) auditionRack = device.rack;
+        else if (!(device == auditionedDevice)) {
+            juce::String why;
+            auto state = user_device::slotState(device, why, false);
+            if (!state) return why;
+            state->instanceId = auditionSlotId;
+            auditionRack = {};
+            auditionRack.effects.push_back(std::move(*state));
+        }
+        auditionedDevice = device;
+        const auto& rack = auditionRack;
         const int slot = d.trackSlot(auditionTrack, TrackRole::session);
         if (slot < 0) return "The track you were auditioning on is gone.";
         const double rate = host.deviceRate();
         if (auditionChain && auditionChain->track() == slot && auditionChain->rate() == rate
-            && (device.rack == auditioned || auditionChain->follow(device.rack))) { auditioned = device.rack; return {}; }
+            && (rack == auditioned || auditionChain->follow(rack))) { auditioned = rack; return {}; }
         juce::String error;
-        auto chain = DeviceAuditionChain::build(device.rack, slot, rate, error);
+        auto chain = DeviceAuditionChain::build(rack, slot, rate, error);
         if (!chain) return error;
         auditionChain = std::move(chain);
-        auditioned = device.rack;
+        auditioned = rack;
         host.audition->play(auditionChain);
         return {};
     }
@@ -243,6 +256,9 @@ private:
     std::unique_ptr<juce::FileChooser> rackPresetChooser;
     std::shared_ptr<DeviceAuditionChain> auditionChain;
     PluginRackState auditioned;
+    PluginRackState auditionRack;           // what the audition plays: the device's effects, or its one wired slot
+    user_device::Device auditionedDevice;
+    static constexpr std::uint64_t auditionSlotId = 0x0a11d1710;   // one id, so an edit follows instead of rebuilding
     TrackId auditionTrack{};
     juce::Component::SafePointer<juce::DialogWindow> plugStudioWindow;
     JUCE_DECLARE_WEAK_REFERENCEABLE(RackPresetCoordinator)

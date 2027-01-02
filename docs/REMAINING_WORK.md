@@ -28,11 +28,11 @@ What the other documents are for:
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Score / notation view.** MusicXML export of a clip exists.
 - **Modular patcher.** Parallel effect chains are built.
-- **Visual device SDK** (`EXT-01`). The Script Console and JavaScript scripts are built.
 - **AI clean-up filter** for samples (`REQ-20`). Needs a model with a suitable licence or a paid service. Offline and live denoise are built.
 
 ## Partly built
 
+- **Visual device SDK** (`EXT-01`): Plug Studio wires stock effects into audio effect devices. Not built: MIDI tool blocks, instrument blocks, LFO or envelope blocks, and a panel you lay out yourself ([DEVICE_BUILDER_DESIGN.md](DEVICE_BUILDER_DESIGN.md)).
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
 - **MPE in Song takes**: notes played onto the Song timeline keep no per-note bend, pressure or slide, and a take of controller moves alone (no notes) is not kept (`MIDI-02`).
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.

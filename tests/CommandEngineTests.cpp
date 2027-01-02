@@ -786,6 +786,7 @@ static void relinkAudioCommandChecks() {
 #include "DenoiseTests.h"
 #include "PlugStudioTests.h"
 #include "PlugStudioViewTests.h"
+#include "DeviceBuilderTests.h"
 #include "SessionPlaylistTests.h"
 #include "SampleCleanTests.h"
 #include "PitchNoteEditTests.h"

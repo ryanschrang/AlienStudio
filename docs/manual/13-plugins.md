@@ -138,6 +138,20 @@ A preset of your own holds the settings that can be automated. It doesn't hold a
 
 Devices are saved in `Documents/Alien Studio/User Devices`. To rename or delete one, click **Manage...** and choose the device. A deleted device goes to the Recycle Bin. Racks that already use the device keep their copy of it. To turn an existing rack into a device, choose **Save rack as user device...**.
 
+#### Wiring your own device
+
+The tools of a device normally run one after another. In Plug Studio, click **Wiring** to see them as boxes between **In** and **Out**, and to choose what feeds what. Click **Blocks** to return to the list. For example, you can run a reverb beside the dry signal, or send the input to two tools and add their results.
+
+1. Add tools from the **Stock tools** list by double-clicking them. While the device is still a chain, a new tool joins the chain. In a wired device, it starts with nothing wired to it.
+2. Drag from one box to another to wire them. Or click a box and tick its sources under **Inputs** (for **In**, tick what it feeds). Several wires into one box are added together.
+3. To set a wire's level, click the wire and move the **Wire level** slider, or choose **Level** in the menu of the box that it leads to. Double-click the slider for 0 dB.
+4. To remove a wire, click it and press **Delete**.
+5. Click a box for **Edit settings...**, **Off** and **Remove**.
+
+A wire cannot lead back to where its signal came from, so loops are not possible. At least one wire must reach **Out**. **Back to chain** removes the wiring, and **Undo** brings it back. Audition, macros, **Save** and **Insert** work as they do for a chain. Where two paths meet and one of them is delayed by its tools, Alien Studio delays the other to match.
+
+A wired device holds up to 16 tools and 64 wires. **Insert blocks** is not available for it, because a rack runs its effects in a line. A device is an audio effect: it cannot hold MIDI tools, instruments, third-party plugins or another device.
+
 ### ARA plugins
 
 ARA is an extension of the VST3 format. An ARA plugin, such as a pitch editor, reads the audio clips of a track directly, so you do not have to record them into the plugin first. Plugins that support ARA show **[ARA]** in the plugin list.
