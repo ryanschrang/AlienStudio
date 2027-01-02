@@ -49,6 +49,7 @@ What the other documents are for:
 
 ## Known problems
 
+- **Plug-ins are not told about the loop**: the playhead sets no loop points, looping or recording state (`src/PluginRuntime.h`), so tempo-aware plug-ins cannot follow a loop (`PLUG-01`).
 - Plug-ins that still do not load (`PLUG-01`): sets that work only inside their maker's program (the Cubase and WaveLab plug-in sets, LoopMash FX, VST Connect, VST AmbiConverter); plug-ins that need a library from that program (VST Renderer, DrumReplacer); 32-bit plug-ins; and plug-ins that hang on loading or on damaged saved state (WaveLab, Vital), which need to run out of process.
 - **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
