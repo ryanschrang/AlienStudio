@@ -48,7 +48,9 @@ void render(const Session& session, const juce::File& target, WavExportOptions o
     const auto host = loadDevices(*engine, *session.controller, rate, options.masterEffects, options.freezeTrack);
     std::atomic<bool> never{false};
     juce::String error;
-    require(exportArrangementWav(target, *project, *song, drums, never, error, engine.get(), options), "export: " + error);
+    // Run first, then read the reason: as two arguments of require() the message could be built before the export ran.
+    const bool rendered = exportArrangementWav(target, *project, *song, drums, never, error, engine.get(), options);
+    require(rendered, "export: " + error);
 }
 
 Audio readWav(const juce::File& file, double rate) {

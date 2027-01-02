@@ -137,14 +137,18 @@ juce::String repeats(Session& session, const juce::File& work, const juce::Strin
 // effect at a time, so the failure names the effect.
 void everyStockEffect(const juce::File& examples, const juce::File& work) {
     constexpr int perTrack = 5, perBatch = 4 * perTrack;
-    constexpr int effects = static_cast<int>(stock::catalog.size());
+    // All but the External Audio Effect: it plays through outboard hardware, so an offline export refuses it.
+    std::vector<int> offline;
+    for (int i = 0; i < static_cast<int>(stock::catalog.size()); ++i)
+        if (juce::String(stock::catalog[static_cast<std::size_t>(i)].id) != "external") offline.push_back(i);
+    const int effects = static_cast<int>(offline.size());
     juce::StringArray different;
     for (int from = 0; from < effects; from += perBatch) {
         Session session;
         shortProduction(session, examples);
         const auto dry = floatRender(session);
         for (int i = from; i < std::min(effects, from + perBatch); ++i)
-            run(session, cmd::InsertDevice{RackStage::track, (i - from) / perTrack, (i - from) % perTrack, stockDevice(i)}, "stock effect");
+            run(session, cmd::InsertDevice{RackStage::track, (i - from) / perTrack, (i - from) % perTrack, stockDevice(offline[static_cast<std::size_t>(i)])}, "stock effect");
         Audio wet;
         const auto name = "stock effects " + juce::String(from);
         const auto batch = repeats(session, work, name, wet);
@@ -154,15 +158,16 @@ void everyStockEffect(const juce::File& examples, const juce::File& work) {
         for (int i = from; i < std::min(effects, from + perBatch); ++i) {
             Session alone;
             shortProduction(alone, examples);
-            run(alone, cmd::InsertDevice{RackStage::track, 0, 0, stockDevice(i)}, "one stock effect");
+            const int effect = offline[static_cast<std::size_t>(i)];
+            run(alone, cmd::InsertDevice{RackStage::track, 0, 0, stockDevice(effect)}, "one stock effect");
             Audio ignored;
-            const auto result = repeats(alone, work, "effect " + juce::String(i), ignored);
-            if (result.isNotEmpty()) different.add(juce::String(stock::catalog[static_cast<std::size_t>(i)].name) + " (" + result + ")");
+            const auto result = repeats(alone, work, "effect " + juce::String(effect), ignored);
+            if (result.isNotEmpty()) different.add(juce::String(stock::catalog[static_cast<std::size_t>(effect)].name) + " (" + result + ")");
         }
         if (different.isEmpty()) different.add(name + " together (" + batch + ")");
     }
     require(different.isEmpty(), "these do not render the same bits twice: " + different.joinIntoString(", "));
-    std::cout << "PASS: all " << effects << " stock effects render the same bits twice\n";
+    std::cout << "PASS: " << effects << " stock effects render the same bits twice\n";
 }
 
 // What decides the order work must be done in: tracks with inserts, a sidechain from one track to another, a bus
@@ -174,7 +179,7 @@ void routedProject(const juce::File& examples, const juce::File& work) {
         run(session, cmd::InsertDevice{RackStage::track, t, 0, stockDevice(0)}, "track EQ");
         run(session, cmd::InsertDevice{RackStage::track, t, 1, stockDevice(1)}, "track compressor");
     }
-    run(session, cmd::SetSidechain{RackStage::track, 2, 1, cmd::KeySource::track, 0}, "sidechain from track 1");
+    run(session, cmd::SetSidechain{RackStage::track, 2, 1, KeySource::track, 0}, "sidechain from track 1");
     run(session, cmd::CreateBus{}, "first bus");
     run(session, cmd::CreateBus{}, "second bus");
     run(session, cmd::InsertDevice{RackStage::bus, 0, 0, stockDevice(3)}, "bus delay");

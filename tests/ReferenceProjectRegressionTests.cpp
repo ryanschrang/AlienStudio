@@ -144,7 +144,8 @@ Audio exportSong(const Session& session, int blockFrames = 512) {
     std::atomic<bool> never{false};
     juce::String error;
     const juce::TemporaryFile target(".wav");
-    require(exportArrangementWav(target.getFile(), *project, *song, drums, never, error, nullptr, options), "export: " + error);
+    const bool rendered = exportArrangementWav(target.getFile(), *project, *song, drums, never, error, nullptr, options);
+    require(rendered, "export: " + error);
     juce::WavAudioFormat format;
     std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(target.getFile().createInputStream().release(), true));
     require(reader != nullptr && reader->sampleRate == sampleRate && reader->numChannels == 2, "the export reads back");
