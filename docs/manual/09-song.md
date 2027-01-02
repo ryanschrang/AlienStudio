@@ -188,9 +188,9 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 
 Stem separation splits a mix into four parts: drums, bass, vocals and everything else. Right-click a Song audio clip and choose **Separate stems into tracks**. Alien Studio adds four tracks, named after the clip's track, each with one stem lined up with the clip, and mutes the original. One Undo removes all four and unmutes it. The new clips keep the original clip's trim, warp, transpose, fades and envelopes. The stem files are written to the project's takes folder.
 
-The first time, Alien Studio asks before it downloads the separation model (about 79 MB, from huggingface.co). The download is checked before it is used, and it is needed only once. Your audio is processed on your computer and is not sent anywhere. A graphics card is used when it can be; otherwise the processor does the work, which takes longer. **Cancel export** stops the download or the separation.
+The first time, Alien Studio asks before it downloads the separation model (about 890 MB, from huggingface.co). A stopped download carries on where it left off. The download is checked before it is used, and it is needed only once. Your audio is processed on your computer and is not sent anywhere. Separating needs several gigabytes of free memory. A graphics card is used when it can be; otherwise the processor does the work, which can take far longer than the song. **Cancel export** stops the download or the separation. Up to 30 minutes of audio can be separated at a time.
 
-Separation is an estimate. Expect some bleed between the parts, and some loss in the highest frequencies of the separated parts. The four stems played together sound like the original. This feature is in the 64-bit Windows version.
+Separation is an estimate. Expect some bleed between the parts. The four stems played together are close to the original but not exactly equal to it. This feature is in the 64-bit Windows version.
 
 A clip with pitch edits in the audio editor must be bounced first.
 

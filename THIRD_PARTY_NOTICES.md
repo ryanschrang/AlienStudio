@@ -103,25 +103,41 @@ REX2 files that use Propellerhead/Reason Studios' proprietary lossless codec req
 **REX Shared Library**, which is **not** included in this repository or in Alien Studio builds. See
 `docs/AUDIO_REX.md`. REX technology and the REX Shared Library are trademarks/products of Reason Studios.
 
-## ONNX Runtime and DirectML (x64 Windows builds)
+## ONNX Runtime (x64 Windows builds)
 
 Stem separation runs on ONNX Runtime 1.24.4, Copyright (c) Microsoft Corporation, MIT License
 (<https://github.com/microsoft/onnxruntime>). Its `onnxruntime.dll` and `onnxruntime_providers_shared.dll` are
-shipped beside the app with `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`.
+shipped beside the app with `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`. They are fetched from
+nuget.org at configure time and are not in this repository. The graphics-card path uses the DirectML that comes with
+Windows; none is shipped. `-DALIEN_ENABLE_ONNX_STEM_SEPARATION=OFF` builds without any of this.
 
-The graphics-card path uses DirectML 1.15.4, `DirectML.dll`, distributed by Microsoft under its own licence terms
-(not an open-source licence), shipped beside the app as `DirectML-LICENSE.txt`. Both are fetched from nuget.org at
-configure time and are not in this repository. `-DALIEN_ENABLE_ONNX_STEM_SEPARATION=OFF` builds without either.
+## Stem Fission model (downloaded on request, not bundled)
 
-## Spleeter stem model (downloaded on request, not bundled)
+The app does not ship model weights. When the user agrees, it downloads the v1-Small model from
+<https://huggingface.co/johannhartmann/stem-fission-onnx> at a fixed revision and checks the size and SHA-256 of
+every file.
 
-The app does not ship model weights. When the user agrees, it downloads four files from
-<https://huggingface.co/Best-Practice/spleeter-4stems-onnx> at a fixed revision and checks their size and SHA-256.
+The model is Stem Fission by Meta (<https://github.com/facebookresearch/stem-fission>), code and weights under the
+MIT License, Copyright (c) Meta Platforms, Inc. and affiliates. The weights of its audio encoder are derived from
+PupuM2D (<https://github.com/sizigi/PupuM2D>) and are also covered by its MIT License, Copyright (c) 2026 PupuM2D
+contributors. The 16-bit ONNX conversion is by johannhartmann, under the same licences. The app's processing around
+the model follows Meta's reference code (MIT), and its resampler follows torchaudio's (BSD 2-Clause).
 
-They are the Spleeter 4stems pre-trained models by Deezer, Copyright (c) 2019-present Deezer SA, MIT License
-(<https://github.com/deezer/spleeter>; the project's paper states that the source code and the pre-trained models are
-distributed under the MIT license). The ONNX conversion is distributed under the Apache License 2.0 and is derived
-from the conversion in sherpa-onnx (Apache-2.0, <https://github.com/k2-fsa/sherpa-onnx>).
+> R. Dunn, L. Polisi, Z. Qian, J. Cheng and G.-P. Yang, "Stem Fission: Source Separation Using Pre-learned
+> Embeddings", arXiv:2612.27694, 2026.
 
-> R. Hennequin, A. Khlif, F. Voituret and M. Moussallam, "Spleeter: a fast and efficient music source separation tool
-> with pre-trained models", Journal of Open Source Software 5(50), 2154, 2020.
+Both MIT notices:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+> the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+> THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+> CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+> IN THE SOFTWARE.

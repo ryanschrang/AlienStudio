@@ -1,6 +1,7 @@
 #pragma once
-// PARITY-35: ONNX Runtime sessions for the four Spleeter stem networks. Used only on a worker thread, never from the
-// audio callback. Runs on the graphics card through DirectML where the runtime has it and it works, otherwise on the CPU.
+// PARITY-35: ONNX Runtime sessions for the two Stem Fission networks (an audio encoder and a separator, 16-bit).
+// Used only on a worker thread, never from the audio callback. Runs on the graphics card through DirectML where that
+// works, otherwise on the CPU. The DirectML used is the copy that comes with Windows.
 #include "StemModelStore.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -12,11 +13,11 @@
 
 namespace alien::stem_separation::model {
 
-class SpleeterModel {
+class StemFissionModel {
 public:
-    SpleeterModel() : environment(ORT_LOGGING_LEVEL_WARNING, "AlienStudio.StemSeparation") {}
+    StemFissionModel() : environment(ORT_LOGGING_LEVEL_WARNING, "AlienStudio.StemSeparation") {}
 
-    // `folder` holds the four files of StemModelStore.h.
+    // `folder` holds the files of StemModelStore.h.
     bool open(const juce::File& folder, juce::String& error) {
         error = verify(folder);
         if (error.isNotEmpty()) return false;
@@ -27,16 +28,28 @@ public:
 
     bool usingGpu() const noexcept { return gpu; }
 
-    bool infer(const Magnitude& mix, Estimates& estimates, juce::String& error) {
-        if (run(mix, estimates, error)) return true;
+    bool infer(const std::vector<float>& mel, const std::vector<float>& spectrum, std::vector<float>& masks, juce::String& error) {
+        if (run(mel, spectrum, masks, error)) return true;
         // A graphics driver can fail part way through: finish the song on the CPU.
-        if (gpu && load(false, error) && run(mix, estimates, error)) return true;
+        if (!gpu) return false;
+        juce::Logger::writeToLog("The graphics card failed part way: " + error);
+        if (load(false, error) && run(mel, spectrum, masks, error)) return true;
         return false;
     }
 
 private:
+    std::unique_ptr<Ort::Session> openSession(const char* name, const Ort::SessionOptions& options) {
+        const auto path = modelFolder.getChildFile(name).getFullPathName();
+#if JUCE_WINDOWS
+        return std::make_unique<Ort::Session>(environment, path.toWideCharPointer(), options);
+#else
+        return std::make_unique<Ort::Session>(environment, path.toRawUTF8(), options);
+#endif
+    }
+
     bool load(bool useGpu, juce::String& error) {
-        for (auto& session : sessions) session.reset();
+        encoder.reset();
+        separator.reset();
         gpu = false;
         try {
             Ort::SessionOptions options;
@@ -47,46 +60,59 @@ private:
             options.SetInterOpNumThreads(1);
             if (useGpu) {
                 options.DisableMemPattern();   // DirectML requires this
-                options.AppendExecutionProvider("DML");   // throws in a runtime without DirectML
+                options.AppendExecutionProvider("DML");   // throws where DirectML cannot be used
             }
-            for (std::size_t stem = 0; stem < stemCount; ++stem) {
-                const auto path = modelFolder.getChildFile(files[stem].name).getFullPathName();
-#if JUCE_WINDOWS
-                sessions[stem] = std::make_unique<Ort::Session>(environment, path.toWideCharPointer(), options);
-#else
-                sessions[stem] = std::make_unique<Ort::Session>(environment, path.toRawUTF8(), options);
-#endif
-            }
+            encoder = openSession("encoder.onnx", options);
+            separator = openSession("separator.onnx", options);
             gpu = useGpu;
+            juce::Logger::writeToLog(juce::String("Stem separation runs on the ") + (gpu ? "graphics card (DirectML)." : "processor."));
             return true;
         } catch (const std::exception& exception) {
             error = "Could not open the stem model: " + juce::String(exception.what());
+            juce::Logger::writeToLog(error);
         }
-        for (auto& session : sessions) session.reset();
+        encoder.reset();
+        separator.reset();
         return false;
     }
 
-    bool run(const Magnitude& mix, Estimates& estimates, juce::String& error) {
-        const std::array<std::int64_t, 4> shape{static_cast<std::int64_t>(channelCount), 1,
-                                                static_cast<std::int64_t>(blockFrames), static_cast<std::int64_t>(modelBins)};
+    static std::vector<Ort::Float16_t> half(const std::vector<float>& values) {
+        std::vector<Ort::Float16_t> out;
+        out.reserve(values.size());
+        for (const float value : values) out.emplace_back(value);
+        return out;
+    }
+
+    bool run(const std::vector<float>& mel, const std::vector<float>& spectrum, std::vector<float>& masks, juce::String& error) {
+        if (!encoder || !separator) { error = "The stem model is not open."; return false; }
+        const std::array<std::int64_t, 4> melShape{1, 1, static_cast<std::int64_t>(melFrames), static_cast<std::int64_t>(melBands)};
+        const std::array<std::int64_t, 4> spectrumShape{1, static_cast<std::int64_t>(2 * channelCount),
+                                                        static_cast<std::int64_t>(chunkFrames), static_cast<std::int64_t>(spectrumBins)};
         try {
             const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-            // The runtime does not write to an input tensor.
-            auto input = Ort::Value::CreateTensor<float>(memory, const_cast<float*>(mix.data()), mix.size(), shape.data(), shape.size());
-            const char* inputNames[] = {"x"};
-            const char* outputNames[] = {"y"};
-            for (std::size_t stem = 0; stem < stemCount; ++stem) {
-                if (sessions[stem] == nullptr) { error = "The stem model is not open."; return false; }
-                auto values = sessions[stem]->Run(Ort::RunOptions{}, inputNames, &input, 1, outputNames, 1);
-                if (values.size() != 1 || !values[0].IsTensor()
-                    || values[0].GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
-                    || values[0].GetTensorTypeAndShapeInfo().GetElementCount() != modelTensorSize) {
-                    error = "The stem model returned an unexpected result.";
-                    return false;
-                }
-                const float* data = values[0].GetTensorData<float>();
-                estimates[stem].assign(data, data + modelTensorSize);
+            auto melHalf = half(mel);
+            auto spectrumHalf = half(spectrum);
+            auto melInput = Ort::Value::CreateTensor<Ort::Float16_t>(memory, melHalf.data(), melHalf.size(), melShape.data(), melShape.size());
+            const char* encoderInputs[] = {"mel"};
+            const char* encoderOutputs[] = {"features"};
+            auto features = encoder->Run(Ort::RunOptions{}, encoderInputs, &melInput, 1, encoderOutputs, 1);
+            if (features.size() != 1 || !features[0].IsTensor()) { error = "The stem model returned an unexpected result."; return false; }
+
+            std::array<Ort::Value, 2> inputs{
+                Ort::Value::CreateTensor<Ort::Float16_t>(memory, spectrumHalf.data(), spectrumHalf.size(), spectrumShape.data(), spectrumShape.size()),
+                std::move(features[0])};
+            const char* separatorInputs[] = {"spec_in", "features"};
+            const char* separatorOutputs[] = {"masks"};
+            auto result = separator->Run(Ort::RunOptions{}, separatorInputs, inputs.data(), inputs.size(), separatorOutputs, 1);
+            if (result.size() != 1 || !result[0].IsTensor()
+                || result[0].GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16
+                || result[0].GetTensorTypeAndShapeInfo().GetElementCount() != maskValues) {
+                error = "The stem model returned an unexpected result.";
+                return false;
             }
+            const auto* data = result[0].GetTensorData<Ort::Float16_t>();
+            masks.resize(maskValues);
+            for (std::size_t i = 0; i < maskValues; ++i) masks[i] = data[i].ToFloat();
             return true;
         } catch (const std::exception& exception) {
             error = "Stem separation failed: " + juce::String(exception.what());
@@ -95,7 +121,7 @@ private:
     }
 
     Ort::Env environment;
-    std::array<std::unique_ptr<Ort::Session>, stemCount> sessions;
+    std::unique_ptr<Ort::Session> encoder, separator;
     juce::File modelFolder;
     bool gpu{};
 };

@@ -1,6 +1,6 @@
 # Stem separation, and the 2026-12-20 wish-list triage
 
-Status: plan only. No source or build files change in this document's PR.
+Status: the stem separation design below is built (PARITY-35). The wish list is still a plan.
 
 ## Why
 
@@ -8,7 +8,7 @@ The owner asked for Alien Studio to split an audio file into stems, and quoted t
 users say other DAWs lack. This page records what already exists, the design for turnkey stem
 separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 
-## What exists
+## What existed before PARITY-35
 
 - `src/StemSeparation.h`: bounded chunk and overlap-add pipeline with injectable `Infer`.
 - `src/OnnxStemModel.h`, `src/OnnxStemExport.h`, `src/StemFileExport.h`: ONNX Runtime adapter and a
@@ -20,15 +20,16 @@ separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 
 ## Design
 
-1. **Model.** Spleeter 4stems (Deezer, MIT), ONNX export `Best-Practice/spleeter-4stems-onnx`, four fp16 files,
-   79 MB, spectrogram in and out. HT-Demucs was the first choice and was dropped on 2027-01-01: its authors say
-   the licence of the weights is not clear (demucs README) and that the MIT licence does not cover them
-   (facebookresearch/demucs#327).
+1. **Model.** Meta's Stem Fission v1-Small (code and weights MIT), chosen by the owner on 2027-01-01. The app uses
+   the 16-bit ONNX conversion `johannhartmann/stem-fission-onnx` (about 890 MB, MIT; encoder and separator). The
+   official weights are PyTorch files (1.8 GB). HT-Demucs was the first choice and was dropped: this plan called it
+   MIT, which is true of its code only. Its authors say the licence of the weights is not clear (demucs README) and
+   that the MIT licence does not cover them (facebookresearch/demucs#327).
 2. **Delivery.** Download on first use, only after a click, to the user data folder. Check size
    and SHA-256 against values built into the app. The model is not in the installer. Attribution in THIRD_PARTY_NOTICES.md.
 3. **Runtime.** ONNX Runtime with the DirectML provider where available, CPU otherwise
-   (speed not measured yet). Release builds turn the option on.
-4. **Front end.** Resample to 44.1 kHz, mono to stereo, STFT, soft masks and iSTFT around the model.
+   (a 20 s file took 82 s, loading included, on an Intel Arc 140V; the CPU path is not timed). The DirectML is the copy that comes with Windows. Release builds turn the option on.
+4. **Front end.** Resample to 44.1 kHz, mono to stereo, the mel and complex spectrograms, complex masks, iSTFT and chunk cross-fades around the model, as in the reference code.
 5. **UI.** Song clip menu "Separate stems into tracks": one worker, progress, Cancel, then four
    tracks aligned to the clip's start and warp, in one Undo step through the Command Engine.
    File > Separate audio into stems keeps writing WAVs to a folder.

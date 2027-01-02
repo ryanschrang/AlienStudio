@@ -3637,7 +3637,9 @@ private:
             .withTitle("Download the stem model?")
             .withMessage("Separating stems needs a model that is downloaded once: "
                 + juce::String((model::totalBytes() + 500000) / 1000000) + " MB from " + model::source + ".\n\n"
-                "It is Spleeter 4stems by Deezer (MIT licence), converted to ONNX (Apache-2.0). Your audio stays on this computer.")
+                "It is Meta's Stem Fission v1-Small (MIT licence), converted to ONNX. Your audio stays on this computer.\n\n"
+                "Separating needs several gigabytes of free memory. With a graphics card a song takes minutes; "
+                "without one it can take far longer than the song.")
             .withAssociatedComponent(this).withButton("Download", 1)
             .withButton(juce::MessageBoxButtonOptions("Cancel", 0).withRole(juce::MessageBoxButtonRole::cancel));
         juce::AlertWindow::showAsync(options, [then = std::move(then)](int result) { if (result == 1) then(); });

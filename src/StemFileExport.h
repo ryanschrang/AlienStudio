@@ -10,72 +10,53 @@
 
 namespace alien::stem_separation {
 
-// A reader's audio as 44.1 kHz stereo, read front to back. A mono file is copied to both channels.
+// A reader's audio as 44.1 kHz stereo. A mono file is copied to both channels. The whole part is read at once: the
+// resampler looks both ways.
 class StereoSource {
 public:
     StereoSource(juce::AudioFormatReader& r, juce::int64 firstFrame, juce::int64 frameCount)
-        : reader(r), next(firstFrame), end(firstFrame + frameCount),
-          ratio(r.sampleRate / static_cast<double>(stem_separation::sampleRate)) {
-        length = resampled() ? static_cast<std::size_t>(std::llround(static_cast<double>(frameCount) / ratio))
-                             : static_cast<std::size_t>(frameCount);
-        // The interpolator answers a few samples late; that much output is thrown away so the stems stay in time.
-        if (resampled()) skip = static_cast<std::size_t>(std::llround(juce::WindowedSincInterpolator::getBaseLatency() / ratio));
+        : reader(r), first(firstFrame), inputFrames(frameCount) {
+        const auto from = static_cast<long long>(std::llround(r.sampleRate));
+        resample = from != stem_separation::sampleRate;
+        if (resample) resampler = std::make_unique<Resampler>(from, stem_separation::sampleRate, 64, 0.95, 14.77);
+        length = resample ? resampler->outputLength(static_cast<std::size_t>(frameCount)) : static_cast<std::size_t>(frameCount);
     }
 
     std::size_t frames() const noexcept { return length; }
 
-    bool read(float* left, float* right, std::size_t count) {
-        while (skip > 0) {
-            std::array<std::array<float, 256>, channelCount> unused{};
-            const auto n = std::min<std::size_t>(skip, 256);
-            if (!produce(unused[0].data(), unused[1].data(), n)) return false;
-            skip -= n;
-        }
-        return produce(left, right, count);
-    }
-
-private:
-    bool resampled() const noexcept { return std::abs(reader.sampleRate - stem_separation::sampleRate) > 1.0e-6; }
-
-    // The next `count` frames of the file; silence past its end.
-    bool take(float* left, float* right, int count) {
-        std::fill_n(left, count, 0.0f);
-        std::fill_n(right, count, 0.0f);
-        const auto available = static_cast<int>(std::min<juce::int64>(count, std::max<juce::int64>(0, end - next)));
-        if (available > 0) {
+    bool read(std::size_t start, std::size_t count, float* left, float* right) {
+        if (!resample) {
             float* channels[]{left, right};
-            if (!reader.read(channels, static_cast<int>(reader.numChannels), next, available)) return false;
-            if (reader.numChannels == 1) std::copy_n(left, available, right);
+            if (!reader.read(channels, static_cast<int>(reader.numChannels), first + static_cast<juce::int64>(start), static_cast<int>(count)))
+                return false;
+            if (reader.numChannels == 1) std::copy_n(left, count, right);
+            return true;
         }
-        next += count;
+        if (input[0].empty() && !load()) return false;
+        float* outputs[]{left, right};
+        for (std::size_t c = 0; c < channelCount; ++c)
+            resampler->render([&](std::size_t i) { return input[c][i]; }, input[c].size(), start, count, outputs[c]);
         return true;
     }
 
-    bool produce(float* left, float* right, std::size_t count) {
-        if (!resampled()) return take(left, right, static_cast<int>(count));
-        std::size_t done = 0;
-        while (done < count) {
-            const int chunk = static_cast<int>(std::min<std::size_t>(count - done, 4096));
-            const auto needed = static_cast<std::size_t>(std::ceil(chunk * ratio)) + 8;
-            const auto have = held[0].size();
-            if (have < needed) {
-                for (auto& channel : held) channel.resize(needed);
-                if (!take(held[0].data() + have, held[1].data() + have, static_cast<int>(needed - have))) return false;
-            }
-            const int used = interpolators[0].process(ratio, held[0].data(), left + done, chunk);
-            interpolators[1].process(ratio, held[1].data(), right + done, chunk);
-            for (auto& channel : held) channel.erase(channel.begin(), channel.begin() + used);
-            done += static_cast<std::size_t>(chunk);
+private:
+    bool load() {
+        for (auto& channel : input) channel.assign(static_cast<std::size_t>(inputFrames), 0.0f);
+        for (juce::int64 done = 0; done < inputFrames; done += 1 << 16) {
+            const auto count = static_cast<int>(std::min<juce::int64>(1 << 16, inputFrames - done));
+            float* channels[]{input[0].data() + done, input[1].data() + done};
+            if (!reader.read(channels, static_cast<int>(reader.numChannels), first + done, count)) return false;
+            if (reader.numChannels == 1) std::copy_n(channels[0], count, channels[1]);
         }
         return true;
     }
 
     juce::AudioFormatReader& reader;
-    juce::int64 next{}, end{};
-    double ratio{1.0};
-    std::size_t length{}, skip{};
-    std::array<std::vector<float>, channelCount> held;
-    std::array<juce::WindowedSincInterpolator, channelCount> interpolators;
+    juce::int64 first{}, inputFrames{};
+    bool resample{};
+    std::unique_ptr<Resampler> resampler;
+    std::size_t length{};
+    std::array<std::vector<float>, channelCount> input;
 };
 
 struct FileResult {
@@ -108,6 +89,9 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
     constexpr juce::int64 maxWavFrames = (0xffffffffLL - 4096) / 8;
     if (static_cast<juce::int64>(audio.frames()) > maxWavFrames) return failure("The audio exceeds the stereo WAV size limit.");
     if (audio.frames() == 0) return failure("The audio is too short to separate.");
+    // The song is held in memory while it is separated.
+    if (audio.frames() > static_cast<std::size_t>(stem_separation::sampleRate) * 60 * 30)
+        return failure("Stem separation takes up to 30 minutes of audio at a time.");
     if (!parent.isDirectory()) return failure("Choose an existing output folder.");
 
     struct Staging {
@@ -133,7 +117,7 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
         if (!writers[index]) return failure("Could not open all four WAV outputs.");
     }
 
-    const auto read = [&](std::size_t, std::size_t count, float* left, float* right) { return audio.read(left, right, count); };
+    const auto read = [&](std::size_t start, std::size_t count, float* left, float* right) { return audio.read(start, count, left, right); };
     const auto write = [&](Stem stem, const float* left, const float* right, std::size_t count) {
         const float* channels[]{left, right};
         return writers[static_cast<std::size_t>(stem)]->writeFromFloatArrays(channels, 2, static_cast<int>(count));

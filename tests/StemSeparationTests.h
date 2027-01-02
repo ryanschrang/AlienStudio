@@ -13,12 +13,15 @@ inline void requireStem(bool condition, const char* message) {
     if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
 }
 
-// A stand-in for the model: every stem's estimate is the mix scaled by that stem's weight, so each stem comes out as
-// the mix times weight squared over the sum of the squares.
+// A stand-in for the model: every stem's mask is a real number, its weight, so each stem comes out as the mix times it.
 inline alien::stem_separation::Infer weightedModel(std::array<float, 4> weights) {
-    return [weights](const alien::stem_separation::Magnitude& mix, alien::stem_separation::Estimates& out) {
-        for (std::size_t stem = 0; stem < out.size(); ++stem)
-            for (std::size_t i = 0; i < mix.size(); ++i) out[stem][i] = mix[i] * weights[stem];
+    return [weights](const std::vector<float>& mel, const std::vector<float>& spectrum, std::vector<float>& masks) {
+        using namespace alien::stem_separation;
+        if (mel.size() != melValues || spectrum.size() != spectrumValues) return false;
+        masks.assign(maskValues, 0.0f);
+        const auto plane = static_cast<std::ptrdiff_t>(chunkFrames * spectrumBins);
+        for (std::size_t stem = 0; stem < stemCount; ++stem)
+            std::fill_n(masks.begin() + static_cast<std::ptrdiff_t>(stem * channelCount) * plane, channelCount * plane, weights[stem]);
         return true;
     };
 }
@@ -37,82 +40,108 @@ struct StemCollector {
 
 inline void stemPipelineTests() {
     using namespace alien::stem_separation;
+    const std::array<float, 4> weights{0.1f, 0.2f, 0.3f, 0.4f};
     juce::Random random(35);
-    const std::size_t frames = blockSamples + 30000;   // two model blocks
-    std::array<std::vector<float>, 2> mix;
-    for (auto& channel : mix) {
-        channel.resize(frames);
-        for (auto& sample : channel) sample = random.nextFloat() - 0.5f;
-    }
-    std::size_t expectedStart = 0;
-    const auto read = [&](std::size_t start, std::size_t count, float* left, float* right) {
-        requireStem(start == expectedStart && start + count <= frames, "the source is read once, front to back");
-        expectedStart += count;
-        std::copy_n(mix[0].data() + start, count, left);
-        std::copy_n(mix[1].data() + start, count, right);
-        return true;
-    };
-    StemCollector stems;
-    double progress = 0.0;
-    const std::array<float, 4> weights{1.0f, 2.0f, 3.0f, 4.0f};
-    const auto result = separate(frames, read, weightedModel(weights), stems.writer(), {}, [&](double p) { progress = p; });
-    requireStem(result && result.framesWritten == frames && progress == 1.0, "every frame is separated and progress ends at 1");
-    for (std::size_t stem = 0; stem < stemCount; ++stem) {
-        const float share = weights[stem] * weights[stem] / 30.0f;
-        for (std::size_t channel = 0; channel < 2; ++channel) {
-            requireStem(stems.audio[stem][channel].size() == frames, "each stem is as long as the source");
-            float worst = 0.0f;
-            for (std::size_t i = 0; i < frames; ++i) worst = std::max(worst, std::abs(stems.audio[stem][channel][i] - share * mix[channel][i]));
-            requireStem(worst < 1.0e-4f, "each stem is its share of the mix, from the first sample to the last, across the block join");
+    // A short song (one chunk, no extension) and one long enough to be mirrored at both ends and cross-faded.
+    for (const std::size_t frames : {std::size_t{30000}, 2 * chunkSamples + 12345}) {
+        std::array<std::vector<float>, 2> mix;
+        for (auto& channel : mix) {
+            channel.resize(frames);
+            for (auto& sample : channel) sample = random.nextFloat() - 0.5f;
         }
-    }
-
-    {   // The model's tensor is [channel][frame][bin]: drums takes the low bins, bass the rest.
-        const std::size_t length = 44100;
-        std::vector<float> low(length), high(length), both(length);
-        for (std::size_t i = 0; i < length; ++i) {
-            low[i] = 0.4f * std::sin(juce::MathConstants<float>::twoPi * 40.0f * static_cast<float>(i) / 4096.0f);
-            high[i] = 0.4f * std::sin(juce::MathConstants<float>::twoPi * 600.0f * static_cast<float>(i) / 4096.0f);
-            both[i] = low[i] + high[i];
-        }
-        const auto split = [](const Magnitude& in, Estimates& out) {
-            for (std::size_t i = 0; i < in.size(); ++i) {
-                const bool below = i % modelBins < 200;
-                out[0][i] = below ? in[i] : 0.0f;
-                out[1][i] = below ? 0.0f : in[i];
-                out[2][i] = out[3][i] = 0.0f;
+        std::size_t expectedStart = 0;
+        const auto read = [&](std::size_t start, std::size_t count, float* left, float* right) {
+            requireStem(start == expectedStart && start + count <= frames, "the source is read once, front to back");
+            expectedStart += count;
+            std::copy_n(mix[0].data() + start, count, left);
+            std::copy_n(mix[1].data() + start, count, right);
+            return true;
+        };
+        StemCollector stems;
+        double progress = 0.0;
+        const auto result = separate(frames, read, weightedModel(weights), stems.writer(), {}, [&](double p) { progress = p; });
+        requireStem(result && result.framesWritten == frames && progress == 1.0, "every frame is separated and progress ends at 1");
+        for (std::size_t stem = 0; stem < stemCount; ++stem)
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                requireStem(stems.audio[stem][channel].size() == frames, "each stem is as long as the source");
+                float worst = 0.0f;
+                for (std::size_t i = 0; i < frames; ++i)
+                    worst = std::max(worst, std::abs(stems.audio[stem][channel][i] - weights[stem] * mix[channel][i]));
+                requireStem(worst < 1.0e-4f, "each stem is its mask of the mix, from the first sample to the last, across the chunk joins");
             }
+    }
+    requireStem(layoutFor(44100).chunks == 1 && layoutFor(44100).padding == 0, "a short song is one chunk");
+    requireStem(layoutFor(3 * chunkSamples).padding == chunkStep && layoutFor(3 * chunkSamples).chunks == 7, "a long song is extended at both ends");
+
+    {   // The masks are complex and laid out [real, imaginary][stem][channel]: an imaginary 1 turns a phase, on one channel only.
+        const std::size_t length = 44100;
+        std::vector<float> tone(length);
+        for (std::size_t i = 0; i < length; ++i) tone[i] = 0.4f * std::cos(juce::MathConstants<float>::twoPi * 64.0f * static_cast<float>(i) / 2048.0f);
+        const auto turn = [](const std::vector<float>&, const std::vector<float>&, std::vector<float>& masks) {
+            masks.assign(maskValues, 0.0f);
+            const auto plane = static_cast<std::ptrdiff_t>(chunkFrames * spectrumBins);
+            const std::size_t bassRight = 1 * channelCount + 1;
+            std::fill_n(masks.begin() + static_cast<std::ptrdiff_t>(stemCount * channelCount + bassRight) * plane, plane, 1.0f);
             return true;
         };
         const auto source = [&](std::size_t start, std::size_t count, float* left, float* right) {
-            std::copy_n(both.data() + start, count, left);
-            std::fill_n(right, count, 0.0f);
+            std::copy_n(tone.data() + start, count, left);
+            std::copy_n(tone.data() + start, count, right);
             return true;
         };
         StemCollector separated;
-        requireStem(static_cast<bool>(separate(length, source, split, separated.writer())), "separate two tones");
+        requireStem(static_cast<bool>(separate(length, source, turn, separated.writer())), "separate a tone");
         for (std::size_t i = 4096; i < length - 4096; ++i) {
-            requireStem(std::abs(separated.audio[0][0][i] - low[i]) < 2.0e-3f && std::abs(separated.audio[1][0][i] - high[i]) < 2.0e-3f,
-                        "the low tone lands in the first stem and the high tone in the second");
-            requireStem(std::abs(separated.audio[0][1][i]) < 1.0e-4f, "a silent channel stays silent");
+            const float quarter = -0.4f * std::sin(juce::MathConstants<float>::twoPi * 64.0f * static_cast<float>(i) / 2048.0f);
+            requireStem(std::abs(separated.audio[1][1][i] - quarter) < 2.0e-3f, "the bass stem's right channel takes the imaginary mask");
+            requireStem(std::abs(separated.audio[1][0][i]) < 1.0e-5f && std::abs(separated.audio[0][1][i]) < 1.0e-5f, "and nothing else does");
         }
     }
 
-    expectedStart = 0;
+    {   // The resampler: a tone keeps its pitch, level and time.
+        const Resampler down(44100, 24000, 6, 0.99);
+        std::vector<float> in(44100), out;
+        for (std::size_t i = 0; i < in.size(); ++i) in[i] = std::sin(juce::MathConstants<float>::twoPi * 440.0f * static_cast<float>(i) / 44100.0f);
+        down.process(in, out);
+        requireStem(out.size() == 24000, "one second stays one second");
+        for (std::size_t i = 100; i < out.size() - 100; ++i)
+            requireStem(std::abs(out[i] - std::sin(juce::MathConstants<float>::twoPi * 440.0f * static_cast<float>(i) / 24000.0f)) < 5.0e-3f,
+                        "a resampled tone is the same tone");
+    }
+
+    {   // The encoder's spectrogram: silence sits at the floor, and a tone lights the band at its pitch.
+        const MelSpectrogram mel;
+        std::vector<float> mono(8 * encoderRate, 0.0f), bands;
+        mel.apply(mono, bands);
+        requireStem(bands.size() == melValues && bands[1000] < -2.0f, "silence is near the floor");
+        for (std::size_t i = 0; i < mono.size(); ++i) mono[i] = 0.5f * std::sin(juce::MathConstants<float>::twoPi * 1000.0f * static_cast<float>(i) / encoderRate);
+        mel.apply(mono, bands);
+        const auto row = bands.begin() + 400 * melBands;
+        const auto loudest = static_cast<std::size_t>(std::max_element(row, row + melBands) - row);
+        requireStem(loudest >= 35 && loudest <= 39, "1 kHz is in the mel band for 1 kHz");
+    }
+
+    const std::size_t frames = 2 * chunkSamples;
+    const auto silence = [](std::size_t, std::size_t count, float* left, float* right) {
+        std::fill_n(left, count, 0.0f);
+        std::fill_n(right, count, 0.0f);
+        return true;
+    };
     int runs = 0;
-    const auto counting = [&](const Magnitude& in, Estimates& out) { ++runs; return weightedModel(weights)(in, out); };
+    const auto counting = [&](const std::vector<float>& m, const std::vector<float>& x, std::vector<float>& y) {
+        ++runs;
+        return weightedModel(weights)(m, x, y);
+    };
     StemCollector partial;
-    const auto cancelled = separate(frames, read, counting, partial.writer(), [&] { return runs > 0; });
-    requireStem(cancelled.status == Status::cancelled && runs == 1, "cancelling stops before the next block");
-    expectedStart = 0;
-    requireStem(separate(frames, read, [](const Magnitude&, Estimates&) { return false; }, partial.writer()).status == Status::inferenceFailed,
-                "a model failure is reported");
+    const auto cancelled = separate(frames, silence, counting, partial.writer(), [&] { return runs > 0; });
+    requireStem(cancelled.status == Status::cancelled && runs == 1, "cancelling stops during the first chunk's output");
+    requireStem(separate(100, silence, [](const std::vector<float>&, const std::vector<float>&, std::vector<float>&) { return false; },
+                         partial.writer()).status == Status::inferenceFailed, "a model failure is reported");
     requireStem(separate(100, [](std::size_t, std::size_t, float*, float*) { return false; }, weightedModel(weights), partial.writer()).status
                     == Status::readFailed, "a read failure is reported");
-    expectedStart = 0;
-    requireStem(separate(100, read, weightedModel(weights), [](Stem, const float*, const float*, std::size_t) { return false; }).status
+    requireStem(separate(100, silence, weightedModel(weights), [](Stem, const float*, const float*, std::size_t) { return false; }).status
                     == Status::writeFailed, "a write failure is reported");
-    requireStem(separate(0, read, weightedModel(weights), partial.writer()).status == Status::invalidInput, "no audio is refused");
+    requireStem(separate(0, silence, weightedModel(weights), partial.writer()).status == Status::invalidInput, "no audio is refused");
 }
 
 inline void stemWriteWav(const juce::File& file, const std::vector<float>& left, double rate, int channels) {
@@ -192,11 +221,16 @@ inline void stemModelStoreTests() {
                             {"o.onnx", size(2), hashes[2].c_str()}, {"v.onnx", size(3), hashes[3].c_str()}}};
     std::map<juce::String, juce::String> server{{"d.onnx", contents[0]}, {"b.onnx", contents[1]}, {"o.onnx", contents[2]}, {"v.onnx", contents[3]}};
     int requests = 0;
-    const model::Open open = [&](const juce::String& name) -> std::unique_ptr<juce::InputStream> {
+    juce::int64 lastOffset = -1, cut = -1;   // `cut`: the connection drops after this many bytes
+    const model::Open open = [&](const juce::String& name, juce::int64 offset) -> std::unique_ptr<juce::InputStream> {
         ++requests;
+        lastOffset = offset;
         const auto found = server.find(name);
         if (found == server.end()) return nullptr;
-        return std::make_unique<juce::MemoryInputStream>(found->second.toRawUTF8(), found->second.getNumBytesAsUTF8(), true);
+        const auto* bytes = found->second.toRawUTF8();
+        auto length = static_cast<juce::int64>(found->second.getNumBytesAsUTF8());
+        if (cut >= 0) length = std::min(length, cut);
+        return std::make_unique<juce::MemoryInputStream>(bytes + offset, static_cast<size_t>(std::max<juce::int64>(0, length - offset)), true);
     };
     requireStem(!model::present(temp, set) && model::verify(temp, set).contains("not downloaded"), "a missing model says it is not downloaded");
 
@@ -205,8 +239,20 @@ inline void stemModelStoreTests() {
     requireStem(failed.error.contains("checksum") && !temp.getChildFile("b.onnx").exists() && !temp.getChildFile("b.onnx.part").exists(),
                 "a file with the wrong hash is refused and removed");
     server["b.onnx"] = "short";
-    requireStem(model::download(temp, open, {}, {}, set).error.contains("size"), "a file of the wrong size is refused");
+    requireStem(model::download(temp, open, {}, {}, set).error.contains("part way"), "a download that ends early is reported");
+    requireStem(temp.getChildFile("b.onnx.part").getSize() == 5, "and what arrived is kept");
+    temp.getChildFile("b.onnx.part").deleteFile();
+    server["b.onnx"] = contents[1];
+    cut = 4;
+    requireStem(!model::download(temp, open, {}, {}, set) && temp.getChildFile("b.onnx.part").getSize() == 4, "a dropped connection keeps its bytes");
+    cut = -1;
+    requireStem(static_cast<bool>(model::download(temp, open, {}, {}, set)) && temp.getChildFile("b.onnx").loadFileAsString() == contents[1],
+                "the next download carries on from there");
+    temp.getChildFile("b.onnx").deleteFile();
+    temp.getChildFile("o.onnx").deleteFile();
+    temp.getChildFile("v.onnx").deleteFile();
     server.erase("b.onnx");
+    temp.getChildFile("b.onnx.part").deleteFile();
     requireStem(model::download(temp, open, {}, {}, set).error.contains("Could not download"), "an unreachable file is reported");
     server["b.onnx"] = contents[1];
     const auto stopped = model::download(temp, open, [] { return true; }, {}, set);
@@ -215,11 +261,11 @@ inline void stemModelStoreTests() {
     requests = 0;
     double progress = 0.0;
     requireStem(static_cast<bool>(model::download(temp, open, {}, [&](double p) { progress = p; }, set)), "download the model");
-    requireStem(requests == 3 && progress > 0.99, "only the missing files are fetched, and progress reaches the end");
+    requireStem(requests == 3 && lastOffset == 0 && progress > 0.99, "only the missing files are fetched, and progress reaches the end");
     requireStem(model::present(temp, set) && model::verify(temp, set).isEmpty(), "the downloaded model verifies");
     requireStem(temp.getChildFile("d.onnx").replaceWithText("drums modeL") && model::verify(temp, set).contains("damaged"),
                 "a changed file is found");
-    requireStem(model::files[0].bytes > 0 && model::totalBytes() == 78856560, "the shipped file list adds up to the size shown to the user");
+    requireStem(model::files[0].bytes > 0 && model::totalBytes() == 889323248, "the shipped file list adds up to the size shown to the user");
     temp.deleteRecursively();
 }
 
