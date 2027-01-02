@@ -1297,6 +1297,8 @@ static void stereoSplitTests() {
             made.files[stem] = done.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
         return made;
     }, [&](const juce::String& e) { result = e; });
+    // The spectrograms of even one chunk take several seconds in a Debug build on a slow computer.
+    for (int i = 0; i < 12000 && c.isBusy(); ++i) pump(10);
     waitIdle();
     require(result.isEmpty(), "the separation succeeds");
     require(d.trackCount() == 8 && d.tracks[4].name.endsWith(" Drums") && d.tracks[5].name.endsWith(" Bass")
