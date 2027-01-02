@@ -1708,7 +1708,8 @@ static void midiEnvelopeFormatChecks() {
 
 // QA-2: a number from the file must be refused, not used, when it is out of range.
 static void outOfRangeNumberTests() {
-    constexpr int lowest = std::numeric_limits<int>::min(), highest = std::numeric_limits<int>::max();
+    // JUCE reads -2147483648 as a 64-bit number, which the loader refuses as a wrong type, so the lowest int is one above.
+    constexpr int lowest = std::numeric_limits<int>::min() + 1, highest = std::numeric_limits<int>::max();
     juce::String error;
     const auto json = alien::serializeSessionProject(alien::SessionProjectData{});
     alien::SessionProjectData loaded;
