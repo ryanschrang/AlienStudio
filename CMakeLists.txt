@@ -398,6 +398,15 @@ if(BUILD_TESTING)
     target_compile_definitions(ForeignProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(ForeignProjectTests PRIVATE juce::juce_core)
     add_test(NAME ForeignProjectTests COMMAND ForeignProjectTests)
+    # QA: damaged and truncated files into the loaders. The seeds are the repository's own example projects, MIDI and FLP files.
+    add_executable(QaDamagedInputTests tests/QaDamagedInputTests.cpp)
+    target_include_directories(QaDamagedInputTests PRIVATE src)
+    target_compile_definitions(QaDamagedInputTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(QaDamagedInputTests PRIVATE juce::juce_audio_formats juce::juce_audio_processors)
+    add_test(NAME QaDamagedInputTests COMMAND QaDamagedInputTests 100 "${CMAKE_BINARY_DIR}/qa-damaged-input"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/flp"
+        "${ALIEN_STARTER_PACK}/MIDI" "${ALIEN_STARTER_PACK}/Drums")
+    set_tests_properties(QaDamagedInputTests PROPERTIES TIMEOUT 900)
     add_executable(DawProjectTests tests/DawProjectTests.cpp)
     target_include_directories(DawProjectTests PRIVATE src)
     target_compile_definitions(DawProjectTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -1543,7 +1552,7 @@ if(BUILD_TESTING)
         ProjectChangesTests CoordinatorTests SessionViewTests SidechainTests SongRecordingTests StepSequencerViewTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
         StockPresetTests TrackCapacityTests ReferenceProjectRegressionTests)
     set(ALIEN_SESSION_PROJECT_TESTS
-        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests RepresentativeProjectTests SessionProjectTests StockDevicesTests StockEffectsTests)
+        AbletonExportTests AbletonImportTests DawProjectExportTests DawProjectTests FlStudioExportTests FlStudioImportTests ForeignProjectTests PianoRollGhostNotesTests ProjectMergeTests QaDamagedInputTests RepresentativeProjectTests SessionProjectTests StockDevicesTests StockEffectsTests)
     foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS ALIEN_SESSION_PROJECT_TESTS)
         if(NOT TARGET ${target})
             continue()
