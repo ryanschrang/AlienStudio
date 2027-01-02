@@ -76,12 +76,14 @@ Run as tests, as of 2027-01-02:
 | `QaDamagedInputTests` through CTest, Release (100 damaged copies per file) | Passed. It skips out-of-range `synthPreset` values until QA-2 is fixed. |
 | The same, 1500 copies per file, Release | No further bug |
 | The same, 250 copies per file, memory-checked build | No further bug |
-| `SessionProjectTests`, `ClapHostTests`, memory-checked build | Passed |
+| `SessionProjectTests`, `ClapHostTests`, `RackIntegrationTests`, memory-checked build | Passed |
+| `ToneEngineTests`, `SongRecordingTests`, `ProjectControllerTests`, `CommandEngineTests`, memory-checked build | Passed, no memory error. Run as programs: the memory checker is too slow for their CTest time limits. |
 | `SessionProjectTests`, `ProjectControllerTests`, `ProjectChangesTests`, `CommandEngineTests`, Release | Passed |
 
 ## Not tested, or not finished
 
-- The rest of the Release suite and of the memory-checked tests was still running. The Debug suite is not started.
+- The rest of the Release suite was still running (12 tests passed, none failed). The Debug suite is not started.
+- Only the nine tests named above ran memory-checked. Leaks were not checked: MSVC's memory checker does not report them.
 - Opening a project through the app: the test tool cannot type into Alien Studio's own Open dialog.
 - The app built from the newest `main`.
 - Export of MIDI, stems, DAWproject and DDP; file import; most menus; detached views and multiple monitors.
