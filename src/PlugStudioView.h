@@ -1,5 +1,6 @@
 #pragma once
 #include "PlugStudioModel.h"
+#include "PlugStudioPatch.h"
 #include "StudioTheme.h"
 #include "UiDialogs.h"
 #include <functional>
@@ -11,7 +12,8 @@
 // from the library, Save, Undo, Manage (rename or delete a saved device), and Insert into the rack the Plugins page shows. Edits are undone in here until Save; after
 // Save the project's Undo stack is untouched until Insert, which is one project Undo step. It arranges stock processors
 // only. Tools are dragged onto the canvas and blocks are dragged to reorder them. Audition plays the shown track through
-// the device without changing the project; edits are heard as they are made.
+// the device without changing the project; edits are heard as they are made. EXT-01: "Wiring" swaps the list for a patch
+// view (PlugStudioPatch.h), where the blocks can be wired in any order that does not loop.
 namespace alien {
 
 class PlugStudioView final : public juce::Component, public juce::DragAndDropContainer, private juce::ListBoxModel, private juce::Timer {
@@ -85,9 +87,34 @@ public:
         toolsTitle.setText("Stock tools", juce::dontSendNotification);
         blocksTitle.setText("Canvas", juce::dontSendNotification);
         faceTitle.setText("Face", juce::dontSendNotification);
+        wiringButton.setButtonText("Wiring");
+        wiringButton.setClickingTogglesState(true);
+        wiringButton.setTooltip("Show the blocks as boxes and choose what feeds what");
+        wiringButton.onClick = [this] { showWiring(wiringButton.getToggleState()); };
+        chainButton.setButtonText("Back to chain");
+        chainButton.setTooltip("Drop the wiring: the blocks run one after another, as listed");
+        chainButton.onClick = [this] { if (model.backToChain()) { refresh(); setStatus("The blocks run in a chain again. Undo brings the wiring back."); } };
+        levelSlider.setRange(0.0, stock::wiring::maxLevel, 0.001);
+        levelSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        levelSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        levelSlider.setDoubleClickReturnValue(true, 1.0);
+        levelSlider.setTitle("Wire level");
+        levelSlider.onValueChange = [this] {
+            const auto wire = patch.picked();
+            if (refreshing || !wire || !model.setLevel(wire->first, wire->second, static_cast<float>(levelSlider.getValue()))) return;
+            showPatch();
+            refreshStatus();
+        };
+        levelLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
+        patch.onConnect = [this](int from, int to) { connect(from, to); };
+        patch.onDisconnect = [this](int from, int to) { if (model.disconnect(from, to)) refresh(); };
+        patch.onMenu = [this](int node, juce::Component& anchor) { showNodeMenu(node, anchor); };
+        patch.onSelect = [this] { showPickedWire(); };
+        addAndMakeVisible(wiringButton);
+        for (auto* c : std::array<juce::Component*, 3>{&chainButton, &levelLabel, &levelSlider}) addChildComponent(c);
         refilter();
         refresh();
-        setSize(960, 560);
+        setSize(1100, 560);   // room for In, two tools deep and Out in the wiring view
     }
     ~PlugStudioView() override { stopAudition(); }
 
@@ -122,6 +149,18 @@ public:
     // Opens a chain already built (Save rack as user device).
     void startFrom(user_device::Device device) { model.startFrom(std::move(device)); refresh(); }
     plug_studio::Model& studio() noexcept { return model; }
+    // EXT-01: the patch view, and whether it is the one shown.
+    PlugStudioPatch& wiring() noexcept { return patch; }
+    void showWiring(bool on) {
+        wiringButton.setToggleState(on, juce::dontSendNotification);
+        if (wiringShown == on) return;
+        wiringShown = on;
+        wiringButton.setButtonText(on ? "Blocks" : "Wiring");   // the button names the view it goes to
+        blocksViewport.setViewedComponent(on ? static_cast<juce::Component*>(&patch) : &canvas, false);
+        blocksViewport.setScrollBarsShown(true, on);
+        refresh();
+        resized();
+    }
     // Tests replace these: the pop-up, the name prompt, and how a deleted device's file goes (to the recycle bin).
     std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;
     std::function<void(const juce::String& title, const juce::String& initial, std::function<void(const juce::String&)>)> textPrompt;
@@ -149,7 +188,15 @@ public:
             row.name.setBounds(r.removeFromLeft(110));
             row.value.setBounds(r);
         }
-        blocksTitle.setBounds(area.removeFromTop(22).withTrimmedLeft(8));
+        auto header = area.removeFromTop(22);
+        wiringButton.setBounds(header.removeFromRight(88).reduced(8, 0));
+        blocksTitle.setBounds(header.withTrimmedLeft(8));
+        if (wiringShown) {
+            auto wire = area.removeFromBottom(28).reduced(8, 2);
+            chainButton.setBounds(wire.removeFromLeft(104));
+            levelLabel.setBounds(wire.removeFromLeft(170).withTrimmedLeft(8));
+            levelSlider.setBounds(wire);
+        }
         blocksViewport.setBounds(area.withTrimmedLeft(8).withTrimmedRight(8));
         layoutCanvas();
     }
@@ -256,6 +303,96 @@ private:
         tools.updateContent(); tools.repaint();
     }
 
+    juce::String blockName(int block) const {
+        return pluginDisplayName(model.device().rack.effects[static_cast<std::size_t>(block)]);
+    }
+    juce::String nodeName(int node) const {
+        if (node == stock::wiring::input) return "In";
+        if (node == stock::wiring::output) return "Out";
+        return juce::String(node + 1) + ". " + blockName(node);
+    }
+    void showPatch() {
+        juce::StringArray names;
+        std::vector<bool> off;
+        for (int b = 0; b < model.blockCount(); ++b) {
+            names.add(blockName(b));
+            off.push_back(model.device().rack.effects[static_cast<std::size_t>(b)].bypass);
+        }
+        patch.show(names, off, model.wires());
+    }
+    void showPickedWire() {
+        const juce::ScopedValueSetter<bool> guard(refreshing, true);
+        const auto wire = patch.picked();
+        chainButton.setVisible(wiringShown);
+        chainButton.setEnabled(model.wired());
+        levelLabel.setVisible(wiringShown);
+        levelSlider.setVisible(wiringShown && wire.has_value());
+        levelSlider.setValue(patch.pickedLevel(), juce::dontSendNotification);
+        levelLabel.setText(wire ? "Wire level " + PlugStudioPatch::levelText(patch.pickedLevel()) : juce::String("Click a wire to set it"),
+                           juce::dontSendNotification);
+    }
+    void connect(int from, int to) {
+        if (const auto why = model.connectProblem(from, to); why.isNotEmpty()) { setStatus(why); return; }
+        if (!model.connect(from, to)) return;
+        refresh();
+        patch.pick(from, to);
+    }
+    // A box's menu: what feeds it (or, for In, what it feeds), how loud, and for a block its settings.
+    void showNodeMenu(int node, juce::Component& anchor) {
+        juce::PopupMenu menu;
+        auto actions = std::make_shared<std::vector<std::function<void()>>>();
+        const auto add = [&actions](juce::PopupMenu& to, const juce::String& text, bool enabled, bool ticked, std::function<void()> action) {
+            actions->push_back(std::move(action));
+            to.addItem(static_cast<int>(actions->size()), text, enabled, ticked);
+        };
+        const auto wires = model.wires();
+        const auto wired = [&wires](int from, int to) {
+            return std::any_of(wires.begin(), wires.end(), [=](const stock::wiring::Wire& w) { return w.from == from && w.to == to; });
+        };
+        const auto toggle = [&](juce::PopupMenu& to, int from, int dest, const juce::String& text) {
+            const bool on = wired(from, dest);
+            add(to, text, on || model.connectProblem(from, dest).isEmpty(), on,
+                [this, from, dest, on] { if (on) { if (model.disconnect(from, dest)) refresh(); } else connect(from, dest); });
+        };
+        juce::PopupMenu ends;
+        if (node == stock::wiring::input) {
+            for (int b = 0; b < model.blockCount(); ++b) toggle(ends, node, b, nodeName(b));
+            toggle(ends, node, stock::wiring::output, "Out (the dry signal)");
+            menu.addSubMenu("Feeds", ends);
+        } else {
+            toggle(ends, stock::wiring::input, node, "In");
+            for (int b = 0; b < model.blockCount(); ++b)
+                if (b != node) toggle(ends, b, node, nodeName(b));
+            menu.addSubMenu("Inputs", ends);
+            juce::PopupMenu levels;
+            for (const auto& w : wires) {
+                if (w.to != node) continue;
+                juce::PopupMenu choices;
+                for (const int db : {6, 0, -6, -12, -18}) {
+                    const float level = db == 0 ? 1.0f : std::min(stock::wiring::maxLevel, juce::Decibels::decibelsToGain(static_cast<float>(db)));
+                    add(choices, juce::String(db) + " dB", true, std::abs(w.level - level) < 0.001f,
+                        [this, from = w.from, node, level] { if (model.setLevel(from, node, level)) refresh(); });
+                }
+                levels.addSubMenu("From " + nodeName(w.from), choices);
+            }
+            menu.addSubMenu("Level", levels, levels.getNumItems() > 0);
+        }
+        if (node >= 0) {
+            const bool off = model.device().rack.effects[static_cast<std::size_t>(node)].bypass;
+            juce::Component::SafePointer<juce::Component> at(&anchor);
+            menu.addSeparator();
+            add(menu, "Edit settings...", true, false, [this, node, at] { if (at != nullptr) editBlock(node, *at); });
+            add(menu, "Off", true, off, [this, node, off] { if (model.setBypass(node, !off)) refresh(); });
+            add(menu, "Remove", true, false, [this, node] { if (model.remove(node)) refresh(); });
+        }
+        juce::Component::SafePointer<PlugStudioView> safe(this);
+        std::function<void(int)> done = [safe, actions](int id) {
+            if (safe != nullptr && id > 0 && id <= static_cast<int>(actions->size())) (*actions)[static_cast<std::size_t>(id - 1)]();
+        };
+        if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor), std::move(done));
+    }
+
     void refresh() {
         const juce::ScopedValueSetter<bool> guard(refreshing, true);
         const auto& device = model.device();
@@ -288,6 +425,10 @@ private:
         for (auto& b : colourButtons) b.setToggleState(false, juce::dontSendNotification);
         undoButton.setEnabled(model.canUndo());
         layoutCanvas();
+        blocksTitle.setText(wiringShown ? (model.wired() ? "Wiring" : "Wiring (a chain so far)") : (model.wired() ? "Canvas (the wiring sets the order)" : "Canvas"),
+                            juce::dontSendNotification);
+        if (wiringShown) showPatch();
+        showPickedWire();
         refreshStatus();
     }
     // REQ-21 slice 2: a pop-up of sliders, one per parameter of the block, that sets the block's own settings.
@@ -326,7 +467,15 @@ private:
         undoButton.setEnabled(model.canUndo());
         auditionButton.setEnabled(audition.play != nullptr && (auditioning || model.blockCount() > 0));
         const auto why = model.saveProblem();
-        setStatus(why.isNotEmpty() ? why : (model.dirty() ? "Ready to save or insert." : "Saved."));
+        // EXT-01: a block with nothing wired into it makes no sound, which is easy to miss in the patch view.
+        int unfed = -1;
+        if (model.wired()) {
+            const auto wires = model.wires();
+            for (int b = model.blockCount() - 1; b >= 0; --b)
+                if (std::none_of(wires.begin(), wires.end(), [b](const stock::wiring::Wire& w) { return w.to == b; })) unfed = b;
+        }
+        setStatus(why.isNotEmpty() ? why : unfed >= 0 ? "Nothing is wired into " + nodeName(unfed) + " yet."
+                                         : (model.dirty() ? "Ready to save or insert." : "Saved."));
         followAudition();
     }
     void startAudition() {
@@ -348,6 +497,7 @@ private:
         for (std::size_t i = 0; i < rows.size(); ++i) rows[i]->setBounds(0, static_cast<int>(i) * rowHeight, width, rowHeight - 2);
         canvas.blocks = static_cast<int>(rows.size());
         canvas.setSize(width, std::max(blocksViewport.getHeight(), static_cast<int>(rows.size()) * rowHeight));
+        if (wiringShown) patch.fit({blocksViewport.getMaximumVisibleWidth(), blocksViewport.getMaximumVisibleHeight()});
     }
 
     void showMapMenu(int macro) {
@@ -451,6 +601,11 @@ private:
     juce::Label status, blocksTitle, toolsTitle, faceTitle;
     juce::Viewport blocksViewport;
     Canvas canvas;
+    PlugStudioPatch patch;
+    bool wiringShown{};
+    juce::TextButton wiringButton, chainButton;
+    juce::Slider levelSlider;
+    juce::Label levelLabel;
     Audition audition;
     bool auditioning{};
     std::vector<std::unique_ptr<BlockRow>> rows;

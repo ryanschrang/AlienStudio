@@ -6,7 +6,7 @@
 
 // REQ-21 slice 1: the model behind the Plug Studio window. It holds the device being built (stock tools in a chain, a
 // name, a colour and eight macros), the edits that change it, an Undo list for those edits until Save, and the
-// library of saved devices. No audio runs here; the window only arranges stock processors and their parameters.
+// library of saved devices. EXT-01 adds the wiring of a device that is not a chain. No audio runs here; the window only arranges stock processors and their parameters.
 namespace alien::plug_studio {
 inline constexpr std::size_t maxHistory = 64;
 
@@ -23,10 +23,12 @@ public:
         if (catalogIndex < 0 || catalogIndex >= static_cast<int>(stock::catalog.size())) return false;
         const auto description = stock::describe(stock::catalog[static_cast<std::size_t>(catalogIndex)]);
         if (description.isInstrument || stock::catalog[static_cast<std::size_t>(catalogIndex)].id == std::string_view("external")) return false;   // outboard hardware is a project setting, not a tool for a device
-        if (current.rack.effects.size() >= static_cast<std::size_t>(maxEffectSlots)) return false;
+        if (current.rack.effects.size() >= static_cast<std::size_t>(current.wired ? stock::wiring::maxBlocks : maxEffectSlots)) return false;
         push();
         auto& e = current.rack.effects;
-        e.insert(at >= 0 && at < blockCount() ? e.begin() + at : e.end(), PluginState{description.createXml()->toString(), {}, false});
+        const int place = at >= 0 && at < blockCount() ? at : blockCount();
+        renumber([place](int b) { return b >= place ? b + 1 : b; });
+        e.insert(e.begin() + place, PluginState{description.createXml()->toString(), {}, false});
         return true;
     }
     bool move(int from, int to) {
@@ -34,6 +36,12 @@ public:
         if (from < 0 || from >= n || to < 0 || to >= n || from == to) return false;
         push();
         auto& e = current.rack.effects;
+        renumber([from, to](int b) {
+            if (b == from) return to;
+            if (from < to && b > from && b <= to) return b - 1;
+            if (to < from && b >= to && b < from) return b + 1;
+            return b;
+        });
         auto moved = std::move(e[static_cast<std::size_t>(from)]);
         e.erase(e.begin() + from);
         e.insert(e.begin() + to, std::move(moved));
@@ -54,6 +62,9 @@ public:
     bool remove(int block) {
         if (block < 0 || block >= blockCount()) return false;
         push();
+        current.wires.erase(std::remove_if(current.wires.begin(), current.wires.end(),
+                                           [block](const stock::wiring::Wire& w) { return w.from == block || w.to == block; }), current.wires.end());
+        renumber([block](int b) { return b > block ? b - 1 : b; });
         current.rack.effects.erase(current.rack.effects.begin() + block);
         current.rack.dropStaleMacroTargets();
         return true;
@@ -153,6 +164,49 @@ public:
         return true;
     }
 
+    // EXT-01: the wiring. A chain has no wires of its own; these are the ones it stands for, and the first change to
+    // them makes the device wired. `from` is a block or wiring::input, `to` a block or wiring::output.
+    std::vector<stock::wiring::Wire> wires() const { return current.wired ? current.wires : stock::wiring::series(blockCount()); }
+    bool wired() const noexcept { return current.wired; }
+    // Whether the two can be wired: they are not already, and the wire would make no loop.
+    juce::String connectProblem(int from, int to) const {
+        auto list = wires();
+        list.push_back({from, to, 1.0f});
+        return stock::wiring::problem(list, blockCount());
+    }
+    bool connect(int from, int to, float level = 1.0f) {
+        auto list = wires();
+        list.push_back({from, to, level});
+        if (stock::wiring::problem(list, blockCount()).isNotEmpty()) return false;
+        rewire(std::move(list));
+        return true;
+    }
+    bool disconnect(int from, int to) {
+        auto list = wires();
+        const auto found = std::find_if(list.begin(), list.end(), [=](const stock::wiring::Wire& w) { return w.from == from && w.to == to; });
+        if (found == list.end() || blockCount() > stock::wiring::maxBlocks) return false;
+        list.erase(found);
+        rewire(std::move(list));
+        return true;
+    }
+    bool setLevel(int from, int to, float level) {
+        auto list = wires();
+        const auto found = std::find_if(list.begin(), list.end(), [=](const stock::wiring::Wire& w) { return w.from == from && w.to == to; });
+        if (found == list.end() || !(level >= 0.0f && level <= stock::wiring::maxLevel) || found->level == level
+            || blockCount() > stock::wiring::maxBlocks) return false;
+        found->level = level;
+        rewire(std::move(list));
+        return true;
+    }
+    // Drops the wiring: the blocks run in the order they are listed.
+    bool backToChain() {
+        if (!current.wired) return false;
+        push();
+        current.wired = false;
+        current.wires.clear();
+        return true;
+    }
+
     bool canUndo() const noexcept { return !history.empty(); }
     bool undo() {
         if (history.empty()) return false;
@@ -237,6 +291,17 @@ public:
     }
 
 private:
+    void rewire(std::vector<stock::wiring::Wire> list) {
+        push();
+        current.wired = true;
+        current.wires = std::move(list);
+    }
+    template <class Map> void renumber(Map map) {
+        for (auto& w : current.wires) {
+            if (w.from >= 0) w.from = map(w.from);
+            if (w.to >= 0) w.to = map(w.to);
+        }
+    }
     void push() {
         history.push_back(current);
         if (history.size() > maxHistory) history.erase(history.begin());

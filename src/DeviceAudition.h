@@ -59,6 +59,7 @@ private:
     struct Block {
         std::uint64_t device{};
         juce::String description;
+        juce::String state;   // message thread: of a device slot, the state last taken (EXT-01)
         std::unique_ptr<juce::AudioProcessor> processor;
         EffectSlotMix mix;
         std::atomic<float> wet{1.0f};

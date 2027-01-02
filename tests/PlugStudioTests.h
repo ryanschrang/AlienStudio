@@ -1,6 +1,7 @@
 #pragma once
 #include "DeviceAuditionBuild.h"
 #include "PlugStudioModel.h"
+static void deviceBuilderChecks();   // DeviceBuilderTests.h (EXT-01)
 // REQ-21 slice 1: user devices and the Plug Studio model. A device is a named, coloured chain of stock effects with
 // macros, saved to a file and inserted into a rack as one Undo step. Needs deviceEffect() from DeviceCommandTests.h.
 // REQ-21: the device under construction is heard on its track, follows edits, and leaves nothing behind when it stops.
@@ -244,5 +245,6 @@ static void plugStudioChecks() {
     require(!ud::insert(c, RackStage::bus, 99, opened.device(), [] {}, [] {}).ok, "a rack that is not there is refused");
     folder.deleteRecursively();
     plugStudioAuditionChecks();
+    deviceBuilderChecks();
     std::cout << "PASS: Plug Studio builds, saves and inserts a user device" << std::endl;
 }
