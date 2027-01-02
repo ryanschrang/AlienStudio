@@ -100,6 +100,82 @@ static void typedTempo() {
     require(!bar.typeTempo("1000") && !bar.typeTempo("19") && bar.tempoValue() == 174.5, "a tempo outside 20 to 999 is refused");
     std::cout << "PASS: typed tempo\n";
 }
+// TEMPO-01: dragging the tempo field moves it about one BPM per pixel from where it was. It must not jump to
+// the value under the pointer: the field is about 24 pixels tall, so that would be some 40 BPM per pixel.
+static void tempoDrag() {
+    TopBar bar;
+    bar.setSize(1400, TopBar::height);
+    juce::Slider* field = nullptr;
+    const std::function<void(juce::Component&)> find = [&](juce::Component& parent) {
+        for (auto* child : parent.getChildren()) {
+            if (auto* slider = dynamic_cast<juce::Slider*>(child); slider != nullptr && slider->getName() == "Tempo") field = slider;
+            find(*child);
+        }
+    };
+    find(bar);
+    require(field != nullptr && field->getHeight() > 8, "the tempo field is on the bar");
+    const auto event = [&](float y, float downY, bool dragged) {
+        const auto now = juce::Time::getCurrentTime();
+        const float x = static_cast<float>(field->getWidth()) * 0.5f;
+        const auto mods = juce::ModifierKeys::currentModifiers.withoutMouseButtons().withFlags(juce::ModifierKeys::leftButtonModifier);
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {x, y}, mods,
+                                1.0f, 0.0f, 0.0f, 0.0f, 0.0f, field, field, now, {x, downY}, now, 1, dragged);
+    };
+    const auto drag = [&](double start, float downY, float pixelsUp) {
+        bar.setTempo(start);
+        field->mouseDown(event(downY, downY, false));
+        if (pixelsUp != 0.0f) field->mouseDrag(event(downY - pixelsUp, downY, true));
+        const double reached = bar.tempoValue();
+        field->mouseUp(event(downY - pixelsUp, downY, pixelsUp != 0.0f));
+        std::cout << "tempo drag: " << start << " BPM, pressed at y " << downY << " of " << field->getHeight() << ", " << pixelsUp << " px up -> " << reached << '\n';
+        return reached;
+    };
+    const float bottom = static_cast<float>(field->getHeight()) - 2.0f;
+    for (const float y : {2.0f, bottom * 0.5f, bottom}) {
+        const double still = drag(120.0, y, 0.0f), up = drag(120.0, y, 10.0f), down = drag(120.0, y, -10.0f);
+        require(still == 120.0, "pressing the tempo field without moving leaves the tempo alone");
+        require(up >= 128.0 && up <= 133.0, "dragging up ten pixels raises the tempo by about ten");
+        require(down >= 107.0 && down <= 112.0, "dragging down ten pixels lowers the tempo by about ten");
+    }
+    require(drag(174.5, 2.0f, 0.0f) == 174.5, "pressing the field keeps a typed fraction");
+    require(drag(120.0, 2.0f, 5000.0f) == 999.0 && drag(120.0, 2.0f, -5000.0f) == 20.0, "a long drag stops at the ends of the range");
+    {   // One gesture: a fraction comes back when the pointer does, and Ctrl moves in hundredths from the tempo on show.
+        int commits = 0; bar.onTempoCommitted = [&] { ++commits; };
+        bar.setTempo(174.5);
+        const auto move = [&](float up, bool ctrl) {
+            const auto before = juce::ModifierKeys::currentModifiers;
+            const juce::ModifierKeys held(juce::ModifierKeys::leftButtonModifier | (ctrl ? juce::ModifierKeys::commandModifier : 0));
+            juce::ModifierKeys::currentModifiers = held;
+            field->mouseDrag(event(12.0f - up, 12.0f, true));
+            juce::ModifierKeys::currentModifiers = before;
+            return bar.tempoValue();
+        };
+        field->mouseDown(event(12.0f, 12.0f, false));
+        const double away = move(10.0f, false), back = move(0.0f, false), coarse = move(10.0f, false), fine = move(20.0f, true), after = move(21.0f, false);
+        field->mouseUp(event(-9.0f, 12.0f, true));
+        std::cout << "tempo gesture from 174.5: " << away << ' ' << back << ' ' << coarse << ", Ctrl " << fine << ", after Ctrl " << after << '\n';
+        require(away == 185.0 && back == 174.5, "dragging away and back returns the typed fraction");
+        require(std::abs(fine - 185.1) < 0.001, "ten pixels with Ctrl held move the tempo by a tenth");
+        require(std::abs(after - fine) < 2.0, "letting go of Ctrl carries on from the tempo reached");
+        require(commits == 1, "one drag is one tempo change");
+        bar.setTempo(120.0);
+        field->mouseDown(event(12.0f, 12.0f, false));
+        const double longFine = move(-300.0f, true), floorReached = move(-600.0f, false), leftFloor = move(-590.0f, false);
+        field->mouseUp(event(602.0f, 12.0f, true));
+        std::cout << "tempo gesture from 120: Ctrl 300 px down " << longFine << ", then plain " << floorReached << ", 10 px back up " << leftFloor << '\n';
+        require(std::abs(longFine - 117.0) < 0.001, "a long Ctrl drag does not run out");
+        bar.setTempo(150.0);
+        const auto plainKeys = juce::ModifierKeys::currentModifiers;
+        juce::ModifierKeys::currentModifiers = juce::ModifierKeys(juce::ModifierKeys::altModifier);
+        field->mouseDown(event(12.0f, 12.0f, false));
+        field->mouseDrag(event(9.0f, 12.0f, true));
+        field->mouseUp(event(9.0f, 12.0f, true));
+        juce::ModifierKeys::currentModifiers = plainKeys;
+        require(bar.tempoValue() == 120.0, "an Alt+click resets to 120 and a small movement after it does not undo that");
+        require(floorReached == 20.0 && leftFloor == 30.0, "a drag past the end of the range turns back at once");
+    }
+    std::cout << "PASS: tempo drag\n";
+}
 static void tempoControls() {
     TopBar bar;
     bar.setSize(1400, TopBar::height);
@@ -308,6 +384,7 @@ int main(int argc,char** argv) {
     songModeSwitch();
     typedTempo();
     tempoControls();
+    tempoDrag();
     simpleMode();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});

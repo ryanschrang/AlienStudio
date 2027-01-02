@@ -18,17 +18,46 @@ namespace alien {
 
 // Application top bar: brand, view switch, transport (play + LCD with tempo)
 // and project file actions. It only reports intent through callbacks.
-// The tempo field. Dragging and the wheel move in whole BPM (hold Ctrl for hundredths); right-click types a value.
+// The tempo field. Dragging moves it one BPM per pixel from where it was, and the wheel moves in whole BPM (hold
+// Ctrl for hundredths of either); right-click types a value. It does its own dragging: juce::Slider would jump to
+// the value under the pointer, which on a field this small is some 40 BPM per pixel.
 struct TempoSlider final : juce::Slider {
     using juce::Slider::Slider;
     std::function<void()> onType;
-    double snapValue(double value, DragMode) override {
-        return juce::ModifierKeys::currentModifiers.isCommandDown() ? value : std::round(value);
+    double snapValue(double value, DragMode mode) override {
+        if (mode != notDragging) return pressedValue;   // juce::Slider::mouseDown places the value; a press alone must not change it
+        return fine() ? value : std::round(value);
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if (e.mods.isPopupMenu()) { if (onType) onType(); return; }
+        pressedValue = reached = getValue();
+        lastY = e.position.y;
+        wasFine = fine();
         juce::Slider::mouseDown(e);
     }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!dragging || !isEnabled()) return;
+        if (fine() && !wasFine) reached = getValue();   // hundredths start from the whole BPM on show
+        wasFine = fine();
+        reached = juce::jlimit(getMinimum(), getMaximum(), reached + static_cast<double>(lastY - e.position.y) * (fine() ? 0.01 : 1.0));
+        lastY = e.position.y;
+        const bool back = std::abs(reached - pressedValue) < 1.0e-6;   // keeps a typed fraction
+        setValue(back ? pressedValue : fine() ? reached : std::round(reached), juce::sendNotificationSync);
+        e.source.enableUnboundedMouseMovement(true, true);   // the bar sits at the top of the screen, so a drag up needs more room
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        e.source.enableUnboundedMouseMovement(false, true);   // before juce::Slider does, which would always move the pointer back to the field
+        juce::Slider::mouseUp(e);
+    }
+    // Only between these is it a drag: an Alt+click resets to 120 without starting one.
+    void startedDragging() override { dragging = true; }
+    void stoppedDragging() override { dragging = false; }
+    void modifierKeysChanged(const juce::ModifierKeys&) override {}   // juce::Slider would move the pointer mid-drag when Ctrl is let go
+private:
+    static bool fine() { return juce::ModifierKeys::currentModifiers.isCommandDown(); }
+    double pressedValue = 0.0, reached = 0.0;
+    float lastY = 0.0f;
+    bool dragging = false, wasFine = false;
 };
 
 class TopBar final : public juce::Component {
@@ -175,7 +204,6 @@ public:
         tempo.setName("Tempo");
         tempo.setTooltip("Tempo in beats per minute. Drag up/down or use the mouse wheel (Ctrl for hundredths); right-click to type it; double-click resets to 120. Range 20 to 999.");
         tempo.setDoubleClickReturnValue(true, 120.0);
-        tempo.setMouseDragSensitivity(900);   // about one BPM per pixel across 20 to 999
         tempo.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         tempo.onValueChange = [this] { if (onTempoChanged) onTempoChanged(tempo.getValue()); };
         tempo.onDragEnd = [this] { if (onTempoCommitted) onTempoCommitted(); };
