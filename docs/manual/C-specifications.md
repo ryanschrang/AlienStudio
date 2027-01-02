@@ -6,7 +6,7 @@ This appendix lists the capacities and technical limits of Alien Studio.
 
 | Item | Limit |
 | --- | --- |
-| Session tracks | 32 |
+| Session tracks | 512 (a limit on what a project holds, not on what plays in real time) |
 | Session scenes | 128 |
 | MIDI notes per clip | 4,096 |
 | Return tracks | 8 (a new project starts with 4) |
@@ -72,7 +72,7 @@ Alien Studio is developed in the open and changes often. Every feature in this m
 - Plugin version warnings have not been checked with real plugins. Switching to a second pair of speakers has not been tried on an interface with four outputs.
 - Crossfades between clips that an ARA plugin renders have been tested with the ARA test plugin only.
 - The DJ module has not been checked by ear, with a headphone cue output on a real interface, or with a physical controller. Its installer has not been tried on a clean computer.
-- A 64-track, 128-scene profile is built and tested only in an experimental build job. The release remains 32 tracks and 128 scenes.
+- A project can hold 512 tracks, but a computer cannot necessarily play that many. Offline measurements on the development computer, with a 256-sample buffer, fitted about 64 to 100 playing MIDI tracks in real time, and 512 tracks did not fit even with no clips. The audio engine uses one processor core. Some automated checks use a build limited to 32 tracks.
 - Separate-process hosting of instruments has not been run with a wide range of real instruments.
 - Stem separation downloads its model on first use, and is in the 64-bit Windows version only. Its sound quality has not been judged by ear.
 
