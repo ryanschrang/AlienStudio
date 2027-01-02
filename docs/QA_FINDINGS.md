@@ -5,6 +5,18 @@ Severity: **High** loses work or crashes; **Medium** a feature gives a wrong res
 
 ## Bugs
 
+### QA-2 (High): A project with a wrong `synthPreset` value crashes Alien Studio's project loader
+
+- **Found by:** the damaged-input test (reproduced in the loader; not tried through the app window).
+- **Steps:** in `examples/live/LivePerformance.alienstudio` change `"synthPreset": 0` to `65536` or `5000000` and
+  load it with `parseSessionProject`.
+- **What happens:** access violation (the test process ends with a segmentation fault).
+- **Expected:** the project is refused with a message.
+- **File:** `src/SessionProject.cpp`, `parseSessionProject`: `presets[parsed.synthPreset]` is read at about line 2070
+  before anything checks the number. `validate` checks the range later, which is too late.
+- **Why High:** opening a damaged or hand-edited file takes the app down, and any unsaved work in the open project with
+  it (autosave may recover it). Whether autosave recovery of such a file crashes again at every start was not tried.
+
 ### QA-1 (Low): Mute and Solo look the same in the Mixer at the smallest window size
 
 - **Found by:** running the app (reproduced).
