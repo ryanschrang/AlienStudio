@@ -46,21 +46,32 @@ void replyError(Channel& channel, const juce::String& why) {
     channel.workerToHostEvents().tryPush(frame.data(), static_cast<std::uint32_t>(frame.size()));
 }
 
+// The host's transport for the block being processed: every hosted plug-in reads it through this playhead.
+struct HostHead final : juce::AudioPlayHead {
+    Transport now;
+    double rate{44100.0};
+    juce::Optional<PositionInfo> getPosition() const override {
+        if ((now.flags & Transport::present) == 0) return {};
+        PositionInfo info;
+        info.setTimeInSamples(now.samples);
+        info.setTimeInSeconds(static_cast<double>(now.samples) / rate);
+        info.setIsPlaying((now.flags & Transport::playing) != 0);
+        info.setIsRecording((now.flags & Transport::recording) != 0);
+        info.setIsLooping((now.flags & Transport::looping) != 0);
+        if ((now.flags & Transport::hasTempo) != 0) info.setBpm(now.tempo);
+        if ((now.flags & Transport::hasPpq) != 0) info.setPpqPosition(now.ppq);
+        if ((now.flags & Transport::hasBarStart) != 0) info.setPpqPositionOfLastBarStart(now.barStart);
+        if ((now.flags & Transport::hasMeter) != 0) info.setTimeSignature(TimeSignature{now.numerator, now.denominator});
+        if ((now.flags & Transport::hasLoop) != 0) info.setLoopPoints(LoopPoints{now.loopStart, now.loopEnd});
+        return info;
+    }
+};
+
 // An ARA slot (PARITY-38 part 5): the document controller lives here, beside the one instance bound to it.
 struct AraSlot {
+    HostHead& head;   // outlives the plug-in and this slot
     bool bound{};
 #if JUCE_PLUGINHOST_ARA
-    struct Head final : juce::AudioPlayHead {
-        ara::BlockPosition now;
-        double rate{44100.0};
-        juce::Optional<PositionInfo> getPosition() const override {
-            PositionInfo info;
-            info.setTimeInSamples(now.samples);
-            info.setTimeInSeconds(static_cast<double>(now.samples) / rate);
-            info.setIsPlaying(now.playing != 0);
-            return info;
-        }
-    } head;
     std::map<std::uint64_t, std::shared_ptr<const juce::AudioBuffer<float>>> audio;
     std::vector<std::uint8_t> pending;   // saved ARA data waiting for the document it belongs to
     std::vector<ara::RegionLevel> levels;   // the clips' gain, fades and envelopes
@@ -250,6 +261,7 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             if (plugin != nullptr && prepared) plugin->releaseResources();
             araSlot.reset();
             plugin = std::move(created);
+            plugin->setPlayHead(&araSlot.head);
             instrumentLoaded = instrument;
             prepared = false;
             if (forAra) {
@@ -366,9 +378,7 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 continue;
             }
             sampleRate = prep.sampleRate > 0.0 ? prep.sampleRate : 44100.0;
-           #if JUCE_PLUGINHOST_ARA
             araSlot.head.rate = sampleRate;
-           #endif
             blockSize = prep.blockSize > 0 ? prep.blockSize : 512;
             work.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), blockSize, false, false, true);
             work.clear();
@@ -415,8 +425,9 @@ int workerMain(const std::string& channelName) {
     WorkerPort port(*channel);
     port.setState(WorkerState::starting);
 
+    HostHead head;   // before the plug-in, which reads it for as long as it lives
     std::unique_ptr<juce::AudioProcessor> plugin;
-    AraSlot araSlot;
+    AraSlot araSlot{head};
     juce::AudioBuffer<float> work(2, 512);
     std::vector<float> planar(static_cast<std::size_t>(channel->header().maxChannels) * channel->header().maxFrames);
     double sampleRate = 44100.0;
@@ -474,14 +485,15 @@ int workerMain(const std::string& channelName) {
 
             // This block's MIDI arrived in the same frame as its samples (an instrument's notes, controllers, pitch bend).
             // Positions are clamped into the block; an effect is handed none.
+            // The host's transport leads the block's extra bytes; an instrument's MIDI follows it.
+            constexpr auto ahead = static_cast<std::uint32_t>(sizeof(Transport));
+            araSlot.head.now = {};
+            if (block.midiBytes >= ahead) std::memcpy(&araSlot.head.now, block.midi, sizeof(Transport));
             juce::MidiBuffer midi;
-            if (block.midiBytes > 0 && instrumentLoaded)
-                forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
+            if (block.midiBytes > ahead && instrumentLoaded)
+                forEachMidiEvent(block.midi + ahead, block.midiBytes - ahead, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
                     midi.addEvent(bytes, static_cast<int>(length), static_cast<int>(std::min<std::uint32_t>(at, std::max<std::uint32_t>(block.frames, 1u) - 1u)));
                 });
-           #if JUCE_PLUGINHOST_ARA
-            if (araSlot.bound && block.midiBytes == sizeof(ara::BlockPosition)) std::memcpy(&araSlot.head.now, block.midi, sizeof(ara::BlockPosition));
-           #endif
             fault::Fault fault;
             const bool ok = fault::guarded([&] { plugin->processBlock(work, midi); }, fault);
             if (!ok) {

@@ -104,6 +104,17 @@ struct PrepareInfo {
 };
 #pragma pack(pop)
 
+// The host's playhead for one block. It rides in the audio frame ahead of the block's MIDI.
+struct Transport {
+    enum : std::uint32_t { present = 1, playing = 2, recording = 4, looping = 8, hasLoop = 16,
+                           hasTempo = 32, hasPpq = 64, hasBarStart = 128, hasMeter = 256 };
+    std::int64_t samples{};
+    double tempo{}, ppq{}, barStart{}, loopStart{}, loopEnd{};
+    std::int32_t numerator{}, denominator{};
+    std::uint32_t flags{}, reserved{};
+};
+static_assert(sizeof(Transport) == 64, "the transport block has one layout on both sides");
+
 // MIDI rides in the audio frame (SandboxTransport.h), after the samples, so a block's events reach the worker
 // with that block and keep their sample positions. Each event: uint32 sample offset, uint16 length, bytes.
 // No JUCE and no allocation: the audio thread writes into a buffer sized when the plugin was loaded.
