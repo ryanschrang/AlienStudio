@@ -27,13 +27,12 @@ What the other documents are for:
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Score / notation view.** MusicXML export of a clip exists.
-- **DDP export** for disc mastering.
 - **Modular patcher.** Parallel effect chains are built.
-- **Visual device SDK** (`EXT-01`). The Script Console and JavaScript scripts are built.
 - **AI clean-up filter** for samples (`REQ-20`). Needs a model with a suitable licence or a paid service. Offline and live denoise are built.
 
 ## Partly built
 
+- **Visual device SDK** (`EXT-01`): Plug Studio wires stock effects into audio effect devices. Not built: MIDI tool blocks, instrument blocks, LFO or envelope blocks, and a panel you lay out yourself ([DEVICE_BUILDER_DESIGN.md](DEVICE_BUILDER_DESIGN.md)).
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
 - **MPE in Song takes**: notes played onto the Song timeline keep no per-note bend, pressure or slide, and a take of controller moves alone (no notes) is not kept (`MIDI-02`).
 - **Stem separation** is compiled out of default and released builds (`ALIEN_ENABLE_ONNX_STEM_SEPARATION` is off). "Add stems from a folder" works.
@@ -42,6 +41,7 @@ What the other documents are for:
 - **Separate-process plug-ins**: experimental, off at every start, no MIDI output or extra outputs from a sandboxed instrument.
 - **Effects are mono or stereo only.** Multi-output instruments are supported.
 - **Control surfaces**: Ableton Push 1 and 3 are not supported; Push 2 is.
+- **DDP export**: CD-Text is not written, and no replication plant or DDP checker has verified an image.
 - **Surround**: discrete channel layouts and monitoring are built; Dolby Atmos is deferred.
 - **DJ module**: no layouts for DJ controllers.
 - **REX**: compressed `.rx2` and `.rcy` files are refused.
@@ -49,8 +49,8 @@ What the other documents are for:
 
 ## Known problems
 
+- **Plug-ins are not told about the loop**: the playhead sets no loop points, looping or recording state (`src/PluginRuntime.h`), so tempo-aware plug-ins cannot follow a loop (`PLUG-01`).
 - Plug-ins that still do not load (`PLUG-01`): sets that work only inside their maker's program (the Cubase and WaveLab plug-in sets, LoopMash FX, VST Connect, VST AmbiConverter); plug-ins that need a library from that program (VST Renderer, DrumReplacer); 32-bit plug-ins; and plug-ins that hang on loading or on damaged saved state (WaveLab, Vital), which need to run out of process.
-- **Automation of an instrument layer's own FX** does not wait for latent FX ahead of it in the layer, so it runs early by that latency.
 
 ## Waiting for a person to try it
 
