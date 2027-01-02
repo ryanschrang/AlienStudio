@@ -84,8 +84,7 @@ private:
     bool hasError() const noexcept { for (bool error : errors) if (error) return true; return false; }
     void closeSlot(std::size_t slot) {
         if (slot >= connections.size()) return;
-        pipe.endSession(slot);
-        if (connections[slot]) { connections[slot]->stop(); connections[slot].reset(); }
+        if (connections[slot]) { pipe.endSession(slot); connections[slot]->stop(); connections[slot].reset(); }  // an empty slot may carry a MIDI 2.0 input
         errors[slot] = false;
     }
     void closeAllConnections() { for (std::size_t i = 0; i < connections.size(); ++i) closeSlot(i); }

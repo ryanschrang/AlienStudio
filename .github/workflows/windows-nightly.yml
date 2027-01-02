@@ -24,6 +24,7 @@ on:
       - 'src/FaultGuard.h'
       - 'tools/build_installer.ps1'
       - 'tools/build_dj_installer.ps1'
+      - 'tools/fetch_windows_midi_services.ps1'
       - 'src/dj/**'
       - 'src/DjModule*.h'
       - '.github/workflows/windows-nightly.yml'
@@ -58,9 +59,13 @@ jobs:
           $version = cmake "-DSOURCE_DIR=$($PWD.Path)" -DPRINT=ON -P cmake/AlienVersion.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "version=$version" >> $env:GITHUB_OUTPUT
+      # MIDI 2.0 (docs/MIDI2_WINDOWS.md): Microsoft's preview package, checked against a pinned hash.
+      - name: Windows MIDI Services package
+        shell: pwsh
+        run: ./tools/fetch_windows_midi_services.ps1 -Destination "${{ runner.temp }}/wms"
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_WINDOWS_MIDI_SERVICES=ON "-DALIEN_WINDOWS_MIDI_SERVICES_PACKAGE=${{ runner.temp }}/wms" "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
       # One target, one compile at a time: concurrent optimized compiles on a 16 GB runner have run out of heap.
       - name: Build AlienStudio (Release)
         timeout-minutes: 150

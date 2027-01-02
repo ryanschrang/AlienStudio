@@ -81,6 +81,34 @@ Steinberg's ASIO usage guidelines, not the GPL.
 
 ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 
+## Windows MIDI Services (`Windows.Devices.Midi2`, preview)
+
+Windows builds ship `Windows.Devices.Midi2.dll` and `.pri` from Microsoft's preview package 0.99.107-preview.15
+(<https://github.com/microsoft/MIDI/releases/tag/inbox-preview-15>) for MIDI 2.0 on Windows 11 25H2 and later.
+These are preview APIs, not yet part of Windows, and may change. See `docs/MIDI2_WINDOWS.md`. MIT licence:
+
+```text
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Ableton Link
 
 Ableton Link 4.1.1 is fetched at configure time for network tempo, beat-phase and

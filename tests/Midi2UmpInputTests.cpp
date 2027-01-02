@@ -1,4 +1,5 @@
 #include "Midi2UmpInput.h"
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -170,8 +171,8 @@ static void windowsRefuseTests() {
     backend.setProbeOverride(Availability::sdkRuntimeUnavailable);
     require(manager.probe() == Availability::sdkRuntimeUnavailable, "sdk runtime refuse");
     require(!manager.selectEndpoint("diag"), "open refused without App SDK link");
-    require(std::string(availabilityMessage(manager.refuseReason())).find("App SDK") != std::string::npos,
-        "sdk refuse message names App SDK");
+    require(std::string(availabilityMessage(manager.refuseReason())).find("MIDI 1.0") != std::string::npos,
+        "the refusal says MIDI 1.0 still works");
 
     backend.clearProbeOverride();
 }
@@ -225,6 +226,46 @@ static void appSdkStubEndpointOpenTests() {
     require(!manager.selectEndpoint("missing"), "missing endpoint refused");
 }
 
+static void arrivalTimeTests() {
+    using namespace alien::midi2;
+    require(arrivalMs(2.0, 2004.0) == 2000.0, "a recent driver stamp is used");
+    require(arrivalMs(0.0, 2004.0) == 2004.0, "no stamp falls back to now");
+    require(arrivalMs(3.0, 2004.0) == 2004.0, "a future stamp is not trusted");
+    require(arrivalMs(1.0, 2004.0) == 2004.0, "a stale stamp is not trusted");
+}
+
+static void idleManagerLeavesTheSlotAloneTests() {
+    using namespace alien::midi2;
+    alien::MidiInputPipe pipe;
+    const auto legacy = pipe.beginSession(0);
+    WindowsUmpInputBackend backend;
+    UmpInputDeviceManager manager(backend, pipe);
+    manager.selectOff();
+    require(pipe.push(legacy, 0x90, 60, 100), "turning an unused MIDI 2.0 input off keeps the port that shares its slot");
+}
+
+static void sysexReachesSinkTests() {
+    using namespace alien::midi2;
+    std::vector<std::vector<std::uint8_t>> heard;
+    StubWindowsMidiServicesSdk sdk;
+    sdk.setEndpoints({{"a", "A", true}});
+    sdk.setSysexSink([&](const std::uint8_t* data, std::size_t size) { heard.emplace_back(data, data + size); });
+    WindowsUmpInputBackend backend;
+    backend.setSdk(&sdk);
+    alien::MidiInputPipe pipe;
+    UmpInputDeviceManager manager(backend, pipe);
+    require(manager.selectEndpoint("a"), "stub endpoint opens");
+    std::vector<std::uint8_t> body(20);
+    for (std::size_t i = 0; i < body.size(); ++i) body[i] = static_cast<std::uint8_t>(i);
+    std::vector<std::uint32_t> words;
+    require(encodeSysex7(0, body.data(), body.size(), [&](std::uint32_t a, std::uint32_t b) { words.push_back(a); words.push_back(b); }),
+            "a dump encodes");
+    for (std::size_t i = 0; i < words.size(); i += 2) sdk.lastConnection()->inject(words.data() + i, 2);
+    require(heard.size() == 1 && heard[0].size() == 22 && heard[0].front() == 0xf0 && heard[0].back() == 0xf7
+            && std::equal(body.begin(), body.end(), heard[0].begin() + 1),
+            "packets arriving one at a time give one whole F0..F7 message");
+}
+
 static void nullAndEmptyFeedTests() {
     using namespace alien::midi2;
     alien::MidiInputPipe pipe;
@@ -243,6 +284,9 @@ int main() {
     windowsRefuseTests();
     appSdkStubEndpointOpenTests();
     nullAndEmptyFeedTests();
+    arrivalTimeTests();
+    idleManagerLeavesTheSlotAloneTests();
+    sysexReachesSinkTests();
     std::cout << "Midi2UmpInputTests passed\n";
     return 0;
 }

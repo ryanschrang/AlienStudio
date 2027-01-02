@@ -41,15 +41,12 @@ if(WIN32)
     set_property(TARGET Ableton::Link APPEND PROPERTY
         INTERFACE_COMPILE_DEFINITIONS WIN32_LEAN_AND_MEAN)
 endif()
-# MIDI-10: optional Windows MIDI Services App SDK for UMP endpoint open.
-# Default OFF keeps CI dependency-free; enable with a local NuGet/vcpkg install of
-# microsoft-windows-devices-midi2 (defines ALIEN_HAVE_WINDOWS_MIDI_SERVICES).
-option(ALIEN_WINDOWS_MIDI_SERVICES "Link Windows MIDI Services App SDK for UMP endpoint open" OFF)
-set(ALIEN_WINDOWS_MIDI_SERVICES_TARGET "")
-if(WIN32 AND ALIEN_WINDOWS_MIDI_SERVICES)
-    find_package(microsoft-windows-devices-midi2 CONFIG REQUIRED)
-    set(ALIEN_WINDOWS_MIDI_SERVICES_TARGET Microsoft::Windows::Devices::Midi2)
-endif()
+# MIDI-10: MIDI 2.0 through Windows MIDI Services (JUCE's backend). Needs the unpacked Windows.Devices.Midi2
+# NuGet package from github.com/microsoft/MIDI (see docs/MIDI2_WINDOWS.md); nothing is downloaded here.
+# Without it the app builds the same and uses MIDI 1.0.
+option(ALIEN_WINDOWS_MIDI_SERVICES "Link Windows MIDI Services for MIDI 2.0" OFF)
+set(ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE "" CACHE PATH
+    "Folder holding the unpacked Windows.Devices.Midi2.<version> package folder")
 # PARITY-35: stem separation runs a downloaded model (never shipped, fetched by the app when the user asks) in ONNX
 # Runtime with DirectML. On for x64 Windows builds: configuring fetches Microsoft's pinned NuGet package, and its
 # DLLs go beside AlienStudio.exe. DirectML itself is the copy that comes with Windows. See THIRD_PARTY_NOTICES.md.
@@ -270,9 +267,34 @@ if(WIN32)
         PROPERTY OBJECT_DEPENDS "${ALIEN_STUDIO_WINDOWS_ICON}")
     # MIDI-10: WindowsUmpInputBackend probes Windows MIDI Services via COM.
     target_link_libraries(AlienStudio PRIVATE ole32)
-    if(ALIEN_WINDOWS_MIDI_SERVICES_TARGET)
-        target_compile_definitions(AlienStudio PRIVATE ALIEN_HAVE_WINDOWS_MIDI_SERVICES=1)
-        target_link_libraries(AlienStudio PRIVATE ${ALIEN_WINDOWS_MIDI_SERVICES_TARGET})
+    if(ALIEN_WINDOWS_MIDI_SERVICES)
+        file(TO_CMAKE_PATH "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}" ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE)
+        set(JUCE_WINDOWS_MIDI_SERVICES_PACKAGE_LOCATION "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}")
+        list(APPEND CMAKE_MODULE_PATH "${juce_SOURCE_DIR}/extras/Build/CMake")   # JUCE's Find modules
+        # JUCE looks for CppWinRT as a NuGet package. The Windows SDK already has the same tool, so use that one.
+        if(NOT JUCE_CPPWINRT_PACKAGE_LOCATION)
+            set(ALIEN_SDK_CPPWINRT "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64/cppwinrt.exe")
+            if(NOT EXISTS "${ALIEN_SDK_CPPWINRT}")
+                message(FATAL_ERROR "cppwinrt.exe not found at ${ALIEN_SDK_CPPWINRT}; set JUCE_CPPWINRT_PACKAGE_LOCATION")
+            endif()
+            set(JUCE_CPPWINRT_PACKAGE_LOCATION "${CMAKE_BINARY_DIR}/sdk-cppwinrt")
+            file(COPY "${ALIEN_SDK_CPPWINRT}" DESTINATION "${JUCE_CPPWINRT_PACKAGE_LOCATION}/Microsoft.Windows.CppWinRT.sdk/bin")
+        endif()
+        find_package(CppWinRT REQUIRED)
+        find_package(WindowsMIDIServices REQUIRED)
+        target_link_libraries(AlienStudio PRIVATE juce::juce_windows_midi_services)
+        # The API is not in Windows yet: its DLL and resources ship beside the exe (the installer puts them
+        # only on Windows 11 25H2 and later).
+        file(GLOB ALIEN_MIDI2_RUNTIME
+            "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}/Windows.Devices.Midi2.*/runtimes/win-x64/native/Windows.Devices.Midi2.dll"
+            "${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}/Windows.Devices.Midi2.*/runtimes/win-x64/native/Windows.Devices.Midi2.pri")
+        list(LENGTH ALIEN_MIDI2_RUNTIME ALIEN_MIDI2_RUNTIME_COUNT)
+        if(NOT ALIEN_MIDI2_RUNTIME_COUNT EQUAL 2)
+            message(FATAL_ERROR "Expected Windows.Devices.Midi2.dll and .pri under ${ALIEN_WINDOWS_MIDI_SERVICES_PACKAGE}")
+        endif()
+        add_custom_command(TARGET AlienStudio POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ALIEN_MIDI2_RUNTIME} "$<TARGET_FILE_DIR:AlienStudio>"
+            VERBATIM)
     endif()
 endif()
 
@@ -348,10 +370,6 @@ if(BUILD_TESTING)
     target_link_libraries(Midi2UmpInputTests PRIVATE Threads::Threads)
     if(WIN32)
         target_link_libraries(Midi2UmpInputTests PRIVATE ole32)
-        if(ALIEN_WINDOWS_MIDI_SERVICES_TARGET)
-            target_compile_definitions(Midi2UmpInputTests PRIVATE ALIEN_HAVE_WINDOWS_MIDI_SERVICES=1)
-            target_link_libraries(Midi2UmpInputTests PRIVATE ${ALIEN_WINDOWS_MIDI_SERVICES_TARGET})
-        endif()
     endif()
     add_test(NAME Midi2UmpInputTests COMMAND Midi2UmpInputTests)
     add_executable(Midi2UmpOutputTests tests/Midi2UmpOutputTests.cpp)

@@ -68,13 +68,23 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 ; Test programs and build leftovers are not in this folder.
 Source: "{#SourceDir}\*.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Stem separation's runtime (x64 builds) and its licence texts. A build without it has none of these.
-Source: "{#SourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; The MIDI 2.0 DLL is left out here: its own line below installs it only where its terms allow.
+Source: "{#SourceDir}\*.dll"; DestDir: "{app}"; Excludes: "Windows.Devices.Midi2.dll"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\*-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\*-ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\Starter Pack\*"; DestDir: "{app}\Starter Pack"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; A build from a checkout without the PDFs still packages; Help then opens them on GitHub.
 Source: "{#SourceDir}\Documentation\*.pdf"; DestDir: "{app}\Documentation"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
+; MIDI-10: Microsoft's Windows MIDI Services API, until Windows carries it. Only on Windows 11 25H2 or later
+; (Microsoft's terms); the app uses MIDI 1.0 without these files.
+Source: "{#SourceDir}\Windows.Devices.Midi2.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; MinVersion: 10.0.26200
+Source: "{#SourceDir}\Windows.Devices.Midi2.pri"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; MinVersion: 10.0.26200
+
+[InstallDelete]
+; An upgrade to a version that no longer ships them removes the old copies.
+Type: files; Name: "{app}\Windows.Devices.Midi2.dll"
+Type: files; Name: "{app}\Windows.Devices.Midi2.pri"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

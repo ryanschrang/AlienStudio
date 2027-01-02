@@ -83,6 +83,13 @@ static void checkMidiOutputPanel() {
     umpOutputs->setSelectedId(3, juce::sendNotificationSync);
     require(umpChanges == 1, "choosing a UMP endpoint reports it once");
 
+    // The app's bridge takes the MIDI 2.0 backend of each system, and none of the MIDI 1.0 ones.
+    using Bridge = alien::midi2::JuceUmpSdk;
+    static_assert(Bridge::carriesUmp(juce::ump::Backend::wms) && Bridge::carriesUmp(juce::ump::Backend::coremidi)
+        && Bridge::carriesUmp(juce::ump::Backend::alsa));
+    static_assert(!Bridge::carriesUmp(juce::ump::Backend::winmm) && !Bridge::carriesUmp(juce::ump::Backend::winrt)
+        && !Bridge::carriesUmp(juce::ump::Backend::android));
+
     // Without a ready UMP backend, UMP targets are not listed and open refuses.
     alien::midi2::WindowsUmpOutputBackend refused;
     refused.setProbeOverride(alien::midi2::Availability::sdkRuntimeUnavailable);

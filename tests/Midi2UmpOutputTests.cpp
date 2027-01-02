@@ -134,6 +134,19 @@ static void windowsBackendTests() {
     require(std::string(availabilityMessageOut(Availability::sdkRuntimeUnavailable)).size() > 0, "the refusal has a message");
 }
 
+static void bridgeOutputTests() {
+    StubWindowsMidiServicesSdk sdk;
+    sdk.setEndpoints({{"a", "A", true}, {"in", "Input only", true, true, false}});
+    WindowsUmpOutputBackend backend;
+    backend.setSdk(&sdk);
+    require(backend.probe() == Availability::ready && backend.available().size() == 1, "only endpoints that can send are listed");
+    require(!backend.open("in") && backend.lastRefuse() == Availability::noEndpoint, "an input-only endpoint is refused");
+    auto connection = backend.open("a");
+    const std::uint8_t note[3] = {0x90, 60, 100};
+    require(connection && sendMidi1Bytes(*connection, note, 3, UmpMode::midi2) && sdk.sent().size() == 2,
+            "output goes through the bridge as MIDI 2.0 packets");
+}
+
 static void pipeRoundTripTests() {
     require(isUmpOutputId("ump:endpoint-a") && !isUmpOutputId("endpoint-a") && !isUmpOutputId("ump:"),
         "UMP output ids use the ump: prefix");
@@ -205,6 +218,7 @@ int main() {
     backendTests();
     windowsBackendTests();
     pipeRoundTripTests();
+    bridgeOutputTests();
     std::cout << "PASS: MIDI 2.0 UMP output (encoder, scaling, backend contract, pipe drain)" << std::endl;
     return 0;
 }

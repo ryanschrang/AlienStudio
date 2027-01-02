@@ -1,15 +1,15 @@
 #pragma once
 // MIDI-10 / PARITY-41 residual: device UMP → live MIDI 1.0 input pipe.
-// Feeds Universal MIDI Packet words through midi2::route into MidiInputPipe.
-// Fixture backend covers CI without hardware. Windows backend probes for
-// Windows MIDI Services; opens a real App SDK endpoint when the SDK bridge is
-// linked or injected, and refuses cleanly otherwise.
-// Out of scope: SysEx librarian, MIDI-CI, high-res plugin delivery, UMP output.
+// Feeds Universal MIDI Packet words through midi2::route into MidiInputPipe, and System Exclusive into a sink.
+// Fixture backend covers CI without hardware. The Windows backend opens endpoints through the bridge it is given
+// (Midi2JuceUmp.h in the app, a stub in tests) and refuses cleanly without one. JUCE-free.
+#include "Midi2Sysex7.h"
 #include "Midi2Ump.h"
 #include "MidiInputEngine.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -42,13 +42,22 @@ enum class Availability : std::uint8_t {
     refused
 };
 
+// The messages name Windows MIDI Services only where it is the system's MIDI 2.0 API.
+#if defined(_WIN32)
+inline constexpr bool windowsMidiServices = true;
+#else
+inline constexpr bool windowsMidiServices = false;
+#endif
+
 inline const char* availabilityMessage(Availability a) noexcept {
     switch (a) {
-    case Availability::ready: return "UMP input ready";
-    case Availability::osNotSupported: return "UMP input requires Windows MIDI Services";
-    case Availability::serviceUnavailable: return "Windows MIDI Services not detected";
+    case Availability::ready: return windowsMidiServices ? "MIDI 2.0 input ready (Microsoft preview Windows MIDI Services API)" : "MIDI 2.0 input ready";
+    case Availability::osNotSupported: return windowsMidiServices ? "UMP input requires Windows MIDI Services" : "MIDI 2.0 input is not available here";
+    case Availability::serviceUnavailable: return windowsMidiServices ? "Windows MIDI Services not detected" : "MIDI 2.0 is not available on this system";
     case Availability::sdkRuntimeUnavailable:
-        return "Windows MIDI Services App SDK runtime not linked; UMP device open deferred";
+        return windowsMidiServices
+            ? "Windows MIDI Services is not available to this copy of Alien Studio; MIDI 1.0 ports still work"
+            : "MIDI 2.0 is not available on this system; MIDI 1.0 ports still work";
     case Availability::noEndpoint: return "No UMP-capable MIDI endpoint";
     case Availability::openFailed: return "Could not open UMP MIDI endpoint";
     case Availability::refused: return "UMP input refused";
@@ -85,10 +94,46 @@ inline std::size_t feedPipe(MidiInputPipe& pipe, MidiInputPipe::Token token,
     return i;
 }
 
+// Arrival time on the engine's millisecond clock from a driver timestamp in seconds on that same clock. A missing,
+// future or stale stamp is not trusted: the time the callback ran is used instead.
+inline double arrivalMs(double stampSeconds, double nowMs) noexcept {
+    const double stampMs = stampSeconds * 1000.0;
+    return stampMs > 0.0 && stampMs <= nowMs + 1.0 && nowMs - stampMs <= 500.0 ? stampMs : nowMs;
+}
+
+// Whole System Exclusive messages (with F0 and F7) out of SysEx7 packets. One thread at a time.
+class SysexCollector {
+public:
+    static constexpr std::size_t maxBytes = 65536; // longest dump kept from one UMP message
+    using Sink = std::function<void(const std::uint8_t*, std::size_t)>;
+    explicit SysexCollector(Sink s) : sink(std::move(s)) { message.reserve(maxBytes + 2); }
+    void feed(const std::uint32_t* words, std::size_t count) {
+        for (std::size_t i = 0; i < count;) {
+            const auto length = wordCount(messageTypeOf(words[i]));
+            if (count - i < length) return;
+            if (messageTypeOf(words[i]) == mtData64)
+                assembler->feed(words[i], words[i + 1], [this](std::uint8_t, const std::uint8_t* data, std::size_t size) {
+                    message.assign(1, 0xf0);
+                    message.insert(message.end(), data, data + size);
+                    message.push_back(0xf7);
+                    if (sink) sink(message.data(), message.size());
+                });
+            i += length;
+        }
+    }
+
+private:
+    Sink sink;
+    std::unique_ptr<Sysex7Assembler<maxBytes>> assembler{std::make_unique<Sysex7Assembler<maxBytes>>()};
+    std::vector<std::uint8_t> message;
+};
+
 struct UmpEndpoint {
     std::string identifier;
     std::string name;
     bool umpCapable{true};
+    bool canReceive{true};
+    bool canSend{true};
     bool operator==(const UmpEndpoint&) const = default;
 };
 
@@ -108,9 +153,16 @@ public:
     virtual Availability lastRefuse() const noexcept { return Availability::refused; }
 };
 
-// Optional Windows MIDI Services App SDK surface used by WindowsUmpInputBackend.
-// Production builds link the WinRT projection (ALIEN_HAVE_WINDOWS_MIDI_SERVICES);
-// tests inject StubWindowsMidiServicesSdk without hardware.
+class UmpOutputConnection {
+public:
+    virtual ~UmpOutputConnection() = default;
+    // Sends whole packets; false (and nothing sent) if the words are not complete, valid packets.
+    virtual bool send(const std::uint32_t* words, std::size_t count) = 0;
+    virtual void close() = 0;
+};
+
+// The Windows MIDI Services surface used by the Windows backends. The app gives them the JUCE bridge
+// (Midi2JuceUmp.h); tests give them StubWindowsMidiServicesSdk without hardware.
 class WindowsMidiServicesSdk {
 public:
     virtual ~WindowsMidiServicesSdk() = default;
@@ -118,12 +170,11 @@ public:
     virtual std::vector<UmpEndpoint> enumerate() = 0;
     virtual std::unique_ptr<UmpInputConnection> openEndpoint(const std::string& id, MidiInputPipe&,
                                                              MidiInputPipe::Token) = 0;
+    virtual std::unique_ptr<UmpOutputConnection> openOutput(const std::string&) { return {}; }
+    // Called with each whole System Exclusive message from an open input, on the MIDI callback thread.
+    virtual void setSysexSink(SysexCollector::Sink) {}
     virtual Availability lastRefuse() const noexcept = 0;
 };
-
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-std::unique_ptr<WindowsMidiServicesSdk> makeWindowsMidiServicesAppSdk();
-#endif
 
 // Message-thread lifecycle for UMP endpoints writing into a shared MidiInputPipe.
 class UmpInputDeviceManager {
@@ -176,7 +227,7 @@ public:
             pipe.endSession(slot);
         }
         if (wanted.empty()) {
-            if (state != State::unavailable) state = State::off;
+            state = State::off;
             return;
         }
         if (find(wanted) == nullptr) {
@@ -204,11 +255,11 @@ private:
         return nullptr;
     }
     void close() {
-        if (connection_) {
+        if (connection_) {   // the slot is otherwise a MIDI 1.0 port's, leave it alone
             connection_->stop();
             connection_.reset();
+            pipe.endSession(slot);
         }
-        pipe.endSession(slot);
         refuse = Availability::ready;
     }
 
@@ -304,24 +355,47 @@ class StubWindowsMidiServicesSdk final : public WindowsMidiServicesSdk {
 public:
     class Connection final : public UmpInputConnection {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t) : pipe(p), token(t) {}
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t, SysexCollector::Sink s = {})
+            : pipe(p), token(t), sysex(std::move(s)) {}
         void start() override { started = true; }
         void stop() override { started = false; }
-        std::size_t inject(const std::uint32_t* words, std::size_t count, double timestampMs = 0.0) noexcept {
+        std::size_t inject(const std::uint32_t* words, std::size_t count, double timestampMs = 0.0) {
             if (!started || words == nullptr || count == 0) return 0;
+            sysex.feed(words, count);
             return feedPipe(pipe, token, words, count, timestampMs);
         }
 
     private:
+        SysexCollector sysex;
         MidiInputPipe& pipe;
         MidiInputPipe::Token token;
         bool started{};
+    };
+    class Output final : public UmpOutputConnection {
+    public:
+        explicit Output(std::vector<std::uint32_t>& sink) : sent(sink) {}
+        bool send(const std::uint32_t* words, std::size_t count) override {
+            sent.insert(sent.end(), words, words + count);
+            return true;
+        }
+        void close() override {}
+    private:
+        std::vector<std::uint32_t>& sent;
     };
 
     void setEndpoints(std::vector<UmpEndpoint> list) {
         endpoints = std::move(list);
         refuse = Availability::ready;
     }
+    void setSysexSink(SysexCollector::Sink s) override { sysexSink = std::move(s); }
+    std::unique_ptr<UmpOutputConnection> openOutput(const std::string& id) override {
+        if (probe() != Availability::ready) return {};
+        for (const auto& e : endpoints)
+            if (e.identifier == id && e.umpCapable && e.canSend) return std::make_unique<Output>(sentWords);
+        refuse = Availability::noEndpoint;
+        return {};
+    }
+    const std::vector<std::uint32_t>& sent() const noexcept { return sentWords; }
     void setProbeResult(Availability value) noexcept { probeResult = value; }
     void setOpenFail(bool fail) noexcept { forceOpenFail = fail; }
 
@@ -348,7 +422,7 @@ public:
                 last = nullptr;
                 return {};
             }
-            auto connection = std::make_unique<Connection>(pipe, token);
+            auto connection = std::make_unique<Connection>(pipe, token, sysexSink);
             last = connection.get();
             refuse = Availability::ready;
             return connection;
@@ -362,14 +436,15 @@ public:
 
 private:
     std::vector<UmpEndpoint> endpoints;
+    std::vector<std::uint32_t> sentWords;
+    SysexCollector::Sink sysexSink;
     Availability probeResult{Availability::ready};
     Availability refuse{Availability::ready};
     bool forceOpenFail{};
     Connection* last{};
 };
 
-// Probe Windows MIDI Services (COM placeholder) and open via App SDK when linked
-// or when a test injects WindowsMidiServicesSdk. Without an SDK, open refuses.
+// Probe Windows MIDI Services and open endpoints through the bridge. Without a bridge, open refuses.
 class WindowsUmpInputBackend final : public UmpInputBackend {
 public:
     Availability probe() override {
@@ -421,7 +496,7 @@ public:
     }
     Availability lastRefuse() const noexcept override { return refuse; }
 
-    // Inject an App SDK bridge (tests) or clear to use the linked WinRT default.
+    // The bridge to Windows MIDI Services; none refuses every open.
     void setSdk(WindowsMidiServicesSdk* sdk) noexcept {
         injectedSdk = sdk;
         cached = false;
@@ -442,13 +517,7 @@ public:
 
 private:
     WindowsMidiServicesSdk* resolveSdk() const noexcept {
-        if (injectedSdk != nullptr) return injectedSdk;
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-        if (!ownedSdk) ownedSdk = makeWindowsMidiServicesAppSdk();
-        return ownedSdk.get();
-#else
-        return nullptr;
-#endif
+        return injectedSdk;
     }
 #if defined(_WIN32)
     bool servicePresent() {
@@ -472,13 +541,6 @@ private:
     bool overrideProbe{};
     Availability probeOverride{Availability::osNotSupported};
     WindowsMidiServicesSdk* injectedSdk{};
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-    mutable std::unique_ptr<WindowsMidiServicesSdk> ownedSdk;
-#endif
 };
 
 } // namespace alien::midi2
-
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-#include "WindowsMidiServicesAppSdk.h"
-#endif
