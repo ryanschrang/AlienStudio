@@ -90,10 +90,6 @@ juce::MemoryBlock mutateBytes(const juce::MemoryBlock& seed, juce::Random& rando
 }
 
 void checkProject(const juce::String& json, const juce::MemoryBlock& input, const juce::File& scratch) {
-    // QA-2 (docs/QA_FINDINGS.md): an out-of-range synthPreset crashes the parser. Skipped so the run reaches the other
-    // damage; delete these lines once it is fixed.
-    const auto preset = juce::JSON::parse(json).getProperty("synthPreset", 0);
-    if (static_cast<juce::int64>(preset) < 0 || static_cast<juce::int64>(preset) >= alien::presetCount) return;
     alien::SessionProjectData project;
     juce::String error;
     if (!alien::parseSessionProject(json, project, error)) {
