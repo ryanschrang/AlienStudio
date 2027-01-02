@@ -1706,6 +1706,67 @@ static void midiEnvelopeFormatChecks() {
     require(!invalid.valid(), "linked clips with divergent MIDI envelopes are refused");
 }
 
+// QA-2: a number from the file must be refused, not used, when it is out of range.
+static void outOfRangeNumberTests() {
+    constexpr int lowest = std::numeric_limits<int>::min(), highest = std::numeric_limits<int>::max();
+    juce::String error;
+    const auto json = alien::serializeSessionProject(alien::SessionProjectData{});
+    alien::SessionProjectData loaded;
+    for (const int version : {1, 2, alien::sessionProjectFormatVersion}) {
+        for (const int preset : {lowest, -1, alien::presetCount, 65536, 5000000, highest}) {
+            auto damaged = juce::JSON::parse(json);
+            damaged.getDynamicObject()->setProperty("version", version);
+            damaged.getDynamicObject()->setProperty("synthPreset", preset);
+            error.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error)
+                && error == "Project settings are outside the supported range.", "an out-of-range synth preset is refused");
+        }
+    }
+    // Before format 8 the song was whole bars; a start near the largest int must not wrap round the length check.
+    auto song = juce::JSON::parse(json);
+    song.getDynamicObject()->setProperty("version", 7);
+    song.getDynamicObject()->removeProperty("timeline");
+    song.getDynamicObject()->setProperty("arrangement", juce::JSON::parse(
+        R"({"lengthBars":4,"regions":[{"track":0,"scene":0,"startBar":2147483647,"lengthBars":1}]})"));
+    require(!alien::parseSessionProject(juce::JSON::toString(song), loaded, error)
+        && error == "Overlapping or out-of-range arrangement region.", "a legacy region past the end of the song is refused");
+}
+
+// Every number in a saved project, one at a time, set to values no valid project holds. The loader may accept or refuse
+// each one, but it must return, and what it accepts must be valid. Each field is tried once: array elements share a path.
+static void damagedNumberSweep(const juce::String& json) {
+    const auto root = juce::JSON::parse(json);
+    juce::StringArray seen;
+    using Set = std::function<void(const juce::var&)>;
+    std::function<void(const juce::var&, const juce::String&, const Set&)> visit =
+        [&](const juce::var& value, const juce::String& path, const Set& set) {
+        if (auto* object = value.getDynamicObject()) {
+            for (int i = 0; i < object->getProperties().size(); ++i) {
+                const auto name = object->getProperties().getName(i);
+                const juce::var child = object->getProperties().getValueAt(i);
+                visit(child, path + "." + name.toString(), [object, name](const juce::var& v) { object->setProperty(name, v); });
+            }
+        } else if (auto* array = value.getArray()) {
+            for (int i = 0; i < array->size(); ++i) {
+                const juce::var child = array->getReference(i);
+                visit(child, path + "[]", [array, i](const juce::var& v) { array->set(i, v); });
+            }
+        } else if ((value.isInt() || value.isInt64() || value.isDouble()) && !seen.contains(path)) {
+            seen.add(path);
+            for (const int extreme : {std::numeric_limits<int>::min(), -1, 65536, 5000000, std::numeric_limits<int>::max()}) {
+                set(extreme);
+                alien::SessionProjectData loaded;
+                juce::String error;
+                const bool accepted = alien::parseSessionProject(juce::JSON::toString(root), loaded, error);
+                require(accepted ? loaded.valid() : error.isNotEmpty(), ("damaged number mishandled: " + path).toRawUTF8());
+            }
+            set(value);
+        }
+    };
+    visit(root, {}, [](const juce::var&) {});
+    require(seen.size() > 20, "the damaged-number sweep reaches the project's fields");
+}
+
 int main() {
     midiEnvelopeFormatChecks();
     macroFollowerFormatChecks();
@@ -1848,6 +1909,8 @@ int main() {
             "format 74 refuses an out-of-range MIDI input source");
     }
     require(json.isNotEmpty(), "valid project serializes to JSON");
+    outOfRangeNumberTests();
+    damagedNumberSweep(json);
     alien::SessionProjectData restored;
     require(alien::parseSessionProject(json, restored, error), "serialized project parses");
     require(error.isEmpty() && restored.valid(), "loaded project passes model validation");
