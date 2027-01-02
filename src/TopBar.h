@@ -18,9 +18,9 @@ namespace alien {
 
 // Application top bar: brand, view switch, transport (play + LCD with tempo)
 // and project file actions. It only reports intent through callbacks.
-// The tempo field. Dragging moves it one BPM per pixel from where it was, and the wheel moves in whole BPM (hold
-// Ctrl for hundredths of either); right-click types a value. It does its own dragging: juce::Slider would jump to
-// the value under the pointer, which on a field this small is some 40 BPM per pixel.
+// The tempo field. Dragging moves it one BPM per pixel from where it was, and the wheel one BPM per notch (hold Ctrl
+// for hundredths of either); right-click types a value. It does both itself: juce::Slider would jump to the value
+// under the pointer, which on a field this small is some 40 BPM per pixel, and move 34 BPM per notch.
 struct TempoSlider final : juce::Slider {
     using juce::Slider::Slider;
     std::function<void()> onType;
@@ -51,15 +51,37 @@ struct TempoSlider final : juce::Slider {
         e.source.enableUnboundedMouseMovement(false, true);   // before juce::Slider does, which would always move the pointer back to the field
         juce::Slider::mouseUp(e);
     }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
+        if (!ui::wheelMovesControls || !isEnabled()) { juce::Component::mouseWheelMove(e, wheel); return; }
+        if (e.mods.isAnyMouseButtonDown()) return;
+        // Every event counts, also one with the time stamp of the last: juce::Slider skips those, and quick notches can share one.
+        const float turned = (std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY) * (wheel.isReversed ? -1.0f : 1.0f);
+        if (turned * partOfNotch < 0.0f || fine() != partIsFine) partOfNotch = 0.0f;   // turning back, or Ctrl changing, starts afresh
+        partIsFine = fine();
+        partOfNotch += notches(turned, wheel.isSmooth);
+        const float whole = std::trunc(partOfNotch + std::copysign(0.001f, partOfNotch));   // twelve twelfths add up to just under one
+        partOfNotch -= whole;
+        if (whole != 0.0f) setValue(getValue() + static_cast<double>(whole) * (fine() ? 0.01 : 1.0), juce::sendNotificationSync);
+    }
+    void mouseExit(const juce::MouseEvent& e) override { partOfNotch = 0.0f; juce::Slider::mouseExit(e); }
     // Only between these is it a drag: an Alt+click resets to 120 without starting one.
     void startedDragging() override { dragging = true; }
     void stoppedDragging() override { dragging = false; }
     void modifierKeysChanged(const juce::ModifierKeys&) override {}   // juce::Slider would move the pointer mid-drag when Ctrl is let go
 private:
     static bool fine() { return juce::ModifierKeys::currentModifiers.isCommandDown(); }
+    // How many notches one wheel event is. A trackpad has none, so 40 pixels of scrolling stand for one.
+    static float notches(float turned, bool smooth) {
+        if (smooth) return turned * 256.0f / 20.0f;
+#if JUCE_WINDOWS
+        return turned * 256.0f / 60.0f;   // one event can be part of a notch, or several
+#else
+        return turned > 0.0f ? 1.0f : turned < 0.0f ? -1.0f : 0.0f;   // one event each; macOS makes them larger the faster the wheel turns
+#endif
+    }
     double pressedValue = 0.0, reached = 0.0;
-    float lastY = 0.0f;
-    bool dragging = false, wasFine = false;
+    float lastY = 0.0f, partOfNotch = 0.0f;
+    bool dragging = false, wasFine = false, partIsFine = false;
 };
 
 class TopBar final : public juce::Component {

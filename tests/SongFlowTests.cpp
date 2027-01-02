@@ -178,16 +178,113 @@ static void tempoDrag() {
         bar.setTempo(150.0);
         field->mouseDoubleClick(event(12.0f, 12.0f, false));
         require(bar.tempoValue() == 120.0, "a double-click resets the tempo to 120");
-        const auto now = juce::Time::getCurrentTime();
-        const juce::MouseEvent over(juce::Desktop::getInstance().getMainMouseSource(), {5.0f, 12.0f}, juce::ModifierKeys(),
-                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, field, field, now, {5.0f, 12.0f}, now, 1, false);
-        bar.setTempo(174.5);
-        field->mouseWheelMove(over, {0.0f, 0.1f, false, false, false});
-        const double wheeled = bar.tempoValue();
-        std::cout << "tempo wheel from 174.5: " << wheeled << '\n';
-        require(wheeled > 174.5 && wheeled == std::round(wheeled), "the wheel raises the tempo to a whole BPM");
     }
     std::cout << "PASS: tempo drag\n";
+}
+// TEMPO-01: one wheel notch over the tempo field is one BPM, or a hundredth with Ctrl held.
+static void tempoWheel() {
+    TopBar bar;
+    bar.setSize(1400, TopBar::height);
+    juce::Slider* field = nullptr;
+    const std::function<void(juce::Component&)> find = [&](juce::Component& parent) {
+        for (auto* child : parent.getChildren()) {
+            if (auto* slider = dynamic_cast<juce::Slider*>(child); slider != nullptr && slider->getName() == "Tempo") field = slider;
+            find(*child);
+        }
+    };
+    find(bar);
+    require(field != nullptr, "the tempo field is on the bar");
+    int changes = 0;
+    bar.onTempoChanged = [&](double) { ++changes; };
+    constexpr float notch = 60.0f / 256.0f;   // what JUCE reports for one notch on Windows
+    const auto now = juce::Time::getCurrentTime();   // the same for every event: quick notches can share a time stamp
+    const auto turn = [&](float deltaX, float deltaY, bool ctrl = false, bool smooth = false, bool reversed = false, bool pressed = false) {
+        const auto before = juce::ModifierKeys::currentModifiers;
+        const juce::ModifierKeys held((ctrl ? juce::ModifierKeys::commandModifier : 0) | (pressed ? juce::ModifierKeys::leftButtonModifier : 0));
+        juce::ModifierKeys::currentModifiers = held;
+        field->mouseWheelMove(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {5.0f, 12.0f}, held, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                               field, field, now, {5.0f, 12.0f}, now, 1, false),
+                              {deltaX, deltaY, reversed, smooth, false});
+        juce::ModifierKeys::currentModifiers = before;
+        return bar.tempoValue();
+    };
+    const auto leave = [&] {
+        field->mouseExit(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {-5.0f, 12.0f}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          field, field, now, {-5.0f, 12.0f}, now, 1, false));
+    };
+    const auto from = [&](double bpm) { leave(); bar.setTempo(bpm); changes = 0; };   // leaving drops any part of a notch
+    const auto closeTo = [](double a, double b) { return std::abs(a - b) < 0.0001; };
+
+    from(120.0);
+    const double up = turn(0, notch), upTwice = turn(0, notch), down = turn(0, -notch);
+    const int threeNotches = changes;
+    from(120.0);
+    const double fineUp = turn(0, notch, true), fineTwice = turn(0, notch, true), fineDown = turn(0, -notch, true), coarse = turn(0, notch);
+    from(174.5);
+    const double fraction = turn(0, notch), fractionBack = turn(0, -notch);
+    from(999.0);
+    const double top = turn(0, notch); const int atTop = changes;
+    from(20.0);
+    const double floor = turn(0, -notch); const int atFloor = changes;
+    from(120.0);
+    const double sideways = turn(-notch, 0), reversed = turn(0, notch, false, false, true), pressed = turn(0, notch, false, false, false, true);
+    std::cout << "tempo wheel from 120: " << up << ' ' << upTwice << ' ' << down << " in " << threeNotches << " changes; Ctrl " << fineUp << ' ' << fineTwice << ' '
+              << fineDown << ", then plain " << coarse << "; from 174.5: " << fraction << ' ' << fractionBack << "; ends " << top << ' ' << floor
+              << "; sideways " << sideways << ", reversed " << reversed << ", button held " << pressed << '\n';
+    require(up == 121.0 && upTwice == 122.0 && down == 121.0, "each notch is one BPM, up or down");
+    require(threeNotches == 3, "and each notch is one change");
+    require(closeTo(fineUp, 120.01) && closeTo(fineTwice, 120.02) && closeTo(fineDown, 120.01), "with Ctrl held a notch is a hundredth");
+    require(closeTo(coarse, 121.01), "letting go of Ctrl goes back to one BPM a notch");
+    require(closeTo(fraction, 175.5) && closeTo(fractionBack, 174.5), "a typed fraction is kept, as the + and - buttons keep it");
+    require(top == 999.0 && floor == 20.0 && atTop == 0 && atFloor == 0, "the wheel stops at the ends of the range");
+    require(sideways == 121.0 && reversed == 120.0, "a sideways or reversed wheel moves the way other sliders do");
+    require(pressed == 120.0, "the wheel does nothing while a button is held");
+
+    // A trackpad sends many small movements: they add up to a step instead of each being one.
+    from(120.0);
+    std::array<double, 5> smooth{};
+    for (auto& reached : smooth) reached = turn(0, 5.0f / 256.0f, false, true);
+    const double turnedBack = turn(0, -5.0f / 256.0f, false, true);
+    std::cout << "tempo wheel, small movements:";
+    for (const double reached : smooth) std::cout << ' ' << reached;
+    std::cout << ", back " << turnedBack << '\n';
+    require(smooth[2] == 120.0 && smooth[3] == 121.0 && smooth[4] == 121.0 && turnedBack == 121.0, "four quarter steps make one step");
+    from(120.0);
+    double pixels = 0.0;
+    for (int i = 0; i < 40; ++i) pixels = turn(0, 0.5f / 256.0f, false, true);   // not exact in binary, so the parts fall just short of one
+    for (int i = 0; i < 3; ++i) turn(0, 5.0f / 256.0f, true, true);
+    const double ctrlLetGo = turn(0, 5.0f / 256.0f, false, true);
+    for (int i = 0; i < 2; ++i) turn(0, 5.0f / 256.0f, false, true);
+    leave();
+    const double cameBack = turn(0, 5.0f / 256.0f, false, true);
+    std::cout << "tempo wheel, forty pixels " << pixels << ", Ctrl let go part way " << ctrlLetGo << ", left and came back " << cameBack << '\n';
+    require(pixels == 121.0, "forty pixels of scrolling make one step");
+    require(ctrlLetGo == 121.0, "part of a step with Ctrl held is not carried into a whole BPM");
+    require(cameBack == 121.0, "and leaving the field drops it");
+#if JUCE_WINDOWS
+    from(120.0);
+    double twelfths = 0.0;
+    for (int i = 0; i < 12; ++i) twelfths = turn(0, 5.0f / 256.0f);
+    std::cout << "tempo wheel, twelve twelfths of a notch " << twelfths << '\n';
+    require(twelfths == 121.0, "a notch sent in twelve parts is one BPM");
+    // A wheel that reports parts of a notch, and two notches that arrive as one event.
+    from(120.0);
+    double quarters = 0.0;
+    for (int i = 0; i < 4; ++i) { require(i == 0 || quarters == 120.0, "part of a notch changes nothing yet"); quarters = turn(0, notch * 0.25f); }
+    const double both = turn(0, notch * 2.0f);
+    std::cout << "tempo wheel, four quarter notches " << quarters << ", then two notches at once " << both << '\n';
+    require(quarters == 121.0 && both == 123.0, "parts of a notch add up, and two at once count as two");
+#endif
+    from(120.0);
+    ui::wheelMovesControls = false;
+    const double locked = turn(0, notch);
+    ui::wheelMovesControls = true;
+    require(locked == 120.0 && changes == 0, "the wheel leaves the tempo alone when the Appearance option is off");
+    field->setEnabled(false);
+    const double disabled = turn(0, notch);
+    field->setEnabled(true);
+    require(disabled == 120.0, "and while the field is disabled");
+    std::cout << "PASS: tempo wheel\n";
 }
 static void tempoControls() {
     TopBar bar;
@@ -398,6 +495,7 @@ int main(int argc,char** argv) {
     typedTempo();
     tempoControls();
     tempoDrag();
+    tempoWheel();
     simpleMode();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});
