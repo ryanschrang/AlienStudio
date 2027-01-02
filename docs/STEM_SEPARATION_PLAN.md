@@ -28,8 +28,8 @@ separation (PARITY-35, CONV-02), and a feasibility ranking of the twelve wishes.
 2. **Delivery.** Download on first use, only after a click, to the user data folder. Check size
    and SHA-256 against values built into the app. The model is not in the installer. Attribution in THIRD_PARTY_NOTICES.md.
 3. **Runtime.** ONNX Runtime with the DirectML provider where available, CPU otherwise
-   (a 20 s file took 82 s, loading included, on an Intel Arc 140V; the CPU path is not timed). The DirectML is the copy that comes with Windows. Release builds turn the option on.
-4. **Front end.** Resample to 44.1 kHz, mono to stereo, the mel and complex spectrograms, complex masks, iSTFT and chunk cross-fades around the model, as in the reference code.
+   (on an Intel Arc 140V an 8 s piece takes about 5 s, and one to four minutes on the processor alone). On the graphics card the separator runs with ONNX Runtime graph optimisation off: with it on, DirectML returns wrong masks (about 3 dB from Meta's output, against 43 dB with it off). The DirectML is the copy that comes with Windows. Release builds turn the option on.
+4. **Front end.** Resample to 44.1 kHz, mono to stereo, the mel and complex spectrograms, complex masks, iSTFT and chunk cross-fades around the model, as in the reference code. The separator takes the spectrum planes as left real, left imaginary, right real, right imaginary, which is Meta's order; the converted model's card lists another, which is wrong.
 5. **UI.** Song clip menu "Separate stems into tracks": one worker, progress, Cancel, then four
    tracks aligned to the clip's start and warp, in one Undo step through the Command Engine.
    File > Separate audio into stems keeps writing WAVs to a folder.

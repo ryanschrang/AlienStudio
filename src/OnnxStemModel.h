@@ -63,6 +63,9 @@ private:
                 options.AppendExecutionProvider("DML");   // throws where DirectML cannot be used
             }
             encoder = openSession("encoder.onnx", options);
+            // DirectML computes the separator wrongly when ONNX Runtime rewrites its graph (about 3 dB from Meta's
+            // output; 43 dB without the rewrite), so it is run as written there. The encoder is not affected.
+            if (useGpu) options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_DISABLE_ALL);
             separator = openSession("separator.onnx", options);
             gpu = useGpu;
             juce::Logger::writeToLog(juce::String("Stem separation runs on the ") + (gpu ? "graphics card (DirectML)." : "processor."));

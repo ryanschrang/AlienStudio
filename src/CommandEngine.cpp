@@ -2441,6 +2441,15 @@ void importSampleToSong(ProjectController& controller, const juce::File& file, i
     });
 }
 
+void importSamplesToSong(ProjectController& controller, std::vector<std::pair<juce::File, int>> samples, std::int64_t tick,
+                         std::size_t next) {
+    if (next >= samples.size()) return;
+    const auto [file, track] = samples[next];
+    importSampleToSong(controller, file, track, tick, true, [&controller, samples = std::move(samples), tick, next] {
+        importSamplesToSong(controller, samples, tick, next + 1);
+    });
+}
+
 Result installDecodedAudio(ProjectController& controller, const juce::File& file, int track, int scene, std::shared_ptr<SessionAudioClip> clip) {
     const auto plan = controller.prepareAudioImport(file, track, scene);
     if (!plan) {

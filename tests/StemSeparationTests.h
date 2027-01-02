@@ -98,14 +98,14 @@ inline void stemPipelineTests() {
         }
     }
 
-    {   // The model takes [left real, right real, left imaginary, right imaginary]: audio on the right only fills planes 1 and 3.
+    {   // The model takes [left real, left imaginary, right real, right imaginary]: audio on the right only fills planes 2 and 3.
         bool ordered = false;
         const auto look = [&](const std::vector<float>&, const std::vector<float>& spectrum, std::vector<float>& masks) {
             std::array<float, 4> loudest{};
             const std::size_t plane = chunkFrames * spectrumBins;
             for (std::size_t p = 0; p < 4; ++p)
                 for (std::size_t i = 0; i < plane; ++i) loudest[p] = std::max(loudest[p], std::abs(spectrum[p * plane + i]));
-            ordered = loudest[0] == 0.0f && loudest[2] == 0.0f && loudest[1] > 1.0f && loudest[3] > 1.0f;
+            ordered = loudest[0] == 0.0f && loudest[1] == 0.0f && loudest[2] > 1.0f && loudest[3] > 1.0f;
             masks.assign(maskValues, 0.0f);
             return true;
         };

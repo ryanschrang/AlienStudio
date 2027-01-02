@@ -3970,7 +3970,9 @@ private:
         const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
         if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
         refreshExtraViews();
-        for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), placement.tick, true);
+        std::vector<std::pair<juce::File, int>> samples;
+        for (std::size_t i = 0; i < stems.size(); ++i) samples.emplace_back(stems[i].file, first + static_cast<int>(i));
+        importSamplesToSong(controller, std::move(samples), placement.tick);
         timelineView.setStatus(placement.mute.empty() ? "Added four stem tracks; the audio loads onto them now."
                                : placement.remove ? "Added four stem tracks in place of the original clip; the audio loads onto them now."
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");

@@ -1286,6 +1286,7 @@ static void stereoSplitTests() {
         std::fill_n(masks.begin(), maskValues / 2, 0.25f);   // the real halves
         return true;
     };
+    std::vector<std::pair<juce::File, int>> written;   // the four stem files and a track for each
     result = "pending";
     c.separateStemsClip(original.id, [&](const juce::File& file) {
         alien::ProjectController::StemFiles made;
@@ -1295,6 +1296,7 @@ static void stereoSplitTests() {
         made.error = done.error;
         for (std::size_t stem = 0; stem < made.files.size(); ++stem)
             made.files[stem] = done.directory.getChildFile(alien::stem_separation::stemFileNames[stem]);
+        for (std::size_t stem = 0; stem < made.files.size(); ++stem) written.emplace_back(made.files[stem], 4 + static_cast<int>(stem));
         return made;
     }, [&](const juce::String& e) { result = e; });
     // The spectrograms of even one chunk take several seconds in a Debug build on a slow computer.
@@ -1322,6 +1324,15 @@ static void stereoSplitTests() {
                         [&](const juce::String& e) { result = e; });
     waitIdle();
     require(result.containsIgnoreCase("cancelled") && d.trackCount() == 4 && !c.timeline().regions[0].muted, "cancelling changes nothing");
+
+    // A folder of stems goes onto four tracks; the files load one after another, and every one of them has to land.
+    for (int track = 0; track < 4; ++track) alien::command::CommandEngine(c).execute(alien::command::CreateTrack{});
+    alien::command::importSamplesToSong(c, written, 0);
+    for (int i = 0; i < 2000 && c.isBusy(); ++i) pump(10);
+    waitIdle();
+    for (int row = 4; row < 8; ++row)
+        require(std::any_of(c.timeline().regions.begin(), c.timeline().regions.end(), [row](const auto& r) { return r.row == row; }),
+                "each stem file is on its track");
     root.deleteRecursively();
 }
 
