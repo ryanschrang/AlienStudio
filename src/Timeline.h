@@ -584,6 +584,12 @@ struct Timeline {
     bool valid(int tracks = maxSessionTracks, int scenes = maxSessionScenes, int patterns = rack::maxPatterns) const {
         if (lengthBars < 1 || lengthBars > maxBars || regions.size() > maxRegions || markers.size() > maxMarkers || sections.size() > maxSections || chords.size() > maxChords) return false;
         if (freezeBaseLengthBars < 0 || freezeBaseLengthBars > maxBars || frozenOriginals.size() > maxRegions) return false;
+        // Meters come first: length() divides by their denominators.
+        if (meterChanges.size() > maxMeterChanges) return false;
+        for (std::size_t i = 0; i < meterChanges.size(); ++i) {
+            const auto& c = meterChanges[i];
+            if (c.bar < 0 || c.bar >= lengthBars || !validMeter(c.numerator, c.denominator) || (i > 0 && c.bar <= meterChanges[i - 1].bar)) return false;
+        }
         if (!frozenOriginals.empty()) {
             for (const auto& r : frozenOriginals) if (r.isPattern()) return false;
             auto original = *this; original.regions = frozenOriginals; original.frozenOriginals.clear();
@@ -601,11 +607,7 @@ struct Timeline {
                 || r.fadeOut > r.length || r.crossfade > r.length || r.group != 0 || r.rackClip != 0) return false;
             for (std::size_t j = 0; j < i; ++j) if (takes[j].id == r.id) return false;
         }
-        if (meterChanges.size() > maxMeterChanges || length() > maxLength) return false;
-        for (std::size_t i = 0; i < meterChanges.size(); ++i) {
-            const auto& c = meterChanges[i];
-            if (c.bar < 0 || c.bar >= lengthBars || !validMeter(c.numerator, c.denominator) || (i > 0 && c.bar <= meterChanges[i - 1].bar)) return false;
-        }
+        if (length() > maxLength) return false;
         if (tempoChanges.size() > maxTempoChanges) return false;
         for (std::size_t i = 0; i < tempoChanges.size(); ++i) {
             const auto& c = tempoChanges[i];

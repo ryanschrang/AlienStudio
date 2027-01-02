@@ -508,6 +508,70 @@ static void automationFormatTests() {
     require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error), "unknown automation targets rejected");
 }
 
+// QA-2: a number from the file must be refused, not used, when it is out of range.
+static void outOfRangeNumberTests() {
+    // JUCE reads -2147483648 as a 64-bit number, which the loader refuses as a wrong type, so the lowest int is one above.
+    constexpr int lowest = std::numeric_limits<int>::min() + 1, highest = std::numeric_limits<int>::max();
+    juce::String error;
+    const auto json = alien::serializeSessionProject(alien::SessionProjectData{});
+    alien::SessionProjectData loaded;
+    for (const int version : {1, 2, alien::sessionProjectFormatVersion}) {
+        for (const int preset : {lowest, -1, alien::presetCount, 65536, 5000000, highest}) {
+            auto damaged = juce::JSON::parse(json);
+            damaged.getDynamicObject()->setProperty("version", version);
+            damaged.getDynamicObject()->setProperty("synthPreset", preset);
+            error.clear();
+            require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error)
+                && error == "Project settings are outside the supported range.", "an out-of-range synth preset is refused");
+        }
+    }
+    // Before format 8 the song was whole bars. A start near the largest int is refused (placing the region refused it
+    // before too, so this holds the refusal, not the length check's arithmetic).
+    auto song = juce::JSON::parse(json);
+    song.getDynamicObject()->setProperty("version", 7);
+    song.getDynamicObject()->removeProperty("timeline");
+    song.getDynamicObject()->setProperty("arrangement", juce::JSON::parse(
+        R"({"lengthBars":4,"regions":[{"track":0,"scene":0,"startBar":2147483647,"lengthBars":1}]})"));
+    require(!alien::parseSessionProject(juce::JSON::toString(song), loaded, error)
+        && error == "Overlapping or out-of-range arrangement region.", "a legacy region past the end of the song is refused");
+}
+
+// Every number in a saved project, one at a time, set to values no valid project holds. The loader may accept or refuse
+// each one, but it must return, and what it accepts must be valid. Each field is tried once: array elements share a path.
+static void damagedNumberSweep(const juce::String& json) {
+    const auto root = juce::JSON::parse(json);
+    juce::StringArray seen;
+    using Set = std::function<void(const juce::var&)>;
+    std::function<void(const juce::var&, const juce::String&, const Set&)> visit =
+        [&](const juce::var& value, const juce::String& path, const Set& set) {
+        if (auto* object = value.getDynamicObject()) {
+            for (int i = 0; i < object->getProperties().size(); ++i) {
+                const auto name = object->getProperties().getName(i);
+                const juce::var child = object->getProperties().getValueAt(i);
+                visit(child, path + "." + name.toString(), [object, name](const juce::var& v) { object->setProperty(name, v); });
+            }
+        } else if (auto* array = value.getArray()) {
+            for (int i = 0; i < array->size(); ++i) {
+                const juce::var child = array->getReference(i);
+                visit(child, path + "[]", [array, i](const juce::var& v) { array->set(i, v); });
+            }
+        } else if ((value.isInt() || value.isInt64() || value.isDouble()) && !seen.contains(path)) {
+            seen.add(path);
+            for (const int extreme : {std::numeric_limits<int>::min(), -1, 0, 65536, 5000000, std::numeric_limits<int>::max()}) {
+                set(extreme);
+                alien::SessionProjectData loaded;
+                juce::String error;
+                const bool accepted = alien::parseSessionProject(juce::JSON::toString(root), loaded, error);
+                require(accepted ? loaded.valid() : error.isNotEmpty(), ("damaged number mishandled: " + path).toRawUTF8());
+            }
+            set(value);
+        }
+    };
+    visit(root, {}, [](const juce::var&) {});
+    require(seen.size() > 20, "the damaged-number sweep reaches the project's fields");
+}
+
+
 static void meterFormatTests() {
     alien::SessionProjectData source;
     require(source.timeline.setMeterChange(0, 6, 8) && source.timeline.setMeterChange(4, 3, 4), "fixture time signatures");
@@ -516,6 +580,7 @@ static void meterFormatTests() {
     require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 20, "time signatures are written in format 20 or later");
     require(alien::parseSessionProject(json, loaded, error) && loaded.timeline.meterChanges == source.timeline.meterChanges
         && loaded.timeline.length() == source.timeline.length(), "time signatures round-trip");
+    damagedNumberSweep(json);
     const auto prior = loaded.timeline;
     const auto damage = [&](const std::function<void(juce::Array<juce::var>&)>& change) {
         auto broken = juce::JSON::parse(json);
@@ -525,6 +590,8 @@ static void meterFormatTests() {
     };
     require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(1).getDynamicObject()->setProperty("denominator", 3); }), loaded, error)
         && loaded.timeline == prior, "an impossible meter is rejected without changing the loaded project");
+    require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(1).getDynamicObject()->setProperty("denominator", 0); }), loaded, error),
+        "a meter that would divide by zero is rejected");
     require(!alien::parseSessionProject(damage([](auto& c) { c.swap(0, 1); }), loaded, error), "changes out of order are rejected");
     require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(1).getDynamicObject()->setProperty("bar", 500); }), loaded, error),
         "a change past the end of the song is rejected");
@@ -1704,68 +1771,6 @@ static void midiEnvelopeFormatChecks() {
     pattern.ccEnvelope.points[0].value = .5f;
     invalid.clips[0][1].pattern = pattern;
     require(!invalid.valid(), "linked clips with divergent MIDI envelopes are refused");
-}
-
-// QA-2: a number from the file must be refused, not used, when it is out of range.
-static void outOfRangeNumberTests() {
-    // JUCE reads -2147483648 as a 64-bit number, which the loader refuses as a wrong type, so the lowest int is one above.
-    constexpr int lowest = std::numeric_limits<int>::min() + 1, highest = std::numeric_limits<int>::max();
-    juce::String error;
-    const auto json = alien::serializeSessionProject(alien::SessionProjectData{});
-    alien::SessionProjectData loaded;
-    for (const int version : {1, 2, alien::sessionProjectFormatVersion}) {
-        for (const int preset : {lowest, -1, alien::presetCount, 65536, 5000000, highest}) {
-            auto damaged = juce::JSON::parse(json);
-            damaged.getDynamicObject()->setProperty("version", version);
-            damaged.getDynamicObject()->setProperty("synthPreset", preset);
-            error.clear();
-            require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error)
-                && error == "Project settings are outside the supported range.", "an out-of-range synth preset is refused");
-        }
-    }
-    // Before format 8 the song was whole bars; a start near the largest int must not wrap round the length check.
-    auto song = juce::JSON::parse(json);
-    song.getDynamicObject()->setProperty("version", 7);
-    song.getDynamicObject()->removeProperty("timeline");
-    song.getDynamicObject()->setProperty("arrangement", juce::JSON::parse(
-        R"({"lengthBars":4,"regions":[{"track":0,"scene":0,"startBar":2147483647,"lengthBars":1}]})"));
-    require(!alien::parseSessionProject(juce::JSON::toString(song), loaded, error)
-        && error == "Overlapping or out-of-range arrangement region.", "a legacy region past the end of the song is refused");
-}
-
-// Every number in a saved project, one at a time, set to values no valid project holds. The loader may accept or refuse
-// each one, but it must return, and what it accepts must be valid. Each field is tried once: array elements share a path.
-static void damagedNumberSweep(const juce::String& json) {
-    const auto root = juce::JSON::parse(json);
-    juce::StringArray seen;
-    using Set = std::function<void(const juce::var&)>;
-    std::function<void(const juce::var&, const juce::String&, const Set&)> visit =
-        [&](const juce::var& value, const juce::String& path, const Set& set) {
-        if (auto* object = value.getDynamicObject()) {
-            for (int i = 0; i < object->getProperties().size(); ++i) {
-                const auto name = object->getProperties().getName(i);
-                const juce::var child = object->getProperties().getValueAt(i);
-                visit(child, path + "." + name.toString(), [object, name](const juce::var& v) { object->setProperty(name, v); });
-            }
-        } else if (auto* array = value.getArray()) {
-            for (int i = 0; i < array->size(); ++i) {
-                const juce::var child = array->getReference(i);
-                visit(child, path + "[]", [array, i](const juce::var& v) { array->set(i, v); });
-            }
-        } else if ((value.isInt() || value.isInt64() || value.isDouble()) && !seen.contains(path)) {
-            seen.add(path);
-            for (const int extreme : {std::numeric_limits<int>::min(), -1, 65536, 5000000, std::numeric_limits<int>::max()}) {
-                set(extreme);
-                alien::SessionProjectData loaded;
-                juce::String error;
-                const bool accepted = alien::parseSessionProject(juce::JSON::toString(root), loaded, error);
-                require(accepted ? loaded.valid() : error.isNotEmpty(), ("damaged number mishandled: " + path).toRawUTF8());
-            }
-            set(value);
-        }
-    };
-    visit(root, {}, [](const juce::var&) {});
-    require(seen.size() > 20, "the damaged-number sweep reaches the project's fields");
 }
 
 int main() {
