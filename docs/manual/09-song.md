@@ -346,9 +346,11 @@ You can also save straight from the chord track: right-click the chord track and
 5. Click each chord that does not suit the melody and read the line below the rows. Click **Swap** and choose one that holds more of its notes.
 6. Click **Add to song**.
 
-### Melody, bass, synth sounds and song layout
+### The offline assistant
 
-Click **More help...** at the top of the chord assistant. The window works these out on your computer from built-in rules; nothing is sent anywhere. Pick what you want under **Help with**, say it in your own words (in English), and click **Suggest**. The window says what would change. Nothing changes until you click **Apply**, and one Undo removes it. **Another idea** offers a different one.
+Choose **Tools › Ask the assistant...**, or click **More help...** at the top of the chord assistant. The window works these out on your computer from built-in rules; nothing is sent anywhere. Pick what you want under **Help with**, say it in your own words (in English), and click **Suggest**. The window says what would change. Nothing changes until you click **Apply**, and one Undo removes it. **Another idea** offers a different one.
+
+**Hear it** plays a suggestion before you apply it. The Song plays its loop with the change in it; if the Song is already playing, you hear the change in place. The project is not changed and stays as saved. Click **Stop**, or change anything in the window, to go back. A synth sound on an empty Song plays one note. Hear it is not available while you record, or when the Song holds warped or stretched audio that has to be rendered first.
 
 | Help with | What it does | Words it understands |
 | --- | --- | --- |
@@ -357,7 +359,24 @@ Click **More help...** at the top of the chord assistant. The window works these
 | **Synth sound** | Changes the sound of the track under **Track**, or picks a built-in sound for it | brighter, darker, warmer, pluckier, softer, punchier, longer, shorter, wider, dirtier, cleaner, resonant; or a description such as a dark slow pad |
 | **Song layout** | Builds sections from the Song loop: intro, verse, chorus and so on, with some parts left out in each | dance, or short |
 
-Melody and bass need chords on the chord track. A synth sound cannot be changed on a drum kit, a frozen track or a track with an instrument plug-in, and you hear it after you apply it. A song layout starts from a loop of whole bars with nothing arranged after it. It tells the parts apart by their instrument and notes, so check the list before you apply. The parts that the first section leaves out are muted there, not deleted. Audio clips play as another part, and automation is not copied to the new sections.
+Melody and bass need chords on the chord track. A synth sound cannot be changed on a drum kit, a frozen track or a track with an instrument plug-in. A song layout starts from a loop of whole bars with nothing arranged after it. It tells the parts apart by their instrument and notes, so check the list before you apply. The parts that the first section leaves out are muted there, not deleted. Audio clips play as another part, and automation is not copied to the new sections.
+
+### Asking for something in your own words
+
+Choose **Ask or do something** under **Help with** (in English).
+
+| You can say | Examples |
+| --- | --- |
+| A question about the project | what is the tempo; what key is this in; how many tracks are there; how long is the song; which tracks are muted |
+| A tempo, key or loop | set the tempo to 96; set the key to D minor; loop bars 5 to 12; turn the loop off |
+| A track or the master | mute the drums; solo track 2; turn the bass up; set the pad volume to -6 dB; pan the keys 40 left; rename track 3 to Warm; add a track called Strings; delete the drums track |
+| A menu command | export the song; open the mixer; how do I freeze a track |
+
+A track is found by its name, its number, **this track** for the selected one, or by **drums** and **bass**. A change is described first and made when you click **Apply**. For a menu command the window says which menu holds it, and **Apply** runs it, the same as choosing it from the menu; **Another idea** shows the next match. The assistant knows these forms and the names in the menus. It is not a chat program and answers nothing else.
+
+### Mixing help
+
+Choose **Mixing help** under **Help with** and click **Suggest**. It reads the mixer, not the sound: it suggests lifting a solo that was left on, turning down a master or faders set above 0 dB, putting drums and bass in the middle, and spreading parts that are all panned to the centre. **Apply** makes all the listed changes as one Undo step. Your ears decide; use **Hear it** first.
 
 ### Example: a verse and a chorus that belong together
 

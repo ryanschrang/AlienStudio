@@ -23,7 +23,7 @@ What the other documents are for:
 
 ## Not built
 
-- **General AI assistant** (`AI-01` partly done, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)): chords, and offline melody, bass line, synth sound and song layout help, are built. Not built: commands and questions in plain language for the rest of the app, mixing help, auditioning a suggestion before applying it, and an online model beyond the chord request.
+- **General AI assistant** (`AI-01` partly done, [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md)): the chord assistant and the offline helpers are built. Not built: an online model beyond the chord request, which needs the owner to choose a service.
 - **Live co-editing and cloud collaboration** (`REQ-32`). Comparing and merging two copies of a project is built.
 - **Four new instruments**: Starglass, Sirens, Orrery, Deep Field ([NEW_DEVICES_PLAN.md](NEW_DEVICES_PLAN.md)). Whistler is built, with its skin (Listening Post). The five new effects have no skins of their own.
 - **Score / notation view.** MusicXML export of a clip exists.
@@ -35,7 +35,7 @@ What the other documents are for:
 ## Partly built
 
 - **Splice**: offline demo catalogue only. "Connect Splice" is permanently disabled, and two made-up results appear in the list. No sign-in, search or download (`BROWSE-01`).
-- **Recording notes on the Song timeline**: there is no per-track Notes/Audio switch (adding one needs a project format change). An armed track's setup decides (`src/ProjectController.cpp`, `recordsSongNotes`), so an empty synth track with a working audio input records audio. Song takes also hold no controllers or pitch bend, and punch does not limit them.
+- **MPE in Song takes**: notes played onto the Song timeline keep no per-note bend, pressure or slide, and a take of controller moves alone (no notes) is not kept (`MIDI-02`).
 - **Stem separation** has not been judged by ear or timed on the owner's computers, and is in x64 Windows builds only ([STEM_SEPARATION_PLAN.md](STEM_SEPARATION_PLAN.md), `PARITY-35`).
 - **MIDI 2.0**: no device can be used in a released build. Pull request 1258 (draft, open) adds it. MIDI-CI and per-note controllers are not in it (`MIDI-10`).
 - **More tracks, playing**: a project can hold 512 tracks, but the engine runs on one core, so on the development PC only about 64 to 100 playing MIDI tracks fit in real time. Left: multi-core processing, less CPU for idle tracks and less memory per used track ([TRACK_CAPACITY_DESIGN.md](TRACK_CAPACITY_DESIGN.md), `LIVE-04`).

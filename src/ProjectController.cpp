@@ -48,6 +48,7 @@ bool ProjectController::applyProjectTuning(const ProjectTuning& tuning) {
 }
 
 void ProjectController::commit(const juce::String& label, int focusTrack, int focusScene, const juce::String& coalesceKey, bool continuous, int undoTrack, int undoScene) {
+    endAudition();   // AI-01: an edit is heard as the project now is
     for(int t=0;t<doc.trackCount();++t)engine.tracks[static_cast<std::size_t>(t)].freezeScene.store(doc.tracks[static_cast<std::size_t>(t)].settings.freezeScene);
     doc.synchronizeTrackRegistry();
     const auto previous = history.currentId();
@@ -723,7 +724,29 @@ void ProjectController::recoverSession() {
     openProject(recoveryFile(), true);
 }
 
+bool ProjectController::audition(const ProjectDocument& proposed) {
+    if (busy || warpWorkActive || isRecording() || engine.recording.phase.load() != RecordControls::idle) return false;
+    for (const auto* d : {&std::as_const(doc), &proposed})
+        for (const auto& region : d->timeline.regions)
+            if (region.needsWarpCache()) return false;
+    if (proposed.trackCount() > doc.trackCount() && !prepareEngineTracks(proposed.trackCount(), "Could not audition")) return false;
+    auto project = std::move(doc);
+    doc = proposed;
+    published.known = false;
+    pushDocumentToEngine();
+    doc = std::move(project);
+    auditionActive = true;
+    return true;
+}
+
+void ProjectController::endAudition() {
+    if (!auditionActive) return;
+    published.known = false;
+    pushDocumentToEngine();
+}
+
 void ProjectController::pushDocumentToEngine() {
+    auditionActive = false;
     doc.synchronizeTrackRegistry();
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
@@ -1288,10 +1311,11 @@ bool ProjectController::setTrackArmed(int track, bool armed) {
     return true;
 }
 
-bool ProjectController::setTrackInput(int track, int input, bool stereo) {
-    if (!recordingSetupOpen(track) || !validTrackInput(input, stereo, maxTrackInputs)) return false;
+bool ProjectController::setTrackInput(int track, int input, bool stereo, int recordMode) {
+    if (!recordingSetupOpen(track) || !validTrackInput(input, stereo, maxTrackInputs) || recordMode > static_cast<int>(TrackRecordMode::audio)) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     settings.input = input; settings.stereoInput = stereo;
+    if (recordMode >= 0) settings.recordMode = static_cast<TrackRecordMode>(recordMode);
     auto& controls = engine.tracks[static_cast<std::size_t>(track)];
     controls.input.store(input); controls.stereoInput.store(stereo);
     return true;
@@ -1634,6 +1658,7 @@ void ProjectController::publishClip(int track, int scene) {
 }
 
 ProjectController::RecordStart ProjectController::startRecording() {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (take.active || songTake.active) return {false, "Already recording."};
     if (busy) return {false, "Wait for the current operation to finish."};
     if (!recordMidiNotes) return {false, "MIDI recording commands are not connected."};
@@ -1677,6 +1702,7 @@ ProjectController::RecordStart ProjectController::startRecording() {
 }
 
 ProjectController::RecordStart ProjectController::startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (loopCapture) return {false, "An audio loop is already being recorded."};
     if (take.active || songTake.active || engine.recording.active()) return {false, "Finish the current take first."};
     if (busy) return {false, "Wait for the current operation to finish."};
@@ -1730,6 +1756,7 @@ juce::String ProjectController::audioOverdubRefusal(int track, int scene) const 
 
 ProjectController::RecordStart ProjectController::startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs,
                                                                     bool continuous) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (const auto why = audioOverdubRefusal(track, scene); why.isNotEmpty()) return {false, why};
     if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
     const auto source = doc.clip(track, scene).audio;
@@ -1850,6 +1877,7 @@ void ProjectController::pollRecording() {
 }
 
 ProjectController::RecordStart ProjectController::startSongTake(const juce::File& folder, double sampleRate, int deviceInputs) {
+    endAudition();   // AI-01: a take is of the project, not of a suggestion being heard
     if (take.active || songTake.active) return {false, "Already recording."};
     if (busy) return {false, "Wait for the current operation to finish."};
     if (!recordAudioTakes) return {false, "Audio recording commands are not connected."};
@@ -1914,7 +1942,8 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     next.loopEnd = doc.timeline.loopEnd;
     for (const int t : noted) {
         next.notes.emplace_back(t, SongMidiAssembler{});
-        next.notes.back().second.reset(next.loopEnd);
+        if (next.punch) next.notes.back().second.reset(next.loopEnd, next.punchIn, next.punchOut);
+        else next.notes.back().second.reset(next.loopEnd);
     }
     next.droppedAtStart = engine.recording.events.droppedCount();
     songTake = std::move(next);
@@ -1934,6 +1963,7 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     for (const int t : noted) engine.recording.songMidiTracks[static_cast<std::size_t>(t)].store(true);
     engine.recording.songMidi.store(!noted.empty());
     engine.recording.passes.store(0);
+    engine.recording.notePunchOut.store(songTake.punch ? songTake.punchOut : std::int64_t{-1});
     engine.recording.targetTrack.store(keys);
     engine.recording.targetScene.store(noted.empty() ? -1 : 0);
     engine.recording.take.store(songTake.id);
@@ -1947,6 +1977,7 @@ bool ProjectController::recordsSongNotes(int track, int deviceInputs) const {
     if (track < 0 || track >= doc.trackCount()) return false;
     const auto& entry = doc.tracks[static_cast<std::size_t>(track)];
     const auto& s = entry.settings;
+    if (s.recordMode != TrackRecordMode::automatic) return s.recordMode == TrackRecordMode::notes;   // the track's own switch
     if (!entry.plugins.instrument.descriptionXml.isEmpty()) return true;
     // What the user chose for the track comes first: a drum kit or a MIDI input, then an audio input of its own.
     if (s.instrument == 1 || s.midiInputSource >= 0 || s.midiInputChannel > 0) return true;
@@ -4570,6 +4601,8 @@ std::vector<std::vector<recorded_take::Take>> noteTakes(const std::vector<std::p
         std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;
         for (const auto& [cycle, pass] : notes.passes())
             for (const auto& note : pass) { first = std::min(first, note.start); last = std::max(last, note.start + note.length); }
+        for (const auto& [cycle, pass] : notes.controls())
+            for (const auto& point : pass) { first = std::min(first, point.tick); last = std::max(last, point.tick + 1); }
         // Passes of a loop all cover the loop, so they can be comped against each other.
         const bool looped = first >= loopStart && last <= loopEnd && loopEnd > loopStart;
         const auto start = looped ? loopStart : first / bar * bar;
@@ -4590,7 +4623,14 @@ std::vector<std::vector<recorded_take::Take>> noteTakes(const std::vector<std::p
                         outcome.noteLimitReached = true;
                     else ++outcome.notes;
                 }
+                // A controller never makes a take of its own: it would hide the notes under it with none.
                 if (pattern.notes.size() == 0) continue;
+                if (const auto found = notes.controls().find(cycle); found != notes.controls().end())
+                    for (const auto& point : found->second) {
+                        if (point.tick < from || point.tick >= from + length) continue;
+                        if (!pattern.setControllerPoint({static_cast<int>(point.tick - from), point.controller, point.value}))
+                            outcome.noteLimitReached = true;
+                    }
                 TakePlacement placement;
                 placement.start = from; placement.length = length; placement.valid = true;
                 piece.passes.push_back(placement);

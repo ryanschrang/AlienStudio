@@ -32,6 +32,7 @@ struct SongIds {
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
                    cmdTrackNotes = 290, cmdMarkerNote, cmdNoteListBase = 12000, cmdLockMarker = 59 /* UISCALE-12: was 291, the same as cmdMarkerNote */, cmdShowTimecode = 292, cmdStartTimecode, cmdLoadVideo, cmdVideoHere, cmdShowVideo, cmdRemoveVideo, cmdExportVideo, cmdAddHitPoint, cmdFrameRateBase = 310,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
+                   cmdRecordModeBase = 213,   // three menu rows: automatic, notes, audio (MIDI-02)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
                    cmdRampShapeBase = 11000,   // PARITY-24 part 3: one per tempo_ramp::Shape

@@ -104,7 +104,7 @@ struct RecordAudioTakes { std::shared_ptr<const recorded_take::Prepared> prepare
 using PlaceHarmonicMidi = song_placement::HarmonicMidi;
 using SetConvolutionResponse = device_edit::ConvolutionResponseEdit;
 struct RelinkAudio { std::shared_ptr<const ProjectController::PreparedRelink> prepared; };
-struct SetTrackInput { int track{-1}; int input{}; bool stereo{}; };
+struct SetTrackInput { int track{-1}; int input{}; bool stereo{}; int record{-1}; };   // record: TrackRecordMode, -1 leaves it
 struct SetTrackMonitor { int track{-1}; int mode{}; };   // InputMonitor: 0 automatic (while armed), 1 always, 2 off
 struct SetTrackMidiInput { int track{-1}; int source{-1}; int channel{}; }; // source -1 is any enabled port; channel 0 is any channel
 // Song edits that also touch the Session or the Channel Rack (see SongPlacementEdit.h). NewSongClip puts a new,

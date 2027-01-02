@@ -115,4 +115,85 @@ static void assistantSketchTests() {
     require(button("Apply suggestion")->isEnabled() && shownOn.timeline().regions.empty(), "suggested, not applied");
     button("Apply suggestion")->triggerClick(); pump(30);
     require(refreshed == 1 && !shownOn.timeline().regions.empty() && !button("Apply suggestion")->isEnabled(), "applied once");
+
+    // Requests in plain words: a change is offered, then made as one Undo step.
+    ProjectController asked(engine);
+    command::CommandEngine askedCommands(asked);
+    query = {};
+    query.what = sk::What::ask;
+    query.request = "set the tempo to 96";
+    proposal = sk::propose(asked, query);
+    require(proposal.ok() && asked.document().bpm != 96.0, proposal.error.toRawUTF8());
+    require(sk::apply(asked, proposal).isEmpty() && asked.document().bpm == 96.0, "the tempo is set");
+    require(!sk::propose(asked, query).ok(), "already that way");
+    require(askedCommands.undo() && asked.document().bpm != 96.0, "one Undo");
+    query.request = "add a track called Strings";
+    proposal = sk::propose(asked, query);
+    const auto rows = asked.document().trackCount();
+    require(proposal.ok() && sk::apply(asked, proposal).isEmpty() && asked.document().trackCount() == rows + 1
+            && juce::String(asked.document().tracks.back().name) == "Strings", "a named track");
+    require(askedCommands.undo() && asked.document().trackCount() == rows, "the track and its name go together");
+    query.request = "what is the tempo?";
+    proposal = sk::propose(asked, query);
+    require(!proposal.ok() && proposal.error.isEmpty() && proposal.text.contains("BPM"), "a question is only answered");
+
+    // A menu command named in words runs only through Apply.
+    sk::App app;
+    int ran = 0;
+    app.commands = [] { return std::vector<palette::Entry>{{7, "Export song...", "File", "Ctrl+E", true}, {8, "Mixer", "View", "", true}}; };
+    app.run = [&](int number) { ran = number; return true; };
+    query.request = "how do I export the song";
+    proposal = sk::propose(asked, query, app);
+    require(proposal.ok() && proposal.appCommand == 7 && proposal.text.contains("File") && proposal.text.contains("Ctrl+E") && ran == 0, "where it is");
+    query.request = "make me a sandwich";
+    require(!sk::propose(asked, query, app).ok() && sk::propose(asked, query, app).error.isNotEmpty(), "nothing matches");
+
+    // Mixing help, and hearing it without changing the project.
+    require(askedCommands.execute(command::SetTrackPan{0, 0.8}).ok && askedCommands.execute(command::RenameTrack{0, "Bass"}).ok, "a bass off centre");
+    query.what = sk::What::mix;
+    proposal = sk::propose(asked, query);
+    require(proposal.ok() && proposal.text.contains("Bass"), proposal.error.toRawUTF8());
+    const auto unsaved = asked.isDirty();
+    const auto pan = asked.document().tracks[0].settings.pan;
+    auto preview = askedCommands.preview(proposal.commands);
+    require(preview.ok && asked.audition(preview.after) && asked.auditioning(), "heard");
+    require(engine.tracks[0].pan.load() == 0.0f, "the engine plays the suggestion");
+    require(asked.document().tracks[0].settings.pan == pan && asked.isDirty() == unsaved, "the project is as it was");
+    asked.endAudition();
+    require(!asked.auditioning() && engine.tracks[0].pan.load() == pan, "the engine is put back");
+    require(asked.audition(preview.after) && askedCommands.execute(command::SetTrackPan{0, 0.5}).ok && !asked.auditioning()
+            && engine.tracks[0].pan.load() == 0.5f && askedCommands.undo(), "an edit ends it");
+    // A part on a new track can be heard the same way.
+    query.what = sk::What::melody;
+    require(askedCommands.batch(chords, "Set up").ok, "chords to play over");
+    proposal = sk::propose(asked, query);
+    preview = askedCommands.preview(proposal.commands);
+    const auto clips = asked.timeline().regions.size();
+    require(preview.ok && asked.audition(preview.after), "a melody is heard");
+    asked.endAudition();
+    require(asked.document().trackCount() == rows && asked.timeline().regions.size() == clips, "and leaves nothing behind");
+
+    // The window's Hear it button: on, off, and off by itself when Apply is pressed.
+    ProjectController heard(engine);
+    command::CommandEngine heardCommands(heard);
+    require(heardCommands.batch(chords, "Set up").ok, "chords for the window");
+    int started = 0, stopped = 0;
+    sk::App transport;
+    transport.play = [&](std::int64_t) { ++started; };
+    transport.stop = [&] { ++stopped; };
+    sk::Panel listening(heard, [] {}, {}, transport);
+    const auto of = [&](const char* name) -> juce::Button* {
+        for (auto* component : listening.getChildren()) if (component->getName() == name) return dynamic_cast<juce::Button*>(component);
+        require(false, name);
+        return nullptr;
+    };
+    require(!of("Hear suggestion")->isEnabled(), "nothing to hear yet");
+    of("Suggest")->triggerClick(); pump(30);
+    of("Hear suggestion")->triggerClick(); pump(30);
+    require(heard.auditioning() && started == 1 && heard.timeline().regions.empty(), "playing, not applied");
+    of("Hear suggestion")->triggerClick(); pump(30);
+    require(!heard.auditioning() && stopped == 1, "stopped");
+    of("Hear suggestion")->triggerClick(); pump(30);
+    of("Apply suggestion")->triggerClick(); pump(30);
+    require(!heard.auditioning() && stopped == 2 && !heard.timeline().regions.empty(), "Apply stops it first");
 }

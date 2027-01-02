@@ -89,6 +89,9 @@ inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
     return 1.0f;
 }
 
+// What a take on the Song timeline records on an armed track (format 169). Automatic reads the track's setup.
+enum class TrackRecordMode { automatic, notes, audio };
+
 struct TrackSettings {
     int preset{};
     float gain{1.0f}, pan{};
@@ -99,6 +102,7 @@ struct TrackSettings {
     int input{};
     bool stereoInput{};
     int monitor{static_cast<int>(InputMonitor::automatic)};
+    TrackRecordMode recordMode{TrackRecordMode::automatic};
     // How much goes to each return track, 0 (off) to 1 (0 dB), and whether it is taken before the fader.
     // A pre-fader send ignores the fader and pan but still follows mute and solo.
     std::array<float, maxReturns> send{};

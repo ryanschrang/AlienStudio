@@ -793,6 +793,7 @@ private:
     void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset,
                                   int channelOverride = 0) noexcept;
     void routeLiveChannelVoice(int status, int data1, int data2, std::uint8_t source) noexcept;
+    void captureSongControl(int channel, int controller, int value, std::uint8_t source) noexcept;   // channel 1..16
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
     // PARITY-18: a MIDI clip's velocity envelope scales note-ons (note-offs keep their velocity).
@@ -982,6 +983,7 @@ private:
     double songTakeLastTick{-1.0};   // song position of the last sample a Song-view take looked at
     int songMidiPass{};          // REQ-01, audio thread: loop passes of a Song MIDI take
     double songMidiLastTick{};
+    bool songNotesBeforePunchOut{};   // punch on a take of notes alone: the punch-out has not been heard yet
     int monitorTrack{-1}; // track whose instrument plays live input during a take, or -1
     alien::StepClock clock;
     struct RackBuses {

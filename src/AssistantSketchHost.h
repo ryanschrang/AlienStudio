@@ -1,8 +1,11 @@
 #pragma once
-// AI-01: the window for the assistant's melody, bass, synth sound and song layout help, and the commands behind it.
-// Suggest says what would change; nothing changes until Apply, which is one Undo step. Everything is worked out on this
-// computer (AssistantSketch.h). Message thread only.
+// AI-01: the assistant's offline window (melody, bass, synth sound, song layout, mixing, and requests in plain words)
+// and the commands behind it. Suggest says what would change; Hear it plays it without changing the project; nothing
+// changes until Apply, which is one Undo step. Everything is worked out on this computer (AssistantSketch.h,
+// AssistantAsk.h). Message thread only.
+#include "AssistantAsk.h"
 #include "AssistantSketch.h"
+#include "CommandPaletteSearch.h"
 #include "ChordDetect.h"
 #include "CommandEngine.h"
 #include "SessionPlayersPanel.h"
@@ -12,7 +15,7 @@
 
 namespace alien::sketch {
 
-enum class What { melody, bass, sound, layout };
+enum class What { melody, bass, sound, layout, ask, mix };
 struct Query {
     What what{What::melody};
     juce::String request;
@@ -23,7 +26,17 @@ struct Query {
 struct Proposal {
     juce::String error, text, label;   // `error`: why there is nothing to apply
     std::vector<command::Command> commands;
-    bool ok() const noexcept { return error.isEmpty() && !commands.empty(); }
+    int appCommand{};   // a menu command to run instead (the command palette's number)
+    bool ok() const noexcept { return error.isEmpty() && (!commands.empty() || appCommand != 0); }
+};
+// The app around the window. Any may be left empty; what needs it then does not happen.
+struct App {
+    std::function<std::vector<palette::Entry>()> commands;   // the command palette's rows
+    std::function<bool(int)> run;
+    std::function<void(std::int64_t from)> play;             // starts the Song there
+    std::function<void()> stop;                              // puts the transport back as `play` found it
+    std::function<bool()> playing;
+    std::function<void(int row, int note, float velocity)> note;   // velocity 0 releases it
 };
 
 namespace detail {
@@ -215,10 +228,117 @@ inline Proposal songLayout(const ProjectController& controller, const Query& que
         + (muted.empty() ? juce::String() : "\nThe parts the first section leaves out are muted there, not deleted.");
     return p;
 }
+// What the words and the mixing rules see of the project.
+inline ask::State stateOf(const ProjectController& controller) {
+    const auto& d = controller.document();
+    ask::State s;
+    for (int row = 0; row < d.trackCount(); ++row) {
+        const auto& t = d.tracks[static_cast<std::size_t>(row)];
+        const auto& settings = t.settings;
+        const juce::String name{t.name};
+        const juce::String sound{presetNames[static_cast<std::size_t>(juce::jlimit(0, presetCount - 1, settings.preset))]};
+        auto kind = ask::Kind::other;
+        if (settings.instrument == 1 || name.containsIgnoreCase("drum") || name.containsIgnoreCase("kick")) kind = ask::Kind::drums;
+        else if (name.containsIgnoreCase("bass") || sound.containsIgnoreCase("bass")) kind = ask::Kind::bass;
+        for (const auto& region : d.timeline.regions)
+            if (kind == ask::Kind::other && region.row == row && !region.muted) {
+                const auto role = roleOf(d, region);
+                if (role == Role::drums) kind = ask::Kind::drums;
+                else if (role == Role::bass) kind = ask::Kind::bass;
+            }
+        s.tracks.push_back({name, settings.gain, settings.pan, settings.mute, settings.solo, kind});
+    }
+    s.selected = d.selectedTrack;
+    s.master = d.masterGain;
+    s.tempo = d.bpm;
+    s.bars = d.timeline.lengthBars;
+    s.beatsPerBar = d.timeline.meterMap().meterAtBar(0).numerator;
+    if (d.musicalScale.defined && d.musicalScale.valid())
+        s.key = juce::String(timeline::chordRootName(d.musicalScale.rootPitchClass)) + " "
+            + std::array{"major", "natural minor", "harmonic minor", "melodic minor", "Dorian", "Mixolydian", "major pentatonic",
+                         "minor pentatonic", "blues", "chromatic"}[static_cast<std::size_t>(d.musicalScale.type)];
+    return s;
+}
+
+inline std::vector<command::Command> commandsFor(const ProjectDocument& d, const ask::Change& c) {
+    using Op = ask::Op;
+    const auto& song = d.timeline;
+    const bool on = c.value != 0.0;
+    switch (c.op) {
+    case Op::tempo: return {command::SetTempo{c.value}};
+    case Op::volume: return {command::SetTrackVolume{c.track, c.value}};
+    case Op::pan: return {command::SetTrackPan{c.track, c.value}};
+    case Op::mute: return {command::SetTrackMute{c.track, on}};
+    case Op::solo: return {command::SetTrackSolo{c.track, on}};
+    case Op::rename: return {command::RenameTrack{c.track, c.text}};
+    case Op::addTrack:
+        if (c.text.isEmpty()) return {command::CreateTrack{}};
+        return {command::CreateTrack{}, command::RenameTrack{d.trackCount(), c.text}};
+    case Op::removeTrack: return {command::DeleteTrack{c.track}};
+    case Op::master: return {command::SetMasterVolume{c.value}};
+    case Op::loop: return {command::SetSongLoop{song.tickOfBar(static_cast<int>(c.value)), song.tickOfBar(static_cast<int>(c.value2)), true}};
+    case Op::loopOff: return {command::SetSongLoop{song.loopStart, song.loopEnd, false}};
+    case Op::key: return {command::SetProjectScale{static_cast<int>(c.value), static_cast<int>(c.value2)}};
+    }
+    return {};
+}
+
+// A menu command the words name: every word must be in its label or its menu. `take` steps through the matches.
+inline Proposal menuCommand(const App& app, const ask::Reply& reply, std::uint32_t take) {
+    const auto unknown = refuse("I did not understand that. Try \"mute the drums\", \"set the tempo to 96\", \"what key is this in\", "
+                                "or name something from the menus, such as \"export\" or \"mixer\".");
+    if (!app.commands || reply.appQuery.isEmpty()) return unknown;
+    const auto entries = app.commands();
+    juce::StringArray words;
+    words.addTokens(reply.appQuery, " ", "");
+    std::vector<const palette::Entry*> found;
+    for (const auto& match : palette::rank(entries, reply.appQuery, 200)) {
+        const auto& e = entries[static_cast<std::size_t>(match.index)];
+        const auto text = (e.label + " " + e.group).toLowerCase();
+        if (std::all_of(words.begin(), words.end(), [&](const auto& w) { return text.contains(w); })) found.push_back(&e);
+        if (found.size() == 5) break;
+    }
+    if (found.empty()) return unknown;
+    const auto& e = *found[static_cast<std::size_t>((take - 1) % found.size())];
+    const auto name = e.label.upToLastOccurrenceOf("...", false, false).isNotEmpty() ? e.label.upToLastOccurrenceOf("...", false, false) : e.label;
+    Proposal p;
+    p.label = name;
+    p.text = "\"" + name + "\"" + (e.group.isEmpty() ? juce::String() : " is in the " + e.group + " menu")
+        + (e.shortcut.isEmpty() ? juce::String() : " (" + e.shortcut + ")") + ".";
+    if (!e.enabled) { p.text << "\nIt is greyed out just now."; return p; }
+    p.appCommand = e.id;
+    p.text << "\nPress Apply to do it now.";
+    if (found.size() > 1) p.text << " Another idea shows the next match.";
+    return p;
+}
+
+inline Proposal spoken(const ProjectController& controller, const Query& query, const App& app) {
+    const auto& d = controller.document();
+    const auto state = stateOf(controller);
+    const auto reply = query.what == What::mix ? ask::mix(state) : ask::read(query.request, state);
+    if (reply.error.isNotEmpty()) return refuse(reply.error);
+    if (reply.appQuery.isNotEmpty()) return menuCommand(app, reply, query.take);
+    Proposal p;
+    p.text = reply.answer;
+    if (reply.changes.empty()) return p;
+    for (const auto& change : reply.changes) {
+        if (change.op == ask::Op::addTrack && !d.canAddTrack()) return refuse("There is no free track.");
+        const auto more = commandsFor(d, change);
+        p.commands.insert(p.commands.end(), more.begin(), more.end());
+    }
+    // The project's own checks, before anything is offered.
+    const auto preview = command::CommandEngine(const_cast<ProjectController&>(controller)).preview(p.commands);
+    if (!preview.ok) return refuse(preview.error);
+    if (!preview.changed) return refuse("It is already that way.");
+    p.label = query.what == What::mix ? "Apply mixing suggestions" : preview.changes[0];
+    if (p.text.isEmpty()) p.text = preview.changes.joinIntoString("\n");
+    return p;
+}
 } // namespace detail
 
-inline Proposal propose(const ProjectController& controller, const Query& query) {
+inline Proposal propose(const ProjectController& controller, const Query& query, const App& app = {}) {
     switch (query.what) {
+    case What::ask: case What::mix: return detail::spoken(controller, query, app);
     case What::sound: return detail::sound(controller, query);
     case What::layout: return detail::songLayout(controller, query);
     case What::melody: case What::bass: break;
@@ -229,18 +349,18 @@ inline Proposal propose(const ProjectController& controller, const Query& query)
 inline juce::String apply(ProjectController& controller, const Proposal& proposal) {
     if (controller.isBusy()) return "Wait for the save, import or export to finish first.";
     if (!controller.canEditMidiClips()) return "Stop recording first.";
-    if (!proposal.ok()) return proposal.error;
+    if (!proposal.ok() || proposal.commands.empty()) return proposal.error.isNotEmpty() ? proposal.error : juce::String("There is nothing to change.");
     const auto result = command::CommandEngine(controller).batch(proposal.commands, proposal.label);
     return result.ok ? juce::String() : juce::String(result.error);
 }
 
 class Panel final : public juce::Component, private juce::Timer {
 public:
-    Panel(ProjectController& c, std::function<void()> changedCallback, std::function<bool()> blockedCheck = {})
-        : controller(c), changed(std::move(changedCallback)), blocked(std::move(blockedCheck)) {
+    Panel(ProjectController& c, std::function<void()> changedCallback, std::function<bool()> blockedCheck = {}, App appCalls = {})
+        : controller(c), changed(std::move(changedCallback)), blocked(std::move(blockedCheck)), app(std::move(appCalls)) {
         using locale::tr;
         using Id = locale::Id;
-        what.addItemList({tr(Id::sketchMelody), tr(Id::sketchBass), tr(Id::sketchSound), tr(Id::sketchSong)}, 1);
+        what.addItemList({tr(Id::sketchMelody), tr(Id::sketchBass), tr(Id::sketchSound), tr(Id::sketchSong), tr(Id::sketchCommand), tr(Id::sketchMix)}, 1);
         what.setSelectedId(1, juce::dontSendNotification);
         whatLabel.setText(tr(Id::sketchWhat), juce::dontSendNotification);
         askLabel.setText(tr(Id::sketchAsk), juce::dontSendNotification);
@@ -251,9 +371,12 @@ public:
         suggest.setButtonText(tr(Id::sketchSuggest));
         another.setButtonText(tr(Id::sketchAnother));
         applyButton.setButtonText(tr(Id::sketchApply));
+        hear.setButtonText(tr(Id::sketchAudition));
+        hear.onClick = [this] { toggleAudition(); };
         suggest.getProperties().set("style", "accent");
         const std::initializer_list<std::pair<juce::Component*, const char*>> names{{&what, "Help with"}, {&ask, "Help request"},
             {&range, "Help range"}, {&track, "Help track"}, {&suggest, "Suggest"}, {&another, "Another idea"}, {&applyButton, "Apply suggestion"},
+            {&hear, "Hear suggestion"},
             {&answer, "Suggestion"}, {&status, "Help status"}};
         for (const auto& [component, name] : names) { component->setName(name); component->setTitle(name); addAndMakeVisible(component); }
         for (auto* label : {&whatLabel, &askLabel, &whereLabel}) addAndMakeVisible(label);
@@ -270,6 +393,9 @@ public:
         setSize(520, 420);
         startTimer(400);   // the Song and its tracks can change while the window is open
     }
+    ~Panel() override { stopAudition(); }
+
+    void choose(What chosen) { what.setSelectedId(static_cast<int>(chosen) + 1, juce::sendNotificationSync); }
 
     void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
     void resized() override {
@@ -290,7 +416,8 @@ public:
         r = area.removeFromTop(28);
         suggest.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
         another.setBounds(r.removeFromLeft(130)); r.removeFromLeft(6);
-        applyButton.setBounds(r.removeFromLeft(130));
+        applyButton.setBounds(r.removeFromLeft(110)); r.removeFromLeft(6);
+        hear.setBounds(r);
         area.removeFromTop(6);
         status.setBounds(area.removeFromBottom(36));
         answer.setBounds(area);
@@ -309,9 +436,59 @@ public:
     }
 
 private:
-    void timerCallback() override { refresh(); }
+    void timerCallback() override {
+        refresh();
+        if (!auditioning) return;
+        if (held >= 0 && juce::Time::getMillisecondCounter() >= releaseAt) release();
+        // Something else took the engine back, the transport was stopped, or the project moved on.
+        const bool transportStopped = startedSong && app.playing && !app.playing();
+        const auto now = propose(controller, query(), app);
+        if (!controller.auditioning() || transportStopped || !now.ok() || now.text != shown.text) { stopAudition(); say({}); }
+    }
+
+    void release() {
+        if (held >= 0 && app.note) app.note(held, heldNote, 0.0f);
+        held = -1;
+    }
+    void stopAudition() {
+        if (!auditioning) return;
+        auditioning = false;
+        release();
+        if (startedSong && app.stop) app.stop();
+        startedSong = false;
+        controller.endAudition();
+        hear.setButtonText(locale::tr(locale::Id::sketchAudition));
+    }
+    void toggleAudition() {
+        if (auditioning) { stopAudition(); say({}); return; }
+        if (!shown.ok() || shown.commands.empty()) return;
+        if (blocked && blocked()) { say("Wait for the save, import or export to finish first."); return; }
+        auto preview = command::CommandEngine(controller).preview(shown.commands);
+        if (!preview.ok) { say(preview.error); return; }
+        auto& song = preview.after.timeline;
+        const bool wasPlaying = app.playing && app.playing();
+        // Round the part being heard, in the copy only.
+        std::int64_t from = song.loopStart, to = song.loopEnd;
+        const auto q = query();
+        if ((q.what == What::melody || q.what == What::bass) && q.section != 0)
+            if (const auto* section = song.findSection(q.section)) { from = section->start; to = section->end; }
+        if (to > from) { song.loopStart = from; song.loopEnd = to; song.loopEnabled = true; }
+        if (!controller.audition(preview.after)) { say("This cannot be heard before it is applied while the Song has warped or stretched audio, or while recording."); return; }
+        auditioning = true;
+        hear.setButtonText(locale::tr(locale::Id::sketchStop));
+        if (!wasPlaying && app.play && !song.regions.empty()) { app.play(from); startedSong = true; }
+        else if (!wasPlaying && app.note && q.what == What::sound && q.track) {
+            held = controller.document().trackSlot(*q.track, TrackRole::session);
+            heldNote = 60;
+            if (held >= 0) app.note(held, heldNote, 0.8f);
+            releaseAt = juce::Time::getMillisecondCounter() + 1500;
+        }
+        say(locale::tr(locale::Id::sketchAuditioning));
+    }
 
     void clear() {
+        stopAudition();
+        hear.setEnabled(false);
         shown = {};
         answer.setText({}, false);
         say({});
@@ -320,21 +497,31 @@ private:
     }
     void say(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
     void show() {
+        stopAudition();
         refresh();
-        shown = propose(controller, query());
-        answer.setText(shown.ok() ? shown.text : juce::String(), false);
+        shown = propose(controller, query(), app);
+        answer.setText(shown.error.isEmpty() ? shown.text : juce::String(), false);
         say(shown.error);
         another.setEnabled(shown.ok());
         applyButton.setEnabled(shown.ok());
+        hear.setEnabled(shown.ok() && !shown.commands.empty());
     }
     void commit() {
         if (!shown.ok()) return;
         if (blocked && blocked()) { say("Wait for the save, import or export to finish first."); return; }
+        stopAudition();
         // Worked out again, so that what is applied is what is shown for the Song as it is now.
-        const auto now = propose(controller, query());
+        const auto now = propose(controller, query(), app);
         if (!now.ok() || now.text != shown.text) {
             show();
             if (shown.ok()) say("The Song changed. Check the suggestion again, then press Apply.");
+            return;
+        }
+        if (now.appCommand != 0) {
+            // The command may open a window, close this one or replace the project.
+            const juce::Component::SafePointer<Panel> safe(this);
+            const bool ran = app.run && app.run(now.appCommand);
+            if (safe != nullptr) { clear(); say(ran ? juce::String() : juce::String("That is not available just now.")); }
             return;
         }
         const auto error = apply(controller, now);
@@ -377,20 +564,29 @@ private:
         fill(range, rangeNames, shownRanges, rangeAt);
         fill(track, trackNames, shownTracks, trackAt == 0 && !trackNames.isEmpty() ? 1 : trackAt);
         const auto chosen = static_cast<What>(what.getSelectedId() - 1);
-        const bool soundChosen = chosen == What::sound, layoutChosen = chosen == What::layout;
-        range.setVisible(!soundChosen && !layoutChosen);
+        const bool soundChosen = chosen == What::sound;
+        const bool partChosen = chosen == What::melody || chosen == What::bass;
+        range.setVisible(partChosen);
         track.setVisible(soundChosen);
         whereLabel.setText(locale::tr(soundChosen ? locale::Id::sketchTrack : locale::Id::sketchRange), juce::dontSendNotification);
-        whereLabel.setVisible(!layoutChosen);
+        whereLabel.setVisible(partChosen || soundChosen);
+        ask.setVisible(chosen != What::mix);
+        askLabel.setVisible(chosen != What::mix);
+        ask.setTextToShowWhenEmpty(locale::tr(chosen == What::ask ? locale::Id::sketchCommandHint : locale::Id::sketchHint), ui::colours::textDim);
+
     }
 
     ProjectController& controller;
     std::function<void()> changed;
     std::function<bool()> blocked;
+    App app;
+    bool auditioning{}, startedSong{};
+    int held{-1}, heldNote{60};
+    juce::uint32 releaseAt{};
     juce::ComboBox what, range, track;
     juce::Label whatLabel, askLabel, whereLabel, status;
     juce::TextEditor ask, answer;
-    juce::TextButton suggest, another, applyButton;
+    juce::TextButton suggest, another, applyButton, hear;
     Proposal shown;
     std::uint32_t take{1}, scope{}, chosenSection{};
     std::optional<TrackId> chosenTrack;
